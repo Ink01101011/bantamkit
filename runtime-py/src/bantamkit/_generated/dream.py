@@ -776,7 +776,7 @@ def dream(project, profile, dry_run=_JS_UNDEFINED):
     for merge in merged:
         _js_m_push(all_superseded, *_js_get(merge, "superseded"))
     result = {"applied": False, "dryRun": dry_run, "merged": merged, "refused": refused, "absolutised": hits, "unresolved": unresolved, "similarUnmerged": similar, "consumed": consumed, "rewritten": rewritten, "archiveDir": py_join(_js_get(profile, "root"), "archive"), "indexBefore": index_before, "indexAfter": index_after, "budget": _js_get(project, "indexBudget"), "profileIndexBefore": profile_index_before, "profileIndexAfter": profile_index_after, "factBytesBefore": fact_bytes_before, "factBytesAfter": fact_bytes_after, "projectRoot": _js_get(project, "root"), "profileRoot": _js_get(profile, "root"), "overBudget": _js_gt(index_after, _js_get(project, "indexBudget")), "changes": len(merged) + len(rewritten), "superseded": all_superseded}
-    if _js_truthy(_js_or(_js_or(dry_run, lambda: _js_get(result, "overBudget")), lambda: _js_strict_eq(_js_get(result, "changes"), 0))):
+    if _js_truthy(_js_or(_js_or(dry_run, lambda: (result["overBudget"] if "overBudget" in result else _JS_UNDEFINED)), lambda: _js_strict_eq((result["changes"] if "changes" in result else _JS_UNDEFINED), 0))):
         return result
     for fact in _js_m_values(planned):
         write_project_fact(fact)

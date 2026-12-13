@@ -66,7 +66,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, buffer_byte_length, cmp_codepoint, path_basename, path_dirname, path_join, py_ends_with_alpha, py_has_alnum, py_starts_with_alpha, py_starts_with_space, py_strip, read_file_sync, readdir_sync, realpath_sync, repr_value, stat_sync, TextDecoder
+from ._ts2py_adapters import buffer_byte_length, cmp_codepoint, path_basename, path_dirname, path_join, py_ends_with_alpha, py_has_alnum, py_starts_with_alpha, py_starts_with_space, py_strip, read_file_sync, readdir_sync, realpath_sync, repr_value, stat_sync, TextDecoder
+from .errors import BantamError
 
 __all__ = ["Audit", "BAD_NO_BLOCK", "BAD_NO_DESCRIPTION", "BAD_UNTERMINATED", "CHECK_FAMILIES", "FINDING_ORDER", "Finding", "KIND_FRONTMATTER", "KIND_NAME_MISMATCH", "KIND_NEVER_INVOKED", "KIND_OVER_BUDGET", "KIND_SHARED_PHRASE", "OMISSION_ORDER", "OMIT_DUPLICATE", "OMIT_NOT_ENABLED", "OMIT_STALE_VERSION", "OMIT_UNPARSED", "OMIT_UNREADABLE", "Omission", "SEVERITY", "SKILL_FILE", "SkillAuditError", "audit", "audit_roots", "phrases", "scan", "scan_roots", "unwrap_scalar"]
 
@@ -452,9 +453,9 @@ def _unescape_double(content):
 
 def _unwrap_scalar__typed(value):
     _jsu_value = _js_code_units(value)
-    if _WHOLE_DOUBLE.search(_js_code_units(value)) is not None:
+    if _WHOLE_DOUBLE.search((value if value.isascii() else _js_code_units(value))) is not None:
         return _unescape_double__typed(_js_units_slice(_jsu_value, 1, -1))
-    if _WHOLE_SINGLE.search(_js_code_units(value)) is not None:
+    if _WHOLE_SINGLE.search((value if value.isascii() else _js_code_units(value))) is not None:
         return _js_list_join(_js_m_split(_js_units_slice(_jsu_value, 1, -1), "''"), "'")
     return value
 
@@ -473,7 +474,7 @@ def _parse_frontmatter__typed(text):
     body = text
     if _js_str_starts_with(body, "\ufeff"):
         body = _js_str_slice(body, 1)
-    lines = [_js_m_slice(line, 0, -1) if (line.endswith("\r") if type(line) is str else _js_m_endsWith(line, "\r")) else line for line in _js_m_split(body, "\n")]
+    lines = [_js_str_slice(line, 0, -1) if line.endswith("\r") else line for line in _js_m_split(body, "\n")]
     if len(lines) == 0 or py_strip(_js_list_at(lines, 0)) != _FRONTMATTER_FENCE:
         return [None, BAD_NO_BLOCK]
     fields = _JsMap()
@@ -650,7 +651,7 @@ def _load__typed(root, parts):
         _js_put(skill, "malformed", BAD_NO_DESCRIPTION)
         return skill
     _js_put(skill, "description", _js_m_get(fields, _KEY_DESCRIPTION))
-    _js_put(skill, "phrases", phrases(_js_get(skill, "description")))
+    _js_put(skill, "phrases", phrases((skill["description"] if "description" in skill else _JS_UNDEFINED)))
     return skill
 
 
@@ -683,7 +684,7 @@ def _load(root, parts):
         _js_put(skill, "malformed", BAD_NO_DESCRIPTION)
         return skill
     _js_put(skill, "description", _js_m_get(fields, _KEY_DESCRIPTION))
-    _js_put(skill, "phrases", phrases(_js_get(skill, "description")))
+    _js_put(skill, "phrases", phrases((skill["description"] if "description" in skill else _JS_UNDEFINED)))
     return skill
 
 
@@ -853,9 +854,9 @@ def _omission_records(found):
 
 def _decide__typed(root, enabled, versions):
     tree = _scan_tree__typed(root)
-    found = [_reach(_load(root, parts), root, parts, _js_get(tree, "linked")) for parts in _js_array("map", _js_get(tree, "files"))]
+    found = [_reach(_load(root, parts), root, parts, (tree["linked"] if "linked" in tree else _JS_UNDEFINED)) for parts in _js_array("map", (tree["files"] if "files" in tree else _JS_UNDEFINED))]
     _apply_enabled(found, enabled)
-    _resolve_versions(found, _js_get(tree, "versions"), versions)
+    _resolve_versions(found, (tree["versions"] if "versions" in tree else _JS_UNDEFINED), versions)
     found = _drop_aliases(found)
     _apply_dedupe(found)
     return found
@@ -865,9 +866,9 @@ def _decide(root, enabled, versions):
     if type(root) is str:
         return _decide__typed(root, enabled, versions)
     tree = _scan_tree(root)
-    found = [_reach(_load(root, parts), root, parts, _js_get(tree, "linked")) for parts in _js_array("map", _js_get(tree, "files"))]
+    found = [_reach(_load(root, parts), root, parts, (tree["linked"] if "linked" in tree else _JS_UNDEFINED)) for parts in _js_array("map", (tree["files"] if "files" in tree else _JS_UNDEFINED))]
     _apply_enabled(found, enabled)
-    _resolve_versions(found, _js_get(tree, "versions"), versions)
+    _resolve_versions(found, (tree["versions"] if "versions" in tree else _JS_UNDEFINED), versions)
     found = _drop_aliases(found)
     _apply_dedupe(found)
     return found
@@ -1043,11 +1044,11 @@ def _decide_many(roots, enabled, versions):
         label = _label_of(labelled)
         root = _js_get(labelled, "path")
         tree = _scan_tree(root)
-        for parts in _js_get(tree, "files"):
-            skill = _reach(_load(root, parts), root, parts, _js_get(tree, "linked"))
+        for parts in (tree["files"] if "files" in tree else _JS_UNDEFINED):
+            skill = _reach(_load(root, parts), root, parts, (tree["linked"] if "linked" in tree else _JS_UNDEFINED))
             _js_put(skill, "relpath", _js_str(label) + "/" + _js_str(_js_get(skill, "relpath")))
             found.append(skill)
-        _js_m_push(version_dirs, *_js_get(tree, "versions"))
+        _js_m_push(version_dirs, *(tree["versions"] if "versions" in tree else _JS_UNDEFINED))
     _js_m_sort(version_dirs, lambda _js_a0=_JS_UNDEFINED, _js_a1=_JS_UNDEFINED, *_: _cmp_parts(_js_a0, _js_a1))
     _apply_enabled(found, enabled)
     _resolve_versions__typed(found, version_dirs, versions)

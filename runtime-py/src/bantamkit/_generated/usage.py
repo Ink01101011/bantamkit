@@ -256,17 +256,28 @@ def _must_parse(ts):
 
 
 def _valid(e):
-    if _js_typeof(e) != "object" or e is None or isinstance(e, list):
+    if type(e) is dict:
+        o = e
+        ts = (o["ts"] if "ts" in o else _JS_UNDEFINED)
+        if not isinstance((o["fact"] if "fact" in o else _JS_UNDEFINED), str) or not isinstance(ts, str):
+            return False
+        if _js_number_is_nan(_parse_ts__typed(ts)):
+            return False
+        if (o["kind"] if "kind" in o else _JS_UNDEFINED) == "folded":
+            return _js_is_number((o["weight"] if "weight" in o else _JS_UNDEFINED)) and _js_number_is_finite((o["weight"] if "weight" in o else _JS_UNDEFINED))
+        return True
+    elif _js_typeof(e) != "object" or e is None or isinstance(e, list):
         return False
-    o = e
-    ts = _js_get(o, "ts")
-    if not isinstance(_js_get(o, "fact"), str) or not isinstance(ts, str):
-        return False
-    if _js_number_is_nan(_parse_ts__typed(ts)):
-        return False
-    if _js_get(o, "kind") == "folded":
-        return _js_is_number(_js_get(o, "weight")) and _js_number_is_finite(_js_get(o, "weight"))
-    return True
+    else:
+        o = e
+        ts = _js_get(o, "ts")
+        if not isinstance(_js_get(o, "fact"), str) or not isinstance(ts, str):
+            return False
+        if _js_number_is_nan(_parse_ts__typed(ts)):
+            return False
+        if _js_get(o, "kind") == "folded":
+            return _js_is_number(_js_get(o, "weight")) and _js_number_is_finite(_js_get(o, "weight"))
+        return True
 
 
 def _weights_of__typed(events, now):

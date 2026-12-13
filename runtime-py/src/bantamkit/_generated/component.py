@@ -69,10 +69,11 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, buffer_byte_length, cmp_codepoint, format_fixed3, homedir, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError
+from ._ts2py_adapters import buffer_byte_length, cmp_codepoint, format_fixed3, homedir, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError
 from .assets import load_skill
 from .context import via_enabled, via_label, via_pick
 from .dream import SUPERSEDED_HEADING, dream
+from .errors import BantamError
 from .layers import MEMORY_DIR_ENV, PROJECT_STORE, count_facts, load_grants, resolve_project_store
 from .native import NATIVE_LAYER, NativeStore
 from .queries import BODY_EXCERPT, LIST_LIMIT, WRITE_FAILED, check_queries, fact_sha, layer_terms, read_sidecar, sidecar_path, SidecarWriteError, write_entries
@@ -96,7 +97,7 @@ _NAME_SHAPE: _JsAny = _JS_RE_0
 
 
 def _is_name_shaped__typed(query):
-    return _js_str_includes(query, "-") and _NAME_SHAPE.search(_js_code_units(query)) is not None
+    return _js_str_includes(query, "-") and _NAME_SHAPE.search((query if query.isascii() else _js_code_units(query))) is not None
 
 
 def _is_name_shaped(query):
@@ -637,17 +638,17 @@ class Memory(_JsObject):
         if options is _JS_UNDEFINED:
             options = {}
         binding = resolve_project_store(start)
-        mem = Memory(_js_get(binding, "path"), options, binding)
+        mem = Memory((binding["path"] if "path" in binding else _JS_UNDEFINED), options, binding)
         _js_put(mem, "showLayers", True)
         k = _js_coalesce_value(_js_get(options, "k"), 3)
         today = _js_get(_clocks_of(options), "today")
         now = _js_get(_clocks_of(options), "now")
-        for grant in load_grants(_js_get(binding, "path")):
+        for grant in load_grants((binding["path"] if "path" in binding else _JS_UNDEFINED)):
             _js_m_push(_js_get(mem, "layers"), ["extra:" + _js_str(layer_label(grant)), MemoryStore(grant, {"k": k, "create": False, **_js_spread({"today": today} if _js_truthy(today) else {}), **_js_spread({"now": now} if _js_truthy(now) else {})}), False])
         profile_root = profile_store()
-        if not _same_directory(profile_root, _js_get(binding, "path")):
+        if not _same_directory(profile_root, (binding["path"] if "path" in binding else _JS_UNDEFINED)):
             _js_m_push(_js_get(mem, "layers"), ["profile", MemoryStore(profile_root, {"k": k, "create": False, **_js_spread({"today": today} if _js_truthy(today) else {}), **_js_spread({"now": now} if _js_truthy(now) else {})}), False])
-        _js_invoke(mem, "addSkills", skill_roots(_js_get(binding, "path"), py_home()), True)
+        _js_invoke(mem, "addSkills", skill_roots((binding["path"] if "path" in binding else _JS_UNDEFINED), py_home()), True)
         _js_invoke(mem, "addNative", _js_coalesce_value(_js_get(options, "native"), None))
         return mem
 
@@ -1065,9 +1066,9 @@ def _js_method_Memory_queriesWrite(self, facts):
         item = (facts[i] if type(facts) is list and type(i) is int and 0 <= i < len(facts) else _js_get(facts, i))
         is_dict = item is not None and _js_typeof(item) == "object" and not isinstance(item, list)
         obj = item if is_dict else None
-        name = _js_get(obj, "name") if obj is not None and _js_object_has_own(obj, "name") else None
-        layer = _js_get(obj, "layer") if obj is not None and _js_object_has_own(obj, "layer") and _js_get(obj, "layer") is not None else None
-        if obj is None or not isinstance(name, str) or name == "" or not _js_object_has_own(obj, "queries") or layer is not None and not isinstance(layer, str):
+        name = _js_get(obj, "name") if obj is not None and ("name" in obj if type(obj) is dict else _js_object_has_own(obj, "name")) else None
+        layer = _js_get(obj, "layer") if obj is not None and ("layer" in obj if type(obj) is dict else _js_object_has_own(obj, "layer")) and _js_get(obj, "layer") is not None else None
+        if obj is None or not isinstance(name, str) or name == "" or not ("queries" in obj if type(obj) is dict else _js_object_has_own(obj, "queries")) or layer is not None and not isinstance(layer, str):
             return _refused__typed("facts[" + _js_str(i) + "] must be an object with a name and queries")
         if layer is not None and not _js_m_includes(labels, layer):
             return _refused__typed("".join(("facts[", _js_str(i), "]: no layer named '", _js_str(layer), "'; layers are ", _js_list_join(labels, ", "))))
@@ -1129,15 +1130,15 @@ def _js_method_Memory_dreamOutcome(self, dry_run=_JS_UNDEFINED):
         return {"reply": "nothing to consolidate: no profile layer is bound, so the project " + ("store " + _js_str(_js_get(self.store, "root")) + " is the only layer there is."), "status": "no-profile-layer", "dryRun": dry_run, "merged": 0, "consumed": 0, "absolutised": 0, "superseded": 0, "indexBefore": 0, "indexAfter": 0, "budget": _js_get(self.store, "indexBudget"), "result": None}
     result = dream(self.store, profile, dry_run)
     status = _JS_UNDEFINED
-    if _js_truthy(_js_get(result, "overBudget")):
+    if _js_truthy((result["overBudget"] if "overBudget" in result else _JS_UNDEFINED)):
         status = "refused-budget"
-    elif _js_strict_eq(_js_get(result, "changes"), 0):
+    elif _js_strict_eq((result["changes"] if "changes" in result else _JS_UNDEFINED), 0):
         status = "nothing-to-consolidate"
-    elif _js_truthy(_js_get(result, "applied")):
+    elif _js_truthy((result["applied"] if "applied" in result else _JS_UNDEFINED)):
         status = "consolidated"
     else:
         status = "previewed"
-    return {"reply": Memory.dreamReply(status, result), "status": status, "dryRun": _js_get(result, "dryRun"), "merged": _js_len(_js_get(result, "merged")), "consumed": _js_len(_js_get(result, "consumed")), "absolutised": _js_len(_js_get(result, "absolutised")), "superseded": _js_len(_js_get(result, "superseded")), "indexBefore": _js_get(result, "indexBefore"), "indexAfter": _js_get(result, "indexAfter"), "budget": _js_get(result, "budget"), "result": result}
+    return {"reply": Memory.dreamReply(status, result), "status": status, "dryRun": (result["dryRun"] if "dryRun" in result else _JS_UNDEFINED), "merged": _js_len((result["merged"] if "merged" in result else _JS_UNDEFINED)), "consumed": _js_len((result["consumed"] if "consumed" in result else _JS_UNDEFINED)), "absolutised": _js_len((result["absolutised"] if "absolutised" in result else _JS_UNDEFINED)), "superseded": _js_len((result["superseded"] if "superseded" in result else _JS_UNDEFINED)), "indexBefore": (result["indexBefore"] if "indexBefore" in result else _JS_UNDEFINED), "indexAfter": (result["indexAfter"] if "indexAfter" in result else _JS_UNDEFINED), "budget": (result["budget"] if "budget" in result else _JS_UNDEFINED), "result": result}
 
 
 def _js_method_Memory_unreadableLayers(self):

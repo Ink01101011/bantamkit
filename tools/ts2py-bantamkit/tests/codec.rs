@@ -254,10 +254,10 @@ fn j86_refusals() {
             "export function f(x: number): number {\n  switch (x) {\n    default:\n      return 0;\n    case 1:\n      return 1;\n  }\n}\n",
             "t.ts:3:5: unsupported default that is not the last, separate switch case: default: ...",
         ),
-        // Flags other than `g` (case folding and `u` differ between the engines).
+        // J103-U6: `i` only on an all-ASCII pattern (case folding past ASCII differs between the engines).
         (
-            "export const R = /a/i;\n",
-            "t.ts:1:18: unsupported regex flags other than g: /a/i",
+            "export const R = /é/i;\n",
+            "t.ts:1:18: unsupported regex flag i on a pattern that is not all ASCII: /é/i",
         ),
         // A substitution that is not a whole repeat count would build a pattern at run time.
         (

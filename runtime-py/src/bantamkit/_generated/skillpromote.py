@@ -138,7 +138,7 @@ _ms_of__typed = _ms_of
 
 def skill_budget():
     raw = _js_m_trim(_js_coalesce_value(process_env(BUDGET_ENV), ""))
-    return _js_number(raw) if _DIGITS.search(_js_code_units(raw)) is not None else BUDGET_DEFAULT
+    return _js_number(raw) if _DIGITS.search((raw if raw.isascii() else _js_code_units(raw))) is not None else BUDGET_DEFAULT
 
 
 def _default_symlink(target, link):
@@ -276,7 +276,7 @@ def _record(entry):
 
 
 def _is_promoted(entry):
-    if not _js_object_has_own(entry, "promoted"):
+    if not ("promoted" in entry if type(entry) is dict else _js_object_has_own(entry, "promoted")):
         return False
     v = _js_get(entry, "promoted")
     return v is not None and not _js_strict_eq(v, False)
@@ -423,7 +423,7 @@ def _promote__typed(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFIN
             _js_delete(live, "promote_refused")
         return _JS_UNDEFINED
     update_state(home, _js_fn19)
-    return {"ok": True, "mode": _js_get(rec, "mode"), "reason": "promoted skill " + name}
+    return {"ok": True, "mode": (rec["mode"] if "mode" in rec else _JS_UNDEFINED), "reason": "promoted skill " + name}
 
 
 def promote(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFINED):
@@ -479,7 +479,7 @@ def promote(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFINED):
             _js_delete(live, "promote_refused")
         return _JS_UNDEFINED
     update_state(home, _js_fn21)
-    return {"ok": True, "mode": _js_get(rec, "mode"), "reason": "promoted skill " + _js_str(name)}
+    return {"ok": True, "mode": (rec["mode"] if "mode" in rec else _JS_UNDEFINED), "reason": "promoted skill " + _js_str(name)}
 
 
 def _record_refusal__typed(home, name, now, reason):

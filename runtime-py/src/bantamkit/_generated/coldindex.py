@@ -121,7 +121,7 @@ _parse_json__typed = _parse_json
 def _is_segment(s):
     id_ = _js_get(s, "id")
     docs = _js_get(s, "docs")
-    return isinstance(id_, str) and _ID.search(_js_code_units(id_)) is not None and isinstance(docs, list) and _js_every_string(docs) and isinstance(_js_get(s, "created"), str)
+    return isinstance(id_, str) and _ID.search((id_ if id_.isascii() else _js_code_units(id_))) is not None and isinstance(docs, list) and _js_every_string(docs) and isinstance(_js_get(s, "created"), str)
 
 
 def _is_rows(v):
@@ -149,7 +149,7 @@ class ColdIndex(_JsObject):
         self.dir = _JS_UNDEFINED
         self.manifestPath = _JS_UNDEFINED
         self.parsed = _JsMap()
-        if not isinstance(name, str) or name == "" or name == "." or name == ".." or _JS_RE_1.search(_js_code_units(name)) is not None:
+        if not isinstance(name, str) or name == "" or name == "." or name == ".." or _JS_RE_1.search((name if name.isascii() else _js_code_units(name))) is not None:
             raise _JsError("unknown cold index name: " + _js_str(_js_json_stringify(name)))
         self.name = name
         base = cold_dir if cold_dir is not None else path_join(home, ".bantamkit", "cold")
@@ -453,7 +453,7 @@ def _js_method_ColdIndex_compact(self, keep=_JS_UNDEFINED):
 
 
 def _owns_name__typed(n):
-    return n == "manifest.json" or _JS_RE_2.search(_js_code_units(n)) is not None
+    return n == "manifest.json" or _JS_RE_2.search((n if n.isascii() else _js_code_units(n))) is not None
 
 
 def _owns_name(n):

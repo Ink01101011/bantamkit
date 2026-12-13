@@ -18,7 +18,7 @@ use oxc_parser::Parser;
 use oxc_span::{SourceType, Span};
 use sha2::{Digest, Sha256};
 
-pub use host::{Host, Rebound};
+pub use host::{Host, PythonArgs, Rebound};
 
 /// The runtime support module, pure stdlib (`python/ts2py/runtime.py`). Inlined into the output
 /// unless `runtime_module` names a module to import it from (`--emit-runtime` writes this text to
@@ -171,6 +171,15 @@ pub fn compile_modules(
     }
     // J103-CX (review F2): an adapter row's `promise` is held to its TypeScript export.
     check_promise_rows(&options.host, &mut errors);
+    // J103-UM1: each `[[async_kept]]` / `[[async_boundary]]` row held to its module's function.
+    let mut method_rows = MethodRows::default();
+    let async_rows = check_async_rows(
+        sources,
+        &programs,
+        &options.host,
+        &mut method_rows,
+        &mut errors,
+    );
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -182,13 +191,48 @@ pub fn compile_modules(
             .clone()
             .unwrap_or_else(|| "._ts2py_adapters".to_string()),
         adapters: Arc::new(options.host.adapters.clone()),
+        mixed: !options.host.async_kept.is_empty(),
         ..lower::ModuleCtx::default()
     };
     ctx.class_methods
         .extend(options.host.adapters.class_methods().map(str::to_string));
+    // J103-UM1: the adapter functions kept async. J103-UM5: an adapter whose module ends with the
+    // row's is the row's function seen from a call that does not compile its module.
+    for row in &options.host.async_kept {
+        for a in &options.host.adapters.rows {
+            if a.kind == adapters::AdapterKind::Function
+                && a.name == row.name
+                && let Some(m) = a.module.as_deref()
+                && host::path_ends(m, row.module.as_str())
+            {
+                ctx.kept_adapters.insert((m.to_string(), a.name.clone()));
+            }
+        }
+    }
+    // J103-UM4: the kept and boundary methods, and the kept ones declared `private`.
+    ctx.kept_methods = method_rows.kept;
+    ctx.boundary_methods = method_rows.boundary;
+    ctx.private_kept = method_rows.private;
+    // J103-UM5: the kept public methods of exported classes (their body is `_js_kept_<name>`).
+    ctx.public_kept = method_rows.public;
+    // J103-UM3: the registration adapters' host-callback parameters.
+    for row in &options.host.async_callback {
+        ctx.callback_adapters
+            .entry((row.module.clone(), row.name.clone()))
+            .or_default()
+            .insert(row.param);
+    }
+    // J103-CX: every adapter class's methods, an imported class's too, are sync.
+    for row in &options.host.adapters.rows {
+        if let adapters::AdapterKind::Class(m) | adapters::AdapterKind::ImportedClass(m) = &row.kind
+        {
+            ctx.sync_methods.extend(m.iter().cloned());
+        }
+    }
     let mut stems = Vec::new();
     // J89-5a: each module's own non-exported classes' method names (`scan_module`).
     let mut private_methods: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut exported_methods: HashMap<String, HashSet<String>> = HashMap::new();
     for ((display_path, _), program) in sources.iter().zip(&programs) {
         let stem = py_module_name(display_path);
         if !is_identifier(&stem) || stems.contains(&stem) {
@@ -198,6 +242,21 @@ pub fn compile_modules(
         }
         stems.push(stem.clone());
         let (names, methods, private) = lower::scan_module(program);
+        // J103-UM5: the exported functions kept async, each under its private Python name.
+        let kept_exports: HashMap<String, String> = async_rows
+            .get(*display_path)
+            .map(|rows| {
+                rows.public
+                    .keys()
+                    .filter_map(|name| {
+                        let (py, _) = names.get(name)?;
+                        Some((name.clone(), lower::kept_py_name(py)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // J103-U5 (row 4): the exported classes' method names, by module, for the reads.
+        exported_methods.insert(display_path.to_string(), methods.clone());
         ctx.class_methods.extend(methods);
         private_methods.insert(display_path.to_string(), private);
         let decls = types::TypeDecls::read(program);
@@ -212,9 +271,14 @@ pub fn compile_modules(
                 rets: HashMap::new(),
                 error_classes: HashSet::new(),
                 asyncs: lower::async_names(program),
+                kept: kept_exports,
+                class_keys: Default::default(),
+                fn_decls: HashMap::new(),
             },
         );
     }
+    // J103-U5: the declared types the read and async checks use (`class_registry`).
+    class_registry(&mut ctx, sources, &programs, &options.host.adapters);
     // J103-C1: what is called async in any module of the call, once every module's Promise
     // aliases are known (an interface member may be typed by another module's alias).
     for program in &programs {
@@ -222,6 +286,7 @@ pub fn compile_modules(
         let members = lower::async_members(program, &|n| promise_fns.contains(n));
         let params = lower::promise_params(program, &|n| promise_fns.contains(n));
         ctx.async_members.extend(members);
+        ctx.sync_methods.extend(lower::sync_methods(program));
         // J103-CX: a name declared twice keeps only the parameters both annotate so.
         for (name, flags) in params {
             let merged = match ctx.promise_params.get(&name) {
@@ -229,6 +294,22 @@ pub fn compile_modules(
                 None => flags,
             };
             ctx.promise_params.insert(name, merged);
+        }
+    }
+    // J103-UM4: the fields a class with kept methods holds a Promise-callable binding in, stored
+    // by its constructor from a parameter (*held* fields), and those parameters.
+    for ((display_path, _), program) in sources.iter().zip(&programs) {
+        let promise_fns = &ctx.promise_fns;
+        for (class, field, at) in lower::held_stores(program, &|n| promise_fns.contains(n)) {
+            let key = format!("{display_path}#{class}");
+            if !ctx.kept_methods.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            ctx.held_fields
+                .entry(field)
+                .or_default()
+                .insert(key.clone());
+            ctx.holder_params.entry(key).or_default().insert(at);
         }
     }
     if !errors.is_empty() {
@@ -296,6 +377,50 @@ pub fn compile_modules(
         false
     };
 
+    // J103-U5 (row 4): the method names a property READ is held to, per module (J89-5a widened to
+    // exported classes): the adapter classes' (as before), this module's own classes', and those
+    // of the exported classes of every compiled module this one imports, directly or through
+    // the call's other modules (type-only imports and re-exports too). A read elsewhere is
+    // `_js_get`, which `_js_object_get` refuses at run time on an instance of such a class (an
+    // instance can reach such a module only as a value handed to it), so the read answers as
+    // Node does or is refused. Calls keep the whole call's `class_methods` (their dispatch).
+    let mut read_methods: HashMap<String, HashSet<String>> = HashMap::new();
+    {
+        let mut every: HashMap<String, HashSet<String>> = HashMap::new();
+        for ((display_path, _), program) in sources.iter().zip(&programs) {
+            every.insert(
+                display_path.to_string(),
+                lower::imported_modules(program, display_path, &ctx.modules),
+            );
+        }
+        let adapter_methods: HashSet<String> = options
+            .host
+            .adapters
+            .class_methods()
+            .map(str::to_string)
+            .collect();
+        for (display_path, _) in sources.iter() {
+            let mut names = adapter_methods.clone();
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut stack = vec![*display_path];
+            while let Some(at) = stack.pop() {
+                if !seen.insert(at) {
+                    continue;
+                }
+                if let Some(m) = exported_methods.get(at) {
+                    names.extend(m.iter().cloned());
+                }
+                if let Some(next) = every.get(at) {
+                    stack.extend(next.iter().map(String::as_str));
+                }
+            }
+            if let Some(private) = private_methods.get(*display_path) {
+                names.extend(private.iter().cloned());
+            }
+            read_methods.insert(display_path.to_string(), names);
+        }
+    }
+
     // J91-3 (#341): rounds of the whole compile. Each lowers every module with what the previous
     // round proved of the other modules' exported functions (`ModuleExports::rets`; none in the
     // first), until a round proves exactly what it was given. Every round's facts are sound: the
@@ -332,13 +457,28 @@ pub fn compile_modules(
             if let Some(private) = private_methods.get(*display_path) {
                 module_ctx.class_methods.extend(private.iter().cloned());
             }
+            module_ctx.read_methods = read_methods.get(*display_path).cloned();
             // G8-2 (J96-X): the names this module's `[[rebound]]` rows name.
             module_ctx.rebound = options
                 .host
                 .rebound
                 .iter()
-                .filter(|r| display_path.ends_with(r.module.as_str()))
+                .filter(|r| host::path_ends(display_path, r.module.as_str()))
                 .map(|r| r.name.clone())
+                .collect();
+            // J103-UM1: the functions of this module kept async or crossing into one.
+            if let Some(rows) = async_rows.get(*display_path) {
+                module_ctx.kept_fns = rows.kept.clone();
+                module_ctx.boundary_fns = rows.boundary.clone();
+                module_ctx.kept_public = rows.public.clone();
+            }
+            // J103-U4: the classes of this module a `[[python_args]]` row names.
+            module_ctx.python_args = options
+                .host
+                .python_args
+                .iter()
+                .filter(|r| host::path_ends(display_path, r.module.as_str()))
+                .map(|r| (r.name.clone(), r.doc.clone()))
                 .collect();
             // J87: rounds of the type-fact fixpoint (`types.rs`): each lowers the whole module
             // under the facts the last one left standing, until a round observes exactly what it
@@ -427,7 +567,7 @@ fn emit(
         .host
         .rebound
         .iter()
-        .filter(|r| display_path.ends_with(r.module.as_str()))
+        .filter(|r| host::path_ends(display_path, r.module.as_str()))
         .map(|r| r.name.as_str())
         .collect();
     let mut late_defs = String::new();
@@ -489,6 +629,12 @@ fn emit(
         }
     };
     let mut bound_imports: Vec<&str> = Vec::new();
+    // J103-UX3 (B1): a module that defines an `async def` (a kept function, method or arrow)
+    // names itself to the runtime, which then tells a kept coroutine from a host's on a host's
+    // event loop (`_js_is_kept`).
+    let keeps = body.starts_with("async def ")
+        || body.contains("\nasync def ")
+        || body.contains("    async def ");
 
     let mut out = String::new();
     let generator = &options.host.generator;
@@ -512,10 +658,14 @@ fn emit(
                 .imports
                 .values()
                 .flatten()
-                .any(|n| rebound.contains(&n.as_str()));
+                .any(|n| rebound.contains(&imported_name(n)));
             let used: Vec<&str> = runtime_names()
                 .into_iter()
-                .filter(|n| uses(body, n) || (*n == "_JsAny" && imported_rebound))
+                .filter(|n| {
+                    uses(body, n)
+                        || (*n == "_JsAny" && imported_rebound)
+                        || (*n == "_js_kept_module" && keeps)
+                })
                 .collect();
             if !used.is_empty() {
                 out.push_str(&format!("from {module} import (  # noqa: F401\n"));
@@ -533,9 +683,12 @@ fn emit(
         let names: Vec<String> = names
             .into_iter()
             .map(|n| {
-                if rebound.contains(&n) {
-                    bound_imports.push(n);
-                    format!("{n} as _js_bound_{n}")
+                // J103-U6 (B5): a renamed import's entry is `a as b`: `a` is what a row rebinds,
+                // `b` the name the module reads.
+                let (name, bound) = n.split_once(" as ").unwrap_or((n, n));
+                if rebound.contains(&name) {
+                    bound_imports.push(bound);
+                    format!("{name} as _js_bound_{bound}")
                 } else {
                     n.to_string()
                 }
@@ -561,6 +714,9 @@ fn emit(
             .join(", "),
     );
     out.push_str("]\n\n\n");
+    if keeps {
+        out.push_str("_js_kept_module(__name__)\n\n\n");
+    }
     out.push_str(body);
     // J90-2: the imports of an import cycle, after every name of this module is bound (so the
     // cycle imports in either order); the body reads them only when a function runs.
@@ -578,6 +734,11 @@ fn emit(
         }
     }
     out
+}
+
+/// J103-U6 (B5): the imported name of an import entry (`a` of a renamed import's `a as b`).
+fn imported_name(entry: &str) -> &str {
+    entry.split_once(" as ").map_or(entry, |(name, _)| name)
 }
 
 /// The Python module a TypeScript path compiles to: its file stem.
@@ -599,7 +760,10 @@ fn is_identifier(name: &str) -> bool {
 pub fn runtime_names() -> Vec<&'static str> {
     let mut names = Vec::new();
     for line in RUNTIME.lines() {
-        let name = if let Some(rest) = line.strip_prefix("def ") {
+        let name = if let Some(rest) = line
+            .strip_prefix("def ")
+            .or_else(|| line.strip_prefix("async def "))
+        {
             rest.split('(').next()
         } else if let Some(rest) = line.strip_prefix("class ") {
             rest.split([':', '(']).next()
@@ -693,6 +857,180 @@ fn check_promise_rows(host: &Host, errors: &mut Vec<String>) {
     }
 }
 
+/// J103-UM1 (owner ruling 2026-12-12, mixed mode 1 and 2): each `[[async_kept]]` /
+/// `[[async_boundary]]` row whose module is compiled in this call (its display path ends with the
+/// row's `module`) names a top-level function of it that is `async` in TypeScript. J103-UM5 (owner
+/// ruling 2026-12-13): a kept one may be exported, and then its row says what the Python public
+/// name is (`public`): the kept body is private either way, so no Python public name becomes
+/// async. Answers, per module, the kept and the boundary function names. A row whose module is
+/// not in the call is not checked here (a host compiles its modules in several calls, as for
+/// `[[rebound]]`): there the function reaches compiled code as an adapter row, which `host.rs`
+/// holds to the same row.
+type AsyncRows = HashMap<String, ModuleRows>;
+
+/// J103-UM1: one module's kept and boundary functions; J103-UM5: its exported kept functions,
+/// each with whether a sync wrapper keeps its Python public name (`public = "boundary"`).
+#[derive(Default)]
+struct ModuleRows {
+    kept: HashSet<String>,
+    boundary: HashSet<String>,
+    public: HashMap<String, bool>,
+}
+
+/// J103-UM4: the method rows of `[[async_kept]]` / `[[async_boundary]]`, each as (class key
+/// `<module>#<Class>`, method): kept (a compiled class's or an adapter class's), boundary, and
+/// the kept ones declared `private`. J103-UM5: the kept public methods of exported classes, each
+/// with whether a sync wrapper keeps its Python public name.
+#[derive(Default)]
+struct MethodRows {
+    kept: HashSet<(String, String)>,
+    boundary: HashSet<(String, String)>,
+    private: HashSet<(String, String)>,
+    public: HashMap<(String, String), bool>,
+}
+
+/// J103-UM5: the refusals of a `public` field that is missing or has nothing to decide.
+const KEPT_EXPORT_NO_PUBLIC: &str = "async_kept row for an exported function with no public field (no Python public name becomes async: public = \"boundary\" keeps the name as a sync def over the private kept body, public = \"none\" emits no public name)";
+const KEPT_METHOD_NO_PUBLIC: &str = "async_kept row for a public method of an exported class with no public field (no Python public name becomes async: public = \"boundary\" keeps the name as a sync def over the private kept body, public = \"none\" emits no public name)";
+const KEPT_PRIVATE_PUBLIC: &str = "async_kept row with a public field for a function that is not exported (it has no Python public name)";
+const KEPT_PRIVATE_METHOD_PUBLIC: &str = "async_kept row with a public field for a method that is private or whose class is not exported (it has no Python public name)";
+const KEPT_LISTED_EXPORT: &str = "async_kept row for a function or a class exported through an export list (export it where it is declared)";
+
+fn check_async_rows(
+    sources: &[(&str, &str)],
+    programs: &[oxc_ast::ast::Program<'_>],
+    host: &Host,
+    methods: &mut MethodRows,
+    errors: &mut Vec<String>,
+) -> AsyncRows {
+    use host::Public;
+    let mut out: AsyncRows = HashMap::new();
+    // J103-UM4: an adapter class's kept method (checked by `host.rs`), keyed by the adapter
+    // row's own module. J103-UM5: with `public`, a compiled class seen from another call.
+    for row in &host.async_kept {
+        if let Some(a) = host.adapter_method(&row.module, &row.name)
+            && let Some((class, method)) = row.name.split_once('.')
+        {
+            let key = (
+                format!("{}#{class}", a.module.as_deref().unwrap_or("")),
+                method.to_string(),
+            );
+            if let Some(public) = row.public {
+                methods
+                    .public
+                    .insert(key.clone(), public == Public::Boundary);
+            }
+            methods.kept.insert(key);
+        }
+    }
+    let rows = host
+        .async_kept
+        .iter()
+        .map(|r| (true, r))
+        .chain(host.async_boundary.iter().map(|r| (false, r)));
+    for (kept, row) in rows {
+        let table = if kept { "async_kept" } else { "async_boundary" };
+        // The row names an adapter too: a module of the call that does not declare the name is
+        // not the row's (the adapter's module is the one compiled elsewhere).
+        let adapter = host.adapters.ending(&row.module, &row.name).is_some()
+            || host.adapter_method(&row.module, &row.name).is_some();
+        for ((display_path, source), program) in sources.iter().zip(programs) {
+            if !host::path_ends(display_path, row.module.as_str()) {
+                continue;
+            }
+            // J103-UM4: a row naming `Class.method`: an instance method of a top-level class.
+            if let Some((class, method)) = row.name.split_once('.') {
+                let found = lower::top_methods(program);
+                let Some(m) = found.get(&row.name) else {
+                    if !adapter {
+                        errors.push(format!(
+                            "{display_path}:1:1: unsupported {table} row naming no method of a top-level class of the module: {}",
+                            row.name
+                        ));
+                    }
+                    continue;
+                };
+                let public_method = m.class_exported && !m.private;
+                let construct = if !m.instance {
+                    format!(
+                        "{table} row for a static method, an accessor or a constructor (rows name instance methods)"
+                    )
+                } else if !m.is_async {
+                    format!("{table} row for a method that is not async in TypeScript")
+                } else if kept && lower::is_builtin_method(method) {
+                    "async_kept row for a method whose name a builtin method shares (a call on a receiver the compiler cannot type may be either: rename it)".to_string()
+                } else if kept && public_method && m.class_listed {
+                    KEPT_LISTED_EXPORT.to_string()
+                } else if kept && public_method && row.public.is_none() {
+                    KEPT_METHOD_NO_PUBLIC.to_string()
+                } else if kept && !public_method && row.public.is_some() {
+                    KEPT_PRIVATE_METHOD_PUBLIC.to_string()
+                } else {
+                    let key = (format!("{display_path}#{class}"), method.to_string());
+                    if kept {
+                        if m.private {
+                            methods.private.insert(key.clone());
+                        }
+                        if let Some(public) = row.public {
+                            methods
+                                .public
+                                .insert(key.clone(), public == Public::Boundary);
+                        }
+                        methods.kept.insert(key);
+                    } else {
+                        methods.boundary.insert(key);
+                    }
+                    continue;
+                };
+                let (line, col) = line_col(source, m.span.start);
+                errors.push(format!(
+                    "{display_path}:{line}:{col}: unsupported {construct}: {}",
+                    snippet(source, m.span)
+                ));
+                continue;
+            }
+            let functions = lower::top_functions(program);
+            let Some(f) = functions.get(&row.name) else {
+                if !adapter {
+                    errors.push(format!(
+                        "{display_path}:1:1: unsupported {table} row naming no top-level function of the module: {}",
+                        row.name
+                    ));
+                }
+                continue;
+            };
+            let construct = if !f.is_async {
+                format!("{table} row for a function that is not async in TypeScript")
+            } else if kept && f.listed {
+                KEPT_LISTED_EXPORT.to_string()
+            } else if kept && f.exported && row.public.is_none() {
+                KEPT_EXPORT_NO_PUBLIC.to_string()
+            } else if kept && !f.exported && row.public.is_some() {
+                KEPT_PRIVATE_PUBLIC.to_string()
+            } else {
+                let entry = out.entry(display_path.to_string()).or_default();
+                if kept {
+                    entry.kept.insert(row.name.clone());
+                    if let Some(public) = row.public {
+                        entry
+                            .public
+                            .insert(row.name.clone(), public == Public::Boundary);
+                    }
+                } else {
+                    entry.boundary.insert(row.name.clone());
+                }
+                continue;
+            };
+            let (line, col) = line_col(source, f.span.start);
+            errors.push(format!(
+                "{display_path}:{line}:{col}: unsupported {construct}: {}",
+                snippet(source, f.span)
+            ));
+        }
+    }
+    out
+}
+
 /// 1-based line and column (in characters) of a byte offset.
 pub fn line_col(source: &str, offset: u32) -> (usize, usize) {
     let offset = (offset as usize).min(source.len());
@@ -711,4 +1049,141 @@ fn snippet(source: &str, span: Span) -> String {
         out.push_str(" ...");
     }
     out
+}
+
+/// J103-U5: every class of the call's compiled modules and of the modules its class adapter rows
+/// name (read from disk, as `check_promise_rows` reads them), by key (`<module>#<Class>`); each
+/// compiled module's class keys and its functions' declared return types; and the (class name,
+/// method) pairs some class extending that name, directly or not, declares async.
+fn class_registry(
+    ctx: &mut lower::ModuleCtx,
+    sources: &[(&str, &str)],
+    programs: &[oxc_ast::ast::Program<'_>],
+    adapters: &adapters::AdapterTable,
+) {
+    use std::collections::BTreeMap;
+    let mut infos: BTreeMap<String, types::ClassInfo> = BTreeMap::new();
+    let mut keyed: Vec<(String, BTreeMap<String, String>)> = Vec::new();
+    for ((display_path, _), program) in sources.iter().zip(programs) {
+        let decls = types::TypeDecls::read(program);
+        let keys = lower::class_keys(program, display_path, &ctx.modules, adapters);
+        for (name, mut info) in types::class_infos(program, &decls) {
+            for (field, t) in std::mem::take(&mut info.ref_fields) {
+                if keys.contains_key(&t) {
+                    info.fields.insert(field);
+                }
+            }
+            infos.insert(format!("{display_path}#{name}"), info);
+        }
+        keyed.push((display_path.to_string(), keys));
+    }
+    let mut modules: Vec<&str> = Vec::new();
+    for row in &adapters.rows {
+        if let Some(m) = row.module.as_deref()
+            && matches!(
+                row.kind,
+                adapters::AdapterKind::Class(_) | adapters::AdapterKind::ImportedClass(_)
+            )
+            && m.ends_with(".ts")
+            && !ctx.modules.contains_key(m)
+            && !modules.contains(&m)
+        {
+            modules.push(m);
+        }
+    }
+    for module in modules {
+        let Ok(source) = std::fs::read_to_string(module) else {
+            continue;
+        };
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &source, SourceType::ts()).parse();
+        if parsed.fatal_error {
+            continue;
+        }
+        let decls = types::TypeDecls::read(&parsed.program);
+        let found = types::class_infos(&parsed.program, &decls);
+        let own: HashSet<String> = found.keys().cloned().collect();
+        for (name, mut info) in found {
+            for (field, t) in std::mem::take(&mut info.ref_fields) {
+                if own.contains(&t) {
+                    info.fields.insert(field);
+                }
+            }
+            infos.insert(format!("{module}#{name}"), info);
+        }
+    }
+    // A class whose base is not a plain name may extend any class: `*` stands for all.
+    let mut overrides: HashSet<(String, String)> = HashSet::new();
+    for info in infos.values() {
+        for method in &info.async_methods {
+            let mut stack: Vec<String> = info.base.iter().cloned().collect();
+            let mut seen: HashSet<String> = HashSet::new();
+            while let Some(base) = stack.pop() {
+                let base = if base.is_empty() {
+                    "*".to_string()
+                } else {
+                    base
+                };
+                if !seen.insert(base.clone()) {
+                    continue;
+                }
+                overrides.insert((base.clone(), method.clone()));
+                for (key, other) in &infos {
+                    if key.rsplit('#').next() == Some(base.as_str())
+                        && let Some(b) = &other.base
+                    {
+                        stack.push(b.clone());
+                    }
+                }
+            }
+        }
+    }
+    for (((display_path, keys), (_, _)), program) in keyed.into_iter().zip(sources).zip(programs) {
+        let decls = types::TypeDecls::read(program);
+        let decls_of = lower::fn_decls(program, &decls, &keys, &infos);
+        if let Some(m) = ctx.modules.get_mut(&display_path) {
+            m.class_keys = keys;
+            m.fn_decls = decls_of;
+        }
+    }
+    // J103-UX2 (e5): each function adapter row's return type, from its TypeScript module when the
+    // module is not compiled in this call and its file can be read (as `check_promise_rows`
+    // reads it). A read of that answer lowers to `_js_get`, which refuses at run time a method of
+    // whatever the hand-written Python answered (J103-U5 row 3's net).
+    let mut fn_modules: Vec<&str> = Vec::new();
+    for row in &adapters.rows {
+        if let Some(m) = row.module.as_deref()
+            && row.kind == adapters::AdapterKind::Function
+            && m.ends_with(".ts")
+            && !ctx.modules.contains_key(m)
+            && !fn_modules.contains(&m)
+        {
+            fn_modules.push(m);
+        }
+    }
+    for module in fn_modules {
+        let Ok(source) = std::fs::read_to_string(module) else {
+            continue;
+        };
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &source, SourceType::ts()).parse();
+        if parsed.fatal_error {
+            continue;
+        }
+        let decls = types::TypeDecls::read(&parsed.program);
+        let keys = lower::class_keys(&parsed.program, module, &ctx.modules, adapters);
+        let found = lower::fn_decls(&parsed.program, &decls, &keys, &infos);
+        for row in &adapters.rows {
+            if row.module.as_deref() == Some(module)
+                && row.kind == adapters::AdapterKind::Function
+                && !row.promise
+                && let Some(d) = found.get(&row.name)
+            {
+                ctx.adapter_fn_decls
+                    .insert((module.to_string(), row.name.clone()), d.clone());
+            }
+        }
+    }
+    ctx.class_infos = infos;
+    ctx.async_overrides = overrides;
 }

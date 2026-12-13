@@ -439,7 +439,7 @@ def _grants_notice(e, cwd):
         return None
     _js_caught11 = None
     try:
-        refusal = grants_refusal(_js_get(resolve_project_store(cwd), "path"))
+        refusal = grants_refusal(resolve_project_store(cwd).get("path", _JS_UNDEFINED))
         return grants_refused_notice(refusal) if refusal is not None and _js_strict_eq(refusal, _js_get(e, "message")) else None
     except Exception as _js_error11:
         _js_caught11 = _js_catch(_js_error11)
@@ -501,7 +501,7 @@ def _session_start(run, input, propose_line):
             def _js_fn17(count=_JS_UNDEFINED, total=_JS_UNDEFINED, *_js_extra):
                 return "".join(("[bantamkit profile memory — ", _js_str(count), " ", _fact_noun(total), " learned across projects]"))
             profile = _capped_index(_js_get(run, "profile"), _js_fn17, _SESSION_INJECT_MAX)
-            parts.append(_js_get(profile, "block"))
+            parts.append((profile["block"] if "block" in profile else _JS_UNDEFINED))
         except Exception as _js_error16:
             _js_caught16 = _js_catch(_js_error16)
         if _js_caught16 is not None:
@@ -513,14 +513,14 @@ def _session_start(run, input, propose_line):
     try:
         store = discover_project_store(cwd)
         if not _js_truthy(hook_same_store(store, _js_get(run, "profile"))) and _count_facts(store) > 0:
-            if _js_get(native, "dir") is None:
+            if (native["dir"] if "dir" in native else _JS_UNDEFINED) is None:
                 def _js_fn19(count=_JS_UNDEFINED, total=_JS_UNDEFINED, *_js_extra):
                     return "".join(("[bantamkit project memory — ", _js_str(count), " ", _fact_noun(total), "]"))
                 project = _capped_index(store, _js_fn19, _SESSION_INJECT_MAX)
                 _js_put(project, "facts", _count_facts(store))
                 parts.append(_js_get(project, "block"))
             else:
-                exported = export_to_native(_js_get(native, "dir"), store)
+                exported = export_to_native((native["dir"] if "dir" in native else _JS_UNDEFINED), store)
     except Exception as _js_error18:
         _js_caught18 = _js_catch(_js_error18)
     if _js_caught18 is not None:
@@ -532,7 +532,7 @@ def _session_start(run, input, propose_line):
     notice = None
     _js_caught20 = None
     try:
-        n, m = _js_destructure(_js_invoke(Memory.layered(cwd, {"native": _js_get(native, "dir")}), "queriesCoverage"), 2)
+        n, m = _js_destructure(_js_invoke(Memory.layered(cwd, {"native": (native["dir"] if "dir" in native else _JS_UNDEFINED)}), "queriesCoverage"), 2)
         if _js_lt(n, m):
             parts.append("".join(("[bantamkit] ", _js_str(_js_num(_js_num(m) - _js_num(n))), " of ", _js_str(m), " facts have no likely-prompt queries yet; call ")) + "mcp__bantamkit__memory_queries with {} to list them and write their queries.")
     except Exception as _js_error20:
@@ -579,7 +579,7 @@ def _session_start(run, input, propose_line):
     reply, reply_rec = _reply_native_session(run, input)
     if _js_truthy(reply):
         ctx = _js_str(ctx) + "\n\n" + _js_str(reply) if _js_truthy(ctx) else reply
-    _log(run, {"event": "SessionStart", "source": _js_coalesce_value(_js_get(input, "source"), None), "cwd": cwd, "bytes": buffer_byte_length(ctx), **_js_spread({"replyNative": reply_rec} if _js_truthy(reply_rec) else {}), "touchBytes": buffer_byte_length(touch), "profileFacts": profile_facts, "profileInjected": _js_get(profile, "injected"), "profileDropped": _js_get(profile, "dropped"), **_js_spread({"profileSkipped": _js_get(profile, "skipped")} if _js_truthy(_js_len(_js_get(profile, "skipped"))) else {}), **_js_spread({"projectFacts": _js_get(project, _FACTS), "projectInjected": _js_get(project, "injected"), "projectDropped": _js_get(project, "dropped"), **_js_spread({"projectSkipped": _js_get(project, "skipped")} if _js_truthy(_js_len(_js_get(project, "skipped"))) else {})} if _js_truthy(project) else {}), "dropRule": _SESSION_DROP_RULE, "nativeBranch": _js_get(native, "branch"), "nativeTried": _js_get(native, "tried"), "nativeDir": _js_get(native, "dir"), **_js_spread({"nativeExported": _js_get(exported, "exported"), "nativeFiles": _js_get(exported, "files"), "nativeIndexLines": _js_get(exported, "indexLines"), "nativeBytes": _js_get(exported, "bytes"), "nativeIndexBytes": _js_get(exported, "indexBytes"), "nativeSkipped": _js_get(exported, "skipped"), **_js_spread({"nativeUnparsed": _js_get(exported, "unparsed")} if _js_truthy(_js_len(_js_get(exported, "unparsed"))) else {}), "nativeIndex": _js_get(exported, _INDEX), **_js_spread({"nativeError": _js_get(exported, "error")} if _js_truthy(_js_get(exported, "error")) else {})} if _js_truthy(exported) else {}), "storeScope": _js_get(run, "storeScope"), "skillAuditBytes": buffer_byte_length(_js_coalesce_value(skill_line, "")), "skillProposeBytes": buffer_byte_length(_js_coalesce_value(skills_line, "")), "updateState": _js_get(update, "state"), "updateProbe": _js_get(update, "probe"), "updateBytes": buffer_byte_length(_js_or_value(_js_get(update, "line"), "")), **_js_spread({"grantsRefused": True} if notice is not None else {})})
+    _log(run, {"event": "SessionStart", "source": _js_coalesce_value(_js_get(input, "source"), None), "cwd": cwd, "bytes": buffer_byte_length(ctx), **_js_spread({"replyNative": reply_rec} if _js_truthy(reply_rec) else {}), "touchBytes": buffer_byte_length(touch), "profileFacts": profile_facts, "profileInjected": (profile["injected"] if "injected" in profile else _JS_UNDEFINED), "profileDropped": (profile["dropped"] if "dropped" in profile else _JS_UNDEFINED), **_js_spread({"profileSkipped": (profile["skipped"] if "skipped" in profile else _JS_UNDEFINED)} if _js_truthy(_js_len((profile["skipped"] if "skipped" in profile else _JS_UNDEFINED))) else {}), **_js_spread({"projectFacts": _js_get(project, _FACTS), "projectInjected": _js_get(project, "injected"), "projectDropped": _js_get(project, "dropped"), **_js_spread({"projectSkipped": _js_get(project, "skipped")} if _js_truthy(_js_len(_js_get(project, "skipped"))) else {})} if _js_truthy(project) else {}), "dropRule": _SESSION_DROP_RULE, "nativeBranch": (native["branch"] if "branch" in native else _JS_UNDEFINED), "nativeTried": (native["tried"] if "tried" in native else _JS_UNDEFINED), "nativeDir": (native["dir"] if "dir" in native else _JS_UNDEFINED), **_js_spread({"nativeExported": _js_get(exported, "exported"), "nativeFiles": _js_get(exported, "files"), "nativeIndexLines": _js_get(exported, "indexLines"), "nativeBytes": _js_get(exported, "bytes"), "nativeIndexBytes": _js_get(exported, "indexBytes"), "nativeSkipped": _js_get(exported, "skipped"), **_js_spread({"nativeUnparsed": _js_get(exported, "unparsed")} if _js_truthy(_js_len(_js_get(exported, "unparsed"))) else {}), "nativeIndex": _js_get(exported, _INDEX), **_js_spread({"nativeError": _js_get(exported, "error")} if _js_truthy(_js_get(exported, "error")) else {})} if _js_truthy(exported) else {}), "storeScope": _js_get(run, "storeScope"), "skillAuditBytes": buffer_byte_length(_js_coalesce_value(skill_line, "")), "skillProposeBytes": buffer_byte_length(_js_coalesce_value(skills_line, "")), "updateState": _js_get(update, "state"), "updateProbe": _js_get(update, "probe"), "updateBytes": buffer_byte_length(_js_or_value(_js_get(update, "line"), "")), **_js_spread({"grantsRefused": True} if notice is not None else {})})
     if maybe_spawn(_js_get(run, "home"), cwd) == "failed":
         _log(run, {"event": "SessionStart", "warn": "retention: the child could not be started"})
     if notice is not None:
@@ -594,7 +594,7 @@ def _touch_summary(run, input):
         repo = find_repo(_js_str(_js_or(_js_get(input, "cwd"), lambda: process_cwd())))
         if repo is None:
             return ""
-        rows = _js_invoke(TouchLog(_js_get(run, "home"), _js_get(repo, "id")), "read")
+        rows = _js_invoke(TouchLog(_js_get(run, "home"), (repo["id"] if "id" in repo else _JS_UNDEFINED)), "read")
         session = _js_str(_js_or_value(_js_get(input, "session_id"), ""))
         compact = _js_get(input, "source") == "compact"
         prev = None if compact else previous_session(rows, session)
@@ -631,25 +631,8 @@ _RECALL_HEADER: _JsAny = _JS_RE_2
 _VIA_SUFFIX: _JsAny = _JS_RE_3
 
 
-def _score_header__typed(head, query_tokens):
-    m = _js_re_exec(_RECALL_HEADER, head)
-    if not _js_truthy(m):
-        return None
-    layer = _js_coalesce_value(_js_get(m, 1), "")
-    name = _js_coalesce_value(_js_get(m, 2), "")
-    type_ = _js_coalesce_value(_js_get(m, 3), "")
-    description = _js_dispatch(_js_coalesce_value(_js_get(m, 4), ""), "replace", _js_m_replace, _VIA_SUFFIX, "")
-    score = 0
-    for t in tokens(_js_str(name) + " " + _js_str(description)):
-        if (t in query_tokens._entries if type(query_tokens) is _JsMap else t in query_tokens._items if type(query_tokens) is _JsSet else _js_m_has(query_tokens, t)):
-            score = _js_num(score + 1)
-    return {"name": name, "layer": layer, "type": type_, "score": score}
-
-
 def _score_header(head, query_tokens):
-    if type(head) is str:
-        return _score_header__typed(head, query_tokens)
-    m = _js_m_exec(_RECALL_HEADER, head)
+    m = _js_re_exec(_RECALL_HEADER, head)
     if not _js_truthy(m):
         return None
     layer = _js_coalesce_value(_js_get(m, 1), "")
@@ -893,10 +876,10 @@ def _reply_inject(run, input, m, lang, fresh=_JS_UNDEFINED):
             seen = own if _js_truthy(_js_and(_js_and(own, lambda: _js_typeof(own) == "object"), lambda: not isinstance(own, list))) else {}
             p = plan(m, lang, _js_object_keys(seen))
             planned = p
-            if _js_strict_eq(_js_len(_js_get(p, "parts")), 0):
+            if _js_strict_eq(_js_len((p["parts"] if "parts" in p else _JS_UNDEFINED)), 0):
                 return False
             at = _js_date_to_iso(_js_now())
-            for part in _js_get(p, "parts"):
+            for part in (p["parts"] if "parts" in p else _JS_UNDEFINED):
                 if type(seen) is list and type(part) is int and 0 <= part < len(seen):
                     seen[part] = at
                 else:
@@ -926,12 +909,12 @@ def _reply_native_prompt(run, input, prompt):
     if lang is None:
         return None
     p = _reply_inject__typed(run, input, m, lang)
-    if _js_strict_eq(_js_len(_js_get(p, "parts")), 0) and not _js_truthy(_js_get(p, "reason")) and _js_get(m, "reason") is None:
+    if _js_strict_eq(_js_len((p["parts"] if "parts" in p else _JS_UNDEFINED)), 0) and not _js_truthy((p["reason"] if "reason" in p else _JS_UNDEFINED)) and _js_get(m, "reason") is None:
         return None
     record = _reply_record(m, lang, p)
     _log(run, {"event": "UserPromptSubmit", "replyNative": record, "session": _js_coalesce_value(_js_get(input, "session_id"), None)})
     _write_reply_state(run, "UserPromptSubmit", record)
-    return _js_or_value(_js_get(p, "text"), None)
+    return _js_or_value((p["text"] if "text" in p else _JS_UNDEFINED), None)
 
 
 def _reply_native_session(run, input):
@@ -944,7 +927,7 @@ def _reply_native_session(run, input):
     p = _reply_inject(run, input, m, _js_coalesce_value(_js_get(m, "lang"), ""), True)
     record = {**_js_spread(_reply_record(m, _js_get(m, "lang"), p)), "source": _js_coalesce_value(_js_get(input, "source"), None)}
     _write_reply_state(run, "SessionStart", record)
-    return [_js_or_value(_js_get(p, "text"), None), record]
+    return [_js_or_value((p["text"] if "text" in p else _JS_UNDEFINED), None), record]
 
 
 def _user_prompt_submit(run, input):
@@ -978,7 +961,7 @@ def _recall_context(run, input, prompt):
         _log(run, {"event": "UserPromptSubmit", "action": "skip", "reason": "short-or-command"})
         return None
     native = resolve_native_memory(_js_get(run, "home"), _js_get(input, "transcript_path"))
-    m = Memory.layered(_js_or(_js_get(input, "cwd"), lambda: process_cwd()), {"native": _js_get(native, "dir")})
+    m = Memory.layered(_js_or(_js_get(input, "cwd"), lambda: process_cwd()), {"native": (native["dir"] if "dir" in native else _JS_UNDEFINED)})
     touch = _touch_context(run, input, m)
     head = _head_query__typed(prompt, _js_str(_js_or_value(_js_get(input, "transcript_path"), "")))
     def ask(*_js_extra):
@@ -1033,7 +1016,7 @@ def _touch_context(run, input, m):
             return None
         session = _js_str(_js_or_value(_js_get(input, "session_id"), ""))
         seq = current_seq(_js_get(run, "state"), session)
-        paths = window(_js_invoke(TouchLog(_js_get(run, "home"), _js_get(repo, "id")), "tail", session, _js_num(_js_num(seq) - _js_num(TOUCH_WINDOW))), seq)
+        paths = window(_js_invoke(TouchLog(_js_get(run, "home"), (repo["id"] if "id" in repo else _JS_UNDEFINED)), "tail", session, _js_num(_js_num(seq) - _js_num(TOUCH_WINDOW))), seq)
         if len(paths) == 0:
             return None
         graph = _js_invoke(TouchGraph(_js_get(run, "home"), repo), "load", _js_invoke(m, "layerStores"))
@@ -1089,12 +1072,12 @@ def _pre_tool_use_read(run, input):
         _js_put(decision, "action", "allow-after-refuse-or-change" if _js_truthy(prev) else "record")
         return True
     _update_ledger(run, _js_get(input, "session_id"), _js_fn40)
-    if _js_get(decision, "action") == "refuse":
-        reason = _js_cat("bantamkit filegraph: " + _js_str(file), (_js_cat(" (offset " + _js_str(offset), (", limit " + _js_str(limit) if not _js_is_nullish(limit) else "")) + ")" if not _js_is_nullish(offset) else "")) + " was already read in this context at " + _js_str(_js_get(decision, "refusedAt")) + " and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file."
+    if (decision["action"] if "action" in decision else _JS_UNDEFINED) == "refuse":
+        reason = _js_cat("bantamkit filegraph: " + _js_str(file), (_js_cat(" (offset " + _js_str(offset), (", limit " + _js_str(limit) if not _js_is_nullish(limit) else "")) + ")" if not _js_is_nullish(offset) else "")) + " was already read in this context at " + _js_str((decision["refusedAt"] if "refusedAt" in decision else _JS_UNDEFINED)) + " and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file."
         _log(run, {"event": "PreToolUse", "action": "refuse", "file": file, "size": _js_size(st)})
         _emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
         return _JS_UNDEFINED
-    _log(run, {"event": "PreToolUse", "action": _js_get(decision, "action"), "file": file, "size": _js_size(st)})
+    _log(run, {"event": "PreToolUse", "action": (decision["action"] if "action" in decision else _JS_UNDEFINED), "file": file, "size": _js_size(st)})
     return _JS_UNDEFINED
 
 
@@ -1129,7 +1112,7 @@ def _turn_close(run, input):
         after = snapshot(repo)
         if after is None:
             return _JS_UNDEFINED
-        touch_log = TouchLog(_js_get(run, "home"), _js_get(repo, "id"))
+        touch_log = TouchLog(_js_get(run, "home"), (repo["id"] if "id" in repo else _JS_UNDEFINED))
         explained = _JsSet([_js_get(r, "path") for r in [r for r in _js_array("filter", _js_invoke(touch_log, "tail", session, frm)) if _js_get(r, "op") == "edit" or _js_get(r, "op") == "write"]])
         seq = current_seq(_js_get(run, "state"), session)
         ok = True
@@ -1157,7 +1140,7 @@ def _record_touch(run, input):
         tool = _js_get(input, "tool_name") if isinstance(_js_get(input, "tool_name"), str) else ""
         raw = _js_get(input, "tool_input")
         ti = raw if _js_truthy(_js_and(_js_and(raw, lambda: _js_typeof(raw) == "object"), lambda: not isinstance(raw, list))) else {}
-        touch_log = TouchLog(_js_get(run, "home"), _js_get(repo, "id"))
+        touch_log = TouchLog(_js_get(run, "home"), (repo["id"] if "id" in repo else _JS_UNDEFINED))
         ok = True
         op = _js_m_get(TOUCH_OPS, tool)
         if op is not _JS_UNDEFINED:
@@ -1351,7 +1334,7 @@ def _index_budget_from_args(args):
             if _js_number_is_finite(n):
                 return n
         elif isinstance(a, str) and a.startswith("--index-budget="):
-            n = _js_number(_js_m_slice(a, _js_str_len("--index-budget=")))
+            n = _js_number(_js_str_slice(a, _js_str_len("--index-budget=")))
             if _js_number_is_finite(n):
                 return n
         i = i + 1
@@ -1427,7 +1410,7 @@ def _store_from_args(args):
             value = _js_list_at(args, i + 1) if i + 1 < len(args) else None
             last = value if isinstance(value, str) else ""
         elif isinstance(a, str) and a.startswith("--store="):
-            last = _js_m_slice(a, _js_str_len("--store="))
+            last = _js_str_slice(a, _js_str_len("--store="))
         i = i + 1
     return None if last == "" else last
 
@@ -1444,7 +1427,7 @@ def _apply_registration_store_pin__typed(run, cwd):
     env = _js_get(entry, "env") if _js_truthy(entry) else None
     if not _js_truthy(env) or _js_typeof(env) != "object" or isinstance(env, list):
         return _JS_UNDEFINED
-    if not _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR"):
+    if not ("BANTAMKIT_MEMORY_DIR" in env if type(env) is dict else _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR")):
         return _JS_UNDEFINED
     value = _js_get(env, "BANTAMKIT_MEMORY_DIR")
     if not isinstance(value, str):
@@ -1468,7 +1451,7 @@ def _apply_registration_store_pin(run, cwd):
     env = _js_get(entry, "env") if _js_truthy(entry) else None
     if not _js_truthy(env) or _js_typeof(env) != "object" or isinstance(env, list):
         return _JS_UNDEFINED
-    if not _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR"):
+    if not ("BANTAMKIT_MEMORY_DIR" in env if type(env) is dict else _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR")):
         return _JS_UNDEFINED
     value = _js_get(env, "BANTAMKIT_MEMORY_DIR")
     if not isinstance(value, str):
@@ -1484,15 +1467,15 @@ def _post_save(run, input):
     _write_ledger(run, _js_get(input, "session_id"), ledger)
     cwd = _js_or(_js_get(input, "cwd"), lambda: process_cwd())
     configured = _configured_index_budget(run, cwd)
-    m = Memory.layered(cwd, {"indexBudget": _js_get(configured, "budget")} if _js_get(configured, "budget") is not _JS_UNDEFINED else {})
+    m = Memory.layered(cwd, {"indexBudget": (configured["budget"] if "budget" in configured else _JS_UNDEFINED)} if (configured["budget"] if "budget" in configured else _JS_UNDEFINED) is not _JS_UNDEFINED else {})
     _compact_if_needed(run, input, cwd, m, {"action": "saved"})
     return _JS_UNDEFINED
 
 
 def _compact_if_needed__typed(run, _input, cwd, m, record):
     configured = _configured_index_budget__typed(run, cwd)
-    budget_source = "configured" if _js_get(configured, "budget") is not _JS_UNDEFINED else "default"
-    budget_scope = _js_get(configured, "scope") if _js_get(configured, "budget") is not _JS_UNDEFINED else None
+    budget_source = "configured" if (configured["budget"] if "budget" in configured else _JS_UNDEFINED) is not _JS_UNDEFINED else "default"
+    budget_scope = (configured["scope"] if "scope" in configured else _JS_UNDEFINED) if (configured["budget"] if "budget" in configured else _JS_UNDEFINED) is not _JS_UNDEFINED else None
     bytes, budget = _js_destructure(_js_invoke(m, "indexAccounting"), 2)
     if _js_is_nullish(bytes) or _js_lt(bytes, _js_mul(_COMPACT_AT, budget)):
         _log(run, {**_js_spread(record), "event": "PostToolUse", "bytes": bytes, "budget": budget, "budgetSource": budget_source, "budgetScope": budget_scope})
@@ -1510,8 +1493,8 @@ def _compact_if_needed(run, _input, cwd, m, record):
     if type(cwd) is str:
         return _compact_if_needed__typed(run, _input, cwd, m, record)
     configured = _configured_index_budget(run, cwd)
-    budget_source = "configured" if _js_get(configured, "budget") is not _JS_UNDEFINED else "default"
-    budget_scope = _js_get(configured, "scope") if _js_get(configured, "budget") is not _JS_UNDEFINED else None
+    budget_source = "configured" if (configured["budget"] if "budget" in configured else _JS_UNDEFINED) is not _JS_UNDEFINED else "default"
+    budget_scope = (configured["scope"] if "scope" in configured else _JS_UNDEFINED) if (configured["budget"] if "budget" in configured else _JS_UNDEFINED) is not _JS_UNDEFINED else None
     bytes, budget = _js_destructure(_js_invoke(m, "indexAccounting"), 2)
     if _js_is_nullish(bytes) or _js_lt(bytes, _js_mul(_COMPACT_AT, budget)):
         _log(run, {**_js_spread(record), "event": "PostToolUse", "bytes": bytes, "budget": budget, "budgetSource": budget_source, "budgetScope": budget_scope})
@@ -1573,7 +1556,7 @@ def _open_checkpoint(cwd):
             _js_caught63 = _js_catch(_js_error63)
         if _js_caught63 is not None:
             pass
-    _js_sort_lex(candidates, ((lambda a, *_: _js_get(a, "mtimeMs"), True, False), (lambda a, *_: _js_get(a, "file"), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, "mtimeMs")) - _js_num(_js_get(a, "mtimeMs"))), lambda: cmp_codepoint(_js_get(a, "file"), _js_get(b, "file"))))
+    _js_sort_lex(candidates, ((lambda a, *_: (a["mtimeMs"] if "mtimeMs" in a else _JS_UNDEFINED), True, False), (lambda a, *_: (a["file"] if "file" in a else _JS_UNDEFINED), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num((b["mtimeMs"] if "mtimeMs" in b else _JS_UNDEFINED)) - _js_num((a["mtimeMs"] if "mtimeMs" in a else _JS_UNDEFINED))), lambda: cmp_codepoint((a["file"] if "file" in a else _JS_UNDEFINED), (b["file"] if "file" in b else _JS_UNDEFINED))))
     bytes = 0
     read = 0
     winner = None
@@ -1583,7 +1566,7 @@ def _open_checkpoint(cwd):
         doc = _JS_UNDEFINED
         _js_caught64 = None
         try:
-            doc = _js_json_parse(read_file_sync(_js_get(c, "file"), "utf8"))
+            doc = _js_json_parse(read_file_sync((c["file"] if "file" in c else _JS_UNDEFINED), "utf8"))
         except Exception as _js_error64:
             _js_caught64 = _js_catch(_js_error64)
         if _js_caught64 is not None:
@@ -1597,7 +1580,7 @@ def _open_checkpoint(cwd):
             continue
         if not any(_js_get(u, "status") != "done" and _js_get(u, "status") != "dropped" for u in _js_array("some", _js_get(shape, "units"))):
             continue
-        winner = {"file": _js_get(c, "file"), "mtimeMs": _js_get(c, "mtimeMs"), **_js_spread(shape)}
+        winner = {"file": (c["file"] if "file" in c else _JS_UNDEFINED), "mtimeMs": (c["mtimeMs"] if "mtimeMs" in c else _JS_UNDEFINED), **_js_spread(shape)}
         break
     return {"winner": winner, "scanned": read, "bytes": bytes, "skipped": _js_num(len(candidates) - read)}
 
@@ -1713,7 +1696,7 @@ def _maybe_dream(run, input):
     project_root = _JS_UNDEFINED
     _js_caught69 = None
     try:
-        project_root = _js_get(resolve_project_store(cwd), "path")
+        project_root = resolve_project_store(cwd).get("path", _JS_UNDEFINED)
     except Exception as _js_error69:
         _js_caught69 = _js_catch(_js_error69)
     if _js_caught69 is not None:
@@ -1829,15 +1812,15 @@ def _mirror_native_write(run, input):
     if not isinstance(fp, str) or not fp != "":
         return _JS_UNDEFINED
     native = resolve_native_memory(_js_get(run, "home"), _js_get(input, "transcript_path"))
-    base = {"event": "PostToolUse", "file": fp, "nativeBranch": _js_get(native, "branch")}
+    base = {"event": "PostToolUse", "file": fp, "nativeBranch": (native["branch"] if "branch" in native else _JS_UNDEFINED)}
     def skip(reason, more=_JS_UNDEFINED, *_js_extra):
         if more is _JS_UNDEFINED:
             more = {}
         _log(run, {"action": "mirror-skipped", **_js_spread(base), **_js_spread(more), "reason": reason})
         return _JS_UNDEFINED
     inside = False
-    if _js_get(native, "dir") is not None and fp.endswith(".md") and not _js_strict_eq(path_basename(fp), NATIVE_INDEX):
-        root = hook_native_realpath(_js_get(native, "dir"))
+    if (native["dir"] if "dir" in native else _JS_UNDEFINED) is not None and fp.endswith(".md") and not _js_strict_eq(path_basename(fp), NATIVE_INDEX):
+        root = hook_native_realpath((native["dir"] if "dir" in native else _JS_UNDEFINED))
         parent = hook_native_realpath(path_dirname(fp))
         inside = _js_strict_eq(parent, root) or _js_m_startsWith(_js_add(parent, PATH_SEP), _js_add(_js_dispatch(root, "replace", _js_m_replace, _JS_RE_10, ""), PATH_SEP))
     if not inside:
@@ -1886,7 +1869,7 @@ def _mirror_native_write(run, input):
     links = _mirror_links(meta, body)
     cwd = _js_or(_js_get(input, "cwd"), lambda: process_cwd())
     configured = _configured_index_budget(run, cwd)
-    m = Memory.layered(cwd, {"indexBudget": _js_get(configured, "budget")} if _js_get(configured, "budget") is not _JS_UNDEFINED else {})
+    m = Memory.layered(cwd, {"indexBudget": (configured["budget"] if "budget" in configured else _JS_UNDEFINED)} if (configured["budget"] if "budget" in configured else _JS_UNDEFINED) is not _JS_UNDEFINED else {})
     result = _JS_UNDEFINED
     _js_caught74 = None
     try:
@@ -1900,7 +1883,7 @@ def _mirror_native_write(run, input):
     _js_put(ledger, "saved", _js_add(_js_or_value(_js_get(ledger, "saved"), 0), 1))
     _write_ledger(run, _js_get(input, "session_id"), ledger)
     action = "mirrored" if _js_get(result, "status") == "saved" else "mirror-duplicate"
-    _compact_if_needed(run, input, cwd, m, {"action": action, "file": fp, "name": name, "nativeBranch": _js_get(native, "branch")})
+    _compact_if_needed(run, input, cwd, m, {"action": action, "file": fp, "name": name, "nativeBranch": (native["branch"] if "branch" in native else _JS_UNDEFINED)})
     return _JS_UNDEFINED
 
 

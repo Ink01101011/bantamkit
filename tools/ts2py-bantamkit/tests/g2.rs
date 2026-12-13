@@ -237,6 +237,8 @@ fn g2_modules_compile_together() {
         "runtime-ts/src/assets.ts",
         // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
         "runtime-ts/src/jsondepth.ts",
+        // J103-U4: `BantamError` is the compiled `errors` module's class.
+        "runtime-ts/src/errors.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

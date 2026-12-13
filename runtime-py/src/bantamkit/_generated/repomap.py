@@ -560,9 +560,9 @@ def _scan_tree(root, candidates):
                 unreadable_bytes = _js_add(unreadable_bytes, size)
                 continue
             found = scan_definitions(text, language, rel)
-            _js_m_push(_js_get(out, "paths"), rel)
-            _js_m_set(_js_get(out, "definitions"), rel, found)
-            _js_m_set(_js_get(out, "references"), rel, reference_names(text, language))
+            _js_m_push((out["paths"] if "paths" in out else _JS_UNDEFINED), rel)
+            _js_m_set((out["definitions"] if "definitions" in out else _JS_UNDEFINED), rel, found)
+            _js_m_set((out["references"] if "references" in out else _JS_UNDEFINED), rel, reference_names(text, language))
             if _js_strict_eq(_js_len(found), 0):
                 empty = _js_num(empty + 1)
     finally:
@@ -570,13 +570,13 @@ def _scan_tree(root, candidates):
         _strip_last_text = None
         _strip_last_lines = []
     if unknown != 0 and unknown == unknown:
-        _js_m_push(_js_get(out, "omissions"), _omission__typed(OMIT_UNKNOWN_LANGUAGE, unknown, unknown_bytes))
+        _js_m_push((out["omissions"] if "omissions" in out else _JS_UNDEFINED), _omission__typed(OMIT_UNKNOWN_LANGUAGE, unknown, unknown_bytes))
     if unreadable != 0 and unreadable == unreadable:
-        _js_m_push(_js_get(out, "omissions"), _omission__typed(OMIT_UNREADABLE, unreadable, unreadable_bytes))
+        _js_m_push((out["omissions"] if "omissions" in out else _JS_UNDEFINED), _omission__typed(OMIT_UNREADABLE, unreadable, unreadable_bytes))
     if oversize != 0 and oversize == oversize:
-        _js_m_push(_js_get(out, "omissions"), _omission__typed(OMIT_SIZE_CAP, oversize, oversize_bytes, [["cap_bytes", MAX_FILE_BYTES]]))
+        _js_m_push((out["omissions"] if "omissions" in out else _JS_UNDEFINED), _omission__typed(OMIT_SIZE_CAP, oversize, oversize_bytes, [["cap_bytes", MAX_FILE_BYTES]]))
     if empty != 0 and empty == empty:
-        _js_m_push(_js_get(out, "omissions"), _omission__typed(OMIT_NO_DEFINITIONS, empty))
+        _js_m_push((out["omissions"] if "omissions" in out else _JS_UNDEFINED), _omission__typed(OMIT_NO_DEFINITIONS, empty))
     return out
 
 
@@ -1035,9 +1035,9 @@ def _repo_map__typed(root, options=_JS_UNDEFINED):
     per_file = _js_coalesce_value(_js_get(options, "perFile"), MAX_DEFINITIONS_PER_FILE)
     candidates = _sorted_by_code_point([*files] if files is not None else walk_sources(root))
     scanned = _scan_tree__typed(root, candidates)
-    nodes = _js_get(scanned, "paths")
-    _, references = _name_index(_js_get(scanned, "definitions"), _js_get(scanned, "references"))
-    edges = build_graph(_js_get(scanned, "definitions"), _js_get(scanned, "references"))
+    nodes = (scanned["paths"] if "paths" in scanned else _JS_UNDEFINED)
+    _, references = _name_index((scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED), (scanned["references"] if "references" in scanned else _JS_UNDEFINED))
+    edges = build_graph((scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED), (scanned["references"] if "references" in scanned else _JS_UNDEFINED))
     focus_paths = _sorted_by_code_point(_JsSet([_js_str(f) for f in _js_array("map", focus_in)]))
     if _js_gt(_js_len(nodes), 0) and _is_fraction(iterations):
         raise _JsTypeError(non_integer_refusal("iterations", iterations))
@@ -1069,7 +1069,7 @@ def _repo_map__typed(root, options=_JS_UNDEFINED):
         if _js_le(score, 0):
             unreachable = _js_num(unreachable + 1)
             continue
-        definitions = (_js_h9._entries.get(path, _JS_UNDEFINED) if type(_js_h9 := _js_get(scanned, "definitions")) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_get(_js_h9, path))
+        definitions = (_js_h9._entries.get(path, _JS_UNDEFINED) if type(_js_h9 := (scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED)) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_get(_js_h9, path))
         if _js_strict_eq(_js_len(definitions), 0):
             continue
         if not _js_number_is_finite(score):
@@ -1087,24 +1087,24 @@ def _repo_map__typed(root, options=_JS_UNDEFINED):
     if len(ranked) > 0 and not _is_numeric(budget):
         raise _JsTypeError(_not_a_number_refusal__typed("budget", budget))
     out = _render(ranked, budget)
-    omissions = [*_js_get(scanned, "omissions")]
+    omissions = [*(scanned["omissions"] if "omissions" in scanned else _JS_UNDEFINED)]
     if unreachable != 0 and unreachable == unreachable:
         omissions.append(_omission__typed(OMIT_UNREACHABLE, unreachable))
     if capped != 0 and capped == capped:
         omissions.append(_omission__typed(OMIT_PER_FILE_CAP, capped, 0, [["per_file", per_file]]))
-    if _js_truthy(_js_or(_js_get(out, "filesDropped"), lambda: _js_get(out, "definitionsDropped"))):
-        omissions.append(_omission(OMIT_BUDGET, _js_get(out, "filesDropped"), 0, [["definitions", _js_get(out, "definitionsDropped")], ["files_partial", _js_get(out, "filesPartial")], ["budget_bytes", budget], ["listing_bytes", _js_get(out, "used")]]))
+    if _js_truthy(_js_or((out["filesDropped"] if "filesDropped" in out else _JS_UNDEFINED), lambda: (out["definitionsDropped"] if "definitionsDropped" in out else _JS_UNDEFINED))):
+        omissions.append(_omission(OMIT_BUDGET, (out["filesDropped"] if "filesDropped" in out else _JS_UNDEFINED), 0, [["definitions", (out["definitionsDropped"] if "definitionsDropped" in out else _JS_UNDEFINED)], ["files_partial", (out["filesPartial"] if "filesPartial" in out else _JS_UNDEFINED)], ["budget_bytes", budget], ["listing_bytes", (out["used"] if "used" in out else _JS_UNDEFINED)]]))
     foot = _footer(omissions)
-    text = _js_get(out, "listing")
+    text = (out["listing"] if "listing" in out else _JS_UNDEFINED)
     if foot != "":
-        text = _js_str(_js_get(out, "listing")) + "\n" + foot if _js_truthy(_js_get(out, "listing")) else foot
+        text = _js_str((out["listing"] if "listing" in out else _JS_UNDEFINED)) + "\n" + foot if _js_truthy((out["listing"] if "listing" in out else _JS_UNDEFINED)) else foot
     edge_count = 0
     for row in _js_m_values(edges):
         edge_count = _js_add(edge_count, _js_size(row))
     definition_count = 0
-    for found in _js_m_values(_js_get(scanned, "definitions")):
+    for found in _js_m_values((scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED)):
         definition_count = _js_add(definition_count, _js_len(found))
-    return {"text": text, "ranked": ranked, "omissions": omissions, "focus": focus_paths, "nodes": _js_len(nodes), "edges": edge_count, "definitions": definition_count, "damping": damping, "iterations": iterations, "budget": budget, "perFile": per_file, "listingBytes": _js_get(out, "used"), "filesRendered": _js_get(out, "filesRendered"), "definitionsRendered": _js_get(out, "definitionsRendered")}
+    return {"text": text, "ranked": ranked, "omissions": omissions, "focus": focus_paths, "nodes": _js_len(nodes), "edges": edge_count, "definitions": definition_count, "damping": damping, "iterations": iterations, "budget": budget, "perFile": per_file, "listingBytes": (out["used"] if "used" in out else _JS_UNDEFINED), "filesRendered": (out["filesRendered"] if "filesRendered" in out else _JS_UNDEFINED), "definitionsRendered": (out["definitionsRendered"] if "definitionsRendered" in out else _JS_UNDEFINED)}
 
 
 def repo_map(root, options=_JS_UNDEFINED):
@@ -1120,9 +1120,9 @@ def repo_map(root, options=_JS_UNDEFINED):
     per_file = _js_coalesce_value(_js_get(options, "perFile"), MAX_DEFINITIONS_PER_FILE)
     candidates = _sorted_by_code_point([*files] if files is not None else walk_sources(root))
     scanned = _scan_tree(root, candidates)
-    nodes = _js_get(scanned, "paths")
-    _, references = _name_index(_js_get(scanned, "definitions"), _js_get(scanned, "references"))
-    edges = build_graph(_js_get(scanned, "definitions"), _js_get(scanned, "references"))
+    nodes = (scanned["paths"] if "paths" in scanned else _JS_UNDEFINED)
+    _, references = _name_index((scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED), (scanned["references"] if "references" in scanned else _JS_UNDEFINED))
+    edges = build_graph((scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED), (scanned["references"] if "references" in scanned else _JS_UNDEFINED))
     focus_paths = _sorted_by_code_point(_JsSet([_js_str(f) for f in _js_array("map", focus_in)]))
     if _js_gt(_js_len(nodes), 0) and _is_fraction(iterations):
         raise _JsTypeError(non_integer_refusal("iterations", iterations))
@@ -1154,7 +1154,7 @@ def repo_map(root, options=_JS_UNDEFINED):
         if _js_le(score, 0):
             unreachable = _js_num(unreachable + 1)
             continue
-        definitions = (_js_h10._entries.get(path, _JS_UNDEFINED) if type(_js_h10 := _js_get(scanned, "definitions")) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_get(_js_h10, path))
+        definitions = (_js_h10._entries.get(path, _JS_UNDEFINED) if type(_js_h10 := (scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED)) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_get(_js_h10, path))
         if _js_strict_eq(_js_len(definitions), 0):
             continue
         if not _js_number_is_finite(score):
@@ -1172,21 +1172,21 @@ def repo_map(root, options=_JS_UNDEFINED):
     if len(ranked) > 0 and not _is_numeric(budget):
         raise _JsTypeError(_not_a_number_refusal__typed("budget", budget))
     out = _render(ranked, budget)
-    omissions = [*_js_get(scanned, "omissions")]
+    omissions = [*(scanned["omissions"] if "omissions" in scanned else _JS_UNDEFINED)]
     if unreachable != 0 and unreachable == unreachable:
         omissions.append(_omission__typed(OMIT_UNREACHABLE, unreachable))
     if capped != 0 and capped == capped:
         omissions.append(_omission__typed(OMIT_PER_FILE_CAP, capped, 0, [["per_file", per_file]]))
-    if _js_truthy(_js_or(_js_get(out, "filesDropped"), lambda: _js_get(out, "definitionsDropped"))):
-        omissions.append(_omission(OMIT_BUDGET, _js_get(out, "filesDropped"), 0, [["definitions", _js_get(out, "definitionsDropped")], ["files_partial", _js_get(out, "filesPartial")], ["budget_bytes", budget], ["listing_bytes", _js_get(out, "used")]]))
+    if _js_truthy(_js_or((out["filesDropped"] if "filesDropped" in out else _JS_UNDEFINED), lambda: (out["definitionsDropped"] if "definitionsDropped" in out else _JS_UNDEFINED))):
+        omissions.append(_omission(OMIT_BUDGET, (out["filesDropped"] if "filesDropped" in out else _JS_UNDEFINED), 0, [["definitions", (out["definitionsDropped"] if "definitionsDropped" in out else _JS_UNDEFINED)], ["files_partial", (out["filesPartial"] if "filesPartial" in out else _JS_UNDEFINED)], ["budget_bytes", budget], ["listing_bytes", (out["used"] if "used" in out else _JS_UNDEFINED)]]))
     foot = _footer(omissions)
-    text = _js_get(out, "listing")
+    text = (out["listing"] if "listing" in out else _JS_UNDEFINED)
     if foot != "":
-        text = _js_str(_js_get(out, "listing")) + "\n" + foot if _js_truthy(_js_get(out, "listing")) else foot
+        text = _js_str((out["listing"] if "listing" in out else _JS_UNDEFINED)) + "\n" + foot if _js_truthy((out["listing"] if "listing" in out else _JS_UNDEFINED)) else foot
     edge_count = 0
     for row in _js_m_values(edges):
         edge_count = _js_add(edge_count, _js_size(row))
     definition_count = 0
-    for found in _js_m_values(_js_get(scanned, "definitions")):
+    for found in _js_m_values((scanned["definitions"] if "definitions" in scanned else _JS_UNDEFINED)):
         definition_count = _js_add(definition_count, _js_len(found))
-    return {"text": text, "ranked": ranked, "omissions": omissions, "focus": focus_paths, "nodes": _js_len(nodes), "edges": edge_count, "definitions": definition_count, "damping": damping, "iterations": iterations, "budget": budget, "perFile": per_file, "listingBytes": _js_get(out, "used"), "filesRendered": _js_get(out, "filesRendered"), "definitionsRendered": _js_get(out, "definitionsRendered")}
+    return {"text": text, "ranked": ranked, "omissions": omissions, "focus": focus_paths, "nodes": _js_len(nodes), "edges": edge_count, "definitions": definition_count, "damping": damping, "iterations": iterations, "budget": budget, "perFile": per_file, "listingBytes": (out["used"] if "used" in out else _JS_UNDEFINED), "filesRendered": (out["filesRendered"] if "filesRendered" in out else _JS_UNDEFINED), "definitionsRendered": (out["definitionsRendered"] if "definitionsRendered" in out else _JS_UNDEFINED)}

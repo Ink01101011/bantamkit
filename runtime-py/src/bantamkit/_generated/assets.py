@@ -21,7 +21,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_typeof,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, packaged_assets_dir, parse_json_host_depth, parse_json_plain_host_depth, path_dirname, path_resolve, process_env, py_exists, py_join, py_read_text, PyBuiltinValueError, PyKeyError, PyTypeError, repo_assets_dir
+from ._ts2py_adapters import packaged_assets_dir, parse_json_host_depth, parse_json_plain_host_depth, path_dirname, path_resolve, process_env, py_exists, py_join, py_read_text, PyBuiltinValueError, PyKeyError, PyTypeError, repo_assets_dir
+from .errors import BantamError
 from .jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
 
 __all__ = ["AssetNotFound", "assets_root", "load_lang", "load_schema", "load_skill", "load_tool", "load_tool_asset"]

@@ -340,7 +340,7 @@ def _stamped(file):
     _js_caught11 = None
     try:
         text = _js_invoke(TextDecoder("utf-8", {"fatal": True, "ignoreBOM": True}), "decode", read_file_sync(file))
-        value = _js_get(_js_get(parse_skill(text), "metadata"), GENERATED_KEY)
+        value = _js_get(parse_skill(text).get("metadata", _JS_UNDEFINED), GENERATED_KEY)
         return isinstance(value, str) and value != ""
     except Exception as _js_error11:
         _js_caught11 = _js_catch(_js_error11)
@@ -559,7 +559,7 @@ def _read_state__typed(home):
     surfaced = _js_get(doc, "surfaced")
     if not isinstance(surfaced, list) or not _js_every_string(surfaced):
         return None
-    if _js_object_has_own(doc, "error"):
+    if ("error" in doc if type(doc) is dict else _js_object_has_own(doc, "error")):
         return doc if isinstance(_js_get(doc, "error"), str) else None
     findings = _js_get(doc, "findings")
     usage = _js_get(doc, "usage")
@@ -585,7 +585,7 @@ def read_state(home):
     surfaced = _js_get(doc, "surfaced")
     if not isinstance(surfaced, list) or not _js_every_string(surfaced):
         return None
-    if _js_object_has_own(doc, "error"):
+    if ("error" in doc if type(doc) is dict else _js_object_has_own(doc, "error")):
         return doc if isinstance(_js_get(doc, "error"), str) else None
     findings = _js_get(doc, "findings")
     usage = _js_get(doc, "usage")
@@ -630,7 +630,7 @@ def _daily__typed(home, cwd, now):
                 return _JS_UNDEFINED
             prev = _read_state__typed(home)
             if prev is not None and not _js_in("error", record):
-                keys = _JsSet([surface_key(f) for f in _js_array("map", _js_get(record, "findings"))])
+                keys = _JsSet([surface_key(f) for f in _js_array("map", (record["findings"] if "findings" in record else _JS_UNDEFINED))])
                 _js_put(record, "surfaced", _js_m_sort([k for k in _js_array("filter", _js_get(prev, "surfaced")) if _js_m_has(keys, k)], cmp_codepoint))
             _write_record(p, record)
             return _JS_UNDEFINED
@@ -654,7 +654,7 @@ def daily(home, cwd, now):
                 return _JS_UNDEFINED
             prev = read_state(home)
             if prev is not None and not _js_in("error", record):
-                keys = _JsSet([surface_key(f) for f in _js_array("map", _js_get(record, "findings"))])
+                keys = _JsSet([surface_key(f) for f in _js_array("map", (record["findings"] if "findings" in record else _JS_UNDEFINED))])
                 _js_put(record, "surfaced", _js_m_sort([k for k in _js_array("filter", _js_get(prev, "surfaced")) if _js_m_has(keys, k)], cmp_codepoint))
             _write_record(p, record)
             return _JS_UNDEFINED

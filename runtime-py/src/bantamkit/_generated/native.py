@@ -44,7 +44,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import as_py_os_error, BantamError, cmp_codepoint, homedir, process_env, py_join, PyOSError, readdir_sync, stat_sync
+from ._ts2py_adapters import as_py_os_error, cmp_codepoint, homedir, process_env, py_join, PyOSError, readdir_sync, stat_sync
+from .errors import BantamError
 from .hotindex import DUPLICATE, INDEX_DIR_ENV, HotIndex
 from .nativefact import parse_native
 from .store import MemoryStore, one_line, pool_of, pool_without
@@ -109,7 +110,7 @@ class NativeStore(_JsObject):
 
     def read(self, p):
         stored = parse_native(p)
-        return {"name": _js_get(stored, "name"), "description": one_line(_js_get(stored, "description")), "type": _js_get(stored, "type"), "body": _js_get(stored, "body"), "links": [], "last_recalled": None, "source": p}
+        return {"name": (stored["name"] if "name" in stored else _JS_UNDEFINED), "description": one_line((stored["description"] if "description" in stored else _JS_UNDEFINED)), "type": (stored["type"] if "type" in stored else _JS_UNDEFINED), "body": (stored["body"] if "body" in stored else _JS_UNDEFINED), "links": [], "last_recalled": None, "source": p}
 
     def candidates(self, skipped=_JS_UNDEFINED, shadow=_JS_UNDEFINED):
         if shadow is _JS_UNDEFINED:

@@ -129,20 +129,27 @@ def read_record(path=_JS_UNDEFINED):
 @_js_late
 def _latest_in(record, key):
     entry = _js_own_get(record, key)
-    if _js_typeof(entry) != "object" or entry is None or isinstance(entry, list):
+    if type(entry) is dict:
+        latest = (entry["latest"] if "latest" in entry else _JS_UNDEFINED)
+        if not isinstance(latest, str):
+            return None
+        trimmed = uc_trim_text(latest)
+        return trimmed if _js_truthy(_version_shaped(trimmed)) else None
+    elif _js_typeof(entry) != "object" or entry is None or isinstance(entry, list):
         return None
-    latest = _js_get(entry, "latest")
-    if not isinstance(latest, str):
-        return None
-    trimmed = uc_trim_text(latest)
-    return trimmed if _js_truthy(_version_shaped(trimmed)) else None
+    else:
+        latest = _js_get(entry, "latest")
+        if not isinstance(latest, str):
+            return None
+        trimmed = uc_trim_text(latest)
+        return trimmed if _js_truthy(_version_shaped(trimmed)) else None
 
 
 _latest_in__typed = _latest_in
 
 
 def _version_shaped__typed(text):
-    return _VERSION.search(_js_code_units(text)) is not None
+    return _VERSION.search((text if text.isascii() else _js_code_units(text))) is not None
 
 
 @_js_late
@@ -154,7 +161,7 @@ def _version_shaped(text):
 
 def _date_prefix__typed(text):
     _jsu_text = _js_code_units(text)
-    return _js_units_slice(_jsu_text, 0, 10) if _DATE_PREFIX.search(_js_code_units(text)) is not None else None
+    return _js_units_slice(_jsu_text, 0, 10) if _DATE_PREFIX.search((text if text.isascii() else _js_code_units(text))) is not None else None
 
 
 @_js_late
@@ -167,7 +174,7 @@ def _date_prefix(text):
 @_js_late
 def _checked_date(record, key):
     entry = _js_own_get(record, key)
-    own = _js_typeof(entry) == "object" and entry is not None and not isinstance(entry, list) and _js_object_has_own(entry, "checked_at")
+    own = _js_typeof(entry) == "object" and entry is not None and not isinstance(entry, list) and ("checked_at" in entry if type(entry) is dict else _js_object_has_own(entry, "checked_at"))
     checked_at = _js_get(entry, "checked_at") if own else _js_get(record, "checked_at")
     if not isinstance(checked_at, str):
         return None
@@ -228,7 +235,7 @@ def _update_line__typed(installed, key=_JS_UNDEFINED, path=_JS_UNDEFINED, comman
         key = KEY
     if path is _JS_UNDEFINED:
         path = record_path()
-    return _js_get(_update_status__typed(installed, key, path, command), "line")
+    return _update_status__typed(installed, key, path, command).get("line", _JS_UNDEFINED)
 
 
 def update_line(installed, key=_JS_UNDEFINED, path=_JS_UNDEFINED, command=_JS_UNDEFINED):
@@ -238,4 +245,4 @@ def update_line(installed, key=_JS_UNDEFINED, path=_JS_UNDEFINED, command=_JS_UN
         key = KEY
     if path is _JS_UNDEFINED:
         path = record_path()
-    return _js_get(update_status(installed, key, path, command), "line")
+    return update_status(installed, key, path, command).get("line", _JS_UNDEFINED)

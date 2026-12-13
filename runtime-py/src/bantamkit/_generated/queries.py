@@ -54,6 +54,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_truthy,
     _js_typeof,
     _JsAny,
+    _JsBigInt,
     _JsError,
     _JsMap,
     _JsObject,
@@ -148,7 +149,7 @@ def _doc_of_bytes(raw):
     v = _js_dispatch(_js_get(doc, "v"), "get", _js_m_get, "v")
     if v is _JS_UNDEFINED or _js_get(v, "t") != "int":
         return None
-    if not _js_strict_eq(_js_get(v, "v"), _js_bigint(SIDECAR_VERSION)):
+    if not _js_strict_eq(_js_get(v, "v"), _JsBigInt(SIDECAR_VERSION)):
         return None
     facts = _js_dispatch(_js_get(doc, "v"), "get", _js_m_get, "facts")
     if facts is _JS_UNDEFINED or _js_get(facts, "t") != "dict":
@@ -381,7 +382,7 @@ def _sidecar_entries(raw):
                 return out
             for name in _js_object_keys(facts):
                 entry = _js_get(facts, name)
-                if not _is_object(entry) or not _js_object_has_own(entry, "queries"):
+                if not _is_object(entry) or not ("queries" in entry if type(entry) is dict else _js_object_has_own(entry, "queries")):
                     continue
                 qs = _js_get(entry, "queries")
                 if isinstance(qs, list) and len(qs) > 0 and _js_every_string(qs):
@@ -411,7 +412,7 @@ _PLAIN: _JsAny = _JS_RE_1
 
 
 def _json_ascii__typed(x):
-    return "\"" + x + "\"" if _PLAIN.search(_js_code_units(x)) is not None else encode_basestring_ascii(x)
+    return "\"" + x + "\"" if _PLAIN.search((x if x.isascii() else _js_code_units(x))) is not None else encode_basestring_ascii(x)
 
 
 def _json_ascii(x):
@@ -584,7 +585,7 @@ def _write_entries__typed(p, entries):
     if _js_caught18 is not None:
         raise _js_throw(_write_failed(_js_caught18, path_dirname(p)))
     def _js_fn19(*_js_extra):
-        doc = _js_coalesce(_doc_of__typed(p), lambda: _JsMap([["v", {"t": "int", "v": _js_bigint(SIDECAR_VERSION)}], ["facts", {"t": "dict", "v": _JsMap()}]]))
+        doc = _js_coalesce(_doc_of__typed(p), lambda: _JsMap([["v", {"t": "int", "v": _JsBigInt(SIDECAR_VERSION)}], ["facts", {"t": "dict", "v": _JsMap()}]]))
         facts = _JsMap()
         for name, held in _js_rows(_js_get(_js_dispatch(doc, "get", _js_m_get, "facts"), "v"), 2, (0, 1)):
             if not _js_truthy(_js_dispatch(entries, "has", _js_m_has, name)):
@@ -634,7 +635,7 @@ def write_entries(p, entries):
     if _js_caught22 is not None:
         raise _js_throw(_write_failed(_js_caught22, path_dirname(p)))
     def _js_fn23(*_js_extra):
-        doc = _js_coalesce(_doc_of(p), lambda: _JsMap([["v", {"t": "int", "v": _js_bigint(SIDECAR_VERSION)}], ["facts", {"t": "dict", "v": _JsMap()}]]))
+        doc = _js_coalesce(_doc_of(p), lambda: _JsMap([["v", {"t": "int", "v": _JsBigInt(SIDECAR_VERSION)}], ["facts", {"t": "dict", "v": _JsMap()}]]))
         facts = _JsMap()
         for name, held in _js_rows(_js_get(_js_dispatch(doc, "get", _js_m_get, "facts"), "v"), 2, (0, 1)):
             if not _js_truthy(_js_dispatch(entries, "has", _js_m_has, name)):

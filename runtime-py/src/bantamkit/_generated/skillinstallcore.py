@@ -256,7 +256,7 @@ def evidence_ids(cluster):
 
 
 def _quote(text):
-    return ["  > " + _js_str(line) if _js_truthy(line) else "  >" for line in _js_m_split(text, "\n")]
+    return ["  > " + line if line != "" else "  >" for line in _js_m_split(text, "\n")]
 
 
 def _failure_note__typed(failure, n):
@@ -905,10 +905,10 @@ def _undo__typed(name, home):
         _js_caught28 = None
         try:
             text = _js_invoke(TextDecoder("utf-8", {"fatal": True, "ignoreBOM": True}), "decode", read_file_sync(path_join(target, SKILL_FILE)))
-            metadata = _js_get(parse_skill(text), "metadata")
+            metadata = parse_skill(text).get("metadata", _JS_UNDEFINED)
             stored = _js_get(metadata, HASH_KEY)
             raw_version = _js_get(metadata, "bantamkit-version")
-            if isinstance(raw_version, str) and _JS_RE_1.search(_js_code_units(raw_version)) is not None:
+            if isinstance(raw_version, str) and _JS_RE_1.search((raw_version if raw_version.isascii() else _js_code_units(raw_version))) is not None:
                 restored_version = _js_number(raw_version)
             restored = stored if isinstance(stored, str) else None
         except Exception as _js_error28:
@@ -930,7 +930,7 @@ def _undo__typed(name, home):
                 entry = _js_own_get(removed, name)
                 _js_delete(removed, name)
                 if not is_obj(entry):
-                    if _js_object_has_own(fresh, "removed"):
+                    if ("removed" in fresh if type(fresh) is dict else _js_object_has_own(fresh, "removed")):
                         _js_put(fresh, "removed", removed)
                     return _JS_UNDEFINED
                 _js_delete(entry, "probation_until")
@@ -946,7 +946,7 @@ def _undo__typed(name, home):
                 was = int_(_js_get(record, "from")) if is_obj(record) else None
                 if was is not None and _js_ge(was, 1):
                     _js_put(entry, "version", was)
-        if _js_object_has_own(fresh, "removed"):
+        if ("removed" in fresh if type(fresh) is dict else _js_object_has_own(fresh, "removed")):
             _js_put(fresh, "removed", removed)
         return _JS_UNDEFINED
     update_state(home, _js_fn29)
@@ -971,10 +971,10 @@ def undo(name, home):
         _js_caught30 = None
         try:
             text = _js_invoke(TextDecoder("utf-8", {"fatal": True, "ignoreBOM": True}), "decode", read_file_sync(path_join(target, SKILL_FILE)))
-            metadata = _js_get(parse_skill(text), "metadata")
+            metadata = parse_skill(text).get("metadata", _JS_UNDEFINED)
             stored = _js_get(metadata, HASH_KEY)
             raw_version = _js_get(metadata, "bantamkit-version")
-            if isinstance(raw_version, str) and _JS_RE_1.search(_js_code_units(raw_version)) is not None:
+            if isinstance(raw_version, str) and _JS_RE_1.search((raw_version if raw_version.isascii() else _js_code_units(raw_version))) is not None:
                 restored_version = _js_number(raw_version)
             restored = stored if isinstance(stored, str) else None
         except Exception as _js_error30:
@@ -996,7 +996,7 @@ def undo(name, home):
                 entry = _js_own_get(removed, name)
                 _js_delete(removed, name)
                 if not is_obj(entry):
-                    if _js_object_has_own(fresh, "removed"):
+                    if ("removed" in fresh if type(fresh) is dict else _js_object_has_own(fresh, "removed")):
                         _js_put(fresh, "removed", removed)
                     return _JS_UNDEFINED
                 _js_delete(entry, "probation_until")
@@ -1012,7 +1012,7 @@ def undo(name, home):
                 was = int_(_js_get(record, "from")) if is_obj(record) else None
                 if was is not None and _js_ge(was, 1):
                     _js_put(entry, "version", was)
-        if _js_object_has_own(fresh, "removed"):
+        if ("removed" in fresh if type(fresh) is dict else _js_object_has_own(fresh, "removed")):
             _js_put(fresh, "removed", removed)
         return _JS_UNDEFINED
     update_state(home, _js_fn31)
@@ -1059,7 +1059,7 @@ def _turn_id__typed(id_):
     session = _js_units_slice(_jsu_id_, 1, hash_)
     n = _js_units_slice(_jsu_id_, _js_num(hash_ + 1))
     size = len(session)
-    if size < 1 or size > 8 or not _TURN_DIGITS.search(_js_code_units(n)) is not None:
+    if size < 1 or size > 8 or not _TURN_DIGITS.search((n if n.isascii() else _js_code_units(n))) is not None:
         return None
     return [id_, session, n]
 
@@ -1346,7 +1346,7 @@ def _carried(old_text, doc_metadata):
     old = _JS_UNDEFINED
     _js_caught50 = None
     try:
-        old = _js_get(parse_skill(old_text), "metadata")
+        old = parse_skill(old_text).get("metadata", _JS_UNDEFINED)
     except Exception as _js_error50:
         _js_caught50 = _js_catch(_js_error50)
     if _js_caught50 is not None:
@@ -1577,7 +1577,7 @@ def triggers_step(state, doc, home, now):
         _js_caught61 = None
         try:
             text = _js_invoke(UTF8, "decode", (live[1] if type(live) is list and 1 < len(live) else _js_get(live, 1)))
-            meta = _js_get(parse_skill(text), "metadata")
+            meta = parse_skill(text).get("metadata", _JS_UNDEFINED)
         except Exception as _js_error61:
             _js_caught61 = _js_catch(_js_error61)
         if _js_caught61 is not None:
@@ -1586,7 +1586,7 @@ def triggers_step(state, doc, home, now):
             raise _js_caught61
         if _js_object_has_own(meta, TRIGGERS_KEY):
             continue
-        cid = _js_get(meta, "bantamkit-cluster") if _js_object_has_own(meta, "bantamkit-cluster") else ""
+        cid = _js_get(meta, "bantamkit-cluster") if ("bantamkit-cluster" in meta if type(meta) is dict else _js_object_has_own(meta, "bantamkit-cluster")) else ""
         found = (by_id._entries.get(cid, _JS_UNDEFINED) if type(by_id) is _JsMap else _js_m_get(by_id, cid)) if isinstance(cid, str) else _JS_UNDEFINED
         if not _js_truthy(found) or len(found) == 0:
             continue
@@ -1662,7 +1662,7 @@ def _judge_step__typed(state, home, now):
         n = int_(_js_get(e, "version"))
         versions = _js_get(e, "versions") if is_obj(_js_get(e, "versions")) else {}
         v = _js_get(versions, _js_str(n)) if n is not None and _js_object_has_own(versions, _js_str(n)) else _JS_UNDEFINED
-        if n is None or _js_lt(n, 2) or not is_obj(v) or _js_object_has_own(v, "verdict"):
+        if n is None or _js_lt(n, 2) or not is_obj(v) or ("verdict" in v if type(v) is dict else _js_object_has_own(v, "verdict")):
             continue
         f = _js_coalesce(int_(_js_get(v, "from")), lambda: _js_num(_js_num(n) - 1))
         base = _js_get(versions, _js_str(f)) if _js_object_has_own(versions, _js_str(f)) else _JS_UNDEFINED
@@ -1739,7 +1739,7 @@ def judge_step(state, home, now):
         n = int_(_js_get(e, "version"))
         versions = _js_get(e, "versions") if is_obj(_js_get(e, "versions")) else {}
         v = _js_get(versions, _js_str(n)) if n is not None and _js_object_has_own(versions, _js_str(n)) else _JS_UNDEFINED
-        if n is None or _js_lt(n, 2) or not is_obj(v) or _js_object_has_own(v, "verdict"):
+        if n is None or _js_lt(n, 2) or not is_obj(v) or ("verdict" in v if type(v) is dict else _js_object_has_own(v, "verdict")):
             continue
         f = _js_coalesce(int_(_js_get(v, "from")), lambda: _js_num(_js_num(n) - 1))
         base = _js_get(versions, _js_str(f)) if _js_object_has_own(versions, _js_str(f)) else _JS_UNDEFINED
@@ -1883,7 +1883,7 @@ def _append_to_section__typed(body, heading, lines):
         if idx < 0:
             if line.rstrip(" \t") == heading:
                 idx = k
-        elif line.startswith("#") and _HEADING.search(_js_code_units(line)) is not None:
+        elif line.startswith("#") and _HEADING.search((line if line.isascii() else _js_code_units(line))) is not None:
             break
         else:
             t = line.strip(" \t")
@@ -1962,7 +1962,7 @@ def _plain_lines(text):
     _js_caught68 = None
     try:
         doc = parse_skill(text)
-        t = render({"name": _js_get(doc, "name"), "description": _js_get(doc, "description"), "metadata": {}, "body": _js_get(doc, "body")})
+        t = render({"name": (doc["name"] if "name" in doc else _JS_UNDEFINED), "description": (doc["description"] if "description" in doc else _JS_UNDEFINED), "metadata": {}, "body": (doc["body"] if "body" in doc else _JS_UNDEFINED)})
     except Exception as _js_error68:
         _js_caught68 = _js_catch(_js_error68)
     if _js_caught68 is not None:
@@ -2019,7 +2019,7 @@ def csv(v):
 
 def with_meta(text, body, metadata):
     doc = parse_skill(text)
-    return render({"name": _js_get(doc, "name"), "description": _js_get(doc, "description"), "metadata": {**_js_spread(_js_get(doc, "metadata")), **_js_spread(metadata)}, "body": _js_coalesce(body, lambda: _js_get(doc, "body"))})
+    return render({"name": (doc["name"] if "name" in doc else _JS_UNDEFINED), "description": (doc["description"] if "description" in doc else _JS_UNDEFINED), "metadata": {**_js_spread((doc["metadata"] if "metadata" in doc else _JS_UNDEFINED)), **_js_spread(metadata)}, "body": _js_coalesce(body, lambda: (doc["body"] if "body" in doc else _JS_UNDEFINED))})
 
 
 _with_meta__typed = with_meta
@@ -2027,22 +2027,22 @@ _with_meta__typed = with_meta
 
 def _with_step__typed(text, tid, step):
     doc = parse_skill(text)
-    line = _js_str(next_step_number(_js_get(doc, "body"))) + ". " + step
-    ids = csv(_js_get(_js_get(doc, "metadata"), "bantamkit-evidence"))
+    line = _js_str(next_step_number((doc["body"] if "body" in doc else _JS_UNDEFINED))) + ". " + step
+    ids = csv(_js_get((doc["metadata"] if "metadata" in doc else _JS_UNDEFINED), "bantamkit-evidence"))
     if not tid in ids:
         ids.append(tid)
-    return _with_meta__typed(text, append_to_section(_js_get(doc, "body"), STEPS, [line]), {"bantamkit-evidence": _js_list_join(ids, ",")})
+    return _with_meta__typed(text, append_to_section((doc["body"] if "body" in doc else _JS_UNDEFINED), STEPS, [line]), {"bantamkit-evidence": _js_list_join(ids, ",")})
 
 
 def with_step(text, tid, step):
     if type(text) is str and type(tid) is str and type(step) is str:
         return _with_step__typed(text, tid, step)
     doc = parse_skill(text)
-    line = _js_str(next_step_number(_js_get(doc, "body"))) + ". " + _js_str(step)
-    ids = csv(_js_get(_js_get(doc, "metadata"), "bantamkit-evidence"))
+    line = _js_str(next_step_number((doc["body"] if "body" in doc else _JS_UNDEFINED))) + ". " + _js_str(step)
+    ids = csv(_js_get((doc["metadata"] if "metadata" in doc else _JS_UNDEFINED), "bantamkit-evidence"))
     if not _js_m_includes(ids, tid):
         ids.append(tid)
-    return with_meta(text, append_to_section(_js_get(doc, "body"), STEPS, [line]), {"bantamkit-evidence": _js_list_join(ids, ",")})
+    return with_meta(text, append_to_section((doc["body"] if "body" in doc else _JS_UNDEFINED), STEPS, [line]), {"bantamkit-evidence": _js_list_join(ids, ",")})
 
 
 def _proposal_of__typed(kind, raw, old, text, now):
@@ -2059,17 +2059,17 @@ def steps_gate(text, target, rec, b, home, cwd, now):
     ids = []
     _js_caught70 = None
     try:
-        ids = csv(_js_get(_js_get(parse_skill(text), "metadata"), "bantamkit-evidence"))
+        ids = csv(_js_get(parse_skill(text).get("metadata", _JS_UNDEFINED), "bantamkit-evidence"))
     except Exception as _js_error70:
         _js_caught70 = _js_catch(_js_error70)
     if _js_caught70 is not None:
         if not _js_instanceof(_js_caught70, SkillFileError):
             raise _js_caught70
     g = gate(text, improve_bundle(rec, _js_get(b, "cluster"), ids), home, cwd, target)
-    if not _js_truthy(_js_get(g, "ok")):
-        o = {"drafter": None, "ok": False, "text": None, "reasons": _js_get(g, "reasons"), "unreachable": [], "handoff": None}
+    if not _js_truthy((g["ok"] if "ok" in g else _JS_UNDEFINED)):
+        o = {"drafter": None, "ok": False, "text": None, "reasons": (g["reasons"] if "reasons" in g else _JS_UNDEFINED), "unreachable": [], "handoff": None}
         _js_invoke(LogSegment(drafts_log(home)), "append", log_line(o, now, _js_get(b, "cluster")))
-    return _js_get(g, "ok")
+    return (g["ok"] if "ok" in g else _JS_UNDEFINED)
 
 
 _steps_gate__typed = steps_gate
@@ -2108,10 +2108,10 @@ def _apply_text__typed(name, text, home, cwd, now, b, auto=_JS_UNDEFINED):
         return [None, ["no skill named " + _js_str(py_repr(name)) + " is installed"]]
     target, raw = _js_destructure(live, 2)
     g = gate(text, b, home, cwd, target)
-    if not _js_truthy(_js_get(g, "ok")):
-        o = {"drafter": None, "ok": False, "text": None, "reasons": _js_get(g, "reasons"), "unreachable": [], "handoff": None}
+    if not _js_truthy((g["ok"] if "ok" in g else _JS_UNDEFINED)):
+        o = {"drafter": None, "ok": False, "text": None, "reasons": (g["reasons"] if "reasons" in g else _JS_UNDEFINED), "unreachable": [], "handoff": None}
         _js_invoke(LogSegment(drafts_log(home)), "append", log_line(o, now, _js_get(b, "cluster")))
-        return [None, _js_get(g, "reasons")]
+        return [None, (g["reasons"] if "reasons" in g else _JS_UNDEFINED)]
     if not _js_truthy(auto) or _edited_now(raw, entry):
         if not slot_free(entry):
             return [None, ["a change to " + name + " already waits on you"]]
@@ -2149,10 +2149,10 @@ def apply_text(name, text, home, cwd, now, b, auto=_JS_UNDEFINED):
         return [None, ["no skill named " + _js_str(py_repr(name)) + " is installed"]]
     target, raw = _js_destructure(live, 2)
     g = gate(text, b, home, cwd, target)
-    if not _js_truthy(_js_get(g, "ok")):
-        o = {"drafter": None, "ok": False, "text": None, "reasons": _js_get(g, "reasons"), "unreachable": [], "handoff": None}
+    if not _js_truthy((g["ok"] if "ok" in g else _JS_UNDEFINED)):
+        o = {"drafter": None, "ok": False, "text": None, "reasons": (g["reasons"] if "reasons" in g else _JS_UNDEFINED), "unreachable": [], "handoff": None}
         _js_invoke(LogSegment(drafts_log(home)), "append", log_line(o, now, _js_get(b, "cluster")))
-        return [None, _js_get(g, "reasons")]
+        return [None, (g["reasons"] if "reasons" in g else _JS_UNDEFINED)]
     if not _js_truthy(auto) or _edited_now(raw, entry):
         if not slot_free(entry):
             return [None, ["a change to " + _js_str(name) + " already waits on you"]]
@@ -2185,7 +2185,7 @@ def split_halves(entry, doc):
     ids = _JS_UNDEFINED
     _js_caught75 = None
     try:
-        ids = _JsSet(csv(_js_get(_js_get(parse_skill(_js_invoke(UTF8, "decode", live[1])), "metadata"), "bantamkit-evidence")))
+        ids = _JsSet(csv(_js_get(parse_skill(_js_invoke(UTF8, "decode", live[1])).get("metadata", _JS_UNDEFINED), "bantamkit-evidence")))
     except Exception as _js_error75:
         _js_caught75 = _js_catch(_js_error75)
     if _js_caught75 is not None:
@@ -2208,7 +2208,7 @@ def split_halves(entry, doc):
                 _js_m_add(hit, _js_get(ev, "id"))
         if _js_ge(_js_size(hit), bar):
             out.append([_js_get(r, "id"), _js_size(hit), _js_coalesce(int_(_js_get(r, "successes")), lambda: _js_size(hit))])
-    _js_sort_lex(out, ((lambda a, *_: _js_get(a, 1), True, False), (lambda a, *_: _js_get(a, 0), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, 1)) - _js_num(_js_get(a, 1))), lambda: cmp_codepoint(_js_get(a, 0), _js_get(b, 0))))
+    _js_sort_lex(out, ((lambda a, *_: _js_list_at(a, 1), True, False), (lambda a, *_: _js_list_at(a, 0), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_list_at(b, 1)) - _js_num(_js_list_at(a, 1))), lambda: cmp_codepoint(_js_list_at(a, 0), _js_list_at(b, 0))))
     return out
 
 

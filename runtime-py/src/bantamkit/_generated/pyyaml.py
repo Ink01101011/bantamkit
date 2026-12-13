@@ -140,7 +140,7 @@ _RESOLVERS: _JsAny = [[_BOOL_TAG, _JS_RE_0, ["y", "Y", "n", "N", "t", "T", "f", 
 def _resolve_implicit_tag__typed(value):
     first = "" if value == "" else _js_from_code_point((ord(value) if len(value) == 1 else _js_m_codePointAt(value, 0)))
     for tag, pattern, firsts in _RESOLVERS:
-        if first in firsts and pattern.search(_js_code_units(value)) is not None:
+        if first in firsts and pattern.search((value if value.isascii() else _js_code_units(value))) is not None:
             return tag
     return STR_TAG
 
@@ -447,9 +447,9 @@ def _js_method__Emitter_writeScalar(self, value, tag, simple_key_context):
     implicit = resolve_implicit_tag(value) == tag
     split = not _js_truthy(simple_key_context)
     style = "\""
-    if _js_truthy(_js_and(implicit and not _js_truthy(_js_and(simple_key_context, lambda: _js_or(_js_get(analysis, "empty"), lambda: _js_get(analysis, "multiline")))), lambda: _js_get(analysis, "allowBlockPlain"))):
+    if _js_truthy(_js_and(implicit and not _js_truthy(_js_and(simple_key_context, lambda: _js_or((analysis["empty"] if "empty" in analysis else _JS_UNDEFINED), lambda: (analysis["multiline"] if "multiline" in analysis else _JS_UNDEFINED)))), lambda: (analysis["allowBlockPlain"] if "allowBlockPlain" in analysis else _JS_UNDEFINED))):
         style = ""
-    elif _js_truthy(_js_and(_js_get(analysis, "allowSingleQuoted"), lambda: not _js_truthy(_js_and(simple_key_context, lambda: _js_get(analysis, "multiline"))))):
+    elif _js_truthy(_js_and((analysis["allowSingleQuoted"] if "allowSingleQuoted" in analysis else _JS_UNDEFINED), lambda: not _js_truthy(_js_and(simple_key_context, lambda: (analysis["multiline"] if "multiline" in analysis else _JS_UNDEFINED))))):
         style = "'"
     if style == "":
         self.writePlain(chars, split)
@@ -527,7 +527,7 @@ def safe_dump_mapping(entries):
 def _is_simple_key(key):
     chars = [*key]
     analysis = _analyze_scalar(chars)
-    return 5 + len(chars) < 128 and not _js_truthy(_js_get(analysis, "empty")) and not _js_truthy(_js_get(analysis, "multiline"))
+    return 5 + len(chars) < 128 and not _js_truthy((analysis["empty"] if "empty" in analysis else _JS_UNDEFINED)) and not _js_truthy((analysis["multiline"] if "multiline" in analysis else _JS_UNDEFINED))
 
 
 _is_simple_key__typed = _is_simple_key
@@ -584,7 +584,7 @@ def _claim(value, path, seen):
 
 
 def _is_array_index_key__typed(key):
-    return _JS_RE_8.search(_js_code_units(key)) is not None and _js_number(key) < 4294967295
+    return _JS_RE_8.search((key if key.isascii() else _js_code_units(key))) is not None and _js_number(key) < 4294967295
 
 
 def is_array_index_key(key):
@@ -609,7 +609,7 @@ def _emit_node__typed(e, value, mapping_context, path, seen):
     elif isinstance(value, list):
         _claim__typed(value, path, seen)
         items = value
-        if _js_strict_eq(_js_len(items), 0):
+        if len(items) == 0:
             _js_invoke(e, "writeIndicator", "[", True, True)
             _js_invoke(e, "writeIndicator", "]", False)
         else:
@@ -659,7 +659,7 @@ def _emit_node(e, value, mapping_context, path, seen):
     elif isinstance(value, list):
         _claim(value, path, seen)
         items = value
-        if _js_strict_eq(_js_len(items), 0):
+        if len(items) == 0:
             _js_invoke(e, "writeIndicator", "[", True, True)
             _js_invoke(e, "writeIndicator", "]", False)
         else:

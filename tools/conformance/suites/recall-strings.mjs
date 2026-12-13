@@ -1118,6 +1118,51 @@ export async function run(ctx) {
       },
     });
   }
+  // ---- J103-UX (review row a): a fact file the layer cannot read (no read permission) and one
+  // that is not UTF-8. Both are SKIPPED with `unreadable fact file <path>: <str(OSError)>` /
+  // `<str(UnicodeDecodeError)>`. The generated layer read `e.message` of CPython's `OSError`,
+  // which a compiled read cannot ask for, and raised a ts2py TypeError out of `candidates`.
+  // POSIX only: a mode of 000 does not stop a read on Windows; a root user reads it anyway.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const natDir = join(shapes, 'native-unreadable');
+    materialise(natDir, {
+      files: {
+        'MEMORY.md': '# Memory index\n',
+        'a.md': nativeFile('a', 'alpha one'),
+        'f.md': nativeFile('f', 'locked'),
+      },
+    });
+    writeFileSync(join(natDir, 'g.md'), Buffer.from([0x2d, 0x2d, 0x2d, 0x0a, 0xff, 0xfe, 0x0a]));
+    chmodSync(join(natDir, 'f.md'), 0o000);
+    try {
+      const req = { op: 'native_candidates', dir: b64(natDir), shadow: [] };
+      const raw = ctx.runPython(REF, req, probeEnv);
+      const py = { facts: raw.facts.map((f) => f.map(unb64)), skipped: raw.skipped.map((s) => s.map(unb64)) };
+      const nativeMod = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'native.js')).href);
+      const skipped = [];
+      const facts = new nativeMod.NativeStore(natDir).candidates(skipped, new Set());
+      const nd = {
+        facts: facts.map((f) => [f.name, f.type, f.description, f.body]),
+        skipped: skipped.map((s) => [s.file, s.reason.split(natDir).join('<DIR>')]),
+      };
+      cases.push({ name: 'J103-UX native candidates past an unreadable and an undecodable fact file: the two sides agree', kind: 'json', expected: py, actual: nd });
+      const SKIPPED = [
+        ['f.md', "unreadable fact file <DIR>/f.md: [Errno 13] Permission denied: '<DIR>/f.md'"],
+        ['g.md', "unreadable fact file <DIR>/g.md: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte"],
+      ];
+      cases.push({
+        name: 'PINNED PER SIDE: J103-UX native candidates skip f.md (Errno 13) and g.md (not UTF-8) and keep a',
+        kind: 'json',
+        expected: { python: [['a'], SKIPPED], node: [['a'], SKIPPED] },
+        actual: {
+          python: [py.facts.map((f) => f[0]), py.skipped],
+          node: [nd.facts.map((f) => f[0]), nd.skipped],
+        },
+      });
+    } finally {
+      chmodSync(join(natDir, 'f.md'), 0o644);
+    }
+  }
   const countRoots = ['populated', 'empty', 'nofacts', 'dangling', 'filefacts', 'dotted', 'dirfact']
     .map((r) => join(shapes, r));
   const pyCounts = ctx.runPython(REF, { op: 'count_facts', roots: countRoots.map(b64) }, probeEnv).counts;

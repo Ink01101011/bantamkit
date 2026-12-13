@@ -7,7 +7,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _ClassVar,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError
+from .errors import BantamError
 
 __all__ = ["DocumentReadError"]
 

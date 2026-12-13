@@ -1296,6 +1296,51 @@ is data loss). No file that read before reads differently.
     14097e6c, CPython 3.12.13). `load_tool` and `load_tool_asset` keep entry 167's `ValueError:
     tool asset <path> is nested too deeply ...`, now raised by the generated loader (J103-D3) for
     both; 512 levels are still read.
+630. **The two `Path.resolve()` errors pickle as the builtin they stand for** (#316, J103-U1;
+    J103-DX found it beside its F2). `pickle.dumps` of the `RuntimeError` a symlink loop raises
+    out of a path resolve, and of the `ValueError` an embedded NUL raises, failed with
+    `PicklingError: Can't pickle <class '_PyResolveRuntimeError'>: it's not the same object as
+    builtins.RuntimeError` (and `... '_PyResolveValueError'> ... builtins.ValueError`); each now
+    round-trips as `RuntimeError('m')` / `ValueError('m')` with the same `args` and `str()`, as
+    0.40's builtin did and as entries 220 and 221's `KeyError` / `TypeError` twins already
+    do (measured on 6d3e2252, CPython 3.12.13, `pickle.loads(pickle.dumps(cls('m')))`).
+    Their own `repr()` and `type(e).__name__` read the builtin too (J103-UX, review row b):
+    `_PyResolveRuntimeError("Symlink loop from ...")` -> `RuntimeError("Symlink loop from ...")`,
+    `_PyResolveValueError('lstat: embedded null character in path')` -> `ValueError(...)`, as
+    0.40's builtin read; the traceback line, `isinstance`, `except` and pickling are unchanged.
+631. **`BantamError` is generated, and every error of its family constructs as CPython does**
+    (#316, J103-U4; owner ruling 2026-12-12, design B). `bantamkit.client.BantamError` is now
+    `bantamkit._generated.errors.BantamError`, compiled from `runtime-ts/src/errors.ts` (its
+    `__module__` reads `bantamkit._generated.errors`; `bantamkit.client.BantamError` still names
+    it, so old pickles load). The eight generated subclasses (`AssetNotFound`,
+    `ContractParseError`, `DocumentReadError`, `PriceTableError`, `SkillAuditError`,
+    `TokenLedgerError`, `MemoryBudgetExceeded`, `MemoryValidationError`) were built as JS builds an
+    Error and now construct as v0.40's hand-written classes did: `AssetNotFound(None)` was
+    `str` `'null'`, `args` `('null',)` and is `'None'`, `(None,)`; `AssetNotFound(5)` `args`
+    `('5',)` -> `(5,)`; `AssetNotFound('a', 'b')` `str` `'a'` -> `"('a', 'b')"`;
+    `AssetNotFound()` `args` `('',)` -> `()` (`repr` and the pickled copy follow). One string
+    message answers as before. The base and its ten hand-written subclasses (`TransportError`,
+    `APIError`, `MaxTurnsExceeded`, `StructuredOutputError`, `CritiqueExhausted`,
+    `EvalConfigError`, `PerturbationError`, `DocumentSetupError`, `UnaskedAnswerError`,
+    `UncheckedAnswerError`) keep `args`, `str()`, `repr()`, pickling, `issubclass`
+    and `except BantamError` for every shape; each instance now also carries JS's Error face:
+    `e.message` (the first argument as JS's `String()`: `'null'` for `None`) and `e.name` (the
+    class's name), which compiled code reads (it raised `ts2py: reading 'message' of a Python
+    exception is outside the subset`), and the base's MRO holds the runtime's `_JsPyArgsError`.
+    A subclass of your own that defines `name` or `message` itself (on the instance before
+    `super().__init__`, as a class attribute or as a property) keeps its own value, as on v0.40;
+    the face is added only where it does not (J103-UX, review F2).
+    `BantamError.__doc__` is unchanged (measured on 3412429d and this tree, CPython 3.12.13, the 19
+    classes x 7 argument shapes).
+632. **A Python object that is not a value of the subset is refused by generated code, not read
+    as `undefined`** (#316, J103-U1; documented by J103-UX, review F5). A `tuple`,
+    `types.MappingProxyType`, `types.SimpleNamespace`, dataclass or plain instance handed straight
+    to a function of the private `bantamkit._generated` modules answered `undefined` for a
+    property read and `false` for `k in obj`; it now raises `TypeError: ts2py: reading 'a' of a
+    tuple (a Python object that is not a value of the subset) is outside the subset` (and the
+    `'k' in a <type>` twin). The public functions convert such values at the crossing, so no
+    public call is measured to reach it; measured on the reviewer's probe, 15 of 50 direct calls
+    move, every one this refusal.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

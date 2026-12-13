@@ -55,7 +55,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import as_py_os_error, BantamError, cmp_codepoint, process_env, py_decode_utf8, py_home, py_is_file, py_join, py_name, py_parent, py_realpath, py_strip, read_file_sync, readdir_sync, stat_sync
+from ._ts2py_adapters import as_py_os_error, cmp_codepoint, process_env, py_decode_utf8, py_home, py_is_file, py_join, py_name, py_parent, py_realpath, py_strip, read_file_sync, readdir_sync, stat_sync
+from .errors import BantamError
 from .hotindex import DUPLICATE
 from .replynative import frame
 from .skillfile import SKILL_FILE, parse_skill, read_state, SkillFileError, skills_root, validate
@@ -145,13 +146,20 @@ def promoted_names(home):
         raise _js_caught1
     out = _JsSet()
     for name, entry in _js_rows(_js_object_entries(skills), 2, (0, 1)):
-        if entry is None or _js_typeof(entry) != "object" or isinstance(entry, list):
+        if type(entry) is dict:
+            if not ("promoted" in entry if type(entry) is dict else _js_object_has_own(entry, "promoted")):
+                continue
+            value = (entry["promoted"] if "promoted" in entry else _JS_UNDEFINED)
+            if value is not None and value is not _JS_UNDEFINED and not _js_strict_eq(value, False):
+                _js_m_add(out, name)
+        elif entry is None or _js_typeof(entry) != "object" or isinstance(entry, list):
             continue
-        if not _js_object_has_own(entry, "promoted"):
-            continue
-        value = _js_get(entry, "promoted")
-        if value is not None and value is not _JS_UNDEFINED and not _js_strict_eq(value, False):
-            _js_m_add(out, name)
+        else:
+            if not ("promoted" in entry if type(entry) is dict else _js_object_has_own(entry, "promoted")):
+                continue
+            value = _js_get(entry, "promoted")
+            if value is not None and value is not _JS_UNDEFINED and not _js_strict_eq(value, False):
+                _js_m_add(out, name)
     return out
 
 

@@ -298,9 +298,10 @@ fn frozen_module_array_unpacks_and_an_escaped_one_does_not() {
     let classify = def_of(&module, "_classify");
     has(classify, "for tag, pattern, firsts in _TABLE:");
     has(classify, "first in firsts");
+    // J103-UX2 (row c): the test's argument, a proven `str` that is a name, is read inline.
     has(
         classify,
-        "pattern.search(_js_code_units(value)) is not None",
+        "pattern.search((value if value.isascii() else _js_code_units(value))) is not None",
     );
     // SHARED is also pushed to, so its rows prove nothing: each is read the general way (J90-P:
     // `_js_get` of each name's index unless the row is a list that long). J91-2 (#341): SHARED
@@ -453,9 +454,17 @@ function readMap(x: Opts): string {
 fn data_field_named_like_a_method_reads_as_data_where_declared() {
     let module = compile(FIELDS, "fields.ts");
     let body = def_of(&module, "probe");
-    has(body, "_js_get(o, \"get\")");
-    has(body, "_js_get(opts, \"map\")");
-    has(body, "_js_get(box, \"link\")");
+    // J103-U3: each receiver is bound to an object literal, so a proven `dict`: the read is
+    // `_js_get`'s own first branch for (`dict`, `str`), inline.
+    has(body, "(o[\"get\"] if \"get\" in o else _JS_UNDEFINED)");
+    has(
+        body,
+        "(opts[\"map\"] if \"map\" in opts else _JS_UNDEFINED)",
+    );
+    has(
+        body,
+        "(box[\"link\"] if \"link\" in box else _JS_UNDEFINED)",
+    );
     has(def_of(&module, "_read_map"), "return _js_get(x, \"map\")");
     assert_eq!(run(&module, "null"), r###"[5,5,"m",7,["l"],"m"]"###);
 }

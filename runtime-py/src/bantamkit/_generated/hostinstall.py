@@ -303,7 +303,7 @@ def _without_ours(entry, own=_JS_UNDEFINED):
     if len(kept) == 0:
         return [None, removed]
     trimmed = _py_dict(_js_get(entry, "v"))
-    _js_m_set(_js_get(trimmed, "v"), "hooks", {"t": "list", "v": kept})
+    _js_m_set((trimmed["v"] if "v" in trimmed else _JS_UNDEFINED), "hooks", {"t": "list", "v": kept})
     return [trimmed, removed]
 
 
@@ -428,7 +428,7 @@ def _entry_without_markers(entry):
     if hooks is _JS_UNDEFINED or _js_get(hooks, "t") != "list":
         return entry
     copy = _py_dict(_js_get(entry, "v"))
-    _js_m_set(_js_get(copy, "v"), "hooks", {"t": "list", "v": [_hook_without_marker(hook) for hook in _js_array("map", _js_get(hooks, "v"))]})
+    _js_m_set((copy["v"] if "v" in copy else _JS_UNDEFINED), "hooks", {"t": "list", "v": [_hook_without_marker(hook) for hook in _js_array("map", _js_get(hooks, "v"))]})
     return copy
 
 
@@ -436,7 +436,7 @@ def _hook_without_marker(hook):
     if _js_get(hook, "t") != "dict" or not _js_m_has(_js_get(hook, "v"), HOOK_MARKER_KEY):
         return hook
     copy = _py_dict(_js_get(hook, "v"))
-    _js_m_delete(_js_get(copy, "v"), HOOK_MARKER_KEY)
+    _js_m_delete((copy["v"] if "v" in copy else _JS_UNDEFINED), HOOK_MARKER_KEY)
     return copy
 
 

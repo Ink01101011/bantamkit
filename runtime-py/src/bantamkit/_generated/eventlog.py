@@ -71,7 +71,7 @@ _NON_ASCII: _JsAny = _JS_RE_0
 
 
 def _switch_key(token):
-    return token if _NON_ASCII.search(_js_code_units(token)) is not None else _js_m_toLowerCase(token)
+    return token if _NON_ASCII.search((token if token.isascii() else _js_code_units(token))) is not None else _js_m_toLowerCase(token)
 
 
 def _default_clock():

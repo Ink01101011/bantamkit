@@ -11,7 +11,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::adapters::{AdapterKind, AdapterTable, Contract};
 use crate::pyfmt::{is_py_keyword, py_name, py_number, py_str, py_str_utf16};
-use crate::types::{self, Assume, Fact, Key, MODULE, Observed, TypeDecls};
+use crate::types::{self, Assume, ClassInfo, DeclTy, Fact, Key, MODULE, Observed, TypeDecls};
 
 /// One refusal: where, and what construct.
 pub struct Refusal {
@@ -82,6 +82,18 @@ struct Py {
     no_undef: bool,
     is_null: bool,
     is_undef: bool,
+    /// J103-U2: always a `_JsBigInt` itself (`types::Fact::big`); set only with `is_bigint`.
+    is_big: bool,
+    /// J103-U2: always a `_JsBigInt` or a subclass of it (`types::Fact::bigint`).
+    is_bigint: bool,
+    /// J103-U3: always a `dict` itself (`types::Fact::dict_`).
+    is_dict: bool,
+    /// J103-U3: a number `Number.isFinite` is true of (`types::Fact::finite`).
+    is_finite: bool,
+    /// J103-U3: a hoisted callback (`hoisted_arrow`): what every call of it returns (the meet of
+    /// its `return`s, `undefined` when it can run off its end). Read only by the call it is an
+    /// argument of (`.map`); never part of the value's own fact.
+    returns: Option<Box<Fact>>,
 }
 
 impl Py {
@@ -127,6 +139,10 @@ impl Py {
             no_undef: self.no_undef,
             is_null: self.is_null,
             is_undef: self.is_undef,
+            big: self.is_big && self.is_bigint,
+            bigint: self.is_bigint,
+            dict_: self.is_dict,
+            finite: self.is_finite,
         }
     }
 
@@ -147,6 +163,10 @@ impl Py {
                 self.is_regex = true;
                 self.is_gregex = true;
                 self.own = true;
+                self.is_big = true;
+                self.is_bigint = true;
+                self.is_dict = true;
+                self.is_finite = true;
             }
             Some(f) => {
                 self.is_str |= f.str_;
@@ -175,6 +195,10 @@ impl Py {
                 }
                 self.is_regex |= f.regex;
                 self.is_gregex |= f.gregex;
+                self.is_big |= f.big;
+                self.is_bigint |= f.bigint || f.big;
+                self.is_dict |= f.dict_;
+                self.is_finite |= f.finite;
                 self.own |= f.own;
                 self.is_match |= f.match_;
                 self.no_null |= f.no_null;
@@ -220,6 +244,8 @@ impl Py {
             no_undef: both.no_undef,
             is_null: both.is_null,
             is_undef: both.is_undef,
+            is_dict: both.dict_,
+            is_finite: both.finite,
             ..code
         }
     }
@@ -406,7 +432,8 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     ("set", 2, 2, None, Ret::Any),
     ("add", 1, 1, None, Ret::Any),
     ("includes", 1, 1, None, Ret::Bool),
-    ("startsWith", 1, 1, None, Ret::Bool),
+    // J103-U6 (B1a): an optional position (`endsWith`: an optional end).
+    ("startsWith", 1, 2, None, Ret::Bool),
     ("split", 1, 1, None, Ret::List),
     ("test", 1, 1, None, Ret::Bool),
     ("every", 1, 1, Some(0), Ret::Bool),
@@ -437,7 +464,7 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     ("splice", 1, usize::MAX, None, Ret::List),
     ("reduce", 1, 2, Some(0), Ret::Any),
     // J88-2 (#316 G2: eventlog, tokenledger, storage/logsegment).
-    ("endsWith", 1, 1, None, Ret::Bool),
+    ("endsWith", 1, 2, None, Ret::Bool),
     ("trim", 0, 0, None, Ret::Str),
     ("values", 0, 0, None, Ret::List),
     ("subarray", 0, 2, None, Ret::Any),
@@ -458,6 +485,14 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     // J95-4 (#316 G7: touch/repo, G7-4): `String.prototype.normalize`, NFC only (the runtime
     // refuses any other form); Node's answer where CPython's Unicode tables are older.
     ("normalize", 0, 1, None, Ret::Str),
+    // J103-U6 (B3): `unshift` (the new length), `Map` / `Set` `clear`, `matchAll` of a `g` regex
+    // (only as a for-of's iterable or an array spread: `call`), `replaceAll` of a string by a
+    // string, `toExponential()` with no digits argument.
+    ("unshift", 0, usize::MAX, None, Ret::Num),
+    ("clear", 0, 0, None, Ret::Any),
+    ("matchAll", 1, 1, None, Ret::List),
+    ("replaceAll", 2, 2, None, Ret::Str),
+    ("toExponential", 0, 0, None, Ret::Str),
 ];
 
 /// J86-R finding 3: every method a builtin prototype the subset can reach carries (String, Array,
@@ -495,8 +530,144 @@ const JS_METHOD_NAMES: &[&str] = &[
     "equals",
 ];
 
+/// J103-U3: `xs.sort(...)` answers `xs` itself, reordered: what every element of a proven list is
+/// still holds of the answer (not `own`: the binding reaches the same list).
+fn sorted_in_place(receiver: &Py, result: Py) -> Py {
+    match &receiver.elem {
+        Some(e) if receiver.is_list && !receiver.top && !e.top => Py {
+            elem: Some(e.clone()),
+            ..result
+        },
+        _ => result,
+    }
+}
+
+/// J103-U3: what a callback's element parameter is bound to over `receiver`: optimistic under an
+/// optimistic receiver (a round that has not proven it yet must not pin "nothing proven" on the
+/// parameter: facts only shrink), what every element of a proven list is when that is proven
+/// (`Fact::elem`, each element shallow), else nothing.
+fn element_param(receiver: &Py) -> Fact {
+    if receiver.top {
+        return Fact::top();
+    }
+    match &receiver.elem {
+        Some(e) if receiver.is_list && !e.top => e.shallow(),
+        _ => Fact::default(),
+    }
+}
+
+/// J103-U3: the runtime's `_JS_OBJECT_PROTO_NAMES`: the names a plain object inherits from
+/// `Object.prototype`. `_js_get` refuses a read of one a `dict` does not own (`_js_inherited`), so a
+/// dict-proven read keeps `_js_get` for these keys.
+const OBJECT_PROTO_NAMES: &[&str] = &[
+    "__proto__",
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+];
+
+/// J103-U3: `obj.key` / `obj['key']` of a value proven `type(obj) is dict` (`types::Fact::dict_`),
+/// `key` a literal that names no `Object.prototype` member: the dict's own value or `undefined`,
+/// which is `_js_get`'s first branch for exactly that pair (`dict`, `str`). A receiver that is a
+/// name is read as `(o["k"] if "k" in o else _JS_UNDEFINED)` (no method call: under mypyc the
+/// generic `.get` costs more than the two lookups), anything else as `o.get("k", _JS_UNDEFINED)`.
+fn dict_read(object: &Py, key: &str) -> Option<Py> {
+    if !object.is_dict || object.top || OBJECT_PROTO_NAMES.contains(&key) {
+        return None;
+    }
+    let k = py_str(key);
+    Some(if is_name(&object.code) {
+        let o = &object.code;
+        Py::atom(format!("({o}[{k}] if {k} in {o} else _JS_UNDEFINED)"))
+    } else {
+        Py::atom(format!("{}.get({k}, _JS_UNDEFINED)", object.at(ATOM)))
+    })
+}
+
+/// J103-UM1: `await` of a kept function where the caller is neither kept nor a boundary.
+const KEPT_IN_ERASED_REFUSAL: &str = "await of a kept async function in an erased function (give the caller an async_kept or an async_boundary row)";
+
+/// J103-UM5: the same, for a kept export of another compiled module: UM1's sentence, naming it.
+fn kept_import_in_erased(module: &str) -> String {
+    format!(
+        "await of a kept async function of {module} in an erased function (give the caller an async_kept or an async_boundary row)"
+    )
+}
+
+/// J103-UM5: a kept export re-exported: the module that awaits it must import it from the module
+/// its row names, where the compiler sees the row.
+const KEPT_RE_EXPORT_REFUSAL: &str = "re-export of a kept async function (a module that awaits it imports it from the module that declares it)";
+
+/// J103-UM5: the private Python name of a kept body whose TypeScript name is public: `py` is the
+/// name the function or method would have had. ONE convention for functions and methods (J103-UM4
+/// uses it for `private` methods).
+pub fn kept_py_name(py: &str) -> String {
+    format!("_js_kept_{py}")
+}
+
+/// J103-UM1: a kept function called but not awaited (held, returned, or called from sync code).
+const KEPT_UNAWAITED_REFUSAL: &str = "call of a kept async function anywhere but as the operand of await in a kept or boundary function";
+
+/// J103-UM1: `await` of a kept function where the lowering writes a lambda (`&&`, `||`, `??`).
+const KEPT_IN_LAMBDA_REFUSAL: &str =
+    "await of a kept async function inside &&, || or ?? (await it in its own statement)";
+
+/// J103-UM2: `await` of an erased async call where every `await` is a real one.
+const CONCURRENT_ERASED_AWAIT_REFUSAL: &str = "await of an erased async call in a kept function that runs work at once (Python finishes it before any other task moves, Node interleaves its awaits: give it an async_kept row)";
+
+/// J103-UM2: `await` where the lowering writes a lambda, in a kept function that runs work at once.
+const CONCURRENT_IN_LAMBDA_REFUSAL: &str = "await inside &&, || or ?? in a kept function that runs work at once (await it in its own statement)";
+
+/// J103-UM2: a promise (a combinator, a `.then` chain) that nothing observes.
+const PROMISE_UNOBSERVED_REFUSAL: &str = "promise that is not awaited, combined, chained or held in a const (Node reports a rejection nobody observes, Python does not)";
+
+/// J103-UM2: a promise held in a `const` read where it is not observed.
+const PROMISE_LOCAL_READ_REFUSAL: &str =
+    "promise held in a const read anywhere but where it is awaited, combined or chained";
+
+/// J103-UM2: a promise held in a `const` that something could leave or wait before observing.
+const PROMISE_LOCAL_LATE_REFUSAL: &str = "promise held in a const and not awaited, combined or chained in its own block before the function waits or leaves (an await, return, throw, break or continue, or its end): a rejection there would go unobserved";
+
+/// J103-UM2: `Promise.any`.
+const PROMISE_ANY_REFUSAL: &str = "Promise.any (AggregateError is not in the subset)";
+
+/// J103-UM2: `Promise.race` that could never settle, or over members the compiler cannot count.
+const PROMISE_RACE_REFUSAL: &str =
+    "Promise.race over anything but a non-empty array literal (an empty one never settles)";
+
+/// J103-UM2: an async arrow in a kept function where it is not a const, a handler or a callback.
+const KEPT_ASYNC_ARROW_REFUSAL: &str = "async arrow function anywhere but a const, a promise handler or the .map callback of a combinator in a kept function";
+
 /// J103-C1: the refusal of `Promise` (a construction, a static call, the name as a value).
 const PROMISE_REFUSAL: &str = "Promise (each async call is awaited where it is made)";
+
+/// J103-UM3: an async arrow handed to a registration adapter where no `[[async_callback]]` row
+/// names the parameter.
+const HOST_CALLBACK_SLOT_REFUSAL: &str = "async arrow function handed to a registration adapter at a parameter no async_callback row names";
+
+/// J103-UM3: a host callback the lowering cannot define before its statement.
+const HOST_CALLBACK_PLACE_REFUSAL: &str = "host callback inside a callback argument or outside a function (register it in a function body)";
+
+/// J103-UM3: what an `[[async_callback]]` parameter is handed must be awaitable on the host's loop.
+const HOST_CALLBACK_VALUE_REFUSAL: &str = "host callback that is not an async arrow, an async arrow held in a const or a kept async function (the host awaits what it is handed)";
+
+/// J103-UM3: an async arrow a `const` of a non-kept function holds for a host callback.
+const HOST_ARROW_READ_REFUSAL: &str = "async arrow held for a host callback read anywhere but as a host callback, the callee of await or a Promise-callable argument of a kept call in a kept body";
+
+/// J103-UM3: a Promise-callable binding a kept function hands on: it may hold an `async def`.
+const KEPT_BINDING_ESCAPE_REFUSAL: &str = "Promise-callable binding handed on from a kept function to anything but a kept call (an erased callee would call it without awaiting the coroutine)";
+
+/// J103-UM4: a held field (a Promise-callable binding a class keeps for its kept methods) read
+/// anywhere else.
+const HELD_FIELD_REFUSAL: &str = "member holding a Promise-callable binding for a class's kept methods read anywhere but in those kept methods (elsewhere it would be called without awaiting the coroutine)";
 
 /// J103-C1: the refusal of an async arrow (a module `const`, a callback, a local).
 const ASYNC_ARROW_REFUSAL: &str = "async arrow function (declare an async function instead)";
@@ -587,6 +758,29 @@ const STATIC_CALLS: &[(&str, &str, &str, usize, usize, Ret)] = &[
         usize::MAX,
         Ret::Any,
     ),
+    // J103-U6 (B2): deterministic builtin functions, each its runtime helper.
+    (
+        "String",
+        "fromCharCode",
+        "_js_from_char_code",
+        0,
+        usize::MAX,
+        Ret::Str,
+    ),
+    (
+        "Number",
+        "isSafeInteger",
+        "_js_number_is_safe_integer",
+        1,
+        1,
+        Ret::Bool,
+    ),
+    ("Object", "is", "_js_object_is", 2, 2, Ret::Bool),
+    // J103-UX2 (e4, audit B2e): `Array.from(items, mapFn?)`.
+    ("Array", "from", "_js_array_from", 1, 2, Ret::Any),
+    // `Number.parseInt` is the global `parseInt` itself (the same function object in JS).
+    ("Number", "parseInt", "_js_parse_int", 1, 2, Ret::Num),
+    ("Math", "fround", "_js_fround", 1, 1, Ret::Num),
 ];
 
 /// Global functions (J86): name, helper, min args, max args, returns.
@@ -634,6 +828,15 @@ pub struct ModuleExports {
     /// importing one must await every call of it, as this module must (SUBSET.md, *Async
     /// functions*).
     pub asyncs: HashSet<String>,
+    /// J103-UM5 (owner ruling 2026-12-13): the module's EXPORTED functions an `[[async_kept]]` row
+    /// names, by source name -> the private Python name of the kept body (`kept_py_name`). A
+    /// module importing one imports that name and awaits it for real.
+    pub kept: HashMap<String, String>,
+    /// J103-U5: each name the module binds to a class (its own, or imported from a compiled
+    /// module or a class adapter row), by key (`class_keys`).
+    pub class_keys: BTreeMap<String, String>,
+    /// J103-U5: each module-level function's declared return type (`fn_decls`).
+    pub fn_decls: HashMap<String, DeclTy>,
 }
 
 /// J94-8: each top-level class of `program` that extends a plain name: (the class, that name,
@@ -705,6 +908,9 @@ pub struct ModuleCtx {
     /// J103-C1: type aliases of a function type answering a `Promise`, in any compiled module
     /// (`types::TypeDecls::promise_fns`), so a module importing the type sees it.
     pub promise_fns: HashSet<String>,
+    /// J103-CX (review F6): the names of the sync methods of every compiled class and adapter
+    /// class (`sync_methods`), which a declared sync-function property may still hold.
+    pub sync_methods: HashSet<String>,
     /// J103-CX: per module-level function and class (its constructor) of any compiled module, by
     /// name, which parameters are annotated Promise-callable (`promise_params`): the places a
     /// Promise-callable binding may be passed on. A name two modules declare differently keeps
@@ -723,6 +929,77 @@ pub struct ModuleCtx {
     /// never its typed body, and proves nothing of its answer: a hand-written shim may have
     /// rebound it.
     pub rebound: HashSet<String>,
+    /// J103-U4: this module's classes a `[[python_args]]` row names (source name -> the docstring
+    /// the row gives): constructed as CPython constructs an exception (`_JsPyArgsError`).
+    pub python_args: HashMap<String, Option<String>>,
+    /// J103-U5 (row 4): the class method names a property READ in this module is held to (`lib.rs`:
+    /// the adapter classes', this module's, and the exported classes' of the compiled modules it
+    /// imports, directly or not); `None`: every class's (`class_methods`).
+    pub read_methods: Option<HashSet<String>>,
+    /// J103-U5 (rows 3 and 5): every class of the call's compiled modules and of the modules its
+    /// class adapter rows name, by key (`<module>#<Class>`).
+    pub class_infos: BTreeMap<String, ClassInfo>,
+    /// J103-U5 (row 5): (class name, method) where some class of those, extending that name
+    /// directly or not (by name), declares the method async: an instance typed by that class may
+    /// be one whose method answers a Promise.
+    pub async_overrides: HashSet<(String, String)>,
+    /// J103-UX2 (e5): each function adapter row's declared return type, read from its TypeScript
+    /// module when that file can be read (`lib.rs`, `class_registry`), as (module, name).
+    pub adapter_fn_decls: HashMap<(String, String), DeclTy>,
+    /// J103-UX3 (M2): the host file has an `[[async_kept]]` row: some caller may hand an
+    /// `async def` where the TypeScript takes a Promise-callable.
+    pub mixed: bool,
+    /// J103-UM1: this module's top-level functions an `[[async_kept]]` row names (`async def`).
+    pub kept_fns: HashSet<String>,
+    /// J103-UM1: this module's top-level functions an `[[async_boundary]]` row names.
+    pub boundary_fns: HashSet<String>,
+    /// J103-UM1: the adapter functions an `[[async_kept]]` row names, as (module, name).
+    pub kept_adapters: HashSet<(String, String)>,
+    /// J103-UM3: the registration adapters an `[[async_callback]]` row names, as (module, name),
+    /// and the parameters (0-based) that take a host callback.
+    pub callback_adapters: HashMap<(String, String), BTreeSet<usize>>,
+    /// J103-UM4: every kept METHOD of the call, as (class key `<module>#<Class>`, method): a
+    /// compiled class's an `[[async_kept]]` row names `Class.method`, or an adapter class's.
+    pub kept_methods: HashSet<(String, String)>,
+    /// J103-UM4: the boundary methods of the call, as (class key, method).
+    pub boundary_methods: HashSet<(String, String)>,
+    /// J103-UM4: the kept methods declared `private`: `_js_kept_<name>` in Python, so no Python
+    /// public name becomes async (mixed mode 2).
+    pub private_kept: HashSet<(String, String)>,
+    /// J103-UM5: this module's exported kept functions, by source name: whether a sync wrapper
+    /// keeps the Python public name (`public = "boundary"`) or no public name is emitted
+    /// (`public = "none"`). The kept body is `_js_kept_<name>` either way.
+    pub kept_public: HashMap<String, bool>,
+    /// J103-UM5: the kept PUBLIC methods of exported classes of the call, as (class key, method),
+    /// with the same flag: `_js_kept_<name>` in Python, called through `_js_invoke_kept`.
+    pub public_kept: HashMap<(String, String), bool>,
+    /// J103-UM4: held fields, by name: the class keys whose constructor stores a parameter
+    /// annotated Promise-callable there, for its kept methods to await.
+    pub held_fields: HashMap<String, HashSet<String>>,
+    /// J103-UM4: per class key, the constructor parameters stored into a held field.
+    pub holder_params: HashMap<String, BTreeSet<usize>>,
+}
+
+/// J103-UM1: how the function body being lowered treats an `await` of a kept function.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum AsyncMode {
+    /// Erased (R1): `await` of a kept function is refused.
+    #[default]
+    Erased,
+    /// `async def`: `await` of a kept function stays `await`.
+    Kept,
+    /// Erased, and `await` of a kept function is `_js_run_sync(...)`.
+    Boundary,
+}
+
+/// J103-UM4: how a call `object.name(...)` dispatches when some class of the call keeps `name`.
+enum Dispatch {
+    /// No implementation that may answer the call is kept: an ordinary (erased) call.
+    Plain,
+    /// Every implementation that may answer the call is a kept method: an `async def`.
+    Kept,
+    /// Some are kept, some are not: refused, with this sentence.
+    Mixed(String),
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -768,6 +1045,9 @@ pub struct Lowerer<'s> {
     error_classes: HashSet<String>,
     /// J87-3: source names of adapter functions, which may be passed as a `.sort` comparator.
     adapter_fns: HashSet<String>,
+    /// J103-UX2 (e5): the imported adapter functions whose TypeScript declares a return type
+    /// (`ModuleCtx::adapter_fn_decls`), by local name.
+    adapter_decls: HashMap<String, DeclTy>,
     /// J90-P2 (#337): source names of adapter functions whose row promises
     /// `Contract::CompareCodepoints`.
     codepoint_fns: HashSet<String>,
@@ -797,6 +1077,18 @@ pub struct Lowerer<'s> {
     cyclic_py: HashSet<String>,
     /// J86: the class whose body is being lowered.
     class_ctx: Option<ClassCtx>,
+    /// J103-U4: the constructor being lowered (its depth in `rets`, and whether its class extends
+    /// an Error class), for `new.target.name` and a `return` of a value.
+    ctor: Option<(usize, bool)>,
+    /// J103-UX (review F2): the constructor being lowered is a `[[python_args]]` class's: its
+    /// `this.k = v` sets `k` only where a Python subclass does not define it (`_js_init_own`).
+    python_args_ctor: bool,
+    /// J103-U4: lowering the arguments of a constructor's opening `super(...)`, where `this` is
+    /// not bound yet.
+    before_super: bool,
+    /// J103-U4: the base an Error subclass's constructor opens with (`super(...)` as its first
+    /// statement lowers to `<base>.__init__(self, ...)`); taken by that one call.
+    super_base: Option<String>,
     /// J86: index into `scopes` where each enclosing `def` starts, innermost last, with the names
     /// it must declare `nonlocal`.
     defs: Vec<(usize, BTreeSet<String>)>,
@@ -829,6 +1121,13 @@ pub struct Lowerer<'s> {
     types: TypeDecls,
     /// J87: the data fields a binding's annotation declares, by (scope owner, source name).
     declared: HashMap<(u32, String), BTreeSet<String>>,
+    /// J103-CX: the sync-function properties a binding's annotation declares (`declared_sync`).
+    declared_sync: HashMap<(u32, String), BTreeSet<String>>,
+    /// J103-U5: a binding's declared type (its annotation, or what its initializer declares:
+    /// `decl_of`), by (scope owner, source name).
+    decl_tys: HashMap<(u32, String), DeclTy>,
+    /// J103-U5: an imported function's module and exported name, by local name.
+    imported_from: HashMap<String, (String, String)>,
     /// J87: the call being lowered is a whole expression statement.
     statement_call: bool,
     /// J89-4a: a spread argument must be an array PROVEN a list (`a.splice(i, n, ...xs)`).
@@ -856,10 +1155,71 @@ pub struct Lowerer<'s> {
     async_locals: HashSet<String>,
     /// J103-C1: the call that is the operand of the `await` being lowered.
     awaited_call: Option<Span>,
+    /// J103-UM1: the names (module functions and imported adapters) a call of which runs a kept
+    /// function: an `async def` in Python, a coroutine until awaited.
+    kept_callees: HashSet<String>,
+    /// J103-UM5: the kept exports of other compiled modules imported here: local name -> the
+    /// module's display path.
+    kept_imports: HashMap<String, String>,
+    /// J103-UM1: the mode `function_body` gives the next module function it lowers.
+    next_mode: AsyncMode,
+    /// J103-UM1: the innermost module function in a mode other than `Erased`: its mode, its
+    /// depth in `rets`, the lambdas open when it began, and the kept awaits / crossings counted.
+    async_fn: Option<(AsyncMode, usize, usize, usize)>,
+    /// J103-UM2: the innermost kept body runs work at once (`Assume::concurrent`, or an async
+    /// arrow): every `await` in it is a real one, one loop turn as in JS (`_js_await`).
+    async_concurrent: bool,
+    /// J103-UM2: the module function being lowered (source name, `async`), for the observations
+    /// of the concurrency fixpoint and the refusals' hint.
+    cur_fn: Option<(String, bool)>,
+    /// J103-UM2: expressions (by span) in a place that observes a promise: the operand of `await`,
+    /// a member of a combinator's array, the receiver of `.then` / `.catch` / `.finally`, a
+    /// handler's expression body, the initializer of a `const`.
+    promise_slots: HashSet<Span>,
+    /// J103-UM2: the kept function's `const` locals bound to a promise.
+    promise_locals: HashSet<String>,
+    /// J103-UM2: promise locals not yet observed in the block that declares them (name, indent,
+    /// declaration).
+    unconsumed: Vec<(String, usize, Span)>,
+    /// J103-UM2: the kept function's `const f = async (...) => ...` locals (`async def`).
+    kept_locals: HashSet<String>,
+    /// J103-UX (F3, UM2 residual 3): the live-promise lists of the blocks being lowered (a block
+    /// of a kept body that holds a promise in a `const`), innermost last; each promise local's
+    /// list; and the next list's number.
+    live_lists: Vec<String>,
+    live_of: HashMap<String, String>,
+    live_count: usize,
+    /// J103-UM3: the imported registration adapters (local name) and their host-callback
+    /// parameters (`ModuleCtx::callback_adapters`).
+    callback_locals: HashMap<String, BTreeSet<usize>>,
+    /// J103-UM3: this module imports a registration adapter (by name or through a namespace): a
+    /// `const` of a function that is not kept may hold an async arrow for a host callback.
+    registers: bool,
+    /// J103-UM3: the arguments (by span) handed to a host-callback parameter.
+    callback_slots: HashSet<Span>,
+    /// J103-UM3: async arrows (by span) handed to a registration adapter at another parameter.
+    wrong_slots: HashSet<Span>,
+    /// J103-UM3: the next arrow `nested_def_with` lowers is an `async def` outside a kept body (a
+    /// host callback, or an async arrow held for one).
+    host_async: bool,
+    /// J103-UM3: the `const` locals of a function that is not kept holding an async arrow for a
+    /// host callback (each is also in `kept_locals`).
+    host_arrows: HashSet<String>,
+    /// J103-UM3: names (by span) handed to a Promise-callable parameter of a kept call in a kept
+    /// body: an `async def` may be handed there.
+    kept_args: HashSet<Span>,
+    /// J103-UM3: names (by span) a kept body hands to a Promise-callable parameter or member of
+    /// anything but a kept call.
+    kept_escape: HashSet<Span>,
     /// J103-CX: the names and members, by span, that may be read though they are Promise-callable
     /// (`allow_async_read`): tested against `null` / `undefined` or for truth, or handed to a
     /// binding, member or parameter itself annotated Promise-callable.
     async_read_ok: HashSet<Span>,
+    /// J103-UM4: the key (`<module>#<Class>`) of the class whose members are being lowered.
+    cur_class: Option<String>,
+    /// J103-UM4: lowering the body of a kept method of `cur_class` (where its held fields may be
+    /// read).
+    in_kept_method: bool,
     /// J87: frozen module constants bound to an object literal (read by member only).
     frozen_objects: HashSet<String>,
     /// J94-4P: module `const`s bound to a plain object literal (`plain_object`): a `dict` in
@@ -944,6 +1304,22 @@ pub struct Lowerer<'s> {
     /// lowering that very expression (`proven`): every operand it would test is a name read there.
     name_facts: HashMap<String, (Fact, u64)>,
     fact_seq: u64,
+    /// J103-U3: the span start of the `if` statement `split_dict` is lowering the general copy of
+    /// (so that statement is not split again).
+    dict_split_general: Option<u32>,
+    /// J103-U3: the Python names the copy `split_dict` is lowering proves a `dict` (the guarded
+    /// binding and its `const` aliases), and how many dict-proven reads of them the copy made.
+    dict_split_names: Vec<String>,
+    dict_split_hits: usize,
+    /// J103-U3: per nested `def` being lowered, the depth of `rets` its body runs at and the meet
+    /// of what its `return`s gave so far (None: none yet).
+    ret_facts: Vec<(usize, Option<Fact>)>,
+    /// J103-U3: the `xs.sort(...)` about to be lowered is the receiver an inline comprehension
+    /// iterates at once, so its answer (`xs` itself) is not held: a sealed use of `xs`.
+    sealed_sort: bool,
+    /// J103-U3: what a `sort` comparator's two parameters are (`element_param` of the receiver),
+    /// for the `callback` the comparator is lowered by next.
+    sort_elem: Option<Fact>,
 }
 
 /// J89-3: what `fast_loop_plan` found in a counted loop's body.
@@ -1066,6 +1442,7 @@ impl<'s> Lowerer<'s> {
             globals: HashMap::new(),
             error_classes: HashSet::new(),
             adapter_fns: HashSet::new(),
+            adapter_decls: HashMap::new(),
             codepoint_fns: HashSet::new(),
             hash_fns: HashSet::new(),
             catch_params: Vec::new(),
@@ -1079,6 +1456,10 @@ impl<'s> Lowerer<'s> {
             late_imports: BTreeMap::new(),
             cyclic_py: HashSet::new(),
             class_ctx: None,
+            ctor: None,
+            python_args_ctor: false,
+            before_super: false,
+            super_base: None,
             defs: Vec::new(),
             breaks: Vec::new(),
             assume,
@@ -1095,6 +1476,9 @@ impl<'s> Lowerer<'s> {
             frozen: HashSet::new(),
             types: TypeDecls::default(),
             declared: HashMap::new(),
+            declared_sync: HashMap::new(),
+            decl_tys: HashMap::new(),
+            imported_from: HashMap::new(),
             statement_call: false,
             spread_list: false,
             in_generator: false,
@@ -1106,6 +1490,29 @@ impl<'s> Lowerer<'s> {
             async_fns: HashSet::new(),
             async_locals: HashSet::new(),
             awaited_call: None,
+            cur_class: None,
+            in_kept_method: false,
+            kept_callees: HashSet::new(),
+            kept_imports: HashMap::new(),
+            next_mode: AsyncMode::Erased,
+            async_fn: None,
+            async_concurrent: false,
+            cur_fn: None,
+            promise_slots: HashSet::new(),
+            promise_locals: HashSet::new(),
+            unconsumed: Vec::new(),
+            kept_locals: HashSet::new(),
+            live_lists: Vec::new(),
+            live_of: HashMap::new(),
+            live_count: 0,
+            callback_locals: HashMap::new(),
+            registers: false,
+            callback_slots: HashSet::new(),
+            wrong_slots: HashSet::new(),
+            host_async: false,
+            host_arrows: HashSet::new(),
+            kept_args: HashSet::new(),
+            kept_escape: HashSet::new(),
             async_read_ok: HashSet::new(),
             frozen_objects: HashSet::new(),
             plain_objects: HashSet::new(),
@@ -1139,6 +1546,12 @@ impl<'s> Lowerer<'s> {
             hot_tmp: 0,
             name_facts: HashMap::new(),
             fact_seq: 0,
+            dict_split_general: None,
+            dict_split_names: Vec::new(),
+            dict_split_hits: 0,
+            ret_facts: Vec::new(),
+            sealed_sort: false,
+            sort_elem: None,
         }
     }
 
@@ -1351,6 +1764,11 @@ impl<'s> Lowerer<'s> {
             return None;
         };
         let key = self.var_key(id.name.as_str())?;
+        self.narrowable_key(&key).then_some(key)
+    }
+
+    /// J87 / J103-U3: `narrowable`'s test of the binding's key.
+    fn narrowable_key(&self, key: &Key) -> bool {
         let module = matches!(key, Key::Var { owner: MODULE, .. });
         // J91-3 (#341): and nothing assigns the binding anywhere. A `const` and a `let` of one
         // name in two blocks of a function are one Python binding (one key), so the `const`'s key
@@ -1359,10 +1777,9 @@ impl<'s> Lowerer<'s> {
         let assigned = self
             .assume
             .assign_spans
-            .get(&key)
+            .get(key)
             .is_some_and(|spans| !spans.is_empty());
-        ((module || self.consts.contains(&key) || self.assume.stable.contains(&key)) && !assigned)
-            .then_some(key)
+        (module || self.consts.contains(key) || self.assume.stable.contains(key)) && !assigned
     }
 
     /// J87: the current fact of a binding (a narrowing in force, else this round's assumption).
@@ -1435,6 +1852,29 @@ impl<'s> Lowerer<'s> {
                 {
                     Some(key) => vec![(key, Fact::list())],
                     None => Vec::new(),
+                }
+            }
+            // J103-U3: `Number.isFinite(x)` true: `x` is a number Number.isFinite is true of
+            // (`types::Fact::finite`), on top of what it already is. Nothing when the binding is
+            // still optimistic (the next round narrows it).
+            Expression::CallExpression(c)
+                if when
+                    && !c.optional
+                    && c.arguments.len() == 1
+                    && matches!(strip(&c.callee), Expression::StaticMemberExpression(m)
+                        if !m.optional && m.property.name == "isFinite"
+                            && matches!(strip(&m.object), Expression::Identifier(o) if o.name == "Number"))
+                    && !self.is_local("Number") =>
+            {
+                let Some(key) = c.arguments[0]
+                    .as_expression()
+                    .and_then(|x| self.narrowable(x))
+                else {
+                    return Vec::new();
+                };
+                match self.current(&key) {
+                    Some(f) if !f.top => vec![(key, Fact { finite: true, ..f })],
+                    _ => Vec::new(),
                 }
             }
             Expression::Identifier(_) if when => match self.narrowable(test) {
@@ -1529,6 +1969,9 @@ impl<'s> Lowerer<'s> {
                         let fact = match s.value.as_str() {
                             Some("string") => Fact::str_(),
                             Some("boolean") => Fact::bool_(),
+                            // J103-U2: `_js_typeof` says `bigint` of an instance of `_JsBigInt`
+                            // (a subclass too), never of anything else.
+                            Some("bigint") => Fact::bigint(),
                             _ => continue,
                         };
                         return vec![(key, fact)];
@@ -1576,12 +2019,20 @@ impl<'s> Lowerer<'s> {
             self.async_locals.insert(name.to_string());
         }
         self.check_inline_async(&annotation.type_annotation, annotation.span);
-        let Some(fields) = self.types.annotation_fields(&annotation.type_annotation) else {
-            return;
-        };
         let owner = match self.scopes.iter().rposition(|s| s.contains(name)) {
             Some(i) => self.scope_owner[i],
             None => MODULE,
+        };
+        if let Some(props) = self.types.annotation_sync_fns(&annotation.type_annotation) {
+            self.declared_sync.insert((owner, name.to_string()), props);
+        }
+        // J103-U5: what the annotation declares, for the read and async checks.
+        let decl = self.decl_of_type(&annotation.type_annotation);
+        if !decl.is_empty() {
+            self.decl_tys.insert((owner, name.to_string()), decl);
+        }
+        let Some(fields) = self.types.annotation_fields(&annotation.type_annotation) else {
+            return;
         };
         self.declared.insert((owner, name.to_string()), fields);
     }
@@ -1599,30 +2050,277 @@ impl<'s> Lowerer<'s> {
 
     /// J103-CX: each argument handed to a parameter of `callee` (a module-level function or class
     /// of the call) annotated Promise-callable (`ModuleCtx::promise_params`) may be read there.
-    fn allow_promise_args(&mut self, callee: &str, args: &[Argument<'_>]) {
-        let Some(flags) = self.ctx.promise_params.get(callee).cloned() else {
+    /// J103-UM3: in a kept body, a name handed to a kept call (`kept`) may hold an `async def`
+    /// (`kept_args`); one handed to anything else is refused (`kept_escape`).
+    /// J103-UM4: `held` names the parameters of a constructor stored into a held field (a kept
+    /// method awaits it): a kept body may hand a binding there as to a kept call.
+    fn allow_promise_args(
+        &mut self,
+        callee: &str,
+        args: &[Argument<'_>],
+        kept: bool,
+        held: Option<&BTreeSet<usize>>,
+    ) {
+        // J103-UM5: an import bound under another name (`import { render as r }`) is the
+        // function its module declares.
+        let declared = self
+            .imported_from
+            .get(callee)
+            .map_or(callee, |(_, name)| name.as_str());
+        let Some(flags) = self.ctx.promise_params.get(declared).cloned() else {
             return;
         };
-        for (arg, ok) in args.iter().zip(flags) {
+        for (at, (arg, ok)) in args.iter().zip(flags).enumerate() {
             if let (true, Some(e)) = (ok, arg.as_expression()) {
                 self.allow_async_read(e);
+                if self.in_kept() {
+                    self.mark_names(e, kept || held.is_some_and(|h| h.contains(&at)));
+                }
             }
         }
     }
 
+    /// J103-UM3: the names `e` evaluates to (itself, or either branch of a conditional) go to
+    /// `kept_args` (`kept`) or `kept_escape`.
+    fn mark_names(&mut self, e: &Expression<'_>, kept: bool) {
+        match strip(e) {
+            Expression::Identifier(id) => {
+                if kept {
+                    self.kept_args.insert(id.span);
+                } else {
+                    self.kept_escape.insert(id.span);
+                }
+            }
+            Expression::ConditionalExpression(c) => {
+                self.mark_names(&c.consequent, kept);
+                self.mark_names(&c.alternate, kept);
+            }
+            _ => {}
+        }
+    }
+
     /// J103-CX: `e`, a name or a member, may be read here though it is Promise-callable.
+    /// J103-UM3: so may either branch of a conditional `e` (each is the value handed on).
     fn allow_async_read(&mut self, e: &Expression<'_>) {
         match strip(e) {
-            Expression::Identifier(id) => self.async_read_ok.insert(id.span),
-            Expression::StaticMemberExpression(m) => self.async_read_ok.insert(m.span),
-            _ => false,
-        };
+            Expression::Identifier(id) => {
+                self.async_read_ok.insert(id.span);
+            }
+            Expression::StaticMemberExpression(m) => {
+                self.async_read_ok.insert(m.span);
+            }
+            Expression::ConditionalExpression(c) => {
+                self.allow_async_read(&c.consequent);
+                self.allow_async_read(&c.alternate);
+            }
+            _ => {}
+        }
     }
 
     /// J87: the receiver's declared type proves `name` is a data field, not a method.
     fn declared_data(&self, object: &Expression<'_>, name: &str) -> bool {
+        self.declared_key(object)
+            .and_then(|key| self.declared.get(&key))
+            .is_some_and(|fields| fields.contains(name))
+    }
+
+    /// J103-CX (review F6): the receiver's declared type makes `name` a property holding a sync
+    /// function (`types::TypeDecls::sync_fns`), where TypeScript lets no async callable or async
+    /// method stand: the async-member rule does not hold it. With `method_too`, it is no method
+    /// read as a value either, unless a builtin, compiled class or adapter class has a sync method
+    /// so named (one of those could stand there).
+    fn declared_sync(&self, object: &Expression<'_>, name: &str, method_too: bool) -> bool {
+        let declared = self
+            .declared_key(object)
+            .and_then(|key| self.declared_sync.get(&key))
+            .is_some_and(|props| props.contains(name));
+        declared
+            && !(method_too
+                && (JS_METHOD_NAMES.contains(&name)
+                    || METHODS.iter().any(|(m, ..)| *m == name)
+                    || self.ctx.sync_methods.contains(name)))
+    }
+
+    /// J103-U5 (row 1): `index` / `input` of a binding proven what `exec` answers (`Fact::match_`:
+    /// `None` or a `_JsMatchArray`) is data: `_js_get` reads the match array's own attribute, and
+    /// `null` throws the TypeError JS throws. No other name of a match array is.
+    fn match_data(&mut self, object: &Expression<'_>, name: &str) -> bool {
+        if !matches!(name, "index" | "input") {
+            return false;
+        }
+        // A fact is of the value: `m!` and a cast are the same value.
+        let Expression::Identifier(id) = strip(object) else {
+            return false;
+        };
+        let Some(key) = self.var_key(id.name.as_str()) else {
+            return false;
+        };
+        self.current(&key).is_some_and(|f| f.match_ && !f.top)
+    }
+
+    /// J103-U5: what the annotation `t` declares, in this module.
+    fn decl_of_type(&self, t: &TSType<'_>) -> DeclTy {
+        let empty = BTreeMap::new();
+        let classes = self
+            .ctx
+            .modules
+            .get(&self.ctx.path)
+            .map_or(&empty, |m| &m.class_keys);
+        types::decl_ty(t, &self.types, classes, &self.ctx.class_infos)
+    }
+
+    /// J103-U5: record `decl` as what the binding `name` declares (nothing when it declares
+    /// nothing).
+    fn declare_decl(&mut self, name: &str, decl: DeclTy) {
+        if decl.is_empty() {
+            return;
+        }
+        let owner = match self.scopes.iter().rposition(|s| s.contains(name)) {
+            Some(i) => self.scope_owner[i],
+            None => MODULE,
+        };
+        self.decl_tys.insert((owner, name.to_string()), decl);
+    }
+
+    /// J103-U5: what TypeScript DECLARES the value of `e` to be, where the compiler can read it:
+    /// a binding's annotation (or its initializer's declared type), `new C(...)` of a class, a call
+    /// of a module-level function (this module's, or one imported from a compiled module) with a
+    /// declared return type, `a ?? b` / `a || b` (what both declare), `e!`. A cast (`as`) declares
+    /// nothing: it is no proof.
+    fn decl_of(&self, e: &Expression<'_>) -> DeclTy {
+        match e {
+            Expression::ParenthesizedExpression(p) => self.decl_of(&p.expression),
+            Expression::TSNonNullExpression(x) => self.decl_of(&x.expression),
+            Expression::Identifier(_) => self
+                .declared_key(e)
+                .and_then(|key| self.decl_tys.get(&key).cloned())
+                .unwrap_or_default(),
+            Expression::NewExpression(n) => match strip_parens(&n.callee) {
+                Expression::Identifier(c) if !self.is_scoped(c.name.as_str()) => {
+                    let key = self
+                        .ctx
+                        .modules
+                        .get(&self.ctx.path)
+                        .and_then(|m| m.class_keys.get(c.name.as_str()));
+                    match key {
+                        Some(key) => DeclTy {
+                            fields: Some(
+                                self.ctx
+                                    .class_infos
+                                    .get(key)
+                                    .map(|i| i.fields.clone())
+                                    .unwrap_or_default(),
+                            ),
+                            classes: Some(BTreeSet::from([key.clone()])),
+                            ..DeclTy::default()
+                        },
+                        None => DeclTy::default(),
+                    }
+                }
+                _ => DeclTy::default(),
+            },
+            Expression::CallExpression(c) if !c.optional => match strip_parens(&c.callee) {
+                Expression::Identifier(f) if !self.is_scoped(f.name.as_str()) => {
+                    let name = f.name.as_str();
+                    let found = match self.imported_from.get(name) {
+                        Some((module, exported)) => self
+                            .ctx
+                            .modules
+                            .get(module)
+                            .filter(|m| m.names.contains_key(exported))
+                            .and_then(|m| m.fn_decls.get(exported)),
+                        // J103-UX2 (e5): an adapter function's declared return type.
+                        None if self.adapter_decls.contains_key(name) => {
+                            self.adapter_decls.get(name)
+                        }
+                        None => self
+                            .ctx
+                            .modules
+                            .get(&self.ctx.path)
+                            .and_then(|m| m.fn_decls.get(name)),
+                    };
+                    found.cloned().unwrap_or_default()
+                }
+                _ => DeclTy::default(),
+            },
+            Expression::LogicalExpression(l)
+                if matches!(l.operator, LogicalOperator::Coalesce | LogicalOperator::Or) =>
+            {
+                DeclTy::either(&self.decl_of(&l.left), &self.decl_of(&l.right))
+            }
+            _ => DeclTy::default(),
+        }
+    }
+
+    /// J103-U5 (row 3): the receiver's declared type (`decl_of`) makes `name` a data member: a
+    /// data property of the interface or object type, or a data field of the class. The read
+    /// lowers to `_js_get`, which still refuses at run time a method of the value's actual type.
+    fn decl_field(&self, object: &Expression<'_>, name: &str) -> bool {
+        if matches!(strip_parens(object), Expression::ThisExpression(_)) {
+            return false;
+        }
+        self.decl_of(object)
+            .fields
+            .is_some_and(|fields| fields.contains(name))
+    }
+
+    /// J103-U5 (row 2): `o["k"]` on a receiver declared a string-keyed record (`Record<string,
+    /// T>`, string index signatures only) or proven a plain object (`Fact::dict_`, J103-U3): a
+    /// data read, `_js_get(o, "k")`. TypeScript lets no string, array, `Map` or class instance
+    /// stand for a string-keyed record, and `_js_get` refuses at run time a method of whatever
+    /// does (a builtin prototype's, or a class's through `_js_object_get`). Never a name a plain
+    /// object inherits (`Object.prototype`'s) or a function's (`apply`, `bind`, `call`).
+    fn record_read(&mut self, object: &Expression<'_>, name: &str) -> bool {
+        if OBJECT_PROTO_NAMES.contains(&name) || matches!(name, "apply" | "bind" | "call") {
+            return false;
+        }
+        if matches!(strip_parens(object), Expression::ThisExpression(_)) {
+            return false;
+        }
+        if self.decl_of(object).record {
+            return true;
+        }
         let Expression::Identifier(id) = strip_parens(object) else {
             return false;
+        };
+        let Some(key) = self.var_key(id.name.as_str()) else {
+            return false;
+        };
+        self.current(&key).is_some_and(|f| f.dict_ && !f.top)
+    }
+
+    /// J103-U5 (row 5): the receiver's declared type is one or more classes (compiled, or a class
+    /// adapter row's, read from its module), each NOMINAL (a `private` / `protected` / `#` member,
+    /// so TypeScript lets only its instances and its subclasses' stand there), each declaring
+    /// `name` as its own sync method, and no class of the call or of those modules that extends
+    /// one of them (by name, directly or not) declares `name` async: a call `r.name()` is then a
+    /// sync call, outside the async-member set. CX-8 (`declared_sync`) is the property half.
+    fn sync_receiver(&self, object: &Expression<'_>, name: &str) -> bool {
+        let Some(classes) = self.decl_of(object).classes else {
+            return false;
+        };
+        !classes.is_empty()
+            && classes.iter().all(|key| {
+                let class = key.rsplit('#').next().unwrap_or_default();
+                self.ctx.class_infos.get(key).is_some_and(|info| {
+                    info.nominal
+                        && info.sync_methods.contains(name)
+                        && !self
+                            .ctx
+                            .async_overrides
+                            .contains(&(class.to_string(), name.to_string()))
+                        && !self
+                            .ctx
+                            .async_overrides
+                            .contains(&("*".to_string(), name.to_string()))
+                })
+            })
+    }
+
+    /// The (scope owner, name) a receiver that is a binding was declared under.
+    fn declared_key(&self, object: &Expression<'_>) -> Option<(u32, String)> {
+        let Expression::Identifier(id) = strip_parens(object) else {
+            return None;
         };
         let owner = match self
             .scopes
@@ -1631,11 +2329,9 @@ impl<'s> Lowerer<'s> {
         {
             Some(i) => self.scope_owner[i],
             None if self.globals.contains_key(id.name.as_str()) => MODULE,
-            None => return false,
+            None => return None,
         };
-        self.declared
-            .get(&(owner, id.name.to_string()))
-            .is_some_and(|fields| fields.contains(name))
+        Some((owner, id.name.to_string()))
     }
 
     fn refuse(&mut self, span: Span, construct: impl Into<String>) -> Py {
@@ -1713,7 +2409,24 @@ impl<'s> Lowerer<'s> {
                 }
                 Declaration::FunctionDeclaration(f) => {
                     if let Some(id) = &f.id {
-                        self.declare_global(id.name.as_str(), exported, id.span);
+                        // J103-UM5: an exported kept function is bound to its private kept body;
+                        // the public name is a sync wrapper (`public = "boundary"`) or absent.
+                        if let (true, Some(&wrapper)) =
+                            (f.r#async, self.ctx.kept_public.get(id.name.as_str()))
+                        {
+                            let name = id.name.as_str();
+                            let public = py_name(name, true, false);
+                            let kept = kept_py_name(&public);
+                            self.claim(name, &kept, id.span);
+                            if wrapper {
+                                let owner = format!("{name} (its public sync name)");
+                                self.claim(&owner, &public, id.span);
+                                self.exports.push(public);
+                            }
+                            self.globals.insert(name.to_string(), kept);
+                        } else {
+                            self.declare_global(id.name.as_str(), exported, id.span);
+                        }
                         let public = exported || listed.contains(id.name.as_str());
                         self.add_sig(id.name.as_str(), public, &f.params, id.span);
                         // J89-4a: a generator has one body, untyped (a guarded entry would have
@@ -1727,6 +2440,14 @@ impl<'s> Lowerer<'s> {
                         // J103-C1: an async function is a plain `def`; its calls are awaited.
                         if f.r#async {
                             self.async_fns.insert(id.name.to_string());
+                        }
+                        // J103-UM1: a kept function is an `async def` with one body, untyped (a
+                        // guarded entry would have to await its typed twin).
+                        if f.r#async && self.ctx.kept_fns.contains(id.name.as_str()) {
+                            self.kept_callees.insert(id.name.to_string());
+                            if let Some(sig) = self.sigs.get_mut(id.name.as_str()) {
+                                sig.params.iter_mut().for_each(|p| *p = None);
+                            }
                         }
                     }
                 }
@@ -2032,14 +2753,54 @@ impl<'s> Lowerer<'s> {
     /// under the function's own name that checks the arguments and runs the typed body or the
     /// untyped one (SUBSET.md, Types).
     fn module_function(&mut self, src: &str, source: FnSource<'_, '_>, out: &mut Vec<String>) {
+        // J103-UM2: the function whose observations and hints its body gives.
+        let async_fn = matches!(source, FnSource::Decl(f) if f.r#async);
+        let saved_fn = self.cur_fn.replace((src.to_string(), async_fn));
+        self.promise_locals.clear();
+        self.unconsumed.clear();
+        self.kept_locals.clear();
+        self.host_arrows.clear();
+        self.module_function_inner(src, source, out);
+        self.cur_fn = saved_fn;
+    }
+
+    fn module_function_inner(
+        &mut self,
+        src: &str,
+        source: FnSource<'_, '_>,
+        out: &mut Vec<String>,
+    ) {
         let sig = self.sigs[src].clone();
+        // J103-UM1: the mode its row gives it (`ModuleCtx::kept_fns`, `boundary_fns`).
+        let async_fn = matches!(source, FnSource::Decl(f) if f.r#async);
+        let mode = if async_fn && self.ctx.kept_fns.contains(src) {
+            AsyncMode::Kept
+        } else if async_fn && self.ctx.boundary_fns.contains(src) {
+            AsyncMode::Boundary
+        } else {
+            AsyncMode::Erased
+        };
+        self.next_mode = mode;
         let ret = |typed: bool| Key::Ret {
             name: src.to_string(),
             typed,
         };
         if !sig.typed() {
             self.typed = false;
+            let def_at = out.len();
             self.function_body(&sig.py, source, &[], None, ret(false), out);
+            // J103-UM5: an exported kept function runs work at once (another module's kept body
+            // or a host may await it beside other work, as a kept method), and its public name,
+            // when its row keeps one, is a sync `def` crossing into the kept body.
+            if mode == AsyncMode::Kept
+                && let Some(&wrapper) = self.ctx.kept_public.get(src)
+            {
+                self.observed.concurrent.insert(src.to_string());
+                if wrapper {
+                    let public = py_name(src, true, false);
+                    out.extend(sync_wrapper(&out[def_at], &sig.py, &public, ""));
+                }
+            }
             return;
         }
         let wrapped = self.is_wrapped(src);
@@ -2055,6 +2816,7 @@ impl<'s> Lowerer<'s> {
             self.typed = false;
             let guard = (sig.typed_py.as_str(), sig.params.as_slice());
             let mut untyped = Vec::new();
+            self.next_mode = mode;
             self.function_body(&sig.py, source, &[], Some(guard), ret(false), &mut untyped);
             // J90-P2: when the guarded entry's own body is the typed body line for line (the
             // annotations proved nothing the lowering used), one body serves both names: the
@@ -2145,7 +2907,25 @@ impl<'s> Lowerer<'s> {
         self.push_scope(locals, owner);
         self.rets.push(Some(ret.clone()));
         self.bind_params(params, facts);
-        out.push(format!("def {name}({}):", join_params(&names)));
+        // J103-UM1: a kept function is an `async def`; a boundary stays a `def`.
+        let mode = std::mem::take(&mut self.next_mode);
+        let saved_async_fn = self.async_fn;
+        let saved_concurrent = self.async_concurrent;
+        if mode != AsyncMode::Erased {
+            self.async_fn = Some((mode, self.rets.len(), self.lambda_caps.len(), 0));
+        }
+        // J103-UM2: a kept function the fixpoint found running work at once (`Assume::concurrent`).
+        self.async_concurrent = mode == AsyncMode::Kept
+            && self
+                .cur_fn
+                .as_ref()
+                .is_some_and(|(f, _)| self.assume.concurrent.contains(f));
+        let def = if mode == AsyncMode::Kept {
+            "async def"
+        } else {
+            "def"
+        };
+        out.push(format!("{def} {name}({}):", join_params(&names)));
         let def_at = out.len();
         self.global_writes.push(BTreeSet::new());
         if let Some((typed, admitted)) = guard {
@@ -2199,6 +2979,33 @@ impl<'s> Lowerer<'s> {
             let names: Vec<String> = writes.iter().map(|n| self.globals[n].clone()).collect();
             out.insert(def_at, format!("    global {}", names.join(", ")));
         }
+        // J103-UM1: a row is held to what the body does: a kept function awaits a kept function
+        // (UM2: or runs work at once), a boundary crosses into one.
+        if mode != AsyncMode::Erased
+            && let (Some((_, _, _, 0)), FnSource::Decl(f)) = (self.async_fn, source)
+        {
+            match mode {
+                AsyncMode::Kept => {
+                    self.refuse(
+                        f.span,
+                        "async_kept row for a function that needs no event loop",
+                    );
+                }
+                AsyncMode::Boundary => {
+                    self.refuse(
+                        f.span,
+                        "async_boundary row for a function that awaits no kept function",
+                    );
+                }
+                AsyncMode::Erased => {}
+            }
+        }
+        // J103-UM2: a promise held in a const and never observed.
+        if mode == AsyncMode::Kept {
+            self.unobserved_at_end();
+        }
+        self.async_fn = saved_async_fn;
+        self.async_concurrent = saved_concurrent;
         self.rets.pop();
         self.pop_scope();
         self.in_generator = saved_generator;
@@ -2234,6 +3041,16 @@ impl<'s> Lowerer<'s> {
 
     /// J87: a `return` of `fact` from the innermost body that records its returns.
     fn observe_return(&mut self, fact: Fact) {
+        // J103-U3: a `return` of the nested `def` itself (not of a function nested in it).
+        let depth = self.rets.len();
+        if let Some((at, slot)) = self.ret_facts.last_mut()
+            && *at == depth
+        {
+            *slot = Some(match slot.take() {
+                Some(seen) => seen.meet(&fact),
+                None => fact.clone(),
+            });
+        }
         if let Some(Some(key)) = self.rets.last().cloned() {
             self.observed.observe(key, fact);
         }
@@ -2702,8 +3519,163 @@ impl<'s> Lowerer<'s> {
     // ---------------------------------------------------------------- statements
 
     fn block(&mut self, stmts: &[Statement<'_>], indent: usize, out: &mut Vec<String>) {
-        let mark = self.narrow.len();
+        // J103-UX (F3, UM2 residual 3): a block of a kept body that holds a promise in a `const`
+        // keeps the promises not yet observed in a list (`_js_liveN`; an observation takes its
+        // promise out, `_js_seen`), and a throw that leaves the block runs `_js_unobserved`, which
+        // refuses when one is pending or rejected: Node would report its rejection as unhandled
+        // and exit, Python would never see it.
+        if self.in_kept() && self.block_holds_promise(stmts) {
+            let list = format!("_js_live{}", self.live_count);
+            self.live_count += 1;
+            out.push(format!("{}{list} = []", pad(indent)));
+            out.push(format!("{}try:", pad(indent)));
+            self.live_lists.push(list.clone());
+            self.block_body(stmts, indent + 1, out);
+            self.live_lists.pop();
+            out.push(format!("{}except Exception:", pad(indent)));
+            out.push(format!("{}_js_unobserved({list})", pad(indent + 1)));
+            out.push(format!("{}raise", pad(indent + 1)));
+            return;
+        }
+        self.block_body(stmts, indent, out);
+    }
+
+    /// J103-UX (F3): a top-level `const` of `stmts` bound to a promise (`is_promise_expr`, plus
+    /// what the block itself makes one before it: a promise `const` read as an alias, the call
+    /// of an async arrow it holds in a `const`, a chain on either).
+    fn block_holds_promise(&self, stmts: &[Statement<'_>]) -> bool {
+        let mut arrows: HashSet<&str> = HashSet::new();
+        let mut promises: HashSet<&str> = HashSet::new();
+        let mut found = false;
         for s in stmts {
+            let Statement::VariableDeclaration(v) = s else {
+                continue;
+            };
+            if v.kind != VariableDeclarationKind::Const {
+                continue;
+            }
+            for d in &v.declarations {
+                let (BindingPattern::BindingIdentifier(id), Some(init)) = (&d.id, &d.init) else {
+                    continue;
+                };
+                if let Expression::ArrowFunctionExpression(a) = strip(init)
+                    && a.r#async
+                {
+                    arrows.insert(id.name.as_str());
+                } else if self.promise_init(init, &arrows, &promises) {
+                    promises.insert(id.name.as_str());
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
+    fn promise_init(
+        &self,
+        e: &Expression<'_>,
+        arrows: &HashSet<&str>,
+        promises: &HashSet<&str>,
+    ) -> bool {
+        match strip(e) {
+            Expression::Identifier(id) if promises.contains(id.name.as_str()) => true,
+            Expression::CallExpression(c) => match strip(&c.callee) {
+                Expression::Identifier(id) if arrows.contains(id.name.as_str()) => true,
+                Expression::StaticMemberExpression(m)
+                    if matches!(m.property.name.as_str(), "then" | "catch" | "finally")
+                        && self.promise_init(&m.object, arrows, promises) =>
+                {
+                    true
+                }
+                _ => self.is_promise_expr(e),
+            },
+            _ => self.is_promise_expr(e),
+        }
+    }
+
+    fn block_body(&mut self, stmts: &[Statement<'_>], indent: usize, out: &mut Vec<String>) {
+        let mark = self.narrow.len();
+        for (at, s) in stmts.iter().enumerate() {
+            // J103-U2: `if (typeof x !== 'number') <leaves>` and the rest of the block: the rest
+            // split on the exact type of `x` (`split_number`).
+            if let Statement::IfStatement(i) = s
+                && i.alternate.is_none()
+                && at + 1 < stmts.len()
+                && self.breaks.last() != Some(&BreakTarget::Switch)
+                && leaves(&i.consequent)
+                && let Some((key, x, false)) = self.number_guard(&i.test)
+                && stmts_size(&stmts[at + 1..]) <= SPLIT_MAX_STATEMENTS
+            {
+                let start = out.len();
+                let saved_pre = std::mem::take(&mut self.pre);
+                let saved_indent = std::mem::replace(&mut self.cur_indent, indent);
+                self.condition(&i.test);
+                self.split_number(key, &x, Region::Rest(&stmts[at + 1..]), None, indent, out);
+                out.push(format!("{}else:", pad(indent)));
+                let depth = self.narrow.len();
+                self.narrow_on(&i.test, true);
+                self.body(&i.consequent, indent + 1, out);
+                self.narrow.truncate(depth);
+                self.cur_indent = saved_indent;
+                let pre = std::mem::replace(&mut self.pre, saved_pre);
+                if !pre.is_empty() {
+                    out.splice(start..start, pre);
+                }
+                break;
+            }
+            // J103-U3: `if (T) <leaves>` and the rest of the block, `T` an `object_guard` on `x`
+            // false for a `dict`: the rest under `x: dict`, then `elif T: <leaves>`, then the rest
+            // as before.
+            if let Statement::IfStatement(i) = s
+                && i.alternate.is_none()
+                && at + 1 < stmts.len()
+                && self.breaks.last() != Some(&BreakTarget::Switch)
+                && leaves(&i.consequent)
+                && let Some((key, _, false)) = self.object_guard(&i.test, i.span.start)
+                && stmts_size(&stmts[at + 1..]) <= SPLIT_MAX_STATEMENTS
+            {
+                let start = out.len();
+                let saved_pre = std::mem::take(&mut self.pre);
+                let saved_indent = std::mem::replace(&mut self.cur_indent, indent);
+                let x = match &key {
+                    Key::Var { name, .. } => py_name(name, false, false),
+                    Key::Ret { .. } => unreachable!("object_guard answers a binding"),
+                };
+                let depth = self.narrow.len();
+                let (lines, gained) = self.dict_copy(&x, |me, lines| {
+                    lines.push(format!("{}if type({x}) is dict:", pad(indent)));
+                    me.narrow_on(&i.test, false);
+                    me.narrow.push((key.clone(), Fact::dict()));
+                    me.lower_region(&Region::Rest(&stmts[at + 1..]), indent + 1, lines);
+                    me.narrow.truncate(depth);
+                });
+                if !gained {
+                    // Nothing read as a `dict`: the block as before.
+                    self.cur_indent = saved_indent;
+                    self.pre = saved_pre;
+                    self.stmt(s, indent, out);
+                    if exits(&i.consequent) {
+                        self.narrow_on(&i.test, false);
+                    }
+                    continue;
+                }
+                out.extend(lines);
+                let test = self.condition(&i.test);
+                out.push(format!("{}elif {test}:", pad(indent)));
+                self.narrow_on(&i.test, true);
+                self.body(&i.consequent, indent + 1, out);
+                self.narrow.truncate(depth);
+                out.push(format!("{}else:", pad(indent)));
+                self.narrow_on(&i.test, false);
+                self.lower_region(&Region::Rest(&stmts[at + 1..]), indent + 1, out);
+                self.narrow.truncate(depth);
+                self.cur_indent = saved_indent;
+                let pre = std::mem::replace(&mut self.pre, saved_pre);
+                if !pre.is_empty() {
+                    out.splice(start..start, pre);
+                }
+                break;
+            }
             self.stmt(s, indent, out);
             // J87: after `if (<test>) <exits>`, the rest of the block runs only when the test
             // was false.
@@ -2792,19 +3764,119 @@ impl<'s> Lowerer<'s> {
                     out.push(format!("{p}return"));
                 }
             }
+            // J103-U4: a constructor's `return;` ends `__init__` (which answers `None`); a value
+            // returned from an Error subclass's constructor is refused (JS would answer it from
+            // `new`).
+            Statement::ReturnStatement(r)
+                if let Some((depth, is_error)) = self.ctor
+                    && depth == self.rets.len()
+                    && (is_error || r.argument.is_none()) =>
+            {
+                if r.argument.is_some() {
+                    self.refuse(r.span, "return of a value in a constructor");
+                } else {
+                    out.push(format!("{p}return"));
+                }
+            }
             Statement::ReturnStatement(r) => match &r.argument {
                 Some(arg) => {
                     // J91-3 (#341): `return x` hands the caller `x` (`Seal::Return`).
                     self.seal_next(arg, Seal::Return);
                     let value = self.expr(arg);
                     self.observe_return(value.fact());
+                    self.unobserved_before(r.span);
                     out.push(format!("{p}return {}", value.code));
                 }
                 None => {
                     self.observe_return(Fact::default());
+                    self.unobserved_before(r.span);
                     out.push(format!("{p}return _JS_UNDEFINED"));
                 }
             },
+            // J103-U3: `if (T) A else B`, `T` an `object_guard` on `x`: first the branch a `dict`
+            // takes, under `x: dict`, then the statement as before, its `if` an `elif`. `T` reads
+            // only `x` and calls only `Array.isArray`, so not evaluating it for a `dict` is not
+            // observable.
+            Statement::IfStatement(i)
+                if let Some((key, x, when)) = self.object_guard(&i.test, i.span.start)
+                    && let Some(taken) = if when {
+                        Some(&i.consequent)
+                    } else {
+                        i.alternate.as_ref()
+                    }
+                    && stmt_size(taken) <= SPLIT_MAX_STATEMENTS =>
+            {
+                let (lines, gained) = self.dict_copy(&x, |me, lines| {
+                    me.dict_branch(&key, &i.test, when, taken, indent, lines);
+                });
+                // A copy that read nothing as a `dict` is dropped: the statement as before.
+                if gained {
+                    out.extend(lines);
+                }
+                let start = out.len();
+                let saved = self.dict_split_general.replace(i.span.start);
+                self.stmt_inner(s, indent, out);
+                self.dict_split_general = saved;
+                if !gained {
+                    return;
+                }
+                let head = format!("{p}if ");
+                if out.get(start).is_some_and(|l| l.starts_with(&head)) {
+                    out[start] = format!("{p}elif {}", &out[start][head.len()..]);
+                } else {
+                    // Not an `if` line first (a lowering that writes another statement): the
+                    // general copy, as it is, under `else:`.
+                    for line in &mut out[start..] {
+                        if !line.is_empty() {
+                            line.insert_str(0, "    ");
+                        }
+                    }
+                    out.insert(start, format!("{p}else:"));
+                    if out.len() == start + 1 {
+                        out.push(format!("{p}    pass"));
+                    }
+                }
+            }
+            // J103-U2: `if (typeof x === 'number') N else O` (or `!==` with `N` the alternate):
+            // `N` split on the exact type of `x` (`split_number`), then `O`.
+            Statement::IfStatement(i)
+                if let Some((key, x, positive)) = self.number_guard(&i.test)
+                    && let Some(number) = if positive {
+                        Some(&i.consequent)
+                    } else {
+                        i.alternate.as_ref()
+                    }
+                    && stmt_size(number) <= SPLIT_MAX_STATEMENTS =>
+            {
+                self.condition(&i.test);
+                let narrow = positive.then_some(&i.test);
+                self.split_number(key, &x, Region::Body(number), narrow, indent, out);
+                let mark = self.narrow.len();
+                if !positive {
+                    out.push(format!("{p}else:"));
+                    self.narrow_on(&i.test, true);
+                    self.body(&i.consequent, indent + 1, out);
+                    self.narrow.truncate(mark);
+                    return;
+                }
+                let mut alternate = i.alternate.as_ref();
+                while let Some(alt) = alternate {
+                    if let Statement::IfStatement(next) = alt {
+                        let test = self.condition(&next.test);
+                        out.push(format!("{p}elif {test}:"));
+                        self.narrow_on(&next.test, true);
+                        self.body(&next.consequent, indent + 1, out);
+                        self.narrow.truncate(mark);
+                        alternate = next.alternate.as_ref();
+                    } else {
+                        out.push(format!("{p}else:"));
+                        self.narrow_on(&i.test, false);
+                        self.body(alt, indent + 1, out);
+                        self.narrow.truncate(mark);
+                        alternate = None;
+                    }
+                }
+            }
             Statement::IfStatement(i) => {
                 let test = self.condition(&i.test);
                 out.push(format!("{p}if {test}:"));
@@ -2827,7 +3899,11 @@ impl<'s> Lowerer<'s> {
                     if let Statement::IfStatement(next) = alt {
                         let test = self.condition(&next.test);
                         out.push(format!("{p}elif {test}:"));
+                        // J103-U2: the consequent of an `else if` runs only when its test was true.
+                        let mark = self.narrow.len();
+                        self.narrow_on(&next.test, true);
                         self.body(&next.consequent, indent + 1, out);
+                        self.narrow.truncate(mark);
                         alternate = next.alternate.as_ref();
                     } else {
                         out.push(format!("{p}else:"));
@@ -2871,10 +3947,12 @@ impl<'s> Lowerer<'s> {
                     .find(|(name, _)| name == id.name.as_str())
                     .map(|(_, tmp)| tmp.clone())
                     .expect("matched above");
+                self.unobserved_before(t.span);
                 out.push(format!("{p}raise {caught}"));
             }
             Statement::ThrowStatement(t) => {
                 let value = self.expr(&t.argument);
+                self.unobserved_before(t.span);
                 if self.is_error_construction(&t.argument) {
                     out.push(format!("{p}raise {}", value.code));
                 } else {
@@ -2889,6 +3967,7 @@ impl<'s> Lowerer<'s> {
                 } else if self.breaks.last() == Some(&BreakTarget::Switch) {
                     self.refuse(b.span, "break that does not end its switch case");
                 } else {
+                    self.unobserved_before(b.span);
                     out.push(format!("{p}break"));
                 }
             }
@@ -2896,6 +3975,7 @@ impl<'s> Lowerer<'s> {
                 if c.label.is_some() {
                     self.refuse(c.span, "labelled continue");
                 } else {
+                    self.unobserved_before(c.span);
                     out.push(format!("{p}continue"));
                 }
             }
@@ -2911,6 +3991,225 @@ impl<'s> Lowerer<'s> {
             }
             other => {
                 self.refuse(other.span(), statement_kind(other));
+            }
+        }
+    }
+
+    /// J103-U3: `dict_read`, counting a read of a name the current `split_dict` copy proves.
+    fn dict_read(&mut self, object: &Py, key: &str) -> Option<Py> {
+        let read = dict_read(object, key)?;
+        if self.dict_split_names.contains(&object.code) {
+            self.dict_split_hits += 1;
+        }
+        Some(read)
+    }
+
+    /// J103-U3: lower `f` as a `split_dict` copy proving `x` a `dict`: its lines, and whether it
+    /// read `x` (or an alias) as one at least once. A copy that does not gains nothing and is
+    /// dropped by the caller (its refusals with it: the general copy records the same ones).
+    fn dict_copy(
+        &mut self,
+        x: &str,
+        f: impl FnOnce(&mut Self, &mut Vec<String>),
+    ) -> (Vec<String>, bool) {
+        let names = std::mem::replace(&mut self.dict_split_names, vec![x.to_string()]);
+        let hits = std::mem::replace(&mut self.dict_split_hits, 0);
+        let refusals = self.refusals.len();
+        let mut lines = Vec::new();
+        f(self, &mut lines);
+        let gained = self.dict_split_hits > 0;
+        if !gained {
+            self.refusals.truncate(refusals);
+        }
+        self.dict_split_names = names;
+        self.dict_split_hits = hits;
+        (lines, gained)
+    }
+
+    /// J103-U3: the arguments of `BigInt(...)` are exactly `Math.trunc(y)`, `y` a name whose read
+    /// is proven a finite float (and not optimistic): `y`'s Python code.
+    fn finite_float_trunc(&mut self, args: &[Argument<'_>]) -> Option<String> {
+        let [arg] = args else { return None };
+        let Expression::CallExpression(t) = strip(arg.as_expression()?) else {
+            return None;
+        };
+        let Expression::StaticMemberExpression(m) = strip(&t.callee) else {
+            return None;
+        };
+        if t.optional
+            || m.optional
+            || m.property.name != "trunc"
+            || !matches!(strip(&m.object), Expression::Identifier(o) if o.name == "Math")
+            || self.is_local("Math")
+        {
+            return None;
+        }
+        let [inner] = t.arguments.as_slice() else {
+            return None;
+        };
+        let inner = inner.as_expression()?;
+        if !matches!(strip(inner), Expression::Identifier(_)) {
+            return None;
+        }
+        let y = self.expr(inner);
+        (y.is_f64 && y.is_num && y.is_double && y.is_finite && !y.top && is_name(&y.code))
+            .then_some(y.code)
+    }
+
+    /// J103-U3 (J103-D9 design (c)): a test that contains `typeof x === 'object'` (or `!==`) and is
+    /// otherwise made only of `typeof x` against a string, `x` against `null` / `undefined`,
+    /// `Array.isArray(x)`, `!`, `&&` and `||`, all of one local binding `x` nothing assigns: its
+    /// key, its Python name, and the value the whole test has when `type(x) is dict` (every part
+    /// is then decided: `typeof` says `object`, `x` is neither nullish nor an array). Not when `x`
+    /// is already proven a `dict`, nor for the statement `split_dict` is lowering generally.
+    fn object_guard(&mut self, test: &Expression<'_>, span: u32) -> Option<(Key, String, bool)> {
+        if self.dict_split_general == Some(span) {
+            return None;
+        }
+        let name = typeof_object_name(test)?;
+        if !self.is_scoped(&name) || self.catch_params.iter().any(|(n, _)| *n == name) {
+            return None;
+        }
+        if self.is_local("Array") || self.is_local("undefined") {
+            return None;
+        }
+        let when = dict_decides(test, &name)?;
+        let Expression::Identifier(_) = find_typeof_arg(test)? else {
+            return None;
+        };
+        let key = self.narrowable(find_typeof_arg(test)?)?;
+        if self.current(&key).is_some_and(|f| !f.top && f.dict_) {
+            return None;
+        }
+        Some((key, py_name(&name, false, false), when))
+    }
+
+    /// J103-U3: the branch a `dict` takes through `if (<object_guard>) ...`, under `x: dict`.
+    fn dict_branch(
+        &mut self,
+        key: &Key,
+        test: &Expression<'_>,
+        when: bool,
+        body: &Statement<'_>,
+        indent: usize,
+        out: &mut Vec<String>,
+    ) {
+        let x = match key {
+            Key::Var { name, .. } => py_name(name, false, false),
+            Key::Ret { .. } => unreachable!("object_guard answers a binding"),
+        };
+        out.push(format!("{}if type({x}) is dict:", pad(indent)));
+        let mark = self.narrow.len();
+        self.narrow_on(test, when);
+        self.narrow.push((key.clone(), Fact::dict()));
+        self.body(body, indent + 1, out);
+        self.narrow.truncate(mark);
+    }
+
+    /// J103-U2: `typeof x === 'number'` / `!==` (either side), `x` a local binding nothing assigns
+    /// (`narrowable`) and not already proven a safe int or a float: its key, its Python name, and
+    /// whether the test is true for a number.
+    fn number_guard(&mut self, test: &Expression<'_>) -> Option<(Key, String, bool)> {
+        let Expression::BinaryExpression(b) = strip_parens(test) else {
+            return None;
+        };
+        let positive = match b.operator {
+            BinaryOperator::StrictEquality => true,
+            BinaryOperator::StrictInequality => false,
+            _ => return None,
+        };
+        for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+            let (Expression::UnaryExpression(u), Expression::StringLiteral(s)) =
+                (strip_parens(side), strip_parens(other))
+            else {
+                continue;
+            };
+            if u.operator != UnaryOperator::Typeof || s.value.as_str() != Some("number") {
+                continue;
+            }
+            let Expression::Identifier(id) = strip_parens(&u.argument) else {
+                return None;
+            };
+            let name = id.name.as_str();
+            if !self.is_scoped(name) || self.catch_params.iter().any(|(n, _)| n == name) {
+                return None;
+            }
+            let key = self.narrowable(&u.argument)?;
+            if self
+                .current(&key)
+                .is_some_and(|f| !f.top && (f.int_ || f.f64))
+            {
+                return None;
+            }
+            return Some((key, py_name(name, false, false), positive));
+        }
+        None
+    }
+
+    /// J103-U2 (J103-D9 design (a)): what runs when `x` is a number, three times, each under what
+    /// its test proves of `x`:
+    ///
+    /// ```text
+    /// if type(x) is int and -2**53 <= x <= 2**53:   N   (x: int_, a safe int)
+    /// elif type(x) is float:                       N   (x: f64)
+    /// elif _js_is_number(x):                       N   (as before: an int past 2**53, a subclass)
+    /// ```
+    ///
+    /// Each test implies `_js_is_number(x)`, and a bool fails `type(x) is int`, so exactly the
+    /// values the guard admitted run `N`, and each copy only under facts its test checked. The
+    /// caller emits the rest (`else:` ...). A refusal in the first two copies is one the third
+    /// records too. `narrow`: the guard itself, narrowed true over each copy (as the general
+    /// lowering does for a consequent).
+    fn split_number(
+        &mut self,
+        key: Key,
+        x: &str,
+        region: Region<'_, '_>,
+        narrow: Option<&Expression<'_>>,
+        indent: usize,
+        out: &mut Vec<String>,
+    ) {
+        let p = pad(indent);
+        let refusals = self.refusals.len();
+        let tests = [
+            (
+                format!("if type({x}) is int and -9007199254740992 <= {x} <= 9007199254740992:"),
+                Some(Fact::int()),
+            ),
+            (format!("elif type({x}) is float:"), Some(Fact::f64())),
+        ];
+        for (test, fact) in tests {
+            out.push(format!("{p}{test}"));
+            let mark = self.narrow.len();
+            if let Some(t) = narrow {
+                self.narrow_on(t, true);
+            }
+            if let Some(fact) = fact {
+                self.narrow.push((key.clone(), fact));
+            }
+            self.lower_region(&region, indent + 1, out);
+            self.narrow.truncate(mark);
+        }
+        self.refusals.truncate(refusals);
+        out.push(format!("{p}elif _js_is_number({x}):"));
+        let mark = self.narrow.len();
+        if let Some(t) = narrow {
+            self.narrow_on(t, true);
+        }
+        self.lower_region(&region, indent + 1, out);
+        self.narrow.truncate(mark);
+    }
+
+    /// J103-U2: a region `split_number` copies: a statement (a branch), or the rest of a block.
+    fn lower_region(&mut self, region: &Region<'_, '_>, indent: usize, out: &mut Vec<String>) {
+        match region {
+            Region::Body(s) => self.body(s, indent, out),
+            Region::Rest(stmts) => {
+                let start = out.len();
+                self.block(stmts, indent, out);
+                if out.len() == start {
+                    out.push(format!("{}pass", pad(indent)));
+                }
             }
         }
     }
@@ -4011,6 +5310,13 @@ impl<'s> Lowerer<'s> {
             };
             let name = py_name(id.name.as_str(), false, false);
             self.declare_annotation(id.name.as_str(), d.type_annotation.as_deref());
+            // J103-U5: an unannotated binding is declared what its initializer declares.
+            if d.type_annotation.is_none()
+                && let Some(init) = &d.init
+            {
+                let decl = self.decl_of(init);
+                self.declare_decl(id.name.as_str(), decl);
+            }
             // J103-CX: a binding annotated Promise-callable may be bound to one.
             if self.async_locals.contains(id.name.as_str())
                 && let Some(init) = &d.init
@@ -4066,10 +5372,42 @@ impl<'s> Lowerer<'s> {
             {
                 self.fresh_arrays.insert(key);
             }
+            // J103-UM2: a kept function's `const p = <promise>`: the promise held (an eager
+            // task), observed later in its block.
+            if v.kind == VariableDeclarationKind::Const
+                && self.in_kept()
+                && let Some(init) = &d.init
+                && self.is_promise_expr(init)
+            {
+                self.note_concurrent();
+                self.promise_slots.insert(strip(init).span());
+                let value = self.expr(init);
+                self.bind_decl(id.name.as_str(), Fact::default());
+                out.push(format!("{p}{name} = {}", value.code));
+                // J103-UX (F3): held in its block's live list until it is observed.
+                if let Some(list) = self.live_lists.last().cloned() {
+                    out.push(format!("{p}{list}.append({name})"));
+                    self.live_of.insert(id.name.to_string(), list);
+                }
+                self.promise_locals.insert(id.name.to_string());
+                self.unconsumed.push((id.name.to_string(), indent, d.span));
+                continue;
+            }
             // J86: `const f = (...) => ...` inside a function is a nested `def` (a closure).
             if let (Some(Expression::ArrowFunctionExpression(a)), VariableDeclarationKind::Const) =
                 (&d.init, v.kind)
             {
+                // J103-UM2: in a kept function, an async arrow is an `async def` its calls start.
+                if a.r#async && self.in_kept() {
+                    self.note_concurrent();
+                    self.kept_locals.insert(id.name.to_string());
+                } else if a.r#async && self.registers {
+                    // J103-UM3: held for a host callback: an `async def` whose reads are policed.
+                    self.kept_locals.insert(id.name.to_string());
+                    self.host_arrows.insert(id.name.to_string());
+                    self.host_async = true;
+                    self.note_host_concurrent(None);
+                }
                 // J91-3 (#341): the nested function's scope is `a.span.start` (`nested_def`).
                 if let Some(key) = self.var_key(id.name.as_str()) {
                     self.observed.closures.insert(a.span.start, key);
@@ -4101,6 +5439,8 @@ impl<'s> Lowerer<'s> {
                 && self
                     .var_key(id.name.as_str())
                     .is_some_and(|key| !self.assume.unsealed.contains(&key));
+            // J103-U3: what an alias `const y = x` of a proven `dict` keeps (below).
+            let alias = fact.shallow();
             if held && let Some(key) = self.var_key(id.name.as_str()) {
                 self.observed.declared.insert(key.clone());
                 self.observed.observe(key, fact);
@@ -4112,6 +5452,25 @@ impl<'s> Lowerer<'s> {
             }
             out.push(format!("{p}{name} = {value}"));
             self.hoist_line(id.name.as_str(), indent, out);
+            // J103-U3: `const y = x`, `x` read as a proven `dict` here (in the copy `split_dict`
+            // lowers under `x: dict`), `y` a `const` nothing assigns: `y` is that `dict` for the
+            // rest of the block. (Its binding's own fact is met with the other copy's.)
+            if v.kind == VariableDeclarationKind::Const
+                && alias.dict_
+                && !alias.top
+                && matches!(d.init.as_ref().map(strip), Some(Expression::Identifier(_)))
+                && let Some(key) = self.var_key(id.name.as_str())
+                && self.narrowable_key(&key)
+            {
+                self.narrow.push((key, alias));
+                if let Some(Expression::Identifier(src)) = d.init.as_ref().map(strip)
+                    && self
+                        .dict_split_names
+                        .contains(&py_name(src.name.as_str(), false, false))
+                {
+                    self.dict_split_names.push(name.clone());
+                }
+            }
         }
     }
 
@@ -4164,6 +5523,10 @@ impl<'s> Lowerer<'s> {
         };
         if declared && a.operator == AssignmentOperator::Assign {
             self.allow_async_read(&a.right);
+            // J103-UM3: a kept body's Promise-callable binding stored in a member.
+            if self.in_kept() && matches!(&a.left, AssignmentTarget::StaticMemberExpression(_)) {
+                self.mark_names(&a.right, false);
+            }
         }
         let op = match a.operator {
             AssignmentOperator::Assign => None,
@@ -4197,6 +5560,24 @@ impl<'s> Lowerer<'s> {
             {
                 let target = self.this_member(m.property.name.as_str(), m.span);
                 let value = self.assigned_value(op, target.clone(), &a.right);
+                // J103-UX (review F2): in a `[[python_args]]` class's own constructor, a Python
+                // subclass's `name` (set before `super().__init__`, a class attribute, a property)
+                // is its own, as on the v0.40 `Exception` base.
+                if op.is_none()
+                    && self.python_args_ctor
+                    && self.ctor.is_some_and(|(depth, _)| depth == self.rets.len())
+                    && let Some(attr) = target.code.strip_prefix("self.")
+                    && attr
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                {
+                    out.push(format!(
+                        "{p}_js_init_own(self, {}, {})",
+                        py_str(attr),
+                        value.code
+                    ));
+                    return;
+                }
                 out.push(format!("{p}{} = {}", target.code, value.code));
             }
             // J89-4a: `re.lastIndex = n` (a `g` regex's position): the subset models no
@@ -4333,7 +5714,13 @@ impl<'s> Lowerer<'s> {
     fn for_of(&mut self, f: &ForOfStatement<'_>, indent: usize, out: &mut Vec<String>) {
         let p = pad(indent);
         if f.r#await {
-            self.refuse(f.span, "for await");
+            let depth = self.rets.len();
+            if matches!(self.async_fn, Some((AsyncMode::Kept, at, _, _)) if at == depth) {
+                self.for_await(f, indent, out);
+            } else {
+                let construct = self.keep_hint("for await");
+                self.refuse(f.span, construct);
+            }
             return;
         }
         let ForStatementLeft::VariableDeclaration(v) = &f.left else {
@@ -4508,6 +5895,75 @@ impl<'s> Lowerer<'s> {
         self.breaks.pop();
     }
 
+    /// J103-UM2: `for await (const x of it)` in a kept function: `_JsForAwait` over an array
+    /// literal (its members observed) or a call's answer (a list, or an async iterator), each step
+    /// awaited as JS awaits it, and an iterator left early (break, return, a throw in the body)
+    /// closed by the `async with` it is entered by (`__aexit__`: no `await` in an `except` or a
+    /// `finally`, which mypyc 2.4.1 compiles losing the exception being handled).
+    fn for_await(&mut self, f: &ForOfStatement<'_>, indent: usize, out: &mut Vec<String>) {
+        let p = pad(indent);
+        self.note_concurrent();
+        let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+            self.refuse(f.left.span(), "for await over anything but a const name");
+            return;
+        };
+        let id = match (v.kind, v.declarations.as_slice()) {
+            (VariableDeclarationKind::Const, [d]) => match &d.id {
+                BindingPattern::BindingIdentifier(id) => id,
+                _ => {
+                    self.refuse(v.span, "for await over anything but a const name");
+                    return;
+                }
+            },
+            _ => {
+                self.refuse(v.span, "for await over anything but a const name");
+                return;
+            }
+        };
+        // The call's name as V8 prints it in its TypeError (`f(...)`), None for an array literal.
+        let call = match strip(&f.right) {
+            Expression::ArrayExpression(array) => {
+                for element in &array.elements {
+                    if let Some(e) = element.as_expression() {
+                        self.promise_slots.insert(strip(e).span());
+                    }
+                }
+                "None".to_string()
+            }
+            Expression::CallExpression(c) => {
+                py_str(&format!("{}(...)", self.text(c.callee.span())))
+            }
+            other => {
+                self.refuse(
+                    other.span(),
+                    "for await over anything but an array literal or a call",
+                );
+                return;
+            }
+        };
+        let right = self.expr(&f.right);
+        self.unobserved_before(f.span);
+        let n = self.tmp;
+        self.tmp += 1;
+        let it = format!("_js_l{n}");
+        let name = py_name(id.name.as_str(), false, false);
+        self.bind(id.name.as_str(), Fact::default());
+        if let Some(key) = self.var_key(id.name.as_str()) {
+            self.consts.insert(key);
+        }
+        out.push(format!(
+            "{p}async with _JsForAwait({}, {call}) as {it}:",
+            right.code
+        ));
+        out.push(format!("{p}    while True:"));
+        out.push(format!("{p}        {name} = await {it}.next()"));
+        out.push(format!("{p}        if {name} is _JS_DONE:"));
+        out.push(format!("{p}            break"));
+        self.breaks.push(BreakTarget::Loop);
+        self.body(&f.body, indent + 2, out);
+        self.breaks.pop();
+    }
+
     /// An expression in a condition slot: a Python bool, through `_js_truthy` unless it already is.
     fn condition(&mut self, e: &Expression<'_>) -> String {
         self.allow_async_read(e);
@@ -4518,6 +5974,12 @@ impl<'s> Lowerer<'s> {
     // ---------------------------------------------------------------- expressions
 
     fn expr(&mut self, e: &Expression<'_>) -> Py {
+        // J103-U4: `this.x`, `this.m()`, `this[k]` in the arguments of a constructor's `super(...)`.
+        if self.before_super
+            && let Some(span) = this_root(e)
+        {
+            return self.refuse(span, "this before super(...)");
+        }
         let since = self.fact_seq;
         let value = self.expr_inner(e);
         self.hot(value, since)
@@ -4878,6 +6340,40 @@ impl<'s> Lowerer<'s> {
             Expression::TemplateLiteral(t) => self.template(t),
             Expression::Identifier(id) => {
                 let name = id.name.as_str();
+                // J103-UM3: an async arrow held for a host callback is handed to one, or to a kept
+                // call's Promise-callable parameter in a kept body; a kept function is a value
+                // only where a host callback is.
+                if self.is_scoped(name) && self.host_arrows.contains(name) {
+                    if self.callback_slots.contains(&id.span) || self.kept_args.contains(&id.span) {
+                        return self.resolve(name, id.span);
+                    }
+                    return self.refuse(id.span, HOST_ARROW_READ_REFUSAL);
+                }
+                if !self.is_scoped(name)
+                    && self.callback_slots.contains(&id.span)
+                    && self.ctx.kept_fns.contains(name)
+                {
+                    return self.resolve(name, id.span);
+                }
+                if self.async_locals.contains(name) && self.kept_escape.contains(&id.span) {
+                    return self.refuse(id.span, KEPT_BINDING_ESCAPE_REFUSAL);
+                }
+                // J103-UM2: a kept function's async arrow is only ever called; its promise held in
+                // a const is read only where it is observed.
+                if self.is_scoped(name) && self.kept_locals.contains(name) {
+                    return self.refuse(id.span, "async function used as a value (it may only be called, as the operand of await)");
+                }
+                if self.is_scoped(name) && self.promise_locals.contains(name) {
+                    if !self.promise_slots.contains(&id.span) {
+                        return self.refuse(id.span, PROMISE_LOCAL_READ_REFUSAL);
+                    }
+                    self.consume_local(name);
+                    // J103-UX (F3): observed here, so out of its block's live list.
+                    if let Some(list) = self.live_of.get(name).cloned() {
+                        let held = self.resolve(name, id.span);
+                        return Py::atom(format!("_js_seen({list}, {})", held.code));
+                    }
+                }
                 // J103-C1: an async function (or a Promise adapter) is only ever called, so every
                 // call of it is seen and awaited; `Promise` itself is not in the subset.
                 if !self.is_scoped(name) && self.async_fns.contains(name) {
@@ -4931,10 +6427,30 @@ impl<'s> Lowerer<'s> {
                 if m.optional {
                     return self.refuse(m.span, "optional chaining");
                 }
+                // J103-UM4: a held field is read only in its class's kept methods.
+                if let Some(refused) = self.held_read(m) {
+                    return refused;
+                }
+                // J103-U4: `new.target.name` in a constructor: the constructing class's name.
+                if let Expression::NewTarget(_) = strip(&m.object) {
+                    if m.property.name == "name"
+                        && self.ctor.is_some_and(|(depth, _)| depth == self.rets.len())
+                    {
+                        return Py {
+                            is_str: true,
+                            ..Py::atom("_js_new_target_name(self)")
+                        };
+                    }
+                    return self.refuse(
+                        m.span,
+                        "new.target other than new.target.name in a constructor",
+                    );
+                }
                 // J103-C1: an async member is only ever called (`call` sees every call of it).
                 // J103-CX: or read where `allow_async_read` allows it (a `null` or truth test).
                 if self.ctx.async_members.contains(m.property.name.as_str())
                     && !self.async_read_ok.contains(&m.span)
+                    && !self.declared_sync(&m.object, m.property.name.as_str(), false)
                 {
                     return self.refuse(m.span, ASYNC_MEMBER_REFUSAL);
                 }
@@ -5029,6 +6545,9 @@ impl<'s> Lowerer<'s> {
                 // J87: unless the receiver's declared type makes the member a data field.
                 if self.is_method_name(&m.object, m.property.name.as_str())
                     && !self.declared_data(&m.object, m.property.name.as_str())
+                    && !self.declared_sync(&m.object, m.property.name.as_str(), true)
+                    && !self.match_data(&m.object, m.property.name.as_str())
+                    && !self.decl_field(&m.object, m.property.name.as_str())
                 {
                     let construct = method_as_value(m.property.name.as_str());
                     return self.refuse(m.span, construct);
@@ -5104,7 +6623,10 @@ impl<'s> Lowerer<'s> {
                     "length" => Py::atom(format!("_js_len({})", object.code)),
                     "size" => Py::atom(format!("_js_size({})", object.code)),
                     prop => {
-                        let read = Py::atom(format!("_js_get({}, {})", object.code, py_str(prop)));
+                        // J103-U3: a receiver proven a `dict` (`dict_read`).
+                        let read = self.dict_read(&object, prop).unwrap_or_else(|| {
+                            Py::atom(format!("_js_get({}, {})", object.code, py_str(prop)))
+                        });
                         self.frozen_member(&object, read)
                     }
                 }
@@ -5164,6 +6686,8 @@ impl<'s> Lowerer<'s> {
                     && let Some(name) = key.value.as_str()
                     && self.is_method_name(&m.object, name)
                     && !self.declared_data(&m.object, name)
+                    && !self.decl_field(&m.object, name)
+                    && !self.record_read(&m.object, name)
                 {
                     let construct = method_as_value(name);
                     return self.refuse(m.span, construct);
@@ -5188,6 +6712,13 @@ impl<'s> Lowerer<'s> {
                 if object.top || key.top {
                     return Py::atom(format!("_js_get({}, {})", object.code, key.code))
                         .with_fact(None);
+                }
+                // J103-U3: `o['k']`, `o` proven a `dict` (`dict_read`).
+                if let Expression::StringLiteral(k) = strip(&m.expression)
+                    && let Some(k) = k.value.as_str()
+                    && let Some(read) = self.dict_read(&object, k)
+                {
+                    return self.frozen_member(&object, read);
                 }
                 // J94-4P: a module `const` bound to a plain object literal (`plain_objects`, a
                 // `dict` whatever was done to it) read by a name proven a `str`: the dict's own
@@ -5327,7 +6858,9 @@ impl<'s> Lowerer<'s> {
             // by `nested_def`, inside a loop.
             Expression::ArrowFunctionExpression(a) => self.hoisted_arrow(a),
             Expression::ThisExpression(t) => {
-                if self.class_ctx.is_some() {
+                if self.before_super {
+                    self.refuse(t.span, "this before super(...)")
+                } else if self.class_ctx.is_some() {
                     Py {
                         pure: true,
                         ..Py::atom("self")
@@ -5343,13 +6876,93 @@ impl<'s> Lowerer<'s> {
                 if self.rets.is_empty() {
                     return self.refuse(a.span, "await outside an async function");
                 }
+                // J103-UM2: the async functions whose body awaits (an erased one runs its awaits
+                // at once in Python), observed only where a kept function could wait on one.
+                if !self.ctx.kept_fns.is_empty()
+                    && let Some((f, _)) = &self.cur_fn
+                {
+                    self.observed.awaiting.insert(f.clone());
+                }
+                let depth = self.rets.len();
+                if matches!(self.async_fn, Some((AsyncMode::Kept, at, _, _)) if at == depth) {
+                    // The operand is where a kept function observes a promise.
+                    self.promise_slots.insert(strip(&a.argument).span());
+                    if self.async_concurrent {
+                        return self.concurrent_await(a);
+                    }
+                    // J103-UM3: the await of a call through a Promise-callable binding is a real
+                    // one (`concurrent_await`): the function runs work at once.
+                    if let Expression::CallExpression(c) = strip(&a.argument)
+                        && self.is_promise_binding(&c.callee)
+                    {
+                        self.note_concurrent();
+                    }
+                }
                 let saved = self.awaited_call.take();
+                let mut kept = false;
                 if let Expression::CallExpression(c) = strip(&a.argument) {
                     self.awaited_call = Some(c.span);
+                    kept = self.is_kept_callee(&c.callee);
+                    if kept {
+                        self.note_kept_edge(&c.callee);
+                    }
                 }
                 let value = self.expr(&a.argument);
                 self.awaited_call = saved;
-                value
+                if !kept {
+                    // J103-UX3 (M2): erased, the await of a call through a VALUE (a
+                    // Promise-callable parameter, a field, a local) is the call itself. In a host
+                    // file that keeps functions that value may be an `async def` (the one a kept
+                    // chain is handed): its coroutine is run to its end where a boundary awaits it
+                    // (`_js_cross`: the boundary's row names the crossing), and refused anywhere
+                    // else (`_js_erased`), never left un-awaited.
+                    if self.ctx.mixed
+                        && let Expression::CallExpression(c) = strip(&a.argument)
+                        && self.calls_a_value(&c.callee)
+                    {
+                        let depth = self.rets.len();
+                        let crossing = matches!(
+                            self.async_fn,
+                            Some((AsyncMode::Boundary, at, ..)) if at == depth
+                        );
+                        let helper = if crossing { "_js_cross" } else { "_js_erased" };
+                        return Py::atom(format!("{helper}({})", value.code));
+                    }
+                    return value;
+                }
+                // J103-UM1: the call answers a coroutine. A kept function awaits it; a boundary
+                // runs it to its end (`_js_run_sync`); any other function may not reach it.
+                let depth = self.rets.len();
+                let lambdas = self.lambda_caps.len();
+                match &mut self.async_fn {
+                    Some((AsyncMode::Kept, at, open, n)) if *at == depth => {
+                        if lambdas > *open {
+                            return self.refuse(a.span, KEPT_IN_LAMBDA_REFUSAL);
+                        }
+                        *n += 1;
+                        Py::atom(format!("(await {})", value.code))
+                    }
+                    Some((AsyncMode::Boundary, at, _, n)) if *at == depth => {
+                        *n += 1;
+                        Py::atom(format!("_js_run_sync({})", value.code))
+                    }
+                    _ => {
+                        // J103-UM5: a kept export of another module is named by its module.
+                        let from = match strip(&a.argument) {
+                            Expression::CallExpression(c) => match strip(&c.callee) {
+                                Expression::Identifier(id) if !self.is_scoped(id.name.as_str()) => {
+                                    self.kept_imports.get(id.name.as_str()).cloned()
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        match from {
+                            Some(module) => self.refuse(a.span, kept_import_in_erased(&module)),
+                            None => self.refuse(a.span, KEPT_IN_ERASED_REFUSAL),
+                        }
+                    }
+                }
             }
             Expression::YieldExpression(y) => self.refuse(y.span, "yield"),
             Expression::ClassExpression(c) => self.refuse(c.span, "class"),
@@ -5362,8 +6975,11 @@ impl<'s> Lowerer<'s> {
             Expression::SequenceExpression(s) => self.refuse(s.span, "comma operator"),
             Expression::TaggedTemplateExpression(t) => self.refuse(t.span, "tagged template"),
             // J86: a BigInt is `_JsBigInt` (exact, never equal to a number).
+            // J103-U2: a fresh `_JsBigInt` itself (`types::Fact::big`).
             Expression::BigIntLiteral(b) => Py {
                 pure: true,
+                is_big: true,
+                is_bigint: true,
                 ..Py::atom(format!("_JsBigInt({})", b.value.as_str()))
             },
             other => self.refuse(other.span(), "expression"),
@@ -5558,6 +7174,8 @@ impl<'s> Lowerer<'s> {
                 ArrayExpressionElement::SpreadElement(s) => {
                     self.generator_call_ok =
                         matches!(strip(&s.argument), Expression::CallExpression(_));
+                    // J103-U3: `[...xs]` iterates `xs` where it is read (`Seal::Use`).
+                    self.seal_next(&s.argument, Seal::Use);
                     let value = self.expr(&s.argument);
                     self.generator_call_ok = false;
                     items.push(format!("*{}", value.at(ATOM)));
@@ -5652,8 +7270,10 @@ impl<'s> Lowerer<'s> {
                 }
             }
         }
+        // J103-U3: a dict display (a `**_js_spread` item included) is a `dict` itself.
         Py {
             pure: items.is_empty(),
+            is_dict: true,
             elem: values.filter(|_| !spread).map(Box::new),
             ..Py::atom(format!("{{{}}}", items.join(", ")))
         }
@@ -5745,6 +7365,14 @@ impl<'s> Lowerer<'s> {
                 }
                 let left = self.expr(&b.left);
                 let right = self.expr(&b.right);
+                // J103-U6 (B4): an operand proven a BigInt (never an optimistic one here: `<<`
+                // of anything else keeps its J88-2 lowering and fact).
+                if !left.top
+                    && !right.top
+                    && let Some(big) = big_bitwise("_js_big_shl", &left, &right)
+                {
+                    return big;
+                }
                 returned(Ret::Num, format!("_js_shl({}, {})", left.code, right.code))
             }
             // J89-4a: `a >> b`, the sign-propagating shift (`_js_sar`: ToInt32 of the left, the
@@ -5752,7 +7380,56 @@ impl<'s> Lowerer<'s> {
             Op::ShiftRight => {
                 let left = self.expr(&b.left);
                 let right = self.expr(&b.right);
+                if !left.top
+                    && !right.top
+                    && let Some(big) = big_bitwise("_js_big_sar", &left, &right)
+                {
+                    return big;
+                }
                 returned(Ret::Num, format!("_js_sar({}, {})", left.code, right.code))
+            }
+            // J103-U6 (B4): `&`, `|`, `^` (ToInt32 of each operand, an int in Int32 range) and
+            // `>>>` (ToUint32 of the left, an int in [0, 2**32)); two whole literals in Int32 range
+            // folded. An operand proven a BigInt takes the BigInt helper (`big_bitwise`).
+            Op::BitwiseAnd | Op::BitwiseOR | Op::BitwiseXOR | Op::ShiftRightZeroFill => {
+                let (helper, big) = match b.operator {
+                    Op::BitwiseAnd => ("_js_band", "_js_big_and"),
+                    Op::BitwiseOR => ("_js_bor", "_js_big_or"),
+                    Op::BitwiseXOR => ("_js_bxor", "_js_big_xor"),
+                    _ => ("_js_ushr", "_js_big_ushr"),
+                };
+                if b.operator != Op::ShiftRightZeroFill
+                    && let (Expression::NumericLiteral(l), Expression::NumericLiteral(r)) =
+                        (strip(&b.left), strip(&b.right))
+                    && let (Some(l), Some(r)) = (int32_literal(l.value), int32_literal(r.value))
+                {
+                    let folded = match b.operator {
+                        Op::BitwiseAnd => l & r,
+                        Op::BitwiseOR => l | r,
+                        _ => l ^ r,
+                    };
+                    return Py {
+                        is_num: true,
+                        is_double: true,
+                        is_int: true,
+                        pure: true,
+                        ..Py::atom(folded.to_string())
+                    };
+                }
+                let left = self.expr(&b.left);
+                let right = self.expr(&b.right);
+                if let Some(big) = big_bitwise(big, &left, &right) {
+                    return big;
+                }
+                let value = Py {
+                    is_int: true,
+                    ..returned(Ret::Num, format!("{helper}({}, {})", left.code, right.code))
+                };
+                if b.operator == Op::ShiftRightZeroFill {
+                    len_idx(value)
+                } else {
+                    value
+                }
             }
             // J86: `key in obj`, own keys plus what Object.prototype supplies.
             Op::In => {
@@ -5784,10 +7461,6 @@ impl<'s> Lowerer<'s> {
                         self.refuse(b.span, "instanceof anything but a compiled or Error class")
                     }
                 }
-            }
-            other => {
-                let construct = format!("operator {}", other.as_str());
-                self.refuse(b.span, construct)
             }
         }
     }
@@ -5975,6 +7648,16 @@ impl<'s> Lowerer<'s> {
                 if !matches!(strip(&u.argument), Expression::NumericLiteral(n) if n.value != 0.0) {
                     let value = self.expr(&u.argument);
                     let optimistic = value.top;
+                    // J103-UX2 (e6): the negation of a proven BigInt is a fresh BigInt (`-1n`), so
+                    // a bitwise operator with it takes the BigInt helper (`big_bitwise`).
+                    if value.is_bigint && !optimistic {
+                        return Py {
+                            is_big: true,
+                            is_bigint: true,
+                            pure: value.pure,
+                            ..Py::atom(format!("_js_neg({})", value.code))
+                        };
+                    }
                     let negated = Py {
                         is_num: value.is_num,
                         is_double: true,
@@ -6004,6 +7687,25 @@ impl<'s> Lowerer<'s> {
                 Py {
                     is_str: true,
                     ..Py::atom(format!("_js_typeof({})", value.code))
+                }
+            }
+            // J103-U6 (B4): `~x`, ToInt32 and its complement (`_js_bnot`); a proven BigInt's
+            // complement exactly (`_js_big_not`).
+            UnaryOperator::BitwiseNot => {
+                let value = self.expr(&u.argument);
+                if value.top {
+                    return Py::atom(format!("_js_bnot({})", value.code)).with_fact(None);
+                }
+                if value.is_bigint {
+                    return Py {
+                        is_big: true,
+                        is_bigint: true,
+                        ..Py::atom(format!("_js_big_not({})", value.code))
+                    };
+                }
+                Py {
+                    is_int: true,
+                    ..returned(Ret::Num, format!("_js_bnot({})", value.code))
                 }
             }
             // J94-8: `delete o[k]` / `delete o.k` (no optional chain): `_js_delete`, the own key of
@@ -6112,7 +7814,17 @@ impl<'s> Lowerer<'s> {
     /// the iterator as a declaration's pattern is.
     fn callback(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
         if a.r#async {
-            return self.refuse(a.span, ASYNC_ARROW_REFUSAL);
+            // J103-UM2: a kept function's async arrow handed to a combinator's `.map` or as a
+            // promise handler.
+            if self.in_kept() && self.promise_slots.contains(&a.span) {
+                return self.async_callback(a);
+            }
+            let construct = if self.in_kept() {
+                KEPT_ASYNC_ARROW_REFUSAL.to_string()
+            } else {
+                self.keep_hint(ASYNC_ARROW_REFUSAL)
+            };
+            return self.refuse(a.span, construct);
         }
         let body = match &a.body {
             // J88-2: a block body is a loose nested `def` before the statement (`hoisted_arrow`).
@@ -6169,10 +7881,12 @@ impl<'s> Lowerer<'s> {
             }
         }
         let callback_params: Vec<String> = scope.iter().cloned().collect();
+        // J103-U3: a `sort` comparator's parameters are two elements of the receiver.
+        let element = self.sort_elem.take().unwrap_or_default();
         self.open_lambda();
         self.push_scope(scope, a.span.start);
         for name in callback_params {
-            self.bind(&name, Fact::default());
+            self.bind(&name, element.clone());
             // J90-P: an expression body cannot assign a parameter (an assignment inside an
             // expression is refused), so each is a `const` there, which a guard may narrow.
             if let Some(key) = self.var_key(&name) {
@@ -6292,7 +8006,12 @@ impl<'s> Lowerer<'s> {
     /// `callback` lowers it (the parameter a `const` a guard may narrow). J93-PF: `genexp` when
     /// the body is a generator expression's element (`every`, `some`), whose variable a lambda in
     /// it then binds as a default (`open_lambda`).
-    fn inline_callback(&mut self, a: &ArrowFunctionExpression<'_>, genexp: bool) -> (String, Py) {
+    fn inline_callback(
+        &mut self,
+        a: &ArrowFunctionExpression<'_>,
+        genexp: bool,
+        element: Fact,
+    ) -> (String, Py) {
         let BindingPattern::BindingIdentifier(id) = &a.params.items[0].pattern else {
             unreachable!("inlinable_callback checked a plain parameter")
         };
@@ -6308,7 +8027,8 @@ impl<'s> Lowerer<'s> {
         if genexp {
             self.genexp_scopes.push(self.scopes.len() - 1);
         }
-        self.bind(id.name.as_str(), Fact::default());
+        // J103-U3: an element of the receiver (`element_param`).
+        self.bind(id.name.as_str(), element);
         if let Some(key) = self.var_key(id.name.as_str()) {
             self.consts.insert(key);
         }
@@ -6618,6 +8338,18 @@ impl<'s> Lowerer<'s> {
             "slice" if receiver.is_str && args.len() <= 2 => {
                 Some(returned(Ret::Str, format!("_js_str_slice({})", all(args))))
             }
+            // J103-UX2 (row c): a proven `str` that is a name and ASCII is its own code units
+            // (`_js_code_units`' own answer for it), read without the call.
+            "test" if receiver.is_regex && one_str && !args[0].top && is_name(&args[0].code) => {
+                let s = &args[0].code;
+                Some(Py::boolean(
+                    format!(
+                        "{}.search(({s} if {s}.isascii() else _js_code_units({s}))) is not None",
+                        receiver.at(ATOM)
+                    ),
+                    CMP,
+                ))
+            }
             "test" if receiver.is_regex && one_str => Some(Py::boolean(
                 format!(
                     "{}.search(_js_code_units({})) is not None",
@@ -6642,6 +8374,10 @@ impl<'s> Lowerer<'s> {
                 if self.async_locals.contains(name) {
                     return true;
                 }
+                // J103-UM2: an async arrow a kept function holds in a const.
+                if self.kept_locals.contains(name) && self.is_scoped(name) {
+                    return true;
+                }
                 if self.is_scoped(name) {
                     return false;
                 }
@@ -6662,7 +8398,682 @@ impl<'s> Lowerer<'s> {
                 {
                     return true;
                 }
-                self.ctx.async_members.contains(name)
+                (self.ctx.async_members.contains(name)
+                    && !self.declared_sync(&m.object, name, false)
+                    // J103-U5 (row 5): a receiver declared a nominal class whose `name` is sync.
+                    && !self.sync_receiver(&m.object, name))
+                    // J103-UM4: a kept method (an adapter class's too).
+                    || !matches!(self.method_dispatch(m), Dispatch::Plain)
+            }
+            _ => false,
+        }
+    }
+
+    /// J103-UM1: calling `callee` runs a kept function: a name of `kept_callees` not shadowed, or
+    /// a kept adapter of a namespace-imported module.
+    fn is_kept_callee(&self, callee: &Expression<'_>) -> bool {
+        match strip(callee) {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                // J103-UM2: an async arrow a kept function holds in a const.
+                if self.kept_locals.contains(name) && self.is_scoped(name) {
+                    return true;
+                }
+                !self.is_scoped(name) && self.kept_callees.contains(name)
+            }
+            Expression::StaticMemberExpression(m) => {
+                if let Expression::Identifier(ns) = strip(&m.object)
+                    && !self.is_scoped(ns.name.as_str())
+                    && let Some(module) = self.namespaces.get(ns.name.as_str())
+                {
+                    return self
+                        .ctx
+                        .kept_adapters
+                        .contains(&(module.clone(), m.property.name.to_string()));
+                }
+                // J103-UM4: a method every implementation of which is kept.
+                matches!(self.method_dispatch(m), Dispatch::Kept)
+            }
+            _ => false,
+        }
+    }
+
+    /// J103-UM4: how `m(...)` dispatches. The implementations that may answer it: on `this`, the
+    /// class's own (or its base's) and its subclasses'; on a receiver TypeScript declares a
+    /// NOMINAL class (J103-U5's `sync_receiver`), those classes' and their subclasses'; on any
+    /// other receiver (an interface, a union, an alias, anything undeclared: TypeScript is
+    /// structural, so any class with such a method may stand there) every class of the call and of
+    /// the adapter rows that declares `name` as a method outside calls may reach (not `private`).
+    fn method_dispatch(&self, m: &StaticMemberExpression<'_>) -> Dispatch {
+        let name = m.property.name.as_str();
+        if !self.ctx.kept_methods.iter().any(|(_, n)| n == name) {
+            return Dispatch::Plain;
+        }
+        if let Expression::Identifier(ns) = strip(&m.object)
+            && !self.is_scoped(ns.name.as_str())
+            && self.namespaces.contains_key(ns.name.as_str())
+        {
+            return Dispatch::Plain;
+        }
+        let declares = |key: &str| {
+            self.ctx
+                .class_infos
+                .get(key)
+                .is_some_and(|i| i.async_methods.contains(name) || i.sync_methods.contains(name))
+        };
+        let mut by_name = false;
+        let roots: Vec<String> = if matches!(strip(&m.object), Expression::ThisExpression(_)) {
+            match &self.cur_class {
+                Some(key) => vec![key.clone()],
+                None => return Dispatch::Plain,
+            }
+        } else {
+            match self.decl_of(&m.object).classes {
+                Some(classes)
+                    if !classes.is_empty()
+                        && classes
+                            .iter()
+                            .all(|k| self.ctx.class_infos.get(k).is_some_and(|i| i.nominal)) =>
+                {
+                    classes.into_iter().collect()
+                }
+                _ => {
+                    by_name = true;
+                    self.ctx
+                        .class_infos
+                        .iter()
+                        .filter(|(k, i)| declares(k) && !i.private_methods.contains(name))
+                        .map(|(k, _)| k.clone())
+                        .collect()
+                }
+            }
+        };
+        // Every subclass of a root, by base name, directly or not.
+        let mut candidates: BTreeSet<String> = roots.into_iter().collect();
+        loop {
+            let before = candidates.len();
+            let names: BTreeSet<String> = candidates
+                .iter()
+                .filter_map(|k| k.rsplit('#').next().map(str::to_string))
+                .collect();
+            for (key, info) in &self.ctx.class_infos {
+                if info.base.as_ref().is_some_and(|b| names.contains(b)) {
+                    candidates.insert(key.clone());
+                }
+            }
+            if candidates.len() == before {
+                break;
+            }
+        }
+        // Each candidate answers with its own method, else its nearest base's that declares it.
+        let mut implementations: BTreeSet<String> = BTreeSet::new();
+        for key in &candidates {
+            let mut at = vec![key.clone()];
+            let mut seen: HashSet<String> = HashSet::new();
+            while let Some(k) = at.pop() {
+                if !seen.insert(k.clone()) {
+                    continue;
+                }
+                if declares(&k) {
+                    implementations.insert(k);
+                    continue;
+                }
+                if let Some(base) = self.ctx.class_infos.get(&k).and_then(|i| i.base.clone()) {
+                    at.extend(
+                        self.ctx
+                            .class_infos
+                            .keys()
+                            .filter(|o| o.rsplit('#').next() == Some(base.as_str()))
+                            .cloned(),
+                    );
+                }
+            }
+        }
+        // An adapter class row's methods count whether or not its module could be read (a kept
+        // row's class too): on a receiver of no declared type, by the names its row lists.
+        if !matches!(strip(&m.object), Expression::ThisExpression(_)) && by_name {
+            for row in &self.ctx.adapters.rows {
+                if let AdapterKind::Class(methods) | AdapterKind::ImportedClass(methods) = &row.kind
+                    && methods.iter().any(|x| x == name)
+                {
+                    implementations.insert(format!(
+                        "{}#{}",
+                        row.module.as_deref().unwrap_or(""),
+                        row.name
+                    ));
+                }
+            }
+            implementations.extend(
+                self.ctx
+                    .kept_methods
+                    .iter()
+                    .filter(|(_, n)| n == name)
+                    .map(|(k, _)| k.clone()),
+            );
+        }
+        let kept = |k: &String| {
+            self.ctx
+                .kept_methods
+                .contains(&(k.clone(), name.to_string()))
+        };
+        let others: Vec<&String> = implementations.iter().filter(|k| !kept(k)).collect();
+        if others.len() == implementations.len() {
+            return Dispatch::Plain;
+        }
+        if others.is_empty() {
+            return Dispatch::Kept;
+        }
+        let adapter = others.iter().any(|k| {
+            let module = k.rsplit_once('#').map_or("", |(m, _)| m);
+            !self.ctx.modules.contains_key(module)
+        });
+        Dispatch::Mixed(if adapter {
+            format!(
+                "call of method .{name} that an adapter class answers with no async_kept row while another class keeps it (its Python method is a def: give it the row, and an async def in the adapter module)"
+            )
+        } else {
+            format!(
+                "call of async method .{name} that some classes keep and others do not (any of them may be the receiver here: give every implementation an async_kept row, or none)"
+            )
+        })
+    }
+
+    /// J103-UM4: `m` reads a held field (`ModuleCtx::held_fields`): allowed on `this` in a kept
+    /// method of a class that holds it, refused anywhere else.
+    fn held_read(&mut self, m: &StaticMemberExpression<'_>) -> Option<Py> {
+        let holders = self.ctx.held_fields.get(m.property.name.as_str())?;
+        let ok = self.in_kept_method
+            && matches!(strip(&m.object), Expression::ThisExpression(_))
+            && self.cur_class.as_ref().is_some_and(|k| holders.contains(k));
+        if ok {
+            None
+        } else {
+            Some(self.refuse(m.span, HELD_FIELD_REFUSAL))
+        }
+    }
+
+    /// J103-UM4: the Python name of the method `name` of the class being lowered: a kept method
+    /// declared `private` is `_js_kept_<name>` (no Python public name becomes async).
+    fn method_py(&self, name: &str) -> String {
+        match &self.cur_class {
+            Some(key)
+                if self
+                    .ctx
+                    .private_kept
+                    .contains(&(key.clone(), name.to_string()))
+                    || self
+                        .ctx
+                        .public_kept
+                        .contains_key(&(key.clone(), name.to_string())) =>
+            {
+                kept_py_name(name)
+            }
+            _ => name.to_string(),
+        }
+    }
+
+    /// J103-UM5: some class of the call emits its kept method `name` under the private name
+    /// (a public method of an exported class): a kept call of `.name` goes through
+    /// `_js_invoke_kept`, which finds the body under either name on the receiver's class.
+    fn kept_by_private_name(&self, name: &str) -> bool {
+        self.ctx.public_kept.keys().any(|(_, n)| n == name)
+    }
+
+    /// J103-UM4: the class key (`<module>#<Class>`) of a class name in scope here.
+    fn class_key(&self, name: &str) -> Option<String> {
+        if self.is_scoped(name) {
+            return None;
+        }
+        if let Some((module, exported)) = self.imported_from.get(name) {
+            return Some(format!("{module}#{exported}"));
+        }
+        self.classes
+            .contains_key(name)
+            .then(|| format!("{}#{name}", self.ctx.path))
+    }
+
+    /// J103-UM2: lexically inside a kept function (its body, or a callback nested in it).
+    fn in_kept(&self) -> bool {
+        matches!(self.async_fn, Some((AsyncMode::Kept, ..)))
+    }
+
+    /// J103-UM2: the body being lowered uses a concurrent form: observed for the fixpoint, and it
+    /// needs an event loop.
+    fn note_concurrent(&mut self) {
+        if let Some((f, _)) = &self.cur_fn {
+            self.observed.concurrent.insert(f.clone());
+        }
+        if let Some((_, _, _, n)) = &mut self.async_fn {
+            *n += 1;
+        }
+    }
+
+    /// J103-UM2: the module function being lowered calls the module's kept function `callee`.
+    fn note_kept_edge(&mut self, callee: &Expression<'_>) {
+        // J103-UM4: a kept method runs work at once (`in_kept_method`), so does a kept body that
+        // awaits one.
+        if matches!(strip(callee), Expression::StaticMemberExpression(_)) && self.in_kept() {
+            self.note_concurrent();
+            return;
+        }
+        // J103-UM5: a kept export of another module runs work at once (as a kept method), so
+        // does a kept body that awaits one.
+        if let Expression::Identifier(id) = strip(callee)
+            && !self.is_scoped(id.name.as_str())
+            && self.kept_imports.contains_key(id.name.as_str())
+            && self.in_kept()
+        {
+            self.note_concurrent();
+            return;
+        }
+        if let Expression::Identifier(id) = strip(callee)
+            && !self.is_scoped(id.name.as_str())
+            && self.ctx.kept_fns.contains(id.name.as_str())
+            && let Some((f, _)) = &self.cur_fn
+        {
+            self.observed
+                .kept_edges
+                .insert((f.clone(), id.name.to_string()));
+        }
+    }
+
+    /// J103-UM2: a concurrent form refused in an async function with no kept row names the row
+    /// that would run it at once.
+    fn keep_hint(&self, base: &str) -> String {
+        match (&self.cur_fn, self.async_fn) {
+            (Some((f, true)), None | Some((AsyncMode::Boundary, ..))) => format!(
+                "{base}; to run work at once, give {f} and the async functions it starts async_kept rows"
+            ),
+            _ => base.to_string(),
+        }
+    }
+
+    /// J103-UM2: `e` answers a promise in a kept function: a kept call, a promise held in a
+    /// `const`, `Promise.all` / `allSettled` / `race` / `any`, or a `.then` / `.catch` /
+    /// `.finally` chain on one.
+    fn is_promise_expr(&self, e: &Expression<'_>) -> bool {
+        match strip(e) {
+            Expression::CallExpression(c) => {
+                if self.is_kept_callee(&c.callee) {
+                    return true;
+                }
+                let Expression::StaticMemberExpression(m) = strip(&c.callee) else {
+                    return false;
+                };
+                let name = m.property.name.as_str();
+                if matches!(strip(&m.object), Expression::Identifier(id) if id.name == "Promise" && !self.is_local("Promise"))
+                {
+                    return matches!(name, "all" | "allSettled" | "race" | "any");
+                }
+                matches!(name, "then" | "catch" | "finally") && self.is_promise_expr(&m.object)
+            }
+            Expression::Identifier(id) => {
+                self.promise_locals.contains(id.name.as_str()) && self.is_scoped(id.name.as_str())
+            }
+            _ => false,
+        }
+    }
+
+    /// J103-UM2: calling `callee` runs an erased async function of this module whose body holds
+    /// no `await` (nor a crossing): it settles at the call on Node as in Python.
+    fn erased_quiet(&self, callee: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = strip(callee) else {
+            return false;
+        };
+        let name = id.name.as_str();
+        !self.is_scoped(name)
+            && self.sigs.contains_key(name)
+            && !self.ctx.boundary_fns.contains(name)
+            && !self.assume.awaiting.contains(name)
+    }
+
+    /// J103-UM2: `await e` in a kept function that runs work at once: `(await _js_await(e))`, one
+    /// loop turn after `e` settles as in JS; a kept call awaited at once is started first.
+    fn concurrent_await(&mut self, a: &AwaitExpression<'_>) -> Py {
+        let open = match self.async_fn {
+            Some((_, _, open, _)) => open,
+            None => 0,
+        };
+        if self.lambda_caps.len() > open {
+            return self.refuse(a.span, CONCURRENT_IN_LAMBDA_REFUSAL);
+        }
+        let operand = strip(&a.argument);
+        let mut kept = false;
+        let mut binding = false;
+        if let Expression::CallExpression(c) = operand
+            && self.is_async_callee(&c.callee)
+        {
+            kept = self.is_kept_callee(&c.callee);
+            binding = !kept && self.is_promise_binding(&c.callee);
+            if !kept && !binding && !self.erased_quiet(&c.callee) {
+                return self.refuse(a.span, CONCURRENT_ERASED_AWAIT_REFUSAL);
+            }
+        }
+        let saved = self.awaited_call.take();
+        if let Expression::CallExpression(c) = operand {
+            self.awaited_call = Some(c.span);
+            if kept {
+                self.note_kept_edge(&c.callee);
+            }
+        }
+        let value = self.expr(&a.argument);
+        self.awaited_call = saved;
+        self.unobserved_before(a.span);
+        if let Some((_, _, _, n)) = &mut self.async_fn {
+            *n += 1;
+        }
+        // J103-UM3: a Promise-callable binding may hold an `async def` (a host's, or one held for
+        // a host callback) or a sync function a boundary's caller handed in: its call is started
+        // when it answers a coroutine and awaited either way.
+        let code = if kept {
+            format!("_js_start({})", value.code)
+        } else if binding {
+            format!("_js_started({})", value.code)
+        } else {
+            value.code
+        };
+        Py::atom(format!("(await _js_await({code}))"))
+    }
+
+    /// J103-UM2: the function waits or leaves at `span`: every promise held in a const must have
+    /// been observed in its own block by now.
+    fn unobserved_before(&mut self, span: Span) {
+        if !self.unconsumed.is_empty() {
+            self.unconsumed.clear();
+            self.refuse(span, PROMISE_LOCAL_LATE_REFUSAL);
+        }
+    }
+
+    /// J103-UM2: a promise held in a const observed here: it counts only in the block that
+    /// declares it and outside any lambda (a branch, a loop or a handler may not run).
+    fn consume_local(&mut self, name: &str) {
+        let open = match self.async_fn {
+            Some((_, _, open, _)) => open,
+            None => 0,
+        };
+        if self.lambda_caps.len() > open {
+            return;
+        }
+        let indent = self.cur_indent;
+        self.unconsumed
+            .retain(|(n, at, _)| !(n == name && *at == indent));
+    }
+
+    /// J103-UM2: the end of a kept body: a promise held in a const and not observed.
+    fn unobserved_at_end(&mut self) {
+        if let Some((_, _, span)) = self.unconsumed.first().cloned() {
+            self.unconsumed.clear();
+            self.refuse(span, PROMISE_LOCAL_LATE_REFUSAL);
+        }
+    }
+
+    /// J103-UM2: `Promise.all` / `allSettled` / `race` (`any` refused) in a kept function, over
+    /// an array literal (its members observed) or, for `all` / `allSettled`, the `.map` of a
+    /// receiver with an inline arrow (its answers observed): `_js_promise_all(...)` and kin.
+    fn combinator(&mut self, c: &CallExpression<'_>, name: &str) -> Py {
+        self.note_concurrent();
+        if name == "any" {
+            return self.refuse(c.span, PROMISE_ANY_REFUSAL);
+        }
+        if !self.promise_slots.contains(&c.span) {
+            return self.refuse(c.span, PROMISE_UNOBSERVED_REFUSAL);
+        }
+        let helper = match name {
+            "all" => "_js_promise_all",
+            "allSettled" => "_js_promise_all_settled",
+            _ => "_js_promise_race",
+        };
+        let shape = if name == "race" {
+            PROMISE_RACE_REFUSAL.to_string()
+        } else {
+            format!(
+                "Promise.{name} over anything but an array literal or the .map of one with an inline arrow"
+            )
+        };
+        let arg = match c.arguments.as_slice() {
+            [arg] => arg.as_expression(),
+            _ => None,
+        };
+        let Some(arg) = arg else {
+            return self.refuse(c.span, shape);
+        };
+        match strip(arg) {
+            Expression::ArrayExpression(array) => {
+                if name == "race" && array.elements.is_empty() {
+                    return self.refuse(c.span, shape);
+                }
+                for element in &array.elements {
+                    if let Some(e) = element.as_expression() {
+                        self.promise_slots.insert(strip(e).span());
+                    }
+                }
+            }
+            Expression::CallExpression(map) if name != "race" => {
+                let arrow = match (strip(&map.callee), map.arguments.as_slice()) {
+                    (Expression::StaticMemberExpression(m), [only]) if m.property.name == "map" => {
+                        match only.as_expression().map(strip) {
+                            Some(Expression::ArrowFunctionExpression(a)) => Some(a),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(arrow) = arrow else {
+                    return self.refuse(c.span, shape);
+                };
+                if arrow.r#async {
+                    self.promise_slots.insert(arrow.span);
+                } else if let Some(body) = arrow.body.as_expression() {
+                    self.promise_slots.insert(strip(body).span());
+                }
+            }
+            _ => return self.refuse(c.span, shape),
+        }
+        let members = self.expr(arg);
+        Py::atom(format!("{helper}({})", members.code))
+    }
+
+    /// J103-UM2: `p.then(f, g)`, `p.catch(g)`, `p.finally(h)` on a promise of a kept function:
+    /// `_js_then(p, f, g)` / `_js_then(p, None, g)` / `_js_finally(p, h)`, each handler an inline
+    /// arrow (an async one an `async def`, started where JS calls it), `then`'s first `undefined`.
+    fn promise_method(
+        &mut self,
+        c: &CallExpression<'_>,
+        m: &StaticMemberExpression<'_>,
+        name: &str,
+    ) -> Py {
+        self.note_concurrent();
+        if !self.promise_slots.contains(&c.span) {
+            return self.refuse(c.span, PROMISE_UNOBSERVED_REFUSAL);
+        }
+        let arity = if name == "then" { 1..=2 } else { 1..=1 };
+        if !arity.contains(&c.arguments.len()) {
+            let construct = format!(
+                "promise method .{name} with {} arguments",
+                c.arguments.len()
+            );
+            return self.refuse(c.span, construct);
+        }
+        self.promise_slots.insert(strip(&m.object).span());
+        let receiver = self.expr(&m.object);
+        let mut handlers = Vec::new();
+        for (at, arg) in c.arguments.iter().enumerate() {
+            match arg.as_expression().map(strip) {
+                Some(Expression::ArrowFunctionExpression(a)) => {
+                    if a.r#async {
+                        self.promise_slots.insert(a.span);
+                    } else if let Some(body) = a.body.as_expression() {
+                        self.promise_slots.insert(strip(body).span());
+                    }
+                    handlers.push(self.callback(a).code);
+                }
+                Some(Expression::Identifier(id))
+                    if id.name == "undefined" && at == 0 && name == "then" =>
+                {
+                    handlers.push("None".to_string());
+                }
+                _ => {
+                    let construct =
+                        format!("promise method .{name} handler that is not an inline arrow");
+                    return self.refuse(arg.span(), construct);
+                }
+            }
+        }
+        let code = match (name, handlers.as_slice()) {
+            ("then", [f]) => format!("_js_then({}, {f}, None)", receiver.code),
+            ("then", [f, g]) => format!("_js_then({}, {f}, {g})", receiver.code),
+            ("catch", [g]) => format!("_js_then({}, None, {g})", receiver.code),
+            (_, [h]) => format!("_js_finally({}, {h})", receiver.code),
+            _ => unreachable!("the arity was checked"),
+        };
+        Py::atom(code)
+    }
+
+    /// J103-UM2: an async arrow a kept function hands to a combinator's `.map` or as a promise
+    /// handler: a nested `async def` before the statement, called through a lambda that starts it
+    /// at once (JS runs it to its first `await` where it is called).
+    fn async_callback(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
+        if self.in_callback > 0 || self.scopes.is_empty() {
+            return self.refuse(a.span, KEPT_ASYNC_ARROW_REFUSAL);
+        }
+        self.note_concurrent();
+        let name = format!("_js_fn{}", self.tmp);
+        self.tmp += 1;
+        let mut lines = Vec::new();
+        let indent = self.cur_indent;
+        self.nested_def_with(&name, a, indent, &mut lines, true);
+        self.pre.extend(lines);
+        Py::new(format!("lambda *_js_a: _js_start({name}(*_js_a))"), LAMBDA)
+    }
+
+    /// J103-UM3: the host-callback parameters of a registration adapter `callee` (an imported name,
+    /// or a member of a namespace import).
+    fn callback_params_of(&self, callee: &Expression<'_>) -> Option<BTreeSet<usize>> {
+        match strip(callee) {
+            Expression::Identifier(id) if !self.is_scoped(id.name.as_str()) => {
+                self.callback_locals.get(id.name.as_str()).cloned()
+            }
+            Expression::StaticMemberExpression(m) => {
+                let Expression::Identifier(ns) = strip(&m.object) else {
+                    return None;
+                };
+                if self.is_scoped(ns.name.as_str()) {
+                    return None;
+                }
+                let module = self.namespaces.get(ns.name.as_str())?;
+                self.ctx
+                    .callback_adapters
+                    .get(&(module.clone(), m.property.name.to_string()))
+                    .cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// J103-UM3: a registration adapter's arguments: each host-callback parameter takes an async
+    /// arrow, an async arrow a `const` holds for one, or a kept function (`callback_slots`); an
+    /// async arrow at any other parameter is refused where it is lowered (`wrong_slots`).
+    fn callback_args(&mut self, params: &BTreeSet<usize>, args: &[Argument<'_>]) {
+        for (i, arg) in args.iter().enumerate() {
+            let Some(e) = arg.as_expression() else {
+                continue;
+            };
+            let e = strip(e);
+            if params.contains(&i) {
+                let ok = match e {
+                    Expression::ArrowFunctionExpression(a) => a.r#async,
+                    Expression::Identifier(id) => {
+                        let name = id.name.as_str();
+                        if self.is_scoped(name) {
+                            self.host_arrows.contains(name)
+                        } else {
+                            self.ctx.kept_fns.contains(name)
+                        }
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    self.refuse(e.span(), HOST_CALLBACK_VALUE_REFUSAL);
+                    continue;
+                }
+                self.callback_slots.insert(e.span());
+                // A kept function the host awaits beside its other work: its awaits are real.
+                if let Expression::Identifier(id) = e
+                    && !self.is_scoped(id.name.as_str())
+                {
+                    self.note_host_concurrent(Some(id.name.to_string()));
+                }
+            } else if matches!(e, Expression::ArrowFunctionExpression(a) if a.r#async) {
+                self.wrong_slots.insert(e.span());
+            }
+        }
+    }
+
+    /// J103-UM3: an async arrow handed to a host-callback parameter: a nested `async def` before
+    /// the statement, handed over unstarted (the host calls it and awaits it on its own loop).
+    /// Its body is a kept body that runs work at once: every `await` a real one.
+    fn host_callback(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
+        if self.in_callback > 0 || self.scopes.is_empty() {
+            return self.refuse(a.span, HOST_CALLBACK_PLACE_REFUSAL);
+        }
+        self.note_host_concurrent(None);
+        let name = format!("_js_fn{}", self.tmp);
+        self.tmp += 1;
+        let mut lines = Vec::new();
+        let indent = self.cur_indent;
+        self.host_async = true;
+        self.nested_def_with(&name, a, indent, &mut lines, true);
+        self.pre.extend(lines);
+        Py::atom(name)
+    }
+
+    /// J103-UM3: what a host runs beside its other work runs work at once (`Assume::concurrent`):
+    /// the named kept function, or (for an arrow) the module function lowered, so that the kept
+    /// functions its callbacks await (`kept_edges`) are concurrent too.
+    fn note_host_concurrent(&mut self, kept: Option<String>) {
+        if let Some(f) = kept.or_else(|| self.cur_fn.as_ref().map(|(f, _)| f.clone())) {
+            self.observed.concurrent.insert(f);
+        }
+    }
+
+    /// J103-UX3 (M2): calling `callee` calls a value the compiler does not know the function of:
+    /// a Promise-callable binding, any other local or parameter, a field (a member no class
+    /// declares as a method), an element, the answer of another call. A module function, an
+    /// import, an adapter or a class's method is not one.
+    fn calls_a_value(&self, callee: &Expression<'_>) -> bool {
+        match strip(callee) {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                self.async_locals.contains(name)
+                    || (self.is_scoped(name) && !self.kept_locals.contains(name))
+            }
+            Expression::StaticMemberExpression(m) => {
+                if let Expression::Identifier(ns) = strip(&m.object)
+                    && !self.is_scoped(ns.name.as_str())
+                    && self.namespaces.contains_key(ns.name.as_str())
+                {
+                    return false;
+                }
+                !self.ctx.class_methods.contains(m.property.name.as_str())
+            }
+            Expression::Super(_) => false,
+            _ => true,
+        }
+    }
+
+    /// J103-UM3: `callee` is a binding annotated Promise-callable (`async_locals`).
+    fn is_promise_binding(&self, callee: &Expression<'_>) -> bool {
+        match strip(callee) {
+            Expression::Identifier(id) => self.async_locals.contains(id.name.as_str()),
+            // J103-UM4: a held field, in a kept method of a class that holds it.
+            Expression::StaticMemberExpression(m) => {
+                self.in_kept_method
+                    && matches!(strip(&m.object), Expression::ThisExpression(_))
+                    && self
+                        .ctx
+                        .held_fields
+                        .get(m.property.name.as_str())
+                        .is_some_and(|h| self.cur_class.as_ref().is_some_and(|k| h.contains(k)))
             }
             _ => false,
         }
@@ -6675,25 +9086,87 @@ impl<'s> Lowerer<'s> {
         if c.optional {
             return self.refuse(c.span, "optional call");
         }
+        // J103-U4: the `super(...)` an Error subclass's constructor opens with is its base's
+        // `__init__`; `this` is not bound while its arguments are evaluated.
+        if let Expression::Super(_) = &c.callee {
+            let Some(base) = self.super_base.take() else {
+                return self.refuse(
+                    c.span,
+                    "super(...) anywhere but as the first statement of a constructor",
+                );
+            };
+            let saved = std::mem::replace(&mut self.before_super, true);
+            let lowered = self.args_py(&c.arguments, None, false);
+            self.before_super = saved;
+            let Some(lowered) = lowered else {
+                return Py::atom("None");
+            };
+            let mut args = vec!["self".to_string()];
+            args.extend(lowered.iter().map(|a| a.code.clone()));
+            return Py::atom(format!("{base}.__init__({})", args.join(", ")));
+        }
+        // J103-UM4: a held field called anywhere but in its class's kept methods; a method some
+        // implementations of which are kept and others not.
+        if let Expression::StaticMemberExpression(m) = strip(&c.callee) {
+            if let Some(refused) = self.held_read(m) {
+                return refused;
+            }
+            if let Dispatch::Mixed(construct) = self.method_dispatch(m) {
+                return self.refuse(c.span, construct);
+            }
+        }
+        // J103-UM3: the arguments a registration adapter takes as host callbacks.
+        if let Some(params) = self.callback_params_of(&c.callee) {
+            self.callback_args(&params, &c.arguments);
+        }
         // J103-C1: an async call is the operand of `await`, nowhere else.
         if self.awaited_call != Some(c.span) && self.is_async_callee(&c.callee) {
+            if self.is_kept_callee(&c.callee) {
+                // J103-UM2: in a kept function, a kept call whose promise is combined, chained or
+                // held in a const: an eager task, started at the call as JS starts it.
+                if self.in_kept() && self.promise_slots.contains(&c.span) {
+                    self.note_concurrent();
+                    self.note_kept_edge(&c.callee);
+                    let saved = self.awaited_call.replace(c.span);
+                    let value = self.call(c);
+                    self.awaited_call = saved;
+                    return Py::atom(format!("_js_start({})", value.code));
+                }
+                // J103-UM1: a kept function's call held, returned or made from sync code.
+                return self.refuse(c.span, KEPT_UNAWAITED_REFUSAL);
+            }
             return self.refuse(c.span, "async call anywhere but as the operand of await");
         }
         if let Expression::Identifier(id) = strip(&c.callee)
             && !self.is_scoped(id.name.as_str())
         {
-            self.allow_promise_args(id.name.as_str(), &c.arguments);
+            let kept = self.is_kept_callee(&c.callee);
+            self.allow_promise_args(id.name.as_str(), &c.arguments, kept, None);
         }
         if let Expression::StaticMemberExpression(m) = strip(&c.callee) {
             let name = m.property.name.as_str();
             if matches!(strip(&m.object), Expression::Identifier(id) if id.name == "Promise" && !self.is_local("Promise"))
             {
-                return self.refuse(c.span, PROMISE_REFUSAL);
+                // J103-UM2: the combinators, in a kept function.
+                if self.in_kept() && matches!(name, "all" | "allSettled" | "race" | "any") {
+                    return self.combinator(c, name);
+                }
+                let construct = self.keep_hint(PROMISE_REFUSAL);
+                return self.refuse(c.span, construct);
+            }
+            // J103-UM2: a promise of a kept function, chained.
+            if matches!(name, "then" | "catch" | "finally")
+                && self.in_kept()
+                && self.is_promise_expr(&m.object)
+            {
+                return self.promise_method(c, m, name);
             }
             if matches!(name, "then" | "catch" | "finally")
                 && !self.ctx.class_methods.contains(name)
             {
-                let construct = format!("promise method .{name} (await the async call instead)");
+                let construct = self.keep_hint(&format!(
+                    "promise method .{name} (await the async call instead)"
+                ));
                 return self.refuse(c.span, construct);
             }
         }
@@ -6735,9 +9208,44 @@ impl<'s> Lowerer<'s> {
                         let construct = format!("argument count for {name}()");
                         return self.refuse(c.span, construct);
                     }
-                    let Some(args) = self.args(&c.arguments, None, false) else {
+                    // J103-U3 (J103-D9 design (d)): `BigInt(Math.trunc(y))`, `y` a name proven a
+                    // finite float (`types::Fact::{f64, finite}`): `int(y)`, Python's exact
+                    // truncation toward zero, is the integer `Math.trunc` keeps and `BigInt` takes
+                    // (a `-0` truncation is `0n`, as `int(-0.5)` is `0`), so `_JsBigInt(int(y))`.
+                    if helper == "_js_bigint"
+                        && let Some(y) = self.finite_float_trunc(&c.arguments)
+                    {
+                        return Py {
+                            is_big: true,
+                            is_bigint: true,
+                            ..Py::atom(format!("_JsBigInt(int({y}))"))
+                        };
+                    }
+                    let Some(args) = self.args_py(&c.arguments, None, false) else {
                         return Py::atom("None");
                     };
+                    // J103-U2: `BigInt(x)`, `x` a proven number: `_js_bigint` answers a fresh
+                    // `_JsBigInt` itself (or raises RangeError), so the value is `big`; `x` a safe
+                    // int: `_JsBigInt(x)`, the helper's J103-D7 first branch, inline.
+                    if helper == "_js_bigint"
+                        && let [x] = args.as_slice()
+                        && x.is_num
+                        && x.is_double
+                        && !x.top
+                        && !x.code.starts_with('*')
+                    {
+                        let code = if x.is_int {
+                            format!("_JsBigInt({})", x.code)
+                        } else {
+                            format!("_js_bigint({})", x.code)
+                        };
+                        return Py {
+                            is_big: true,
+                            is_bigint: true,
+                            ..Py::atom(code)
+                        };
+                    }
+                    let args: Vec<String> = args.into_iter().map(|a| a.code).collect();
                     return returned(ret, format!("{helper}({})", args.join(", ")));
                 }
                 if self.classes.contains_key(name) && !self.scopes.iter().any(|s| s.contains(name))
@@ -6848,7 +9356,23 @@ impl<'s> Lowerer<'s> {
                     let Some(args) = self.args(&c.arguments, None, false) else {
                         return Py::atom("None");
                     };
-                    return Py::atom(format!("self.{method}({})", args.join(", ")));
+                    // J103-UM5: a kept public method of an exported class (a subclass may keep
+                    // its own under either name): the receiver's class decides at the call.
+                    if self.kept_by_private_name(method)
+                        && self.cur_class.as_ref().is_some_and(|key| {
+                            !self
+                                .ctx
+                                .private_kept
+                                .contains(&(key.clone(), method.to_string()))
+                        })
+                        && self.is_kept_callee(&c.callee)
+                    {
+                        let mut all = vec!["self".to_string(), py_str(method)];
+                        all.extend(args);
+                        return Py::atom(format!("_js_invoke_kept({})", all.join(", ")));
+                    }
+                    let py = self.method_py(method);
+                    return Py::atom(format!("self.{py}({})", args.join(", ")));
                 }
                 // J88-2: `new Date(ms).toISOString()`.
                 if method == "toISOString"
@@ -6982,7 +9506,15 @@ impl<'s> Lowerer<'s> {
                         };
                         let mut all = vec![receiver.code, py_str(method)];
                         all.extend(args);
-                        return Py::atom(format!("_js_invoke({})", all.join(", ")));
+                        // J103-UM5: a kept call some class answers under its private name.
+                        let helper = if self.kept_by_private_name(method)
+                            && self.is_kept_callee(&c.callee)
+                        {
+                            "_js_invoke_kept"
+                        } else {
+                            "_js_invoke"
+                        };
+                        return Py::atom(format!("{helper}({})", all.join(", ")));
                     }
                     let construct = format!("builtin method .{method}");
                     return self.refuse(c.span, construct);
@@ -6992,6 +9524,16 @@ impl<'s> Lowerer<'s> {
                 if !class_method && (c.arguments.len() < min || c.arguments.len() > max) {
                     let construct = format!("argument count for .{method}");
                     return self.refuse(c.span, construct);
+                }
+                // J103-U6 (B3): `s.matchAll(re)` is an iterator in JS and a list of the match
+                // arrays here; the two iterate alike, and differ anywhere else (`.next()`,
+                // `.length`, the iterator helpers), so the call stands only where it is iterated at
+                // once.
+                if method == "matchAll" && !class_method && !generator_ok {
+                    return self.refuse(
+                        c.span,
+                        "matchAll anywhere but as a for-of's iterable or an array spread",
+                    );
                 }
                 // J87-3: an adapter function may be `.sort`'s comparator (`xs.sort(cmpCodepoint)`):
                 // `_js_m_sort` calls it with exactly the two values JS passes.
@@ -7075,8 +9617,14 @@ impl<'s> Lowerer<'s> {
                     && self.inlinable_callback(arrow)
                 {
                     // J90-P6: the comprehension's iterable, where `:=` is a SyntaxError.
+                    // J103-U3: iterated where it is read, as a for-of's iterable (`Seal::Use`).
                     self.no_walrus += 1;
+                    self.seal_next(&m.object, Seal::Use);
+                    self.sealed_sort = matches!(strip(&m.object), Expression::CallExpression(s)
+                        if matches!(strip(&s.callee), Expression::StaticMemberExpression(sm)
+                            if sm.property.name == "sort"));
                     let receiver = self.expr(&m.object);
+                    self.sealed_sort = false;
                     self.no_walrus -= 1;
                     let items = if receiver.is_list {
                         receiver.at(OR + 1)
@@ -7084,8 +9632,11 @@ impl<'s> Lowerer<'s> {
                         format!("_js_array({}, {})", py_str(method), receiver.code)
                     };
                     self.hot_comp += 1;
-                    let (param, value) =
-                        self.inline_callback(arrow, matches!(method, "every" | "some"));
+                    let (param, value) = self.inline_callback(
+                        arrow,
+                        matches!(method, "every" | "some"),
+                        element_param(&receiver),
+                    );
                     self.hot_comp -= 1;
                     // A comprehension's element may be a conditional expression; its `if` clause
                     // may not.
@@ -7115,22 +9666,47 @@ impl<'s> Lowerer<'s> {
                         ),
                     };
                     let result = returned(ret, code);
-                    return if receiver.top || value.top {
-                        result.with_fact(None)
-                    } else {
-                        result
-                    };
+                    if receiver.top || value.top {
+                        return result.with_fact(None);
+                    }
+                    // J103-U3: `map`'s comprehension is a fresh list of what the body gave.
+                    if method == "map" {
+                        return result.with_fact(Some(&Fact {
+                            list: true,
+                            own: true,
+                            elem: Some(Box::new(value.fact().shallow())),
+                            ..Fact::default()
+                        }));
+                    }
+                    return result;
                 }
                 // J91-3 (#341): these read or change the receiver in place (`Seal::Use`).
-                if matches!(method, "push" | "set" | "get" | "has" | "add") {
+                // J103-U3: and `sort`, which reorders it in place (its comparator is handed
+                // elements, never the array), where its answer (the array itself) is not held: a
+                // statement, or the receiver an inline comprehension iterates (`sealed_sort`).
+                let sealed_sort = std::mem::take(&mut self.sealed_sort);
+                if matches!(method, "push" | "set" | "get" | "has" | "add")
+                    || method == "sort" && (as_statement || sealed_sort)
+                {
                     self.seal_next(&m.object, Seal::Use);
                 }
                 let receiver = self.expr(&m.object);
                 // J89-4a: `a.splice(start, count, ...xs)`, `xs` proven a list.
                 let splice_spread = method == "splice";
                 self.spread_list = splice_spread;
+                // J103-U3: a comparator's parameters are elements of the receiver.
+                self.sort_elem = (method == "sort"
+                    && !class_method
+                    && c.arguments.len() == 1
+                    && matches!(
+                        c.arguments[0].as_expression().map(strip),
+                        Some(Expression::ArrowFunctionExpression(a))
+                            if !matches!(a.body, ArrowFunctionBody::FunctionBody(_))
+                    ))
+                .then(|| element_param(&receiver));
                 let lowered =
                     self.args_py(&c.arguments, callback, method == "push" || splice_spread);
+                self.sort_elem = None;
                 let Some(args) = lowered else {
                     return Py::atom("None");
                 };
@@ -7172,7 +9748,7 @@ impl<'s> Lowerer<'s> {
                             receiver.code, flag, args[0].code
                         )
                     } else {
-                        let key = self.key_lambda(arrow, key);
+                        let key = self.key_lambda(arrow, key, element_param(&receiver));
                         format!(
                             "_js_sort_keyed({}, {}, {}, {})",
                             receiver.code, key, flag, args[0].code
@@ -7182,14 +9758,14 @@ impl<'s> Lowerer<'s> {
                     return if receiver.top {
                         result.with_fact(None)
                     } else {
-                        result
+                        sorted_in_place(&receiver, result)
                     };
                 }
                 if let Some((arrow, parts)) = lex {
                     let parts: Vec<String> = parts
                         .into_iter()
                         .map(|(key, descending, cp)| {
-                            let key = self.key_lambda(arrow, key);
+                            let key = self.key_lambda(arrow, key, element_param(&receiver));
                             let flag = |b: bool| if b { "True" } else { "False" };
                             format!("({key}, {}, {})", flag(descending), flag(cp))
                         })
@@ -7204,7 +9780,7 @@ impl<'s> Lowerer<'s> {
                     return if receiver.top {
                         result.with_fact(None)
                     } else {
-                        result
+                        sorted_in_place(&receiver, result)
                     };
                 }
                 // J90-PF: `[...new Set(xs)].sort(cmp)`, `cmp` an adapter whose row promises
@@ -7265,6 +9841,12 @@ impl<'s> Lowerer<'s> {
                     return fast;
                 }
                 let arg_facts: Vec<Fact> = args.iter().map(Py::fact).collect();
+                // J103-U3: `xs.map(cb)`, `cb` a hoisted callback whose every return is proven
+                // (`Py::returns`): `_js_m_map` answers a fresh list of what `cb` returned.
+                let map_returns = match args.as_slice() {
+                    [cb] if method == "map" => cb.returns.clone(),
+                    _ => None,
+                };
                 let args: Vec<String> = args.into_iter().map(|a| a.code).collect();
                 if class_method && method != "toString" {
                     // J86: a compiled class also declares this name, so the receiver decides, as
@@ -7286,6 +9868,13 @@ impl<'s> Lowerer<'s> {
                 // argument's contents (`contents_fact`), taken before the codes are moved.
                 let contents = if optimistic || class_method {
                     None
+                } else if let Some(returns) = map_returns {
+                    Some(Fact {
+                        list: true,
+                        own: true,
+                        elem: Some(Box::new(returns.shallow())),
+                        ..Fact::default()
+                    })
                 } else {
                     contents_fact(method, &receiver, &arg_facts)
                 };
@@ -7294,6 +9883,21 @@ impl<'s> Lowerer<'s> {
                 let result = returned(ret, format!("_js_m_{method}({})", all.join(", ")));
                 if optimistic {
                     return result.with_fact(None);
+                }
+                // J103-U6 (B3): `_js_m_matchAll` answers a fresh list of match arrays (each what
+                // `exec` answers: `Fact::match_`) or raises.
+                if method == "matchAll" {
+                    let each = Fact {
+                        match_: true,
+                        ..Fact::default()
+                    };
+                    let fact = Fact {
+                        list: true,
+                        own: true,
+                        elem: Some(Box::new(each)),
+                        ..Fact::default()
+                    };
+                    return result.with_fact(Some(&fact));
                 }
                 match contents {
                     Some(fact) => result.with_fact(Some(&fact)),
@@ -7765,7 +10369,12 @@ impl<'s> Lowerer<'s> {
         one_expression(inner).then(|| inner.to_string())
     }
 
-    fn key_lambda(&mut self, arrow: &ArrowFunctionExpression<'_>, key: &Expression<'_>) -> String {
+    fn key_lambda(
+        &mut self,
+        arrow: &ArrowFunctionExpression<'_>,
+        key: &Expression<'_>,
+        element: Fact,
+    ) -> String {
         let BindingPattern::BindingIdentifier(id) = &arrow.params.items[0].pattern else {
             unreachable!("keyed_comparator matched a plain parameter")
         };
@@ -7775,7 +10384,8 @@ impl<'s> Lowerer<'s> {
         scope.insert(id.name.to_string());
         self.open_lambda();
         self.push_scope(scope, arrow.span.start);
-        self.bind(id.name.as_str(), Fact::default());
+        // J103-U3: an element of the receiver (`element_param`).
+        self.bind(id.name.as_str(), element);
         self.rets.push(None);
         self.in_callback += 1;
         let value = self.expr(key);
@@ -7878,9 +10488,43 @@ impl<'s> Lowerer<'s> {
             }
             return returned(ret, format!("{helper}({})", codes.join(", ")));
         }
-        let Some(args) = self.args(&c.arguments, None, false) else {
+        // J103-UX3 (review 2, M3): `Array.from(items, mapFn)`'s mapFn is a callback as `.map`'s
+        // is: an inline arrow or a module function by name, called with as many of (value,
+        // index) as it declares (JS ignores the rest); any other value is refused, as there.
+        let callback = (object == "Array" && method == "from").then_some(1);
+        let Some(args) = self.args_py(&c.arguments, callback, false) else {
             return Py::atom("None");
         };
+        // J103-U2: under a fact the argument's type proves (a `typeof x === 'number'` split,
+        // RULES.md *J103-U2*), the helper's own first answer: a safe int (`int_`) is finite,
+        // integral and its own `Math.trunc`; a float (`f64`) is finite exactly when
+        // `math.isfinite` says so. Not for an optimistic argument, nor a spread.
+        if let [x] = args.as_slice()
+            && !x.top
+            && x.is_num
+            && x.is_double
+            && !x.code.starts_with('*')
+        {
+            match helper {
+                "_js_number_is_finite" | "_js_number_is_integer" if x.is_int && x.pure => {
+                    return Py::boolean("True", ATOM);
+                }
+                "_js_number_is_finite" if x.is_f64 => {
+                    return Py::boolean(format!("_js_math.isfinite({})", x.code), ATOM);
+                }
+                "_js_trunc" if x.is_int => {
+                    return Py {
+                        is_num: true,
+                        is_double: true,
+                        is_int: true,
+                        pure: x.pure,
+                        ..Py::new(x.code.clone(), x.prec)
+                    };
+                }
+                _ => {}
+            }
+        }
+        let args: Vec<String> = args.into_iter().map(|a| a.code).collect();
         // J90-P3: `Array.isArray(x)` is `_js_is_array`'s own test, inline (no call).
         if helper == "_js_is_array" && args.len() == 1 {
             return Py::boolean(format!("isinstance({}, list)", args[0]), ATOM);
@@ -7899,6 +10543,22 @@ impl<'s> Lowerer<'s> {
                 format!(
                     "(type({x}) is int and -2**53 <= {x} <= 2**53 or _js_number_is_integer({x}))"
                 ),
+                ATOM,
+            );
+        }
+        // J103-UX2 (row c): `Object.hasOwn(x, 'k')`, `x` a name (read twice, no effect), `'k'` a
+        // string literal: a plain object (`dict`) owns exactly its keys, `_js_object_has_own`'s
+        // own answer for a `dict` and a `str` key, inline; anything else asks it.
+        if helper == "_js_object_has_own"
+            && args.len() == 2
+            && is_name(&args[0])
+            && c.arguments[1]
+                .as_expression()
+                .is_some_and(|e| matches!(strip(e), Expression::StringLiteral(_)))
+        {
+            let (x, k) = (&args[0], &args[1]);
+            return Py::boolean(
+                format!("({k} in {x} if type({x}) is dict else _js_object_has_own({x}, {k}))"),
                 ATOM,
             );
         }
@@ -7943,7 +10603,11 @@ impl<'s> Lowerer<'s> {
             return self.refuse(n.span, PROMISE_REFUSAL);
         }
         if !self.is_scoped(name) {
-            self.allow_promise_args(name, &n.arguments);
+            // J103-UM4: a class holding a parameter for its kept methods (`holder_params`).
+            let held = self
+                .class_key(name)
+                .and_then(|k| self.ctx.holder_params.get(&k).cloned());
+            self.allow_promise_args(name, &n.arguments, false, held.as_ref());
         }
         if name == "Float64Array" && !self.is_local(name) {
             return self.refuse(
@@ -8110,11 +10774,22 @@ impl<'s> Lowerer<'s> {
 
     fn regex(&mut self, r: &RegExpLiteral<'_>) -> Py {
         // J86: `g` is the one flag accepted (only `.replace` takes a `g` regex at run time).
-        let global = r.regex.flags == RegExpFlags::G;
-        if !r.regex.flags.is_empty() && !global {
+        // J103-U6 (B6): and `i` on a pattern whose every literal is ASCII (`ascii_pattern`).
+        let flags = r.regex.flags;
+        let global = flags.contains(RegExpFlags::G);
+        let ignore_case = flags.contains(RegExpFlags::I);
+        if !flags.difference(RegExpFlags::G | RegExpFlags::I).is_empty() {
             return self.refuse(r.span, "regex flags other than g");
         }
+        if ignore_case && !ascii_pattern(r.regex.pattern.text.as_str()) {
+            return self.refuse(r.span, "regex flag i on a pattern that is not all ASCII");
+        }
         let pattern = match translate_regex(r.regex.pattern.text.as_str()) {
+            // J103-U6 (B6): `(?i)` under the `re.ASCII` every pattern is compiled with: Python
+            // folds `a-z` and `A-Z` and nothing else, which is JS's non-`u` `/i` on a subject
+            // matched against ASCII atoms (its Canonicalize keeps a non-ASCII unit off ASCII:
+            // U+017F, U+0130, U+0131 and U+212A never match `s`, `i` or `k`).
+            Ok(pattern) if ignore_case => format!("(?i){pattern}"),
             Ok(pattern) => pattern,
             Err(why) => return self.refuse(r.span, why),
         };
@@ -8163,6 +10838,10 @@ impl<'s> Lowerer<'s> {
                 let local = ns.local.name.as_str();
                 self.claim(local, local, ns.span);
                 self.namespaces.insert(local.to_string(), spec.to_string());
+                // J103-UM3: a namespace of a module with a registration adapter.
+                if self.ctx.callback_adapters.keys().any(|(m, _)| m == spec) {
+                    self.registers = true;
+                }
                 continue;
             }
             let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier else {
@@ -8172,24 +10851,44 @@ impl<'s> Lowerer<'s> {
             if s.import_kind.is_type() {
                 continue;
             }
+            // J103-U6 (B5): `import { a as b }` binds `b` to what `a` names there: the Python
+            // import `from .m import a as b` (`b` in Python spelling), every fact of `a` kept
+            // under `b`. Not renamed: `imported` is `local`, and the import is `from .m import a`.
             let imported = s.imported.name();
-            if imported != s.local.name {
-                self.refuse(s.span, "renamed import");
-                continue;
-            }
+            let imported = imported.as_str();
             let local = s.local.name.as_str();
             let compiled = resolved
                 .as_ref()
                 .and_then(|path| self.ctx.modules.get(path))
                 .cloned();
             if let Some(module) = compiled {
-                let Some((py, is_class)) = module.names.get(local).cloned() else {
-                    let construct =
-                        format!("import of {local} from {spec}, which that module does not export");
+                let Some((py, is_class)) = module.names.get(imported).cloned() else {
+                    let construct = format!(
+                        "import of {imported} from {spec}, which that module does not export"
+                    );
                     self.refuse(s.span, construct);
                     continue;
                 };
+                // J103-UM5: a kept export is imported under its private name (the kept body):
+                // awaited for real from a kept body, crossed into from a boundary.
+                let kept = module.kept.get(imported).cloned();
+                let (py, entry) = match &kept {
+                    Some(k) if imported == local => (k.clone(), k.clone()),
+                    Some(k) => {
+                        let alias = kept_py_name(&py_name(local, true, false));
+                        (alias.clone(), format!("{k} as {alias}"))
+                    }
+                    None => renamed_py(imported, local, py, is_class),
+                };
                 self.claim(local, &py, s.span);
+                if let Some(path) = &resolved {
+                    self.imported_from
+                        .insert(local.to_string(), (path.clone(), imported.to_string()));
+                    if kept.is_some() {
+                        self.kept_callees.insert(local.to_string());
+                        self.kept_imports.insert(local.to_string(), path.clone());
+                    }
+                }
                 let cyclic = resolved
                     .as_ref()
                     .is_some_and(|path| self.ctx.cyclic_imports.contains(path));
@@ -8201,18 +10900,18 @@ impl<'s> Lowerer<'s> {
                 };
                 into.entry(format!(".{}", module.py_module))
                     .or_default()
-                    .insert(py.clone());
+                    .insert(entry);
                 self.globals.insert(local.to_string(), py.clone());
-                if let Some(fact) = module.rets.get(local) {
+                if let Some(fact) = module.rets.get(imported) {
                     self.imported_rets.insert(local.to_string(), fact.clone());
                 }
-                if module.generators.contains(local) {
+                if module.generators.contains(imported) {
                     self.generator_fns.insert(local.to_string());
                 }
-                if module.asyncs.contains(local) {
+                if module.asyncs.contains(imported) {
                     self.async_fns.insert(local.to_string());
                 }
-                if is_class && module.error_classes.contains(local) {
+                if is_class && module.error_classes.contains(imported) {
                     self.error_classes.insert(local.to_string());
                 }
                 if is_class {
@@ -8222,15 +10921,18 @@ impl<'s> Lowerer<'s> {
             }
             match resolved
                 .as_deref()
-                .and_then(|path| self.ctx.adapters.import(path, local))
+                .and_then(|path| self.ctx.adapters.import(path, imported))
             {
                 Some(adapter) => {
-                    let py = adapter.py_name.to_string();
+                    let class =
+                        !matches!(adapter.kind, AdapterKind::Function | AdapterKind::Constant);
+                    let (py, entry) =
+                        renamed_py(imported, local, adapter.py_name.to_string(), class);
                     self.claim(local, &py, s.span);
                     self.imports
                         .entry(self.ctx.adapter_module.clone())
                         .or_default()
-                        .insert(py.clone());
+                        .insert(entry);
                     self.globals.insert(local.to_string(), py.clone());
                     match adapter.kind {
                         AdapterKind::Class(_) => {
@@ -8243,8 +10945,37 @@ impl<'s> Lowerer<'s> {
                         }
                         AdapterKind::Function => {
                             self.adapter_fns.insert(local.to_string());
+                            // J103-UX2 (e5): its answer carries the TypeScript return type.
+                            if let Some(path) = resolved.as_deref()
+                                && let Some(d) = self
+                                    .ctx
+                                    .adapter_fn_decls
+                                    .get(&(path.to_string(), imported.to_string()))
+                            {
+                                self.adapter_decls.insert(local.to_string(), d.clone());
+                            }
+                            // J103-UM3: a registration adapter an `[[async_callback]]` row names.
+                            if let Some(path) = resolved.as_deref()
+                                && let Some(params) = self
+                                    .ctx
+                                    .callback_adapters
+                                    .get(&(path.to_string(), imported.to_string()))
+                            {
+                                self.callback_locals
+                                    .insert(local.to_string(), params.clone());
+                                self.registers = true;
+                            }
                             if adapter.promise {
                                 self.async_fns.insert(local.to_string());
+                            }
+                            // J103-UM1: an adapter an `[[async_kept]]` row names is an `async def`.
+                            if let Some(path) = resolved.as_deref()
+                                && self
+                                    .ctx
+                                    .kept_adapters
+                                    .contains(&(path.to_string(), imported.to_string()))
+                            {
+                                self.kept_callees.insert(local.to_string());
                             }
                             if adapter.contract == Some(Contract::CompareCodepoints) {
                                 self.codepoint_fns.insert(local.to_string());
@@ -8270,7 +11001,7 @@ impl<'s> Lowerer<'s> {
                 }
                 None => {
                     let construct = format!(
-                        "import of {local} from {spec}: no compiled module and no declared adapter"
+                        "import of {imported} from {spec}: no compiled module and no declared adapter"
                     );
                     self.refuse(s.span, construct);
                     // Bound anyway, so each use is not refused again as an unknown global.
@@ -8355,6 +11086,10 @@ impl<'s> Lowerer<'s> {
                     self.refuse(specifier.span, construct);
                     continue;
                 };
+                if module.kept.contains_key(local) {
+                    self.refuse(specifier.span, KEPT_RE_EXPORT_REFUSAL);
+                    continue;
+                }
                 let cyclic = resolved
                     .as_ref()
                     .is_some_and(|path| self.ctx.cyclic_imports.contains(path));
@@ -8402,6 +11137,11 @@ impl<'s> Lowerer<'s> {
                 self.refuse(specifier.span, "renamed export");
                 continue;
             }
+            // J103-UM5: an imported kept export listed here would publish its private kept body.
+            if self.kept_imports.contains_key(local.as_str()) {
+                self.refuse(specifier.span, KEPT_RE_EXPORT_REFUSAL);
+                continue;
+            }
             match self.globals.get(local.as_str()) {
                 Some(py) => {
                     if !self.exports.contains(py) {
@@ -8423,6 +11163,17 @@ impl<'s> Lowerer<'s> {
         self.class_decl_body(c, out);
         let lines = out.split_off(start);
         out.extend(hoist_closure_methods(lines));
+        // J103-U4: a `[[python_args]]` row's docstring, set once the class exists: mypyc gives
+        // every non-native class a filler `__doc__` after its body runs, so a docstring in the
+        // body would hold only when interpreted.
+        if let Some(id) = &c.id
+            && let Some(Some(doc)) = self.ctx.python_args.get(id.name.as_str())
+            && let Some(py) = self.classes.get(id.name.as_str())
+        {
+            out.push(String::new());
+            out.push(String::new());
+            out.push(format!("_js_class_doc({py}, {})", py_str(doc)));
+        }
     }
 
     fn class_decl_body(&mut self, c: &Class<'_>, out: &mut Vec<String>) {
@@ -8462,6 +11213,21 @@ impl<'s> Lowerer<'s> {
                     return;
                 }
             },
+        };
+        // J103-U4: a class a `[[python_args]]` row names extends `Error` itself and is built on
+        // `_JsPyArgsError`: CPython's `args`, `str()`, `repr()` and pickling for Python callers,
+        // JS's `message` and `name` for compiled code.
+        let python_args = self.ctx.python_args.get(id.name.as_str()).cloned();
+        let error_base = match (&python_args, error_base) {
+            (Some(_), Some(b)) if b == "_JsError" => Some("_JsPyArgsError".to_string()),
+            (Some(_), other) => {
+                self.refuse(
+                    id.span,
+                    "[[python_args]] class that does not extend Error itself",
+                );
+                other
+            }
+            (None, other) => other,
         };
         let is_error = error_base.is_some();
         if is_error {
@@ -8516,11 +11282,8 @@ impl<'s> Lowerer<'s> {
                         continue;
                     }
                     match m.kind {
+                        // J103-U4: an Error subclass's constructor opens with `super(...)`.
                         MethodDefinitionKind::Constructor => {
-                            if is_error {
-                                self.refuse(m.span, "constructor in a class that extends Error");
-                                continue;
-                            }
                             constructor = Some(m);
                         }
                         MethodDefinitionKind::Method | MethodDefinitionKind::Get => {
@@ -8557,6 +11320,9 @@ impl<'s> Lowerer<'s> {
             ctx.methods.insert("toString".to_string());
         }
         let saved = self.class_ctx.replace(ctx);
+        // J103-UM4: the class's key, for its kept methods, its held fields and its dispatch.
+        let class_key = format!("{}#{}", self.ctx.path, id.name);
+        let saved_class = self.cur_class.replace(class_key.clone());
 
         let set = |names: &BTreeSet<String>| -> String {
             if names.is_empty() {
@@ -8583,6 +11349,21 @@ impl<'s> Lowerer<'s> {
             "    _js_own_methods: _ClassVar[frozenset[str]] = {}",
             set(&own_methods)
         ));
+        // J103-UX (F1): the held fields, so a read the compiler cannot see (a computed key, a
+        // helper's `o[key]`, `Object.values` over the instance) is refused at run time.
+        let held: BTreeSet<String> = self
+            .ctx
+            .held_fields
+            .iter()
+            .filter(|(_, holders)| holders.contains(&class_key))
+            .map(|(field, _)| field.clone())
+            .collect();
+        if !held.is_empty() {
+            out.push(format!(
+                "    _js_held: _ClassVar[frozenset[str]] = {}",
+                set(&held)
+            ));
+        }
 
         // __init__: base, then fields, then the constructor body.
         if !fields.is_empty() || constructor.is_some() || !is_error {
@@ -8604,6 +11385,38 @@ impl<'s> Lowerer<'s> {
                     }
                     None => (Vec::new(), HashSet::new(), &[]),
                 };
+            // J103-U4: an Error subclass's constructor: `super(...)` is its first statement, and
+            // the only `super` (ES2022 order: the base constructor, then the class's fields, then
+            // the rest of the body). `opening` is that statement, `body` the rest.
+            let (opening, body): (&[Statement<'_>], &[Statement<'_>]) = match constructor {
+                Some(ctor) if is_error => {
+                    if body.first().is_some_and(opens_with_super) {
+                        (&body[..1], &body[1..])
+                    } else {
+                        self.refuse(
+                            ctor.span,
+                            "constructor in a class that extends Error whose first statement is not super(...)",
+                        );
+                        (&[], body)
+                    }
+                }
+                _ => (&[], body),
+            };
+            // J103-U4: a `[[python_args]]` class's constructor passes its parameters to `super`
+            // unchanged; Python's `__init__` takes any arguments, as `Exception`'s does.
+            let forwards = match (constructor, &python_args) {
+                (Some(ctor), Some(_)) => {
+                    let ok = super_forwards(opening, &ctor.value.params);
+                    if !ok && !opening.is_empty() {
+                        self.refuse(
+                            ctor.span,
+                            "super(...) in a [[python_args]] class that does not pass the constructor's parameters on unchanged",
+                        );
+                    }
+                    ok
+                }
+                _ => false,
+            };
             let mut signature = vec!["self".to_string()];
             signature.extend(params.iter().map(|(_, py)| py.clone()));
             // Extra constructor arguments are ignored in JS. G7-1 (J95-X): a parameter spelled `_`
@@ -8617,16 +11430,69 @@ impl<'s> Lowerer<'s> {
             if is_error && constructor.is_none() {
                 out.push("    def __init__(self, *args):".to_string());
                 out.push(format!("        {base}.__init__(self, *args)"));
+            } else if forwards {
+                out.push("    def __init__(self, *_js_args):".to_string());
+                // J103-UX2 (row d): an instance built by a plain call (no attribute yet; `args`
+                // are the call's, as `BaseException.__new__` stored them) of a COMPILED class
+                // (listed in `_JS_PY_ARGS_NAMES` with its JS name: this class or a generated
+                // subclass), or of a hand-written Python subclass none of whose own classes
+                // defines a key written here (`_js_py_args_plain`, read live), takes one frame:
+                // `message` and the body's `this.k = <new.target.name or a string>` written
+                // straight into `__dict__`, in the order the steps below write them.
+                // `_js_user_defines` is false for each key there, a new instance is never
+                // frozen, and `Exception.__init__` would store the same `args` again.
+                if fields.is_empty()
+                    && let Some(writes) = python_args_fast_writes(body)
+                {
+                    let mut keys = vec![py_str("message")];
+                    keys.extend(writes.iter().map(|(k, _)| py_str(k)));
+                    out.push("        _js_d = self.__dict__".to_string());
+                    out.push("        _js_t = type(self)".to_string());
+                    out.push("        _js_n = _JS_PY_ARGS_NAMES.get(_js_t)".to_string());
+                    out.push("        if _js_n is None:".to_string());
+                    out.push(format!(
+                        "            _js_n = _js_py_args_plain(_js_t, ({},))",
+                        keys.join(", ")
+                    ));
+                    out.push(
+                        "        if _js_n is not None and not _js_d and self.args == _js_args:"
+                            .to_string(),
+                    );
+                    out.push("            if _js_args:".to_string());
+                    out.push("                _js_m = _js_args[0]".to_string());
+                    // J103-UX3 (B2): `_js_py_args_message` answers `None` for a first argument
+                    // whose `String()` would walk it or call into it: no `message` is written
+                    // (`_JsPyArgsMessage` makes it at its first read).
+                    out.push("                if type(_js_m) is not str:".to_string());
+                    out.push("                    _js_m = _js_py_args_message(_js_m)".to_string());
+                    out.push("                if _js_m is not None:".to_string());
+                    out.push("                    _js_d[\"message\"] = _js_m".to_string());
+                    for (key, value) in writes {
+                        out.push(format!("            _js_d[{}] = {value}", py_str(&key)));
+                    }
+                    out.push("            return".to_string());
+                }
+                out.push(format!("        {base}.__init__(self, *_js_args)"));
             } else {
                 out.push(format!("    def __init__({}):", signature.join(", ")));
             }
             let owner = constructor.map_or(c.span.start, |ctor| ctor.span.start);
             self.push_scope(locals, owner);
             self.rets.push(None);
+            let saved_ctor = self.ctor.replace((self.rets.len(), is_error));
+            let saved_python_args_ctor =
+                std::mem::replace(&mut self.python_args_ctor, python_args.is_some());
+            // J103-U4: where a forwarding constructor binds the parameters its body reads.
+            let bind_at = out.len();
             if let Some(ctor) = constructor {
                 self.bind_params(&ctor.value.params, &[]);
-                self.param_defaults(&ctor.value.params, 2, out);
-                self.hoist_params(&ctor.value.params, 2, out);
+                if !forwards {
+                    self.param_defaults(&ctor.value.params, 2, out);
+                    self.hoist_params(&ctor.value.params, 2, out);
+                    self.super_base = Some(base.to_string());
+                    self.block(opening, 2, out);
+                    self.super_base = None;
+                }
             }
             for field in &fields {
                 let key = property_key_name(&field.key).expect("checked by member_name");
@@ -8638,9 +11504,30 @@ impl<'s> Lowerer<'s> {
                 out.push(format!("        self.{key} = {value}"));
             }
             self.block(body, 2, out);
-            if fields.is_empty() && body.is_empty() && !(is_error && constructor.is_none()) {
+            if forwards {
+                let after = out[bind_at..].join("\n");
+                let reads: Vec<String> = params
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, py))| mentions(&after, py))
+                    .map(|(at, (_, py))| {
+                        format!(
+                            "        {py} = _js_args[{at}] if len(_js_args) > {at} else _JS_UNDEFINED"
+                        )
+                    })
+                    .collect();
+                out.splice(bind_at..bind_at, reads);
+            }
+            if fields.is_empty()
+                && body.is_empty()
+                && opening.is_empty()
+                && !forwards
+                && !(is_error && constructor.is_none())
+            {
                 out.push("        pass".to_string());
             }
+            self.ctor = saved_ctor;
+            self.python_args_ctor = saved_python_args_ctor;
             self.rets.pop();
             self.pop_scope();
         }
@@ -8657,6 +11544,33 @@ impl<'s> Lowerer<'s> {
             self.push_scope(locals, m.span.start);
             self.rets.push(None);
             self.bind_params(&f.params, &[]);
+            // J103-UM4: the mode a method row gives it. A kept method is an `async def` whose
+            // every `await` is a real one (it runs work at once: a host or a kept function may
+            // await it beside other work); a boundary method stays a `def` and crosses into a
+            // kept one through `_js_run_sync`.
+            let row = (class_key.clone(), key.clone());
+            let mode = if m.kind != MethodDefinitionKind::Method || !f.r#async {
+                AsyncMode::Erased
+            } else if self.ctx.kept_methods.contains(&row) {
+                AsyncMode::Kept
+            } else if self.ctx.boundary_methods.contains(&row) {
+                AsyncMode::Boundary
+            } else {
+                AsyncMode::Erased
+            };
+            let saved_fn = self
+                .cur_fn
+                .replace((format!("{}.{key}", id.name), f.r#async));
+            let saved_async = (self.async_fn, self.async_concurrent, self.in_kept_method);
+            self.promise_locals.clear();
+            self.unconsumed.clear();
+            self.kept_locals.clear();
+            self.host_arrows.clear();
+            if mode != AsyncMode::Erased {
+                self.async_fn = Some((mode, self.rets.len(), self.lambda_caps.len(), 0));
+            }
+            self.async_concurrent = mode == AsyncMode::Kept;
+            self.in_kept_method = mode == AsyncMode::Kept;
             out.push(String::new());
             if m.kind == MethodDefinitionKind::Get {
                 if !names.is_empty() {
@@ -8672,13 +11586,44 @@ impl<'s> Lowerer<'s> {
             } else {
                 ""
             };
-            out.push(format!("    def {key}({}){returns}:", signature.join(", ")));
+            let (def, py) = if mode == AsyncMode::Kept {
+                ("async def", self.method_py(&key))
+            } else {
+                ("def", key.clone())
+            };
+            out.push(format!(
+                "    {def} {py}({}){returns}:",
+                signature.join(", ")
+            ));
+            let method_def_at = out.len() - 1;
             self.param_defaults(&f.params, 2, out);
             self.hoist_params(&f.params, 2, out);
             self.block(statements, 2, out);
             if !ends_in_exit(statements) {
                 out.push("        return _JS_UNDEFINED".to_string());
             }
+            // J103-UM4: a row is held to what the body does, as a function's is.
+            if let Some((_, _, _, 0)) = self.async_fn
+                && mode != AsyncMode::Erased
+            {
+                let construct = if mode == AsyncMode::Kept {
+                    "async_kept row for a method that needs no event loop"
+                } else {
+                    "async_boundary row for a method that awaits no kept function or method"
+                };
+                self.refuse(m.span, construct);
+            }
+            if mode == AsyncMode::Kept {
+                self.unobserved_at_end();
+            }
+            // J103-UM5: the public name of a kept public method of an exported class, when its
+            // row keeps one: a sync `def` crossing into the private kept body.
+            if mode == AsyncMode::Kept && self.ctx.public_kept.get(&row) == Some(&true) {
+                let wrapper = sync_wrapper(&out[method_def_at], &py, &key, "    ");
+                out.extend(wrapper.into_iter().skip(1));
+            }
+            (self.async_fn, self.async_concurrent, self.in_kept_method) = saved_async;
+            self.cur_fn = saved_fn;
             self.rets.pop();
             self.pop_scope();
         }
@@ -8713,6 +11658,7 @@ impl<'s> Lowerer<'s> {
         }
         drop(instance_ctx);
         self.class_ctx = saved;
+        self.cur_class = saved_class;
     }
 
     /// A class member's name, which is also its Python attribute: a plain identifier that is not a
@@ -8746,7 +11692,11 @@ impl<'s> Lowerer<'s> {
         }
         JS_METHOD_NAMES.contains(&name)
             || METHODS.iter().any(|(m, ..)| *m == name)
-            || self.ctx.class_methods.contains(name)
+            || match &self.ctx.read_methods {
+                // J103-U5 (row 4): scoped to the classes that can reach this module by import.
+                Some(names) => names.contains(name),
+                None => self.ctx.class_methods.contains(name),
+            }
     }
 
     fn this_member(&mut self, name: &str, span: Span) -> Py {
@@ -8800,6 +11750,22 @@ impl<'s> Lowerer<'s> {
 
     /// J88-2: an arrow used as a value: a loose nested `def` emitted before the statement.
     fn hoisted_arrow(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
+        // J103-UM2: an async arrow is a value only where `callback` takes it.
+        // J103-UM3: or where a registration adapter takes a host callback.
+        if a.r#async && self.callback_slots.contains(&a.span) {
+            return self.host_callback(a);
+        }
+        if a.r#async && self.wrong_slots.contains(&a.span) {
+            return self.refuse(a.span, HOST_CALLBACK_SLOT_REFUSAL);
+        }
+        if a.r#async {
+            let construct = if self.in_kept() {
+                KEPT_ASYNC_ARROW_REFUSAL.to_string()
+            } else {
+                self.keep_hint(ASYNC_ARROW_REFUSAL)
+            };
+            return self.refuse(a.span, construct);
+        }
         if self.in_callback > 0 || self.scopes.is_empty() {
             return self.refuse(a.span, "arrow function outside a callback argument");
         }
@@ -8807,9 +11773,13 @@ impl<'s> Lowerer<'s> {
         self.tmp += 1;
         let mut lines = Vec::new();
         let indent = self.cur_indent;
-        self.nested_def_with(&name, a, indent, &mut lines, true);
+        let returns = self.nested_def_with(&name, a, indent, &mut lines, true);
         self.pre.extend(lines);
-        Py::atom(name)
+        // J103-U3: what its calls return, for the `.map` it is the callback of.
+        Py {
+            returns: returns.map(Box::new),
+            ..Py::atom(name)
+        }
     }
 
     /// `const f = (...) => ...` inside a function: a nested `def`, which closes over the enclosing
@@ -8834,14 +11804,18 @@ impl<'s> Lowerer<'s> {
         indent: usize,
         out: &mut Vec<String>,
         loose: bool,
-    ) {
-        if a.r#async {
-            self.refuse(a.span, ASYNC_ARROW_REFUSAL);
-            return;
+    ) -> Option<Fact> {
+        // J103-UM2: an async arrow is an `async def` only in a kept function.
+        // J103-UM3: or as a host callback, or held in a const for one.
+        let host = std::mem::take(&mut self.host_async);
+        if a.r#async && !self.in_kept() && !host {
+            let construct = self.keep_hint(ASYNC_ARROW_REFUSAL);
+            self.refuse(a.span, construct);
+            return None;
         }
         if self.breaks.contains(&BreakTarget::Loop) {
             self.refuse(a.span, "function defined inside a loop");
-            return;
+            return None;
         }
         let mut names = self.params(&a.params);
         if loose {
@@ -8858,6 +11832,15 @@ impl<'s> Lowerer<'s> {
         }
         self.push_scope(locals, a.span.start);
         self.rets.push(None);
+        self.ret_facts.push((self.rets.len(), None));
+        // J103-UM2: an async arrow's body is a kept body that runs work at once, with its own
+        // promise locals.
+        let saved_async = (self.async_fn, self.async_concurrent);
+        let saved_unconsumed = std::mem::take(&mut self.unconsumed);
+        if a.r#async {
+            self.async_fn = Some((AsyncMode::Kept, self.rets.len(), self.lambda_caps.len(), 0));
+            self.async_concurrent = true;
+        }
         self.bind_params(&a.params, &[]);
         self.defs.push((self.scopes.len() - 1, BTreeSet::new()));
         let saved_breaks = std::mem::take(&mut self.breaks);
@@ -8870,6 +11853,10 @@ impl<'s> Lowerer<'s> {
                 self.block(&body.statements, indent + 1, &mut body_out);
                 if !ends_in_exit(&body.statements) {
                     body_out.push(format!("{}return _JS_UNDEFINED", pad(indent + 1)));
+                    self.observe_return(Fact {
+                        is_undef: true,
+                        ..Fact::default()
+                    });
                 }
             }
             other => {
@@ -8877,9 +11864,17 @@ impl<'s> Lowerer<'s> {
                     .as_expression()
                     .expect("an arrow body is a block or an expression");
                 let value = self.expr(expr);
+                self.observe_return(value.fact());
                 body_out.push(format!("{}return {}", pad(indent + 1), value.code));
             }
         }
+        if a.r#async {
+            self.unobserved_at_end();
+        }
+        self.unconsumed = saved_unconsumed;
+        (self.async_fn, self.async_concurrent) = saved_async;
+        // J103-U3: the meet of its returns (a body that only throws returns nothing: no fact).
+        let (_, returns) = self.ret_facts.pop().expect("pushed above");
         self.breaks = saved_breaks;
         self.in_generator = saved_generator;
         let (_, nonlocals) = self.defs.pop().expect("pushed above");
@@ -8892,12 +11887,14 @@ impl<'s> Lowerer<'s> {
         } else {
             format!("{params}, *_js_extra")
         };
-        out.push(format!("{}def {name}({signature}):", pad(indent)));
+        let def = if a.r#async { "async def" } else { "def" };
+        out.push(format!("{}{def} {name}({signature}):", pad(indent)));
         if !nonlocals.is_empty() {
             let names: Vec<String> = nonlocals.iter().map(|n| py_name(n, false, false)).collect();
             out.push(format!("{}nonlocal {}", pad(indent + 1), names.join(", ")));
         }
         out.extend(body_out);
+        returns.filter(|f| !f.top)
     }
 
     /// An assignment target that is a name: it must be a local (a module-level binding is a
@@ -8969,6 +11966,14 @@ impl<'s> Lowerer<'s> {
         if a.rest.is_some() {
             self.refuse(a.span, "destructuring rest element");
             return;
+        }
+        // J103-U5: each element of a declared tuple is declared its element type.
+        if let Some(tuple) = self.decl_of(init).tuple {
+            for (element, decl) in a.elements.iter().zip(tuple) {
+                if let Some(BindingPattern::BindingIdentifier(id)) = element {
+                    self.declare_decl(id.name.as_str(), decl);
+                }
+            }
         }
         let mut names = Vec::new();
         for element in &a.elements {
@@ -9243,6 +12248,110 @@ fn property_key_name(key: &PropertyKey<'_>) -> Option<String> {
 /// `.ts` it is compiled from (`src/memory/pyyaml.ts`). None for a bare specifier.
 /// J90-2: the compiled modules of the call `program` imports a value from (a type-only import
 /// binds nothing at run time and is no edge of an import cycle).
+/// J103-U5: each name `program` binds to a class, by key (`<module>#<Class>`): its own top-level
+/// classes, and the names it imports (value or type) that a compiled module of the call exports
+/// as a class or that a class adapter row declares.
+pub fn class_keys(
+    program: &Program<'_>,
+    path: &str,
+    modules: &HashMap<String, ModuleExports>,
+    adapters: &AdapterTable,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for stmt in &program.body {
+        if let Statement::ImportDeclaration(i) = stmt {
+            let (Some(spec), Some(specifiers)) = (i.source.value.as_str(), &i.specifiers) else {
+                continue;
+            };
+            let Some(target) = resolve_specifier(path, spec) else {
+                continue;
+            };
+            for specifier in specifiers {
+                let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier else {
+                    continue;
+                };
+                let imported = s.imported.name().to_string();
+                let is_class = match modules.get(&target) {
+                    Some(m) => m.names.get(&imported).is_some_and(|(_, c)| *c),
+                    None => adapters.import(&target, &imported).is_some_and(|a| {
+                        matches!(
+                            a.kind,
+                            AdapterKind::Class(_) | AdapterKind::ImportedClass(_)
+                        )
+                    }),
+                };
+                if is_class {
+                    out.insert(s.local.name.to_string(), format!("{target}#{imported}"));
+                }
+            }
+            continue;
+        }
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        if let Some(Declaration::ClassDeclaration(c)) = decl
+            && let Some(id) = &c.id
+        {
+            out.insert(id.name.to_string(), format!("{path}#{}", id.name));
+        }
+    }
+    out
+}
+
+/// J103-U5: each module-level function's declared return type (`types::decl_ty`).
+pub fn fn_decls(
+    program: &Program<'_>,
+    decls: &TypeDecls,
+    classes: &BTreeMap<String, String>,
+    infos: &BTreeMap<String, ClassInfo>,
+) -> HashMap<String, DeclTy> {
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        if let Some(Declaration::FunctionDeclaration(f)) = decl
+            && let Some(id) = &f.id
+            && !f.r#async
+            && !f.generator
+            && let Some(ret) = &f.return_type
+        {
+            let d = types::decl_ty(&ret.type_annotation, decls, classes, infos);
+            if !d.is_empty() {
+                out.insert(id.name.to_string(), d);
+            }
+        }
+    }
+    out
+}
+
+/// J103-U5 (row 4): every compiled module `program` imports or re-exports from, type-only
+/// imports included (`compiled_imports` keeps the value imports only).
+pub fn imported_modules(
+    program: &Program<'_>,
+    path: &str,
+    modules: &HashMap<String, ModuleExports>,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for stmt in &program.body {
+        let source = match stmt {
+            Statement::ImportDeclaration(i) => &i.source,
+            Statement::ExportFromDeclaration(e) => &e.source,
+            Statement::ExportAllDeclaration(e) => &e.source,
+            _ => continue,
+        };
+        if let Some(spec) = source.value.as_str()
+            && let Some(target) = resolve_specifier(path, spec)
+            && modules.contains_key(&target)
+        {
+            out.insert(target);
+        }
+    }
+    out
+}
+
 pub fn compiled_imports(
     program: &Program<'_>,
     path: &str,
@@ -9329,6 +12438,216 @@ pub fn generator_names(program: &Program<'_>) -> HashSet<String> {
             && let Some(id) = &f.id
         {
             out.insert(id.name.to_string());
+        }
+    }
+    out
+}
+
+/// J103-UM1: a top-level function declaration of a module, for the `[[async_kept]]` /
+/// `[[async_boundary]]` row checks (`lib.rs`, `check_async_rows`).
+pub struct TopFunction {
+    pub span: Span,
+    pub is_async: bool,
+    /// `export function`, or named in an `export { ... }` list.
+    pub exported: bool,
+    /// J103-UM5: exported only through an `export { ... }` list.
+    pub listed: bool,
+}
+
+/// J103-UM1: the module's top-level function declarations, by source name.
+pub fn top_functions(program: &Program<'_>) -> HashMap<String, TopFunction> {
+    let mut listed: HashSet<String> = HashSet::new();
+    for stmt in &program.body {
+        if let Statement::ExportNamedDeclaration(e) = stmt {
+            for specifier in &e.specifiers {
+                listed.insert(specifier.local.name().to_string());
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        let (decl, exported) = match stmt {
+            Statement::ExportDeclaration(e) => (Some(&e.declaration), true),
+            _ => (stmt.as_declaration(), false),
+        };
+        if let Some(Declaration::FunctionDeclaration(f)) = decl
+            && f.body.is_some()
+            && let Some(id) = &f.id
+        {
+            out.insert(
+                id.name.to_string(),
+                TopFunction {
+                    span: f.span,
+                    is_async: f.r#async,
+                    exported: exported || listed.contains(id.name.as_str()),
+                    listed: !exported && listed.contains(id.name.as_str()),
+                },
+            );
+        }
+    }
+    out
+}
+
+/// J103-UM5: the sync `def` that keeps a kept export's public name: `def_line` is the kept body's
+/// `async def` line (`<indent>async def <kept>(<params>):`), `public` the name, and the lines
+/// answered follow the kept body (two blank lines first; a method's caller skips one). A method
+/// (`indent` four spaces) reaches its kept body through `self`.
+fn sync_wrapper(def_line: &str, kept: &str, public: &str, indent: &str) -> Vec<String> {
+    let open = def_line.find('(').map_or(0, |i| i + 1);
+    let close = def_line.rfind("):").unwrap_or(def_line.len());
+    let params = &def_line[open..close];
+    let method = !indent.is_empty();
+    let bare: Vec<&str> = params
+        .split(", ")
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split('=').next().unwrap_or(p))
+        .skip(usize::from(method))
+        .collect();
+    let target = if method {
+        format!("self.{kept}")
+    } else {
+        kept.to_string()
+    };
+    vec![
+        String::new(),
+        String::new(),
+        format!("{indent}def {public}({params}):"),
+        format!(
+            "{indent}    return _js_run_sync({target}({}))",
+            bare.join(", ")
+        ),
+    ]
+}
+
+/// J103-UM4: a builtin (an array's, a string's, a Map's, ...) declares a method `name`, so a call
+/// `x.name(...)` on a receiver the compiler cannot type may be the builtin's.
+pub fn is_builtin_method(name: &str) -> bool {
+    JS_METHOD_NAMES.contains(&name) || METHODS.iter().any(|(m, ..)| *m == name)
+}
+
+/// J103-UM4: a method of a top-level class of a module, for the method rows of `[[async_kept]]` /
+/// `[[async_boundary]]` (`lib.rs`, `check_async_rows`).
+pub struct TopMethod {
+    pub span: Span,
+    pub is_async: bool,
+    /// A plain instance method (not static, not a getter, setter or constructor).
+    pub instance: bool,
+    /// Declared `private` (or `protected`): TypeScript lets only the class itself call it.
+    pub private: bool,
+    /// Its class is `export class`, or named in an `export { ... }` list.
+    pub class_exported: bool,
+    /// J103-UM5: its class is exported only through an `export { ... }` list.
+    pub class_listed: bool,
+}
+
+/// J103-UM4: the methods of the module's top-level classes, by `Class.method`.
+pub fn top_methods(program: &Program<'_>) -> HashMap<String, TopMethod> {
+    let mut listed: HashSet<String> = HashSet::new();
+    for stmt in &program.body {
+        if let Statement::ExportNamedDeclaration(e) = stmt {
+            for specifier in &e.specifiers {
+                listed.insert(specifier.local.name().to_string());
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        let (decl, exported) = match stmt {
+            Statement::ExportDeclaration(e) => (Some(&e.declaration), true),
+            _ => (stmt.as_declaration(), false),
+        };
+        let Some(Declaration::ClassDeclaration(c)) = decl else {
+            continue;
+        };
+        let Some(id) = &c.id else { continue };
+        let class_exported = exported || listed.contains(id.name.as_str());
+        for element in &c.body.body {
+            let ClassElement::MethodDefinition(m) = element else {
+                continue;
+            };
+            let Some(name) = property_key_name(&m.key) else {
+                continue;
+            };
+            out.insert(
+                format!("{}.{name}", id.name),
+                TopMethod {
+                    span: m.span,
+                    is_async: m.value.r#async,
+                    instance: !m.r#static && m.kind == MethodDefinitionKind::Method,
+                    private: m
+                        .accessibility
+                        .is_some_and(|a| a != TSAccessibility::Public),
+                    class_exported,
+                    class_listed: !exported && class_exported,
+                },
+            );
+        }
+    }
+    out
+}
+
+/// J103-UM4: the fields a top-level class's constructor stores a parameter annotated
+/// Promise-callable into, at its top level (`this.<field> = <param>;`): (class, field, the
+/// parameter's index). `lib.rs` keeps those of the classes with kept methods (*held* fields).
+pub fn held_stores(
+    program: &Program<'_>,
+    promise_fn: &dyn Fn(&str) -> bool,
+) -> Vec<(String, String, usize)> {
+    let mut out = Vec::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        let Some(Declaration::ClassDeclaration(c)) = decl else {
+            continue;
+        };
+        let Some(id) = &c.id else { continue };
+        for element in &c.body.body {
+            let ClassElement::MethodDefinition(m) = element else {
+                continue;
+            };
+            if m.kind != MethodDefinitionKind::Constructor {
+                continue;
+            }
+            let params: Vec<Option<&str>> = m
+                .value
+                .params
+                .items
+                .iter()
+                .map(|p| match &p.pattern {
+                    BindingPattern::BindingIdentifier(b)
+                        if p.type_annotation.as_ref().is_some_and(|a| {
+                            types::returns_promise(&a.type_annotation, promise_fn)
+                        }) =>
+                    {
+                        Some(b.name.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let statements = m.value.body.as_ref().map_or(&[][..], |b| &b.statements);
+            for s in statements {
+                let Statement::ExpressionStatement(e) = s else {
+                    continue;
+                };
+                let Expression::AssignmentExpression(a) = strip(&e.expression) else {
+                    continue;
+                };
+                let (AssignmentTarget::StaticMemberExpression(target), Expression::Identifier(v)) =
+                    (&a.left, strip(&a.right))
+                else {
+                    continue;
+                };
+                if a.operator != AssignmentOperator::Assign
+                    || !matches!(strip(&target.object), Expression::ThisExpression(_))
+                {
+                    continue;
+                }
+                if let Some(at) = params.iter().position(|p| *p == Some(v.name.as_str())) {
+                    out.push((id.name.to_string(), target.property.name.to_string(), at));
+                }
+            }
         }
     }
     out
@@ -9484,6 +12803,28 @@ pub fn export_answers_promise(
         }
     }
     None
+}
+
+/// J103-CX (review F6): the names of the module's top-level classes' sync methods.
+pub fn sync_methods(program: &Program<'_>) -> Vec<String> {
+    let mut out = Vec::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        if let Some(Declaration::ClassDeclaration(c)) = decl {
+            for element in &c.body.body {
+                if let ClassElement::MethodDefinition(m) = element
+                    && m.kind == MethodDefinitionKind::Method
+                    && !m.value.r#async
+                {
+                    out.extend(property_key_name(&m.key));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// J103-CX: per module-level function and class (its constructor), which parameters are annotated
@@ -9778,6 +13119,24 @@ fn arith_of(op: BinaryOperator, left: Py, right: Py) -> Py {
             let (left, right) = (js_num(left), js_num(right));
             rounded(format!("{} - {}", left.at(ADD), right.at(ADD + 1)))
         }
+        // J103-U2: two BigInts (each `isinstance` of `_JsBigInt`): `_js_add` answers a fresh
+        // `_JsBigInt` itself (its J103-D7 branch for two exact ones, `_js_bigint_operands` for a
+        // subclass), so the sum is `big`. Two exact ones (`big`): that branch inline,
+        // `_JsBigInt(a.value + b.value)`, the operand of `_JsBigInt(<name or integer>)` read as
+        // itself (what `.value` of it is).
+        Op::Addition if left.is_bigint && right.is_bigint && !left.top && !right.top => {
+            let code = if left.is_big && right.is_big {
+                format!("_JsBigInt({} + {})", big_value(&left), big_value(&right))
+            } else {
+                format!("_js_add({}, {})", left.code, right.code)
+            };
+            Py {
+                is_big: true,
+                is_bigint: true,
+                pure: false,
+                ..Py::atom(code)
+            }
+        }
         Op::Addition => {
             if left.is_num && right.is_num {
                 let (left, right) = (js_num(left), js_num(right));
@@ -9820,6 +13179,33 @@ fn arith_of(op: BinaryOperator, left: Py, right: Py) -> Py {
             }
         }
     }
+}
+
+/// J103-U2: the int a `big` value holds, as an operand of `+`: the `x` of `_JsBigInt(x)` when `x`
+/// is a name or an integer literal (the value `.value` would read), else `<value>.value`.
+fn big_value(p: &Py) -> String {
+    if let Some(inner) = p
+        .code
+        .strip_prefix("_JsBigInt(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let digits = inner.strip_prefix('-').unwrap_or(inner);
+        let name = !inner.is_empty()
+            && inner.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !inner.starts_with(|c: char| c.is_ascii_digit())
+            && !crate::pyfmt::is_py_keyword(inner);
+        let int = !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
+        if name || int && !inner.starts_with('-') {
+            return inner.to_string();
+        }
+        // J103-U3: `_JsBigInt(int(y))`, `y` a name: its `.value` is that `int(y)`.
+        if let Some(arg) = inner.strip_prefix("int(").and_then(|r| r.strip_suffix(')'))
+            && is_name(arg)
+        {
+            return inner.to_string();
+        }
+    }
+    format!("{}.value", p.at(ATOM))
 }
 
 /// J89-3: `left <op> right` for `+ - * /` when both are proven numbers and at least one is a
@@ -9886,6 +13272,229 @@ fn is_trail(unit: u16) -> bool {
 
 /// The statement list cannot run off its end: its last statement returns or throws (through
 /// blocks, and an `if` whose both arms exit).
+/// J103-U3: the name `x` of the first `typeof x` compared with the string `'object'` in `test`
+/// (through `!`, `&&`, `||` and parentheses), if any.
+fn typeof_object_name(test: &Expression<'_>) -> Option<String> {
+    match strip_parens(test) {
+        Expression::LogicalExpression(l) => {
+            typeof_object_name(&l.left).or_else(|| typeof_object_name(&l.right))
+        }
+        Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+            typeof_object_name(&u.argument)
+        }
+        Expression::BinaryExpression(b)
+            if matches!(
+                b.operator,
+                BinaryOperator::StrictEquality | BinaryOperator::StrictInequality
+            ) =>
+        {
+            for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+                if let (Expression::UnaryExpression(u), Expression::StringLiteral(lit)) =
+                    (strip_parens(side), strip_parens(other))
+                    && u.operator == UnaryOperator::Typeof
+                    && lit.value.as_str() == Some("object")
+                    && let Expression::Identifier(id) = strip_parens(&u.argument)
+                {
+                    return Some(id.name.to_string());
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// J103-U3: the `typeof x` operand `typeof_object_name` found (the identifier expression).
+fn find_typeof_arg<'b, 'a>(test: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    match strip_parens(test) {
+        Expression::LogicalExpression(l) => {
+            find_typeof_arg(&l.left).or_else(|| find_typeof_arg(&l.right))
+        }
+        Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+            find_typeof_arg(&u.argument)
+        }
+        Expression::BinaryExpression(b)
+            if matches!(
+                b.operator,
+                BinaryOperator::StrictEquality | BinaryOperator::StrictInequality
+            ) =>
+        {
+            for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+                if let (Expression::UnaryExpression(u), Expression::StringLiteral(lit)) =
+                    (strip_parens(side), strip_parens(other))
+                    && u.operator == UnaryOperator::Typeof
+                    && lit.value.as_str() == Some("object")
+                    && matches!(strip_parens(&u.argument), Expression::Identifier(_))
+                {
+                    return Some(&u.argument);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// J103-U3: the value `test` has when `x` (the source name) is a Python `dict`, if every part of
+/// it is decided then: `typeof x` against a string (`_js_typeof` of a `dict` is `object`), `x`
+/// against `null` / `undefined` (`===`, `!==`, `==`, `!=`: a `dict` is neither), `Array.isArray(x)`
+/// (false), and `!`, `&&`, `||` of decided parts. Anything else (another name, a call, a member)
+/// is undecided, and so is the whole test.
+fn dict_decides(test: &Expression<'_>, x: &str) -> Option<bool> {
+    let is_x =
+        |e: &Expression<'_>| matches!(strip_parens(e), Expression::Identifier(id) if id.name == x);
+    match strip_parens(test) {
+        Expression::LogicalExpression(l) => {
+            let (a, b) = (dict_decides(&l.left, x)?, dict_decides(&l.right, x)?);
+            match l.operator {
+                LogicalOperator::And => Some(a && b),
+                LogicalOperator::Or => Some(a || b),
+                _ => None,
+            }
+        }
+        Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+            dict_decides(&u.argument, x).map(|v| !v)
+        }
+        Expression::BinaryExpression(b) => {
+            let (equal, strict) = match b.operator {
+                BinaryOperator::StrictEquality => (true, true),
+                BinaryOperator::StrictInequality => (false, true),
+                BinaryOperator::Equality => (true, false),
+                BinaryOperator::Inequality => (false, false),
+                _ => return None,
+            };
+            for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+                if strict
+                    && let (Expression::UnaryExpression(u), Expression::StringLiteral(lit)) =
+                        (strip_parens(side), strip_parens(other))
+                    && u.operator == UnaryOperator::Typeof
+                    && is_x(&u.argument)
+                {
+                    let object = lit.value.as_str()? == "object";
+                    return Some(object == equal);
+                }
+                if is_x(side)
+                    && matches!(strip_parens(other), Expression::NullLiteral(_))
+                        | matches!(strip_parens(other), Expression::Identifier(id) if id.name == "undefined")
+                {
+                    // A `dict` is neither `null` nor `undefined`: equal is false.
+                    return Some(!equal);
+                }
+            }
+            None
+        }
+        Expression::CallExpression(c)
+            if !c.optional
+                && c.arguments.len() == 1
+                && matches!(strip_parens(&c.callee), Expression::StaticMemberExpression(m)
+                    if !m.optional && m.property.name == "isArray"
+                        && matches!(strip_parens(&m.object), Expression::Identifier(o) if o.name == "Array"))
+                && c.arguments[0].as_expression().is_some_and(is_x) =>
+        {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+/// J103-U2: the largest region (statements, nested ones counted) `split_number` copies; a larger
+/// one keeps the general lowering alone (the code-size guard).
+const SPLIT_MAX_STATEMENTS: usize = 40;
+
+/// J103-U2: a region `Lowerer::split_number` copies.
+enum Region<'s, 'a> {
+    Body(&'s Statement<'a>),
+    Rest(&'s [Statement<'a>]),
+}
+
+/// J103-U2: how many statements `s` is, nested ones counted (a function body inside an expression
+/// is not walked).
+fn stmt_size(s: &Statement<'_>) -> usize {
+    1 + match s {
+        Statement::BlockStatement(b) => stmts_size(&b.body),
+        Statement::IfStatement(i) => {
+            stmt_size(&i.consequent) + i.alternate.as_ref().map_or(0, stmt_size)
+        }
+        Statement::ForStatement(f) => stmt_size(&f.body),
+        Statement::ForOfStatement(f) => stmt_size(&f.body),
+        Statement::ForInStatement(f) => stmt_size(&f.body),
+        Statement::WhileStatement(w) => stmt_size(&w.body),
+        Statement::DoWhileStatement(w) => stmt_size(&w.body),
+        Statement::LabeledStatement(l) => stmt_size(&l.body),
+        Statement::TryStatement(t) => {
+            stmts_size(&t.block.body)
+                + t.handler.as_ref().map_or(0, |h| stmts_size(&h.body.body))
+                + t.finalizer.as_ref().map_or(0, |f| stmts_size(&f.body))
+        }
+        Statement::SwitchStatement(sw) => sw.cases.iter().map(|c| stmts_size(&c.consequent)).sum(),
+        _ => 0,
+    }
+}
+
+fn stmts_size(stmts: &[Statement<'_>]) -> usize {
+    stmts.iter().map(stmt_size).sum()
+}
+
+/// J103-U2: `s` never falls through: it exits (`exits`), or ends in an unlabelled `continue` or
+/// `break` (the caller is not directly in a `switch` case).
+fn leaves(s: &Statement<'_>) -> bool {
+    match s {
+        Statement::ContinueStatement(c) => c.label.is_none(),
+        Statement::BreakStatement(b) => b.label.is_none(),
+        Statement::BlockStatement(b) => b.body.last().is_some_and(leaves),
+        other => exits(other),
+    }
+}
+
+/// J103-U4: whether `code` holds `name` as a whole Python identifier.
+fn mentions(code: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(name).any(|(at, _)| {
+        !code[..at].chars().next_back().is_some_and(word)
+            && !code[at + name.len()..].chars().next().is_some_and(word)
+    })
+}
+
+/// J103-U4: the `this` a member chain (`this.a.b`, `this.m()`, `this[k]`) starts from.
+fn this_root(e: &Expression<'_>) -> Option<Span> {
+    match strip(e) {
+        Expression::ThisExpression(t) => Some(t.span),
+        Expression::StaticMemberExpression(m) => this_root(&m.object),
+        Expression::ComputedMemberExpression(m) => this_root(&m.object),
+        Expression::CallExpression(c) => this_root(&c.callee),
+        _ => None,
+    }
+}
+
+/// J103-U4: whether `s` is a `super(...)` call statement (an Error subclass's constructor opens
+/// with one).
+fn opens_with_super(s: &Statement<'_>) -> bool {
+    matches!(s, Statement::ExpressionStatement(e)
+        if matches!(strip(&e.expression), Expression::CallExpression(c)
+            if matches!(c.callee, Expression::Super(_))))
+}
+
+/// J103-U4: whether `opening` (a constructor's `super(...)` statement) passes the constructor's
+/// parameters on unchanged: plain names, no default, no rest, in order, all of them.
+fn super_forwards(opening: &[Statement<'_>], params: &FormalParameters<'_>) -> bool {
+    let Some(Statement::ExpressionStatement(e)) = opening.first() else {
+        return false;
+    };
+    let Expression::CallExpression(c) = strip(&e.expression) else {
+        return false;
+    };
+    if params.rest.is_some() || params.items.len() != c.arguments.len() {
+        return false;
+    }
+    params.items.iter().zip(&c.arguments).all(|(p, a)| {
+        let BindingPattern::BindingIdentifier(name) = &p.pattern else {
+            return false;
+        };
+        p.initializer.is_none()
+            && matches!(a.as_expression().map(strip), Some(Expression::Identifier(id)) if id.name == name.name)
+    })
+}
+
 fn ends_in_exit(stmts: &[Statement<'_>]) -> bool {
     stmts.last().is_some_and(exits)
 }
@@ -9957,6 +13566,88 @@ fn len_idx(value: Py) -> Py {
         is_idx: true,
         ..value
     }
+}
+
+/// J103-U6 (B5): the Python name a value import binds, and its `from ... import` entry: `py` itself
+/// when not renamed (`import { a }`), else `local` in Python spelling (a class keeps its own, as a
+/// class declaration does), imported `py as <that>`.
+fn renamed_py(imported: &str, local: &str, py: String, class: bool) -> (String, String) {
+    if imported == local {
+        return (py.clone(), py);
+    }
+    let alias = if class && !is_py_keyword(local) {
+        class_py_name(local, true)
+    } else {
+        py_name(local, true, false)
+    };
+    if alias == py {
+        return (py.clone(), py);
+    }
+    let entry = format!("{py} as {alias}");
+    (alias, entry)
+}
+
+/// J103-U6 (B4): a whole numeric literal in Int32 range, which ToInt32 leaves as it is.
+fn int32_literal(value: f64) -> Option<i64> {
+    (value.fract() == 0.0 && (-2_147_483_648.0..2_147_483_648.0).contains(&value))
+        .then_some(value as i64)
+}
+
+/// J103-UX2 (row d): a `[[python_args]]` constructor body after `super(...)` that only writes
+/// `this.k = new.target.name` or `this.k = '<string>'`: each (key, Python value), `new.target.name`
+/// being the compiled class's own JS name (`_js_n`, read from `_JS_PY_ARGS_NAMES`; the fast path
+/// runs only for a compiled class). `None` for any other body.
+fn python_args_fast_writes(body: &[Statement<'_>]) -> Option<Vec<(String, String)>> {
+    let mut writes = Vec::new();
+    for stmt in body {
+        let Statement::ExpressionStatement(e) = stmt else {
+            return None;
+        };
+        let Expression::AssignmentExpression(a) = strip(&e.expression) else {
+            return None;
+        };
+        if a.operator != AssignmentOperator::Assign {
+            return None;
+        }
+        let AssignmentTarget::StaticMemberExpression(target) = &a.left else {
+            return None;
+        };
+        if !matches!(strip(&target.object), Expression::ThisExpression(_)) {
+            return None;
+        }
+        let key = target.property.name.to_string();
+        if key == "message" || writes.iter().any(|(k, _)| *k == key) {
+            return None;
+        }
+        let value = match strip(&a.right) {
+            Expression::StaticMemberExpression(m)
+                if matches!(strip(&m.object), Expression::NewTarget(_))
+                    && m.property.name == "name" =>
+            {
+                "_js_n".to_string()
+            }
+            Expression::StringLiteral(l) => py_str(l.value.as_str()?),
+            _ => return None,
+        };
+        writes.push((key, value));
+    }
+    Some(writes)
+}
+
+/// J103-U6 (B4): a bitwise operator with an operand proven a BigInt (`types::Fact::bigint`): the
+/// BigInt helper, which answers a fresh `_JsBigInt` (two BigInts) or throws JS's TypeError (a BigInt
+/// and anything else; `>>>` always). An operand from a round that has not proven it yet
+/// (`top`) leaves the answer optimistic. None when neither operand is a proven BigInt.
+fn big_bitwise(helper: &str, left: &Py, right: &Py) -> Option<Py> {
+    let code = format!("{helper}({}, {})", left.code, right.code);
+    if left.top || right.top {
+        return Some(Py::atom(code).with_fact(None));
+    }
+    (left.is_bigint || right.is_bigint).then(|| Py {
+        is_big: true,
+        is_bigint: true,
+        ..Py::atom(code)
+    })
 }
 
 fn rounded(code: String) -> Py {
@@ -10105,6 +13796,28 @@ fn regex_hole_misplaced() -> String {
 /// The code unit of a `\xHH` (2 digits) or `\uHHHH` (4 digits) escape starting at `chars[at]`
 /// (the `x` or `u`), or None when the digits are not there (Annex B would read it as a literal
 /// letter, which is refused rather than relied on).
+/// J103-U6 (B6): every literal of a regex's source is ASCII: no character past U+007F, and no
+/// `\xHH` / `\uHHHH` escape naming one.
+fn ascii_pattern(pattern: &str) -> bool {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii() {
+            return false;
+        }
+        if chars[i] == '\\' {
+            if matches!(chars.get(i + 1), Some('x' | 'u'))
+                && hex_escape(&chars, i + 1).is_none_or(|unit| unit >= 0x80)
+            {
+                return false;
+            }
+            i += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
 fn hex_escape(chars: &[char], at: usize) -> Option<u16> {
     let width = if chars.get(at) == Some(&'x') { 2 } else { 4 };
     let digits: String = chars.get(at + 1..at + 1 + width)?.iter().collect();
@@ -10121,6 +13834,66 @@ struct ClassAtom {
     unit: Option<u16>,
     /// An unescaped `-`, which may join two members into a range.
     dash: bool,
+}
+
+/// J103-UX3 (review 2, M5): what `translate_regex` knows of one open group (or of the whole
+/// pattern) while it reads it.
+#[derive(Default)]
+struct RegexWidth {
+    /// The least width of the alternatives already closed by a `|`.
+    least: Option<u64>,
+    /// The least width of the alternative being read.
+    cur: u64,
+    /// A capture group is inside it.
+    capture: bool,
+    /// It is a capture group itself.
+    own: bool,
+    /// The alternative being read can match something that is not empty.
+    cur_some: bool,
+    /// An alternative already closed can.
+    some: bool,
+    /// An alternative already closed can match the empty string.
+    empty_alt: bool,
+    /// Some empty match of it is tried before a match that is not empty: an alternative that
+    /// can be empty stands before one that can be more, or a lazy repeat can take nothing.
+    empty_first: bool,
+}
+
+impl RegexWidth {
+    /// The alternative being read ends (a `|`, or the group's `)`).
+    fn alternative(&mut self) {
+        if self.empty_alt && self.cur_some {
+            self.empty_first = true;
+        }
+        if self.cur == 0 {
+            self.empty_alt = true;
+        }
+        self.least = Some(self.least.map_or(self.cur, |least| least.min(self.cur)));
+        self.some |= self.cur_some;
+        self.cur = 0;
+        self.cur_some = false;
+    }
+}
+
+const REGEX_EMPTY_REPEAT: &str = "regex group under a quantifier that can match the empty string before something longer (JS gives up an iteration that matched nothing and tries the group's next alternative; Python's re keeps it and stops)";
+const REGEX_EMPTY_CAPTURE: &str = "regex capture group in a repeat that can match the empty string (JS gives up an iteration that matched nothing, so the group keeps what it captured before; Python's re records the empty match)";
+const REGEX_CAPTURE_REPEATED: &str = "regex capture group inside a repeated group (JS clears it at each iteration; Python's re keeps what an earlier iteration captured)";
+
+/// One more term of least width `width` in the alternative being read; `some`: it can match
+/// something that is not empty.
+fn regex_term(widths: &mut [RegexWidth], width: u64, some: bool) {
+    let open = widths.last_mut().expect("the pattern's frame");
+    open.cur = open.cur.saturating_add(width);
+    open.cur_some |= some;
+}
+
+/// The term just read (least width `width`) is repeated at least `least` times.
+fn regex_repeat(widths: &mut [RegexWidth], width: u64, least: u64) {
+    let open = widths.last_mut().expect("the pattern's frame");
+    open.cur = open
+        .cur
+        .saturating_sub(width)
+        .saturating_add(width.saturating_mul(least));
 }
 
 /// A JS regex (no flags) as a Python `re` pattern compiled with `re.ASCII`, or the reason it is
@@ -10140,6 +13913,13 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
     let mut in_lookbehind = false;
     // The previous term is an atom a quantifier may follow, and it has not been quantified yet.
     let mut quantifiable = false;
+    // J103-UX3 (review 2, M5): the least width of what is being read, per open group and for the
+    // whole pattern, and of the previous term; for a group just closed, whether a capture group
+    // is inside it.
+    let mut widths: Vec<RegexWidth> = vec![RegexWidth::default()];
+    let mut last: u64 = 0;
+    // (a capture group is inside it, it is or holds one, an empty match of it is tried first)
+    let mut last_group: Option<(bool, bool, bool)> = None;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -10148,6 +13928,9 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                 let next = *chars.get(i + 1).ok_or_else(syntax)?;
                 i += 1;
                 quantifiable = true;
+                last = u64::from(next != 'b');
+                last_group = None;
+                regex_term(&mut widths, last, last == 1);
                 match next {
                     'd' => out.push_str("[0-9]"),
                     'w' => out.push_str("[A-Za-z0-9_]"),
@@ -10189,6 +13972,9 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
             '[' => {
                 i = regex_class(&chars, i, &mut out)?;
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
             '(' => {
                 if in_lookbehind {
@@ -10205,6 +13991,7 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                         i += 3;
                         in_lookbehind = true;
                         groups.push(true);
+                        widths.push(RegexWidth::default());
                         if groups.len() > REGEX_MAX_DEPTH {
                             return Err(format!(
                                 "regex nesting deeper than {REGEX_MAX_DEPTH} groups"
@@ -10220,8 +14007,13 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                     out.push('?');
                     out.push(kind);
                     i += 2;
+                    widths.push(RegexWidth::default());
                     kind != ':'
                 } else {
+                    widths.push(RegexWidth {
+                        own: true,
+                        ..RegexWidth::default()
+                    });
                     false
                 };
                 groups.push(lookahead);
@@ -10239,6 +14031,24 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                 in_lookbehind = false;
                 out.push(')');
                 quantifiable = !lookahead;
+                let mut closed = widths.pop().expect("a frame per open group");
+                closed.alternative();
+                last = if lookahead {
+                    0
+                } else {
+                    closed.least.unwrap_or(0)
+                };
+                // A group that is never empty has no empty match to try first.
+                let empty_first = !lookahead && last == 0 && closed.empty_first;
+                last_group = (!lookahead).then_some((
+                    closed.capture,
+                    closed.capture || closed.own,
+                    empty_first,
+                ));
+                regex_term(&mut widths, last, !lookahead && closed.some);
+                let open = widths.last_mut().expect("the pattern's frame");
+                open.capture |= closed.capture || closed.own;
+                open.empty_first |= empty_first;
             }
             '|' | '^' | '$' if in_lookbehind => {
                 return Err(format!("regex `{c}` inside a lookbehind"));
@@ -10246,6 +14056,10 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
             '|' => {
                 out.push('|');
                 quantifiable = false;
+                widths
+                    .last_mut()
+                    .expect("the pattern's frame")
+                    .alternative();
             }
             '^' => {
                 out.push('^');
@@ -10258,6 +14072,9 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
             '.' => {
                 out.push_str("[^\\n\\r\\u2028\\u2029]");
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
             '*' | '+' | '?' | '{' if in_lookbehind => {
                 return Err(format!("regex quantifier `{c}` inside a lookbehind"));
@@ -10266,6 +14083,12 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                 if !quantifiable {
                     return Err(format!("regex quantifier `{c}` with nothing to repeat"));
                 }
+                // (least count, greatest count; `None`: no bound.)
+                let mut counts: (u64, Option<u64>) = match c {
+                    '*' => (0, None),
+                    '+' => (1, None),
+                    _ => (0, Some(1)),
+                };
                 if c == '{' {
                     let close = (i..chars.len())
                         .find(|&j| chars[j] == '}')
@@ -10276,6 +14099,11 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                         out.push('{');
                         out.push(REGEX_HOLE);
                         out.push('}');
+                        // An exact count known at run time: 0 or more, the same least and most.
+                        if matches!(last_group, Some((true, ..))) {
+                            return Err(REGEX_CAPTURE_REPEATED.to_string());
+                        }
+                        regex_repeat(&mut widths, last, 0);
                         i = close + 1;
                         if chars.get(i) == Some(&'?') {
                             out.push('?');
@@ -10308,15 +14136,41 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                     out.push('{');
                     out.push_str(&body);
                     out.push('}');
+                    counts = (u64::from(min), max.map(u64::from));
                     i = close;
                 } else {
                     out.push(c);
                 }
+                let exact = counts.1 == Some(counts.0);
                 if chars.get(i + 1) == Some(&'?') {
                     out.push('?');
                     i += 1;
+                    // A lazy repeat that can take nothing tries that first.
+                    if !exact && last.saturating_mul(counts.0) == 0 {
+                        widths.last_mut().expect("the pattern's frame").empty_first = true;
+                    }
                 }
                 quantifiable = false;
+                if let Some((nested, captures, empty_first)) = last_group {
+                    // An iteration that matched nothing: JS gives it up once the least count
+                    // is met (RepeatMatcher's empty check) and goes on to the group's next way
+                    // to match; `re` keeps it and stops. The two agree when every match of the
+                    // group that is not empty is tried before any empty one, and nothing is
+                    // captured in it.
+                    if last == 0 && !exact {
+                        if captures {
+                            return Err(REGEX_EMPTY_CAPTURE.to_string());
+                        }
+                        if empty_first {
+                            return Err(REGEX_EMPTY_REPEAT.to_string());
+                        }
+                    }
+                    // JS clears a group's captures at each iteration; `re` keeps them.
+                    if nested && counts.1 != Some(0) && counts.1 != Some(1) {
+                        return Err(REGEX_CAPTURE_REPEATED.to_string());
+                    }
+                }
+                regex_repeat(&mut widths, last, counts.0);
             }
             ']' | '}' => return Err(syntax()),
             REGEX_HOLE => return Err(regex_hole_misplaced()),
@@ -10329,10 +14183,16 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                     out.push_str(&format!("\\u{unit:04x}"));
                 }
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
             _ => {
                 out.push(c);
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
         }
         i += 1;
@@ -10630,14 +14490,15 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
         .to_string();
     // Split the class body into member chunks: each starts at a `    def` (with the decorator line
     // before it, when there is one).
+    // J103-UM4: a kept method is an `async def` member.
+    let is_def = |l: &str| l.starts_with("    def ") || l.starts_with("    async def ");
     let mut head: Vec<String> = lines[..=at].to_vec();
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut i = at + 1;
     while i < lines.len() {
         let line = &lines[i];
-        let starts = line.starts_with("    def ")
-            || (line.starts_with("    @")
-                && lines.get(i + 1).is_some_and(|n| n.starts_with("    def ")));
+        let starts = is_def(line)
+            || (line.starts_with("    @") && lines.get(i + 1).is_some_and(|n| is_def(n)));
         if starts {
             let mut chunk = vec![line.clone()];
             if line.starts_with("    @") {
@@ -10659,14 +14520,10 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
         }
     }
     let nested = |chunk: &[String]| {
-        chunk
-            .iter()
-            .skip_while(|l| !l.starts_with("    def "))
-            .skip(1)
-            .any(|l| {
-                let t = l.trim_start();
-                t.starts_with("def ") || has_word(l, "lambda")
-            })
+        chunk.iter().skip_while(|l| !is_def(l)).skip(1).any(|l| {
+            let t = l.trim_start();
+            t.starts_with("def ") || has_word(l, "lambda")
+        })
     };
     let mut body: Vec<String> = head;
     let mut after: Vec<String> = Vec::new();
@@ -10675,12 +14532,17 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
             body.extend(chunk);
             continue;
         }
-        let d = chunk
-            .iter()
-            .position(|l| l.starts_with("    def "))
-            .expect("a def");
+        let d = chunk.iter().position(|l| is_def(l)).expect("a def");
         let header = &chunk[d];
-        let key = header["    def ".len()..]
+        // J103-UM4: an `async def` member forwards to an `async def` function it awaits (a
+        // coroutine awaited at once runs in the caller's turn: no loop turn is added).
+        let is_async = header.starts_with("    async def ");
+        let prefix = if is_async {
+            "    async def "
+        } else {
+            "    def "
+        };
+        let key = header[prefix.len()..]
             .split('(')
             .next()
             .unwrap_or("")
@@ -10697,14 +14559,19 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
             .collect();
         // The method: its decorator and header as written, one forwarding line.
         body.extend(chunk[..=d].iter().cloned());
-        body.push(format!("        return {fname}({})", forward.join(", ")));
+        let awaited = if is_async { "await " } else { "" };
+        body.push(format!(
+            "        return {awaited}{fname}({})",
+            forward.join(", ")
+        ));
         // The function: the same header under the new name, the body one level out.
         let trailing: Vec<&String> = chunk[d + 1..].iter().collect();
         let blank = trailing.iter().rev().take_while(|l| l.is_empty()).count();
         after.push(String::new());
         after.push(String::new());
         let returns = tail.trim_start_matches(')').trim_end_matches(':');
-        after.push(format!("def {fname}({params}){returns}:"));
+        let def = if is_async { "async def" } else { "def" };
+        after.push(format!("{def} {fname}({params}){returns}:"));
         for l in &trailing[..trailing.len() - blank] {
             after.push(if l.is_empty() {
                 String::new()

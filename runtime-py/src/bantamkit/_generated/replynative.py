@@ -126,7 +126,7 @@ def mode(env):
     if raw is _JS_UNDEFINED or _js_m_test(_BLANK, raw):
         return {"kind": "latest", "lang": None, "rawLang": None, "reason": None}
     norm = _lower(raw)
-    if _ISO.search(_js_code_units(norm)) is not None:
+    if _ISO.search((norm if norm.isascii() else _js_code_units(norm))) is not None:
         return {"kind": "fixed", "lang": norm, "rawLang": None, "reason": None}
     return {"kind": "latest", "lang": None, "rawLang": _js_list_join(_js_m_slice([*raw], 0, RAW_LANG_MAX), ""), "reason": "invalid-lang"}
 
@@ -275,25 +275,44 @@ def _str_or_null(v):
 
 
 def _state_record(rec):
-    if rec is None or _js_typeof(rec) != "object" or isinstance(rec, list):
-        return None
-    r = rec
-    for k in ["mode", "event", "ts", "parts", "bytes"]:
-        if not _js_object_has_own(r, k):
+    if type(rec) is dict:
+        r = rec
+        for k in ["mode", "event", "ts", "parts", "bytes"]:
+            if not _js_object_has_own(r, k):
+                return None
+        if not _is_str((r["mode"] if "mode" in r else _JS_UNDEFINED)) or not _is_str((r["event"] if "event" in r else _JS_UNDEFINED)) or not _is_str((r["ts"] if "ts" in r else _JS_UNDEFINED)) or not _js_is_number((r["bytes"] if "bytes" in r else _JS_UNDEFINED)):
             return None
-    if not _is_str(_js_get(r, "mode")) or not _is_str(_js_get(r, "event")) or not _is_str(_js_get(r, "ts")) or not _js_is_number(_js_get(r, "bytes")):
-        return None
-    parts = _js_get(r, "parts")
-    if not isinstance(parts, list) or not _js_every_string(parts):
-        return None
-    if not _str_or_null(_js_get(r, "lang")) if _js_object_has_own(r, "lang") else _js_get(r, "mode") == "fixed":
-        return None
-    if _js_get(r, "mode") == "fixed" and not _is_str(_js_get(r, "lang")):
-        return None
-    for k in ["reason", "rawLang"]:
-        if _js_object_has_own(r, k) and not _str_or_null(_js_get(r, k)):
+        parts = (r["parts"] if "parts" in r else _JS_UNDEFINED)
+        if not isinstance(parts, list) or not _js_every_string(parts):
             return None
-    return r
+        if not _str_or_null((r["lang"] if "lang" in r else _JS_UNDEFINED)) if ("lang" in r if type(r) is dict else _js_object_has_own(r, "lang")) else (r["mode"] if "mode" in r else _JS_UNDEFINED) == "fixed":
+            return None
+        if (r["mode"] if "mode" in r else _JS_UNDEFINED) == "fixed" and not _is_str((r["lang"] if "lang" in r else _JS_UNDEFINED)):
+            return None
+        for k in ["reason", "rawLang"]:
+            if _js_object_has_own(r, k) and not _str_or_null(_js_get(r, k)):
+                return None
+        return r
+    elif rec is None or _js_typeof(rec) != "object" or isinstance(rec, list):
+        return None
+    else:
+        r = rec
+        for k in ["mode", "event", "ts", "parts", "bytes"]:
+            if not _js_object_has_own(r, k):
+                return None
+        if not _is_str(_js_get(r, "mode")) or not _is_str(_js_get(r, "event")) or not _is_str(_js_get(r, "ts")) or not _js_is_number(_js_get(r, "bytes")):
+            return None
+        parts = _js_get(r, "parts")
+        if not isinstance(parts, list) or not _js_every_string(parts):
+            return None
+        if not _str_or_null(_js_get(r, "lang")) if ("lang" in r if type(r) is dict else _js_object_has_own(r, "lang")) else _js_get(r, "mode") == "fixed":
+            return None
+        if _js_get(r, "mode") == "fixed" and not _is_str(_js_get(r, "lang")):
+            return None
+        for k in ["reason", "rawLang"]:
+            if _js_object_has_own(r, k) and not _str_or_null(_js_get(r, k)):
+                return None
+        return r
 
 
 def status_line(home):

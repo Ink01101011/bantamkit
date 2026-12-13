@@ -150,13 +150,13 @@ _resolve_native_memory__typed = resolve_native_memory
 
 
 def _native_memory_dir__typed(home):
-    return _js_get(_resolve_native_memory__typed(home, _JS_UNDEFINED), "dir")
+    return _resolve_native_memory__typed(home, _JS_UNDEFINED).get("dir", _JS_UNDEFINED)
 
 
 def native_memory_dir(home):
     if type(home) is str:
         return _native_memory_dir__typed(home)
-    return _js_get(resolve_native_memory(home, _JS_UNDEFINED), "dir")
+    return resolve_native_memory(home, _JS_UNDEFINED).get("dir", _JS_UNDEFINED)
 
 
 def collapse_whitespace(text):
@@ -212,20 +212,20 @@ def export_to_native(dir, store):
         _js_put(result, "unparsed", skipped)
         ranked = _rank_by_session_drop_rule__typed(_js_m_map(facts, lambda fact, position, *_: {"fact": fact, "position": position, "line": index_line(fact), "name": py_text(_js_get(fact, "name"))}), _js_invoke(UsageLedger(homedir(), _js_get(source, "root")), "lastUsedMap"))
         for f in ranked:
-            if _js_ge(_js_get(result, "exported"), NATIVE_EXPORT_MAX):
+            if _js_ge((result["exported"] if "exported" in result else _JS_UNDEFINED), NATIVE_EXPORT_MAX):
                 break
             name = _js_get(f, "name")
             if not _js_m_test(NATIVE_NAME_RE, name) or name == "MEMORY":
-                _js_m_push(_js_get(result, "skipped"), name)
+                _js_m_push((result["skipped"] if "skipped" in result else _JS_UNDEFINED), name)
                 continue
             file = path_join(dir, _js_str(name) + ".md")
             need_file = not _lexists(file)
-            need_line = _js_get(result, "index") == "present" and not _js_m_includes(named, "](" + _js_str(name) + ".md)")
+            need_line = (result["index"] if "index" in result else _JS_UNDEFINED) == "present" and not _js_m_includes(named, "](" + _js_str(name) + ".md)")
             if not need_file and not need_line:
                 continue
             description = _collapse_whitespace__typed("" if _js_is_nullish(_js_get(_js_get(f, "fact"), "description")) else py_text(_js_get(_js_get(f, "fact"), "description")))
             line = _native_index_line(name, description) if need_line else ""
-            if _js_gt(_js_add(_js_get(result, "indexBytes"), buffer_byte_length(line)), NATIVE_INDEX_BYTES_MAX):
+            if _js_gt(_js_add((result["indexBytes"] if "indexBytes" in result else _JS_UNDEFINED), buffer_byte_length(line)), NATIVE_INDEX_BYTES_MAX):
                 break
             if need_file:
                 text = native_fact_text(name, py_text(_js_get(_js_get(f, "fact"), "type")), description)

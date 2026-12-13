@@ -13,6 +13,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_gt,
     _js_is_double,
     _js_is_number,
+    _js_list_at,
     _js_lt,
     _js_m_get,
     _js_m_has,
@@ -85,7 +86,7 @@ def _window__typed(rows, seq_now):
         p = _js_get(r, "path")
         if _js_m_has(_TOUCH, _js_get(r, "op")) and isinstance(p, str) and _js_is_number(seq) and (type(seq) is int and -2**53 <= seq <= 2**53 or _js_number_is_integer(seq)):
             live.append([seq, p])
-    _js_sort_keyed(live, lambda a, *_: _js_get(a, 0), True, lambda a, b, *_: _js_num(_js_num(_js_get(b, 0)) - _js_num(_js_get(a, 0))))
+    _js_sort_keyed(live, lambda a, *_: _js_list_at(a, 0), True, lambda a, b, *_: _js_num(_js_num(_js_list_at(b, 0)) - _js_num(_js_list_at(a, 0))))
     out = []
     for _js_r1 in live:
         seq, p = _js_r1 if type(_js_r1) is list and len(_js_r1) == 2 else _js_row(_js_r1, 2, (0, 1))
@@ -103,7 +104,7 @@ def window(rows, seq_now):
         p = _js_get(r, "path")
         if _js_m_has(_TOUCH, _js_get(r, "op")) and isinstance(p, str) and _js_is_number(seq) and (type(seq) is int and -2**53 <= seq <= 2**53 or _js_number_is_integer(seq)):
             live.append([seq, p])
-    _js_sort_keyed(live, lambda a, *_: _js_get(a, 0), True, lambda a, b, *_: _js_num(_js_num(_js_get(b, 0)) - _js_num(_js_get(a, 0))))
+    _js_sort_keyed(live, lambda a, *_: _js_list_at(a, 0), True, lambda a, b, *_: _js_num(_js_num(_js_list_at(b, 0)) - _js_num(_js_list_at(a, 0))))
     out = []
     for _js_r2 in live:
         seq, p = _js_r2 if type(_js_r2) is list and len(_js_r2) == 2 else _js_row(_js_r2, 2, (0, 1))

@@ -353,7 +353,7 @@ def _bantamkit_roots(home, cwd):
 def _collisions__typed(name, host_roots, own, itself=_JS_UNDEFINED):
     if itself is _JS_UNDEFINED:
         itself = None
-    if not _SAFE_NAME.search(_js_code_units(name)) is not None:
+    if not _SAFE_NAME.search((name if name.isascii() else _js_code_units(name))) is not None:
         return []
     out = []
     for _js_r3 in [*host_roots, *own]:
@@ -571,7 +571,7 @@ def improve_bundle(cluster, cluster_id, ids):
         if not isinstance(i, str) or not i != "" or _js_m_has(have, well_formed(i)):
             continue
         _js_m_add(have, well_formed(i))
-        _js_m_push(_js_get(b, "evidence"), {"id": well_formed(i), "paths": [], "prompt": "", "signals": {}, "tools": []})
+        _js_m_push((b["evidence"] if "evidence" in b else _JS_UNDEFINED), {"id": well_formed(i), "paths": [], "prompt": "", "signals": {}, "tools": []})
     return b
 
 
@@ -605,7 +605,7 @@ def improve_prompt(kinds, skill_text, b, counts):
 def _splice_description__typed(answer, skill_text):
     got = parse_skill(_unfence__typed(answer))
     doc = parse_skill(well_formed(skill_text))
-    return render({"name": _js_get(doc, "name"), "description": _js_get(got, "description"), "metadata": _js_get(doc, "metadata"), "body": _js_get(doc, "body")})
+    return render({"name": (doc["name"] if "name" in doc else _JS_UNDEFINED), "description": (got["description"] if "description" in got else _JS_UNDEFINED), "metadata": (doc["metadata"] if "metadata" in doc else _JS_UNDEFINED), "body": (doc["body"] if "body" in doc else _JS_UNDEFINED)})
 
 
 def splice_description(answer, skill_text):
@@ -613,7 +613,7 @@ def splice_description(answer, skill_text):
         return _splice_description__typed(answer, skill_text)
     got = parse_skill(unfence(answer))
     doc = parse_skill(well_formed(skill_text))
-    return render({"name": _js_get(doc, "name"), "description": _js_get(got, "description"), "metadata": _js_get(doc, "metadata"), "body": _js_get(doc, "body")})
+    return render({"name": (doc["name"] if "name" in doc else _JS_UNDEFINED), "description": (got["description"] if "description" in got else _JS_UNDEFINED), "metadata": (doc["metadata"] if "metadata" in doc else _JS_UNDEFINED), "body": (doc["body"] if "body" in doc else _JS_UNDEFINED)})
 
 
 def _improve_check__typed(answer, skill_text, b, home, cwd, own):
@@ -628,7 +628,7 @@ def _improve_check__typed(answer, skill_text, b, home, cwd, own):
             return [None, [_js_get(_js_caught16, "message")]]
         raise _js_caught16
     g = gate(text, b, home, cwd, own)
-    return [text if _js_truthy(_js_get(g, "ok")) else None, _js_get(g, "reasons")]
+    return [text if _js_truthy((g["ok"] if "ok" in g else _JS_UNDEFINED)) else None, (g["reasons"] if "reasons" in g else _JS_UNDEFINED)]
 
 
 def improve_check(answer, skill_text, b, home, cwd, own):
@@ -645,4 +645,4 @@ def improve_check(answer, skill_text, b, home, cwd, own):
             return [None, [_js_get(_js_caught17, "message")]]
         raise _js_caught17
     g = gate(text, b, home, cwd, own)
-    return [text if _js_truthy(_js_get(g, "ok")) else None, _js_get(g, "reasons")]
+    return [text if _js_truthy((g["ok"] if "ok" in g else _JS_UNDEFINED)) else None, (g["reasons"] if "reasons" in g else _JS_UNDEFINED)]

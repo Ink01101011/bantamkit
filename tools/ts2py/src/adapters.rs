@@ -83,6 +83,20 @@ impl AdapterTable {
         self.rows.iter().find(|a| a.is(Some(module), name)).cloned()
     }
 
+    /// J103-UM5: the adapter for `name` of a module whose path ends with `module`, as a compiled
+    /// module's display path ends with a host row's `module`.
+    pub fn ending(&self, module: &str, name: &str) -> Option<Adapter> {
+        self.rows
+            .iter()
+            .find(|a| {
+                a.name == name
+                    && a.module
+                        .as_deref()
+                        .is_some_and(|m| crate::host::path_ends(m, module))
+            })
+            .cloned()
+    }
+
     /// The adapter for the global `name`, if one is declared.
     pub fn global(&self, name: &str) -> Option<Adapter> {
         self.rows.iter().find(|a| a.is(None, name)).cloned()

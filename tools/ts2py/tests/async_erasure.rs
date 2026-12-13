@@ -219,7 +219,7 @@ fn refused_forms_are_named() {
         // Promise itself.
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await Promise.all([work(1), work(2)]);\n}\n",
-            "src/main.ts:3:16: unsupported Promise (each async call is awaited where it is made): Promise.all([work(1), work(2)])",
+            "src/main.ts:3:16: unsupported Promise (each async call is awaited where it is made); to run work at once, give f and the async functions it starts async_kept rows: Promise.all([work(1), work(2)])",
         ),
         (
             "export async function f(): Promise<unknown> {\n  return await new Promise((r) => r(1));\n}\n",
@@ -232,15 +232,15 @@ fn refused_forms_are_named() {
         // The promise methods.
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await work(1).then((v) => v + 1);\n}\n",
-            "src/main.ts:3:16: unsupported promise method .then (await the async call instead): work(1).then((v) => v + 1)",
+            "src/main.ts:3:16: unsupported promise method .then (await the async call instead); to run work at once, give f and the async functions it starts async_kept rows: work(1).then((v) => v + 1)",
         ),
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await work(1).catch(() => 0);\n}\n",
-            "src/main.ts:3:16: unsupported promise method .catch (await the async call instead): work(1).catch(() => 0)",
+            "src/main.ts:3:16: unsupported promise method .catch (await the async call instead); to run work at once, give f and the async functions it starts async_kept rows: work(1).catch(() => 0)",
         ),
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await work(1).finally(() => 0);\n}\n",
-            "src/main.ts:3:16: unsupported promise method .finally (await the async call instead): work(1).finally(() => 0)",
+            "src/main.ts:3:16: unsupported promise method .finally (await the async call instead); to run work at once, give f and the async functions it starts async_kept rows: work(1).finally(() => 0)",
         ),
         // A Promise-typed binding.
         (
@@ -250,7 +250,7 @@ fn refused_forms_are_named() {
         // `for await`.
         (
             "export async function f(xs: number[]): Promise<number> {\n  let t = 0;\n  for await (const x of xs) {\n    t = t + x;\n  }\n  return t;\n}\n",
-            "src/main.ts:3:3: unsupported for await: for await (const x of xs) { ...",
+            "src/main.ts:3:3: unsupported for await; to run work at once, give f and the async functions it starts async_kept rows: for await (const x of xs) { ...",
         ),
         // Async arrows: a module const, a callback, a local.
         (
@@ -405,5 +405,119 @@ fn a_function_row_says_promise_exactly_when_its_export_answers_one() {
             "src/io.ts:4:17: unsupported promise = true on an adapter row, for a function answering no Promise: syncRow",
         ],
         "{stderr}"
+    );
+}
+
+/// J103-H1 (CX-8, review F6): a member that the receiver's declared type makes a property holding a
+/// function answering a primitive is no async member, though another module of the call declares
+/// an async member of the same name (`hostinstall.ts`'s `options.ask ?? null` beside the
+/// drafters' async `ask`). `opts.ts` reads the sync property; `asker.ts` declares and awaits the
+/// async one; both are compiled in one call and run on Node and the generated Python.
+const ASKER: &str = "export interface Drafter {\n  readonly label: string;\n  ask(q: string): Promise<string>;\n}\nexport class Echo implements Drafter {\n  readonly label = 'echo';\n  async ask(q: string): Promise<string> {\n    return `E:${q}`;\n  }\n}\nexport async function walk(chain: readonly Drafter[], q: string): Promise<string> {\n  const out: string[] = [];\n  for (const d of chain) out.push(`${d.label}=${await d.ask(q)}`);\n  return out.join(',');\n}\n";
+const OPTS: &str = "import { Echo, walk } from './asker.js';\nexport interface Opts {\n  readonly ask?: (() => boolean) | null;\n  readonly yes?: boolean;\n}\nexport function decide(options: Opts): string {\n  const ask = options.ask ?? null;\n  if (ask === null) return 'no terminal';\n  return ask() ? 'yes' : 'no';\n}\nexport async function both(flag: boolean | null): Promise<string> {\n  const o: Opts = flag === null ? {} : { ask: () => flag };\n  return `${decide(o)}|${await walk([new Echo()], 'q')}`;\n}\n";
+
+#[test]
+fn a_declared_sync_property_beside_an_async_member_answers_like_node() {
+    let modules = ts2py::compile_modules(
+        &[("src/asker.ts", ASKER), ("src/opts.ts", OPTS)],
+        &options(),
+    )
+    .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    let dir = scratch("async-receiver");
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let host = options().host;
+    std::fs::write(
+        package.join("_ts2py_runtime.py"),
+        host.shipped(ts2py::RUNTIME),
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("_ts2py_adapters.py"),
+        host.adapters_module("._ts2py_runtime").unwrap(),
+    )
+    .unwrap();
+    for m in &modules {
+        std::fs::write(package.join(format!("{}.py", m.py_module)), &m.code).unwrap();
+    }
+    let python = Command::new(std::env::var("TS2PY_PYTHON").unwrap_or_else(|_| "python3".into()))
+        .arg("-c")
+        .arg(concat!(
+            "import sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import opts as m\n",
+            "for f in (True, False, None):\n    print(m.both(f))\n",
+        ))
+        .arg(&dir)
+        .current_dir(&dir)
+        .output()
+        .expect("TS2PY_PYTHON must name a working Python interpreter");
+    let node_dir = dir.join("node");
+    std::fs::create_dir_all(&node_dir).unwrap();
+    std::fs::write(node_dir.join("asker.ts"), ASKER).unwrap();
+    std::fs::write(
+        node_dir.join("opts.ts"),
+        OPTS.replace("'./asker.js'", "'./asker.ts'"),
+    )
+    .unwrap();
+    std::fs::write(
+        node_dir.join("run.mjs"),
+        "const m = await import(new URL('./opts.ts', import.meta.url));\nfor (const f of [true, false, null]) console.log(await m.both(f));\n",
+    )
+    .unwrap();
+    let node = Command::new("node")
+        .arg(node_dir.join("run.mjs"))
+        .current_dir(&node_dir)
+        .output()
+        .expect("Node is required to check JS semantics");
+    let py = stdout(python, "python");
+    let js = stdout(node, "node");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        js, "yes|echo=E:q\nno|echo=E:q\nno terminal|echo=E:q\n",
+        "{js}"
+    );
+    assert_eq!(py, js, "the generated Python differs from Node");
+}
+
+/// ... and the by-name check still bites where the receiver's declared type does not make the
+/// member a sync-function property: no declared type, a type answering no primitive, or a member
+/// a compiled class declares async.
+#[test]
+fn an_undeclared_receiver_is_still_held_to_the_async_member_set() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "export function f(options: Record<string, unknown>): unknown {\n  return options.ask ?? null;\n}\n",
+            "src/opts.ts:2:10: unsupported async member read as a value (it may only be called, as the operand of await): options.ask",
+        ),
+        (
+            "interface Loose {\n  readonly ask?: (() => unknown) | null;\n}\nexport function f(options: Loose): unknown {\n  return options.ask ?? null;\n}\n",
+            "src/opts.ts:5:10: unsupported async member read as a value (it may only be called, as the operand of await): options.ask",
+        ),
+        (
+            "import { Echo } from './asker.js';\nexport function f(e: Echo): unknown {\n  return e.ask;\n}\n",
+            "src/opts.ts:3:10: unsupported async member read as a value (it may only be called, as the operand of await): e.ask",
+        ),
+    ];
+    let mut missing = Vec::new();
+    for (source, expected) in cases {
+        match ts2py::compile_modules(
+            &[("src/asker.ts", ASKER), ("src/opts.ts", source)],
+            &options(),
+        ) {
+            Ok(_) => missing.push(format!("{expected}\n    (compiled)")),
+            Err(lines) => {
+                if !lines.iter().any(|l| l == expected) {
+                    missing.push(format!(
+                        "{expected}\n    got: {}",
+                        lines.join("\n         ")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "missing refusals:\n  {}",
+        missing.join("\n  ")
     );
 }

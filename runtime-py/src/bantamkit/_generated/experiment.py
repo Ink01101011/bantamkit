@@ -22,6 +22,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_m_reverse,
     _js_m_slice,
     _js_m_splice,
+    _js_math,
     _js_min,
     _js_mul,
     _js_num,
@@ -62,11 +63,11 @@ _NUMBER: _JsAny = _JS_RE_1
 
 
 def full_sha(ref):
-    return isinstance(ref, str) and _FULL_SHA.search(_js_code_units(ref)) is not None
+    return isinstance(ref, str) and _FULL_SHA.search((ref if ref.isascii() else _js_code_units(ref))) is not None
 
 
 def score_value(ref):
-    if not isinstance(ref, str) or not _NUMBER.search(_js_code_units(ref)) is not None:
+    if not isinstance(ref, str) or not _NUMBER.search((ref if ref.isascii() else _js_code_units(ref))) is not None:
         return None
     return _js_number(ref)
 
@@ -75,15 +76,15 @@ def rank(entries, direction):
     sign = -1 if direction == "maximize" else 1
     def _js_fn1(e=_JS_UNDEFINED, *_js_extra):
         _subscriptable(e)
-        if not _js_object_has_own(e, "score"):
+        if not ("score" in e if type(e) is dict else _js_object_has_own(e, "score")):
             raise PyKeyError("score")
         k = _js_mul(sign, _js_or_value(score_value(_js_get(e, "score")), 0))
-        if not _js_object_has_own(e, "id"):
+        if not ("id" in e if type(e) is dict else _js_object_has_own(e, "id")):
             raise PyKeyError("id")
         return {"k": k, "e": e}
     keyed = _js_m_map(entries, _js_fn1)
-    if all(isinstance(_js_get(_js_get(x, "e"), "id"), str) for x in keyed):
-        return [_js_get(x, "e") for x in _js_sort_lex(keyed, ((lambda a, *_: _js_get(a, "k"), False, False), (lambda a, *_: _js_get(_js_get(a, "e"), "id"), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(a, "k")) - _js_num(_js_get(b, "k"))), lambda: cmp_codepoint(_js_get(_js_get(a, "e"), "id"), _js_get(_js_get(b, "e"), "id"))))]
+    if all(isinstance(_js_get((x["e"] if "e" in x else _JS_UNDEFINED), "id"), str) for x in keyed):
+        return [(x["e"] if "e" in x else _JS_UNDEFINED) for x in _js_sort_lex(keyed, ((lambda a, *_: (a["k"] if "k" in a else _JS_UNDEFINED), False, False), (lambda a, *_: _js_get((a["e"] if "e" in a else _JS_UNDEFINED), "id"), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num((a["k"] if "k" in a else _JS_UNDEFINED)) - _js_num((b["k"] if "k" in b else _JS_UNDEFINED))), lambda: cmp_codepoint(_js_get((a["e"] if "e" in a else _JS_UNDEFINED), "id"), _js_get((b["e"] if "e" in b else _JS_UNDEFINED), "id"))))]
     def lt(x, y, *_js_extra):
         return _js_lt(_js_get(x, "k"), _js_get(y, "k")) if not _js_strict_eq(_js_get(x, "k"), _js_get(y, "k")) else False if _py_eq(_js_get(_js_get(x, "e"), "id"), _js_get(_js_get(y, "e"), "id")) else _py_lt(_js_get(_js_get(x, "e"), "id"), _js_get(_js_get(y, "e"), "id"))
     a = [*keyed]
@@ -142,7 +143,11 @@ def _py_type_name(v):
         return "str"
     if isinstance(v, bool):
         return "bool"
-    if _js_is_number(v):
+    if type(v) is int and -9007199254740992 <= v <= 9007199254740992:
+        return "int" if True else "float"
+    elif type(v) is float:
+        return "int" if (type(v) is int and -2**53 <= v <= 2**53 or _js_number_is_integer(v)) else "float"
+    elif _js_is_number(v):
         return "int" if (type(v) is int and -2**53 <= v <= 2**53 or _js_number_is_integer(v)) else "float"
     if isinstance(v, list):
         return "list"
@@ -207,26 +212,47 @@ def _py_lt(a, b):
 def _spent__typed(lines, unit_id):
     counted = []
     for line in lines:
-        if _js_typeof(line) != "object" or line is None or isinstance(line, list):
+        if type(line) is dict:
+            record = line
+            if (record["unit"] if "unit" in record else _JS_UNDEFINED) != unit_id:
+                continue
+            event = (record["event"] if "event" in record else _JS_UNDEFINED)
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
+        elif _js_typeof(line) != "object" or line is None or isinstance(line, list):
             continue
-        record = line
-        if _js_get(record, "unit") != unit_id:
-            continue
-        event = _js_get(record, "event")
-        if event == "uncommitted":
-            _js_m_pop(counted)
-            continue
-        if event is _JS_UNDEFINED or event is None:
-            counted.append(record)
+        else:
+            record = line
+            if _js_get(record, "unit") != unit_id:
+                continue
+            event = _js_get(record, "event")
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
     def total(key, *_js_extra):
         sum = _JsBigInt(0)
         for line in counted:
             value = _js_get(line, key)
-            if _js_is_number(value):
+            if type(value) is int and -9007199254740992 <= value <= 9007199254740992:
+                if not True:
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + value)
+            elif type(value) is float:
+                if not _js_math.isfinite(value):
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + int(value))
+            elif _js_is_number(value):
                 if not _js_number_is_finite(value):
                     return None
                 if _js_ge(value, 0):
-                    sum = _js_add(sum, _js_bigint(_js_trunc(value)))
+                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
             elif _js_typeof(value) == "bigint" and _js_ge(value, _JsBigInt(0)):
                 sum = _js_add(sum, value)
         return sum
@@ -238,26 +264,47 @@ def spent(lines, unit_id):
         return _spent__typed(lines, unit_id)
     counted = []
     for line in lines:
-        if _js_typeof(line) != "object" or line is None or isinstance(line, list):
+        if type(line) is dict:
+            record = line
+            if (_js_h1 != unit_id if type(_js_h1 := (record["unit"] if "unit" in record else _JS_UNDEFINED)) is type(unit_id) is str or type(_js_h1) is type(unit_id) is int and -9007199254740992 <= _js_h1 <= 9007199254740992 and -9007199254740992 <= unit_id <= 9007199254740992 else not _js_strict_eq(_js_h1, unit_id)):
+                continue
+            event = (record["event"] if "event" in record else _JS_UNDEFINED)
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
+        elif _js_typeof(line) != "object" or line is None or isinstance(line, list):
             continue
-        record = line
-        if (_js_h1 != unit_id if type(_js_h1 := _js_get(record, "unit")) is type(unit_id) is str or type(_js_h1) is type(unit_id) is int and -9007199254740992 <= _js_h1 <= 9007199254740992 and -9007199254740992 <= unit_id <= 9007199254740992 else not _js_strict_eq(_js_h1, unit_id)):
-            continue
-        event = _js_get(record, "event")
-        if event == "uncommitted":
-            _js_m_pop(counted)
-            continue
-        if event is _JS_UNDEFINED or event is None:
-            counted.append(record)
+        else:
+            record = line
+            if (_js_h2 != unit_id if type(_js_h2 := _js_get(record, "unit")) is type(unit_id) is str or type(_js_h2) is type(unit_id) is int and -9007199254740992 <= _js_h2 <= 9007199254740992 and -9007199254740992 <= unit_id <= 9007199254740992 else not _js_strict_eq(_js_h2, unit_id)):
+                continue
+            event = _js_get(record, "event")
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
     def total(key, *_js_extra):
         sum = _JsBigInt(0)
         for line in counted:
             value = _js_get(line, key)
-            if _js_is_number(value):
+            if type(value) is int and -9007199254740992 <= value <= 9007199254740992:
+                if not True:
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + value)
+            elif type(value) is float:
+                if not _js_math.isfinite(value):
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + int(value))
+            elif _js_is_number(value):
                 if not _js_number_is_finite(value):
                     return None
                 if _js_ge(value, 0):
-                    sum = _js_add(sum, _js_bigint(_js_trunc(value)))
+                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
             elif _js_typeof(value) == "bigint" and _js_ge(value, _JsBigInt(0)):
                 sum = _js_add(sum, value)
         return sum

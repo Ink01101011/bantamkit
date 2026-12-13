@@ -36,6 +36,9 @@ The compiler knows no project. What one project must supply comes in one TOML fi
 - `adapter_source`: the hand-written adapter module the rows point into (`--emit-adapters`).
 - `[[rebound]]` rows: module-level names hand-written Python rebinds, read at call time under
   mypyc too.
+- `[[python_args]]` rows (J103-U4): an Error class that Python callers construct as CPython
+  constructs an exception (`args`, `str()`, `repr()`, pickling), with JS's `message` and `name`
+  for compiled code, and an optional docstring.
 - `generator`, `shipped_note`: the words the generated headers and shipped support modules print.
 
 Without `--config` the host is empty. `tests/fixtures/host/` is a complete small host;

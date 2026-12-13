@@ -222,7 +222,7 @@ def _extend(out, lines):
 
 def _escape_ascii__typed(text):
     _jsu_text = _js_code_units(text)
-    if isinstance(text, str) and _PRINTABLE_ASCII.search(_js_code_units(text)) is not None:
+    if isinstance(text, str) and _PRINTABLE_ASCII.search((text if text.isascii() else _js_code_units(text))) is not None:
         return text + ""
     out = ""
     i = 0
@@ -240,7 +240,7 @@ def _escape_ascii__typed(text):
 def escape_ascii(text):
     if type(text) is str:
         return _escape_ascii__typed(text)
-    if isinstance(text, str) and _PRINTABLE_ASCII.search(_js_code_units(text)) is not None:
+    if isinstance(text, str) and _PRINTABLE_ASCII.search((text if text.isascii() else _js_code_units(text))) is not None:
         return text + ""
     out = ""
     i = 0
@@ -423,7 +423,7 @@ def parse_event_line(line):
     stamp = _js_get(record, "ts")
     if tool is None or not isinstance(outcome, str) or not isinstance(stamp, str):
         return None
-    if not _OUTCOME_TOKEN.search(_js_code_units(outcome)) is not None:
+    if not _OUTCOME_TOKEN.search((outcome if outcome.isascii() else _js_code_units(outcome))) is not None:
         return None
     ts_ms = parse_timestamp(stamp)
     return None if ts_ms is None else {"tsMs": ts_ms, "tool": tool, "outcome": outcome}

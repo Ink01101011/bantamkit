@@ -75,7 +75,7 @@ def _label_units(run):
     return out
 
 
-_STOP_UNITS: _JsAny = _js_sort_keyed([_label_units(_label_fold(w)) for w in LABEL_STOPWORDS], lambda a, *_: _js_len(a), True, lambda a, b, *_: _js_num(_js_num(_js_len(b)) - _js_num(_js_len(a))))
+_STOP_UNITS: _JsAny = _js_sort_keyed([_label_units(_label_fold(w)) for w in LABEL_STOPWORDS], lambda a, *_: len(a), True, lambda a, b, *_: len(b) - len(a))
 
 
 def _stop_index():
@@ -111,7 +111,7 @@ LABEL_STOPWORDS_EN: _JsAny = _JsSet(["a", "about", "after", "all", "also", "an",
 
 
 def _label_word_kept(word):
-    return len(word) > 1 and not _JS_RE_0.search(_js_code_units(word)) is not None and not _js_m_has(LABEL_STOPWORDS_EN, word)
+    return len(word) > 1 and not _JS_RE_0.search((word if word.isascii() else _js_code_units(word))) is not None and not _js_m_has(LABEL_STOPWORDS_EN, word)
 
 
 def _tokenize_label__typed(text):

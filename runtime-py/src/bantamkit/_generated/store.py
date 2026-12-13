@@ -102,7 +102,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsTypeError,
     _mypyc_attr,
 )
-from ._ts2py_adapters import VALID_OUTCOMES, as_py_os_error, BantamError, buffer_byte_length, cmp_codepoint, extra_of, format_fact, homedir, lifecycle_of, matches_md, parse_frontmatter, path_basename, process_env, py_exists, py_is_dir, py_join, py_lexists, py_list, py_mkdir_parents, py_mtime_date, py_name, py_os_error_strerror, py_os_error_text, py_parent, py_parents, py_read_text, py_replace, py_scandir_names, py_scandir_probe, py_search_word, py_strip, py_suffix, py_truthy, py_unlink, py_write_text, py_write_text_atomic, PyOSError, PyScalar, PyUnicodeDecodeError, sorted_path_names, split_fact_text, stat_sync, today_local
+from ._ts2py_adapters import VALID_OUTCOMES, as_py_os_error, buffer_byte_length, cmp_codepoint, extra_of, format_fact, homedir, lifecycle_of, matches_md, parse_frontmatter, path_basename, process_env, py_exists, py_is_dir, py_join, py_lexists, py_list, py_mkdir_parents, py_mtime_date, py_name, py_os_error_strerror, py_os_error_text, py_parent, py_parents, py_read_text, py_replace, py_scandir_names, py_scandir_probe, py_search_word, py_strip, py_suffix, py_truthy, py_unlink, py_write_text, py_write_text_atomic, PyOSError, PyScalar, PyUnicodeDecodeError, sorted_path_names, split_fact_text, stat_sync, today_local
+from .errors import BantamError
 from .retrieval import BM25F, FIELD_BOOST, GATE_RATIO, doc_terms, length_of, query_terms, rank_columns, stale, tokenize_v2, weight_of
 from .usage import parse_ts, seed_ts, store_id, UsageLedger
 
@@ -973,7 +974,7 @@ class MemoryStore(_JsObject):
 
     def repair(self, fact, ledger, now):
         name = _js_get(fact, "name")
-        if not isinstance(name, str) or not _NAME_RE.search(_js_code_units(name)) is not None:
+        if not isinstance(name, str) or not _NAME_RE.search((name if name.isascii() else _js_code_units(name))) is not None:
             return False
         if _js_get(fact, "source") is not _JS_UNDEFINED and path_basename(_js_get(fact, "source")) != name + ".md":
             return False
@@ -1756,7 +1757,7 @@ def _js_method_MemoryStore_readFact(self, path, findings=_JS_UNDEFINED):
     stem = file if suffix == "" else _js_m_slice(file, 0, _js_num(_js_num(_js_len(file)) - _js_num(_js_len(suffix))))
     if findings is not _JS_UNDEFINED and stem != py_text(name):
         _js_m_push(findings, "".join(("fact '", py_text(name), "' in ", _js_str(file), ": the file name does not match the fact name; ")) + ("rename the file to " + py_text(name) + ".md or the fact to " + _js_str(stem)))
-    raw_created = _js_get(stamps, "created")
+    raw_created = (stamps["created"] if "created" in stamps else _JS_UNDEFINED)
     description = _js_get(meta, "description")
     broken = _not_one_line(description) if isinstance(description, str) else None
     if broken is not None:
@@ -1772,7 +1773,7 @@ def _js_method_MemoryStore_readFact(self, path, findings=_JS_UNDEFINED):
     if not (isinstance(keywords, list) and _js_every_string(keywords)):
         raise MemoryValidationError("".join(("fact '", py_text(name), "' in ", _js_str(file), ": keywords must be a list of strings")))
     extra = extra_of(meta)
-    return {"name": name, "description": description, "type": _js_get(alias, "type"), "body": py_strip(_js_get(parts, 2)), "links": links, "keywords": [*keywords], **_js_spread({"extra": extra} if _js_gt(_js_len(extra), 0) else {}), "last_recalled": _js_coalesce_value(_js_get(stamps, "last_recalled"), None), "created": raw_created if _js_truthy(py_truthy(raw_created)) else py_mtime_date(path), "outcome": _js_get(alias, "outcome"), "status": _js_get(alias, "status"), "source": path}
+    return {"name": name, "description": description, "type": _js_get(alias, "type"), "body": py_strip(_js_get(parts, 2)), "links": links, "keywords": [*keywords], **_js_spread({"extra": extra} if _js_gt(_js_len(extra), 0) else {}), "last_recalled": _js_coalesce_value((stamps["last_recalled"] if "last_recalled" in stamps else _JS_UNDEFINED), None), "created": raw_created if _js_truthy(py_truthy(raw_created)) else py_mtime_date(path), "outcome": _js_get(alias, "outcome"), "status": _js_get(alias, "status"), "source": path}
 
 
 def _js_method_MemoryStore_poolIndexed(idx, q):

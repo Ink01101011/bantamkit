@@ -385,7 +385,7 @@ def repo_key(root):
     repo = find_repo(root)
     if repo is None:
         return ""
-    common = _js_get(repo, "gitdir")
+    common = (repo["gitdir"] if "gitdir" in repo else _JS_UNDEFINED)
     raw = _read_text(path_join(common, "commondir"))
     if raw is not None:
         rel = py_strip(_js_list_at(_js_m_split(raw, "\n"), 0))
@@ -411,7 +411,7 @@ def _clock_outs__typed(ledger):
         if not _is_obj(rec) or not isinstance(_js_get(rec, "unit"), str):
             continue
         unit = _js_get(rec, "unit")
-        if _js_object_has_own(rec, "event"):
+        if ("event" in rec if type(rec) is dict else _js_object_has_own(rec, "event")):
             if _js_get(rec, "event") == _UNCOMMITTED and _js_gt(_js_coalesce_value(_js_opt_get((stacks._entries.get(unit, _JS_UNDEFINED) if type(stacks) is _JsMap and (type(unit) is str or type(unit) is int and -9007199254740992 <= unit <= 9007199254740992) else _js_m_get(stacks, unit)), "length"), 0), 0):
                 _js_m_pop((stacks._entries.get(unit, _JS_UNDEFINED) if type(stacks) is _JsMap and (type(unit) is str or type(unit) is int and -9007199254740992 <= unit <= 9007199254740992) else _js_m_get(stacks, unit)))
             continue
@@ -443,7 +443,7 @@ def _clock_outs(ledger):
         if not _is_obj(rec) or not isinstance(_js_get(rec, "unit"), str):
             continue
         unit = _js_get(rec, "unit")
-        if _js_object_has_own(rec, "event"):
+        if ("event" in rec if type(rec) is dict else _js_object_has_own(rec, "event")):
             if _js_get(rec, "event") == _UNCOMMITTED and _js_gt(_js_coalesce_value(_js_opt_get((stacks._entries.get(unit, _JS_UNDEFINED) if type(stacks) is _JsMap and (type(unit) is str or type(unit) is int and -9007199254740992 <= unit <= 9007199254740992) else _js_m_get(stacks, unit)), "length"), 0), 0):
                 _js_m_pop((stacks._entries.get(unit, _JS_UNDEFINED) if type(stacks) is _JsMap and (type(unit) is str or type(unit) is int and -9007199254740992 <= unit <= 9007199254740992) else _js_m_get(stacks, unit)))
             continue
@@ -834,26 +834,17 @@ def ngrams(tools):
     return out
 
 
-def _signature__typed(piece, df, n):
-    num, den = _js_destructure(KEYWORD_DF_MAX, 2)
-    counts = _JsMap()
-    for t in tokenize_label(_js_get(piece, "prompt")):
-        if _js_le(_js_mul(_js_coalesce_value((df._entries.get(t, _JS_UNDEFINED) if type(df) is _JsMap and (type(t) is str or type(t) is int and -9007199254740992 <= t <= 9007199254740992) else _js_m_get(df, t)), 0), den), _js_mul(n, num)):
-            _js_m_set(counts, t, (_js_h6 + 1 if type(_js_h6 := _js_coalesce_value((counts._entries.get(t, _JS_UNDEFINED) if type(counts) is _JsMap and (type(t) is str or type(t) is int and -9007199254740992 <= t <= 9007199254740992) else _js_m_get(counts, t)), 0)) is int and -4503599627370496 <= _js_h6 <= 4503599627370496 else _js_add(_js_h6, 1)))
-    ranked = _js_sort_lex([*counts], ((lambda a, *_: _js_get(a, 1), True, False), (lambda a, *_: _js_get(a, 0), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, 1)) - _js_num(_js_get(a, 1))), lambda: cmp_codepoint(_js_get(a, 0), _js_get(b, 0))))
-    return {"keywords": _JsSet(_js_m_map(_js_m_slice(ranked, 0, KEYWORDS_TOP), lambda _js_arg19, *_: (lambda t: t)(*_js_destructure(_js_arg19, 1)))), "ngrams": ngrams(_js_get(piece, "tools")), "paths": _JsSet(_js_get(piece, "paths"))}
-
-
 def signature(piece, df, n):
-    if _js_is_double(n):
-        return _signature__typed(piece, df, n)
     num, den = _js_destructure(KEYWORD_DF_MAX, 2)
     counts = _JsMap()
     for t in tokenize_label(_js_get(piece, "prompt")):
         if _js_le(_js_mul(_js_coalesce_value((df._entries.get(t, _JS_UNDEFINED) if type(df) is _JsMap and (type(t) is str or type(t) is int and -9007199254740992 <= t <= 9007199254740992) else _js_m_get(df, t)), 0), den), _js_mul(n, num)):
-            _js_m_set(counts, t, (_js_h7 + 1 if type(_js_h7 := _js_coalesce_value((counts._entries.get(t, _JS_UNDEFINED) if type(counts) is _JsMap and (type(t) is str or type(t) is int and -9007199254740992 <= t <= 9007199254740992) else _js_m_get(counts, t)), 0)) is int and -4503599627370496 <= _js_h7 <= 4503599627370496 else _js_add(_js_h7, 1)))
+            _js_m_set(counts, t, _js_num(_js_coalesce_value((counts._entries.get(t, _JS_UNDEFINED) if type(counts) is _JsMap and (type(t) is str or type(t) is int and -9007199254740992 <= t <= 9007199254740992) else _js_m_get(counts, t)), 0) + 1))
     ranked = _js_sort_lex([*counts], ((lambda a, *_: _js_get(a, 1), True, False), (lambda a, *_: _js_get(a, 0), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, 1)) - _js_num(_js_get(a, 1))), lambda: cmp_codepoint(_js_get(a, 0), _js_get(b, 0))))
     return {"keywords": _JsSet(_js_m_map(_js_m_slice(ranked, 0, KEYWORDS_TOP), lambda _js_arg20, *_: (lambda t: t)(*_js_destructure(_js_arg20, 1)))), "ngrams": ngrams(_js_get(piece, "tools")), "paths": _JsSet(_js_get(piece, "paths"))}
+
+
+_signature__typed = signature
 
 
 def _gcd__typed(a, b):
@@ -876,8 +867,8 @@ def similarity(a, b):
     num = 0
     den = 1
     weight = 0
-    for _js_r8 in SIM_WEIGHTS:
-        comp, w = _js_r8 if type(_js_r8) is list and len(_js_r8) == 2 else _js_row(_js_r8, 2, (0, 1))
+    for _js_r6 in SIM_WEIGHTS:
+        comp, w = _js_r6 if type(_js_r6) is list and len(_js_r6) == 2 else _js_row(_js_r6, 2, (0, 1))
         x = _js_get(a, comp)
         y = _js_get(b, comp)
         inter = 0
@@ -988,7 +979,7 @@ def _ngram_seq(tools):
 
 def _count(into, xs):
     for x in xs:
-        _js_m_set(into, x, (_js_h9 + 1 if type(_js_h9 := _js_coalesce_value((into._entries.get(x, _JS_UNDEFINED) if type(into) is _JsMap and (type(x) is str or type(x) is int and -9007199254740992 <= x <= 9007199254740992) else _js_m_get(into, x)), 0)) is int and -4503599627370496 <= _js_h9 <= 4503599627370496 else _js_add(_js_h9, 1)))
+        _js_m_set(into, x, (_js_h7 + 1 if type(_js_h7 := _js_coalesce_value((into._entries.get(x, _JS_UNDEFINED) if type(into) is _JsMap and (type(x) is str or type(x) is int and -9007199254740992 <= x <= 9007199254740992) else _js_m_get(into, x)), 0)) is int and -4503599627370496 <= _js_h7 <= 4503599627370496 else _js_add(_js_h7, 1)))
     return _JS_UNDEFINED
 
 
@@ -1131,11 +1122,11 @@ def _proposals__typed(clusters, previous, now, ms=_JS_UNDEFINED):
             cid = sha16(cid)
         _js_m_add(used, cid)
         rows.append([c, cid, prev])
-    _js_sort_lex(rows, ((lambda a, *_: _js_get(_js_get(a, 0), "successes"), True, False), (lambda a, *_: _js_get(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(_js_get(b, 0), "successes")) - _js_num(_js_get(_js_get(a, 0), "successes"))), lambda: cmp_codepoint(_js_get(a, 1), _js_get(b, 1))))
+    _js_sort_lex(rows, ((lambda a, *_: _js_get(_js_list_at(a, 0), "successes"), True, False), (lambda a, *_: _js_list_at(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(_js_list_at(b, 0), "successes")) - _js_num(_js_get(_js_list_at(a, 0), "successes"))), lambda: cmp_codepoint(_js_list_at(a, 1), _js_list_at(b, 1))))
     out = []
     wants = []
-    for _js_r10 in rows:
-        c, cid, prev = _js_r10 if type(_js_r10) is list and len(_js_r10) == 3 else _js_row(_js_r10, 3, (0, 1, 2))
+    for _js_r8 in rows:
+        c, cid, prev = _js_r8 if type(_js_r8) is list and len(_js_r8) == 3 else _js_row(_js_r8, 3, (0, 1, 2))
         eligible = _js_ge(_js_get(c, "successes"), _js_get(c, "bar"))
         carried = _js_get(prev, "status") if prev is not None else "new"
         if not isinstance(carried, str) or not _js_m_includes(STATUSES, carried):
@@ -1154,7 +1145,7 @@ def _proposals__typed(clusters, previous, now, ms=_JS_UNDEFINED):
         rec = {"auto_bar": _js_get(c, "autoBar"), "auto_eligible": _js_ge(_js_get(c, "successes"), _js_get(c, "autoBar")), "bar": _js_get(c, "bar"), "eligible": eligible, "evidence": _js_m_map(_js_get(c, "members"), lambda _js_a0=_JS_UNDEFINED, *_: piece_dict(_js_a0)), "id": cid, "keywords": [*_js_get(c, "keywords")], "level": _js_get(c, "level"), "members": _js_len(_js_get(c, "members")), "pitfalls": _js_m_map(_js_get(c, "pitfalls"), lambda _js_arg23, *_: (lambda id_, failure: {"failure": failure, "id": id_})(*_js_destructure(_js_arg23, 2))), "repos": [*_js_get(c, "repos")], "source": _js_get(c, "source"), "status": "new", "steps": [*_js_get(c, "steps")], "successes": _js_get(c, "successes"), "top": _js_get(c, "top"), "triggers": [*_js_get(c, "triggers")]}
         if rejected_at is not None:
             _js_put(rec, "rejected_at", rejected_at)
-        if prev is not None and _js_object_has_own(prev, "draft"):
+        if prev is not None and ("draft" in prev if type(prev) is dict else _js_object_has_own(prev, "draft")):
             _js_put(rec, "draft", _js_get(prev, "draft"))
         out.append(rec)
         wants.append(want)
@@ -1206,11 +1197,11 @@ def proposals(clusters, previous, now, ms=_JS_UNDEFINED):
             cid = sha16(cid)
         _js_m_add(used, cid)
         rows.append([c, cid, prev])
-    _js_sort_lex(rows, ((lambda a, *_: _js_get(_js_get(a, 0), "successes"), True, False), (lambda a, *_: _js_get(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(_js_get(b, 0), "successes")) - _js_num(_js_get(_js_get(a, 0), "successes"))), lambda: cmp_codepoint(_js_get(a, 1), _js_get(b, 1))))
+    _js_sort_lex(rows, ((lambda a, *_: _js_get(_js_list_at(a, 0), "successes"), True, False), (lambda a, *_: _js_list_at(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(_js_list_at(b, 0), "successes")) - _js_num(_js_get(_js_list_at(a, 0), "successes"))), lambda: cmp_codepoint(_js_list_at(a, 1), _js_list_at(b, 1))))
     out = []
     wants = []
-    for _js_r11 in rows:
-        c, cid, prev = _js_r11 if type(_js_r11) is list and len(_js_r11) == 3 else _js_row(_js_r11, 3, (0, 1, 2))
+    for _js_r9 in rows:
+        c, cid, prev = _js_r9 if type(_js_r9) is list and len(_js_r9) == 3 else _js_row(_js_r9, 3, (0, 1, 2))
         eligible = _js_ge(_js_get(c, "successes"), _js_get(c, "bar"))
         carried = _js_get(prev, "status") if prev is not None else "new"
         if not isinstance(carried, str) or not _js_m_includes(STATUSES, carried):
@@ -1229,7 +1220,7 @@ def proposals(clusters, previous, now, ms=_JS_UNDEFINED):
         rec = {"auto_bar": _js_get(c, "autoBar"), "auto_eligible": _js_ge(_js_get(c, "successes"), _js_get(c, "autoBar")), "bar": _js_get(c, "bar"), "eligible": eligible, "evidence": _js_m_map(_js_get(c, "members"), lambda _js_a0=_JS_UNDEFINED, *_: piece_dict(_js_a0)), "id": cid, "keywords": [*_js_get(c, "keywords")], "level": _js_get(c, "level"), "members": _js_len(_js_get(c, "members")), "pitfalls": _js_m_map(_js_get(c, "pitfalls"), lambda _js_arg25, *_: (lambda id_, failure: {"failure": failure, "id": id_})(*_js_destructure(_js_arg25, 2))), "repos": [*_js_get(c, "repos")], "source": _js_get(c, "source"), "status": "new", "steps": [*_js_get(c, "steps")], "successes": _js_get(c, "successes"), "top": _js_get(c, "top"), "triggers": [*_js_get(c, "triggers")]}
         if rejected_at is not None:
             _js_put(rec, "rejected_at", rejected_at)
-        if prev is not None and _js_object_has_own(prev, "draft"):
+        if prev is not None and ("draft" in prev if type(prev) is dict else _js_object_has_own(prev, "draft")):
             _js_put(rec, "draft", _js_get(prev, "draft"))
         out.append(rec)
         wants.append(want)
@@ -1462,10 +1453,10 @@ def _cut_tags__typed(text):
         if tag is None:
             return _js_cat(out, _js_units_slice(_jsu_text, from_))
         out = _js_cat(out, _js_units_slice(_jsu_text, from_, at))
-        end = _js_str_index_of(text, "</" + _js_str(tag) + ">", (_js_h12 + 2 if type(_js_h12 := _js_add(at, _js_len(tag))) is int and -4503599627370496 <= _js_h12 <= 4503599627370496 else _js_add(_js_h12, 2)))
+        end = _js_str_index_of(text, "</" + _js_str(tag) + ">", (_js_h10 + 2 if type(_js_h10 := _js_add(at, _js_len(tag))) is int and -4503599627370496 <= _js_h10 <= 4503599627370496 else _js_add(_js_h10, 2)))
         if end == -1:
             return out
-        from_ = (_js_h13 + 3 if type(_js_h13 := _js_add(end, _js_len(tag))) is int and -4503599627370496 <= _js_h13 <= 4503599627370496 else _js_add(_js_h13, 3))
+        from_ = (_js_h11 + 3 if type(_js_h11 := _js_add(end, _js_len(tag))) is int and -4503599627370496 <= _js_h11 <= 4503599627370496 else _js_add(_js_h11, 3))
     return _JS_UNDEFINED
 
 
@@ -1492,10 +1483,10 @@ def _cut_tags(text):
         if tag is None:
             return _js_add(out, _js_m_slice(text, from_))
         out = _js_add(out, _js_m_slice(text, from_, at))
-        end = _js_m_indexOf(text, "</" + _js_str(tag) + ">", (_js_h14 + 2 if type(_js_h14 := _js_add(at, _js_len(tag))) is int and -4503599627370496 <= _js_h14 <= 4503599627370496 else _js_add(_js_h14, 2)))
+        end = _js_m_indexOf(text, "</" + _js_str(tag) + ">", (_js_h12 + 2 if type(_js_h12 := _js_add(at, _js_len(tag))) is int and -4503599627370496 <= _js_h12 <= 4503599627370496 else _js_add(_js_h12, 2)))
         if end == -1:
             return out
-        from_ = (_js_h15 + 3 if type(_js_h15 := _js_add(end, _js_len(tag))) is int and -4503599627370496 <= _js_h15 <= 4503599627370496 else _js_add(_js_h15, 3))
+        from_ = (_js_h13 + 3 if type(_js_h13 := _js_add(end, _js_len(tag))) is int and -4503599627370496 <= _js_h13 <= 4503599627370496 else _js_add(_js_h13, 3))
     return _JS_UNDEFINED
 
 
@@ -1762,8 +1753,8 @@ def _option_value(s, start, word, end):
             if _js_strict_eq(_js_num(k + 1), _js_len(word)):
                 return [True, _message_at(s, _blank_at(s, end))]
             head = _js_m_slice(word, 0, _js_num(k + 1))
-            if (_js_h16 == head if type(_js_h16 := _js_m_slice(s, start, _js_add(start, _js_len(head)))) is type(head) is str or type(_js_h16) is type(head) is int and -9007199254740992 <= _js_h16 <= 9007199254740992 and -9007199254740992 <= head <= 9007199254740992 else _js_strict_eq(_js_h16, head)):
-                return [True, _message_at(s, (_js_h17 + 1 if type(_js_h17 := (start + k if type(start) is int and type(k) is int and -4503599627370496 <= k <= 4503599627370496 and -4503599627370496 <= start <= 4503599627370496 else _js_add(start, k))) is int and -4503599627370496 <= _js_h17 <= 4503599627370496 else _js_add(_js_h17, 1)))]
+            if (_js_h14 == head if type(_js_h14 := _js_m_slice(s, start, _js_add(start, _js_len(head)))) is type(head) is str or type(_js_h14) is type(head) is int and -9007199254740992 <= _js_h14 <= 9007199254740992 and -9007199254740992 <= head <= 9007199254740992 else _js_strict_eq(_js_h14, head)):
+                return [True, _message_at(s, (_js_h15 + 1 if type(_js_h15 := (start + k if type(start) is int and type(k) is int and -4503599627370496 <= k <= 4503599627370496 and -4503599627370496 <= start <= 4503599627370496 else _js_add(start, k))) is int and -4503599627370496 <= _js_h15 <= 4503599627370496 else _js_add(_js_h15, 1)))]
             return [True, _js_m_slice(word, _js_num(k + 1))]
         if (c in _VALUE_FLAGS._entries if type(_VALUE_FLAGS) is _JsMap and (type(c) is str or type(c) is int and -9007199254740992 <= c <= 9007199254740992) else c in _VALUE_FLAGS._items if type(_VALUE_FLAGS) is _JsSet and (type(c) is str or type(c) is int and -9007199254740992 <= c <= 9007199254740992) else _js_m_has(_VALUE_FLAGS, c)) or not (_js_ge(c, "a") and _js_le(c, "z") or _js_ge(c, "A") and _js_le(c, "Z")):
             return [False, None]
@@ -1933,14 +1924,14 @@ def _feed__typed(rec, state, sid_default, ctx, out):
             bid = _js_get(b, "id")
             command = _js_get(given, "command")
             if name == BASH_TOOL and isinstance(bid, str) and isinstance(command, str):
-                if _COMMIT.search(_js_code_units(command)) is not None:
+                if _COMMIT.search((command if command.isascii() else _js_code_units(command))) is not None:
                     _js_m_push(_js_get(turn, "commits"), bid)
                     subject = _commit_subject__typed(command)
                     if subject is not None:
                         if _js_get(turn, "subjects") is _JS_UNDEFINED or _js_get(turn, "subjects") is None:
                             _js_put(turn, "subjects", {})
                         _js_put(_js_get(turn, "subjects"), bid, subject)
-                if _TESTS.search(_js_code_units(command)) is not None:
+                if _TESTS.search((command if command.isascii() else _js_code_units(command))) is not None:
                     _js_put(turn, "test", bid)
         return _JS_UNDEFINED
     if kind != "user":
@@ -1955,7 +1946,7 @@ def _feed__typed(rec, state, sid_default, ctx, out):
             tid = _js_get(b, "tool_use_id")
             if isinstance(tid, str) and (tid in wanted._entries if type(wanted) is _JsMap else tid in wanted._items if type(wanted) is _JsSet else _js_m_has(wanted, tid)):
                 _js_put(_js_get(turn, "results"), tid, _js_strict_eq(_js_get(b, "is_error"), True))
-    if _js_strict_eq(_js_get(rec, "isMeta"), True) or _js_strict_eq(_js_get(rec, "isCompactSummary"), True) or _js_object_has_own(rec, "toolUseResult"):
+    if _js_strict_eq(_js_get(rec, "isMeta"), True) or _js_strict_eq(_js_get(rec, "isCompactSummary"), True) or ("toolUseResult" in rec if type(rec) is dict else _js_object_has_own(rec, "toolUseResult")):
         return _JS_UNDEFINED
     text = _user_text(content)
     if text is None:
@@ -1981,9 +1972,9 @@ def _feed__typed(rec, state, sid_default, ctx, out):
     _js_put(_js_get(state, "ordinals"), sid, n)
     fresh = _new_turn(rec, sid, n, _cut_cp(prompt))
     _js_put(state, "turn", fresh)
-    ts = _ts_ms(_js_get(fresh, "ts"))
-    if _js_truthy(_js_and(_js_and(_js_get(fresh, "cwd"), lambda: ts is not None), lambda: _js_gt(ts, _js_coalesce_value(_js_get(_js_get(state, "cwds"), _js_get(fresh, "cwd")), -1)))):
-        _js_put(_js_get(state, "cwds"), _js_get(fresh, "cwd"), ts)
+    ts = _ts_ms((fresh["ts"] if "ts" in fresh else _JS_UNDEFINED))
+    if _js_truthy(_js_and(_js_and((fresh["cwd"] if "cwd" in fresh else _JS_UNDEFINED), lambda: ts is not None), lambda: _js_gt(ts, _js_coalesce_value(_js_get(_js_get(state, "cwds"), (fresh["cwd"] if "cwd" in fresh else _JS_UNDEFINED)), -1)))):
+        _js_put(_js_get(state, "cwds"), (fresh["cwd"] if "cwd" in fresh else _JS_UNDEFINED), ts)
     return _JS_UNDEFINED
 
 
@@ -2015,14 +2006,14 @@ def _feed(rec, state, sid_default, ctx, out):
             bid = _js_get(b, "id")
             command = _js_get(given, "command")
             if name == BASH_TOOL and isinstance(bid, str) and isinstance(command, str):
-                if _COMMIT.search(_js_code_units(command)) is not None:
+                if _COMMIT.search((command if command.isascii() else _js_code_units(command))) is not None:
                     _js_m_push(_js_get(turn, "commits"), bid)
                     subject = _commit_subject__typed(command)
                     if subject is not None:
                         if _js_get(turn, "subjects") is _JS_UNDEFINED or _js_get(turn, "subjects") is None:
                             _js_put(turn, "subjects", {})
                         _js_put(_js_get(turn, "subjects"), bid, subject)
-                if _TESTS.search(_js_code_units(command)) is not None:
+                if _TESTS.search((command if command.isascii() else _js_code_units(command))) is not None:
                     _js_put(turn, "test", bid)
         return _JS_UNDEFINED
     if kind != "user":
@@ -2037,7 +2028,7 @@ def _feed(rec, state, sid_default, ctx, out):
             tid = _js_get(b, "tool_use_id")
             if isinstance(tid, str) and (tid in wanted._entries if type(wanted) is _JsMap else tid in wanted._items if type(wanted) is _JsSet else _js_m_has(wanted, tid)):
                 _js_put(_js_get(turn, "results"), tid, _js_strict_eq(_js_get(b, "is_error"), True))
-    if _js_strict_eq(_js_get(rec, "isMeta"), True) or _js_strict_eq(_js_get(rec, "isCompactSummary"), True) or _js_object_has_own(rec, "toolUseResult"):
+    if _js_strict_eq(_js_get(rec, "isMeta"), True) or _js_strict_eq(_js_get(rec, "isCompactSummary"), True) or ("toolUseResult" in rec if type(rec) is dict else _js_object_has_own(rec, "toolUseResult")):
         return _JS_UNDEFINED
     text = _user_text(content)
     if text is None:
@@ -2063,9 +2054,9 @@ def _feed(rec, state, sid_default, ctx, out):
     _js_put(_js_get(state, "ordinals"), sid, n)
     fresh = _new_turn(rec, sid, n, _cut_cp(prompt))
     _js_put(state, "turn", fresh)
-    ts = _ts_ms(_js_get(fresh, "ts"))
-    if _js_truthy(_js_and(_js_and(_js_get(fresh, "cwd"), lambda: ts is not None), lambda: _js_gt(ts, _js_coalesce_value(_js_get(_js_get(state, "cwds"), _js_get(fresh, "cwd")), -1)))):
-        _js_put(_js_get(state, "cwds"), _js_get(fresh, "cwd"), ts)
+    ts = _ts_ms((fresh["ts"] if "ts" in fresh else _JS_UNDEFINED))
+    if _js_truthy(_js_and(_js_and((fresh["cwd"] if "cwd" in fresh else _JS_UNDEFINED), lambda: ts is not None), lambda: _js_gt(ts, _js_coalesce_value(_js_get(_js_get(state, "cwds"), (fresh["cwd"] if "cwd" in fresh else _JS_UNDEFINED)), -1)))):
+        _js_put(_js_get(state, "cwds"), (fresh["cwd"] if "cwd" in fresh else _JS_UNDEFINED), ts)
     return _JS_UNDEFINED
 
 
@@ -2359,7 +2350,7 @@ def _session_tops__typed(cache, now_ms):
             if (type(ts) is int and -2**53 <= ts <= 2**53 or _js_number_is_integer(ts)) and _js_ge(ts, cutoff):
                 repo = find_repo(cwd)
                 if repo is not None:
-                    _js_m_add(tops, _js_get(repo, "top"))
+                    _js_m_add(tops, (repo["top"] if "top" in repo else _JS_UNDEFINED))
     return _sort_cp(tops)
 
 
@@ -2376,7 +2367,7 @@ def session_tops(cache, now_ms):
             if (type(ts) is int and -2**53 <= ts <= 2**53 or _js_number_is_integer(ts)) and _js_ge(ts, cutoff):
                 repo = find_repo(cwd)
                 if repo is not None:
-                    _js_m_add(tops, _js_get(repo, "top"))
+                    _js_m_add(tops, (repo["top"] if "top" in repo else _JS_UNDEFINED))
     return _sort_cp(tops)
 
 
@@ -2458,7 +2449,7 @@ def _use_counts__typed(home, since):
             if _js_number_is_nan(at):
                 continue
             if _js_ge(at, (since._entries.get(fact, _JS_UNDEFINED) if type(since) is _JsMap and (type(fact) is str or type(fact) is int and -9007199254740992 <= fact <= 9007199254740992) else _js_m_get(since, fact))):
-                _js_put(uses, fact, (_js_h18 + 1 if type(_js_h18 := _js_get(uses, fact)) is int and -4503599627370496 <= _js_h18 <= 4503599627370496 else _js_add(_js_h18, 1)))
+                _js_put(uses, fact, (_js_h16 + 1 if type(_js_h16 := _js_get(uses, fact)) is int and -4503599627370496 <= _js_h16 <= 4503599627370496 else _js_add(_js_h16, 1)))
     return uses
 
 
@@ -2485,7 +2476,7 @@ def use_counts(home, since):
             if _js_number_is_nan(at):
                 continue
             if _js_ge(at, (since._entries.get(fact, _JS_UNDEFINED) if type(since) is _JsMap and (type(fact) is str or type(fact) is int and -9007199254740992 <= fact <= 9007199254740992) else _js_m_get(since, fact))):
-                _js_put(uses, fact, (_js_h19 + 1 if type(_js_h19 := _js_get(uses, fact)) is int and -4503599627370496 <= _js_h19 <= 4503599627370496 else _js_add(_js_h19, 1)))
+                _js_put(uses, fact, (_js_h17 + 1 if type(_js_h17 := _js_get(uses, fact)) is int and -4503599627370496 <= _js_h17 <= 4503599627370496 else _js_add(_js_h17, 1)))
     return uses
 
 
@@ -2549,7 +2540,7 @@ def improve_sources(home, pieces, state):
                 agent = _js_get(row, "agent_id")
                 if isinstance(agent, str) and is_agent_id(agent):
                     _js_put(use, "agent_id", agent)
-                _js_m_push(_js_get(out, "uses"), use)
+                _js_m_push((out["uses"] if "uses" in out else _JS_UNDEFINED), use)
     log = path_join(home, ".bantamkit")
     for part in HOOK_LOG:
         log = path_join(log, part)
@@ -2558,13 +2549,13 @@ def improve_sources(home, pieces, state):
             injected = _js_get(row, "injected")
             if _js_get(row, "event") != "UserPromptSubmit" or _js_get(row, "action") != "inject" or not isinstance(injected, list):
                 continue
-            names = [_js_get(x, "name") for x in [x for x in _js_array("filter", injected) if _is_obj(x) and _js_object_has_own(x, "name")]]
-            _js_m_push(_js_get(out, "injects"), {"names": names, "session": _js_coalesce_value(_js_get(row, "session"), None), "ts": _js_coalesce_value(_js_get(row, "ts"), None)})
+            names = [_js_get(x, "name") for x in [x for x in _js_array("filter", injected) if _is_obj(x) and ("name" in x if type(x) is dict else _js_object_has_own(x, "name"))]]
+            _js_m_push((out["injects"] if "injects" in out else _JS_UNDEFINED), {"names": names, "session": _js_coalesce_value(_js_get(row, "session"), None), "ts": _js_coalesce_value(_js_get(row, "ts"), None)})
     for piece in pieces:
         if _js_get(piece, "source") == SOURCE_SHIFTWORK and isinstance(_js_get(piece, "agentId"), str):
-            _js_m_push(_js_get(out, "units"), {"agent_id": _js_get(piece, "agentId"), "failure": _js_coalesce_value(_js_get(piece, "failure"), None), "id": _js_get(piece, "id"), "ok": _js_coalesce_value(_js_get(piece, "ok"), None), "ts": _js_get(piece, "ts")})
+            _js_m_push((out["units"] if "units" in out else _JS_UNDEFINED), {"agent_id": _js_get(piece, "agentId"), "failure": _js_coalesce_value(_js_get(piece, "failure"), None), "id": _js_get(piece, "id"), "ok": _js_coalesce_value(_js_get(piece, "ok"), None), "ts": _js_get(piece, "ts")})
         if _js_get(piece, "source") == SOURCE_SESSION:
-            _js_m_push(_js_get(out, "turns"), {"failure": _js_coalesce_value(_js_get(piece, "failure"), None), "id": _js_get(piece, "id"), "ok": _js_coalesce_value(_js_get(piece, "ok"), None), "tools": [*_js_get(piece, "tools")], "ts": _js_get(piece, "ts")})
+            _js_m_push((out["turns"] if "turns" in out else _JS_UNDEFINED), {"failure": _js_coalesce_value(_js_get(piece, "failure"), None), "id": _js_get(piece, "id"), "ok": _js_coalesce_value(_js_get(piece, "ok"), None), "tools": [*_js_get(piece, "tools")], "ts": _js_get(piece, "ts")})
     return out
 
 

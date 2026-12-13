@@ -484,13 +484,6 @@ kind = "error-class"
 why = "Python is the reference: pysem.ts's `PyTypeError` is CPython's `TypeError` with the sentence given (`'<' not supported between instances of 'str' and 'int'`, which `rank`'s `pyLt` builds as CPython's `sorted` words it). The adapter is a `TypeError` with JS's Error face and CPython's class name, so `except TypeError` holds it and `repr()` reads `TypeError(...)`."
 
 [[adapter]]
-module = "runtime-ts/src/errors.ts"
-name = "BantamError"
-py_name = "BantamError"
-kind = "error-class"
-why = "Python is the reference: errors.ts says its `BantamError` is the base the Python runtime exposes as `bantamkit.client.BantamError`. The adapter is that class with JS's Error face (`message`, and an own `name` that is the constructing class's name, as `this.name = new.target.name` sets it), built lazily so modules that never use it do not import `bantamkit.client`."
-
-[[adapter]]
 module = "node:fs"
 name = "accessSync"
 py_name = "access_sync"
@@ -2803,3 +2796,10 @@ name = "beatStop"
 py_name = "beat_stop"
 kind = "function"
 why = "Node (#351 item 4): stops the beat `beatStart` answered (the worker stops touching; the thread's Event is set); any other handle does nothing, on both sides."
+
+# J103-U4 (#316): `errors.ts` is compiled; its `BantamError` is `bantamkit.client.BantamError`.
+[[python_args]]
+module = "runtime-ts/src/errors.ts"
+name = "BantamError"
+doc = "Base for all bantamkit errors."
+why = "Python is the reference (owner ruling 2026-12-12, design B): `bantamkit.client.BantamError` keeps CPython's construction, `args`, `str()`, `repr()` and pickling, for every argument a Python caller passes (TS's `constructor(message: string)` admits only a string, where the two constructions agree), and its v0.40 docstring. Compiled code reads JS's `message` and `name` (`this.name = new.target.name`: the constructing class's name). Retires the adapter hybrid `_lazy_bantam_error`."

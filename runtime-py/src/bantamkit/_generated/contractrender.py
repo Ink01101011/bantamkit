@@ -35,8 +35,9 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsAny,
     _JsMap,
 )
-from ._ts2py_adapters import BantamError, cr_add, cr_bool, cr_eq, cr_get, cr_hashable, cr_int, cr_item, cr_iter, cr_json_dumps, cr_len, cr_str, cr_str_join, cr_sub, cr_unpack3
+from ._ts2py_adapters import cr_add, cr_bool, cr_eq, cr_get, cr_hashable, cr_int, cr_item, cr_iter, cr_json_dumps, cr_len, cr_str, cr_str_join, cr_sub, cr_unpack3
 from .contractdoc import load_contract
+from .errors import BantamError
 
 __all__ = ["bantamkit_read_unknown_part", "critique_feedback", "document_error", "document_manifest", "document_offset_past_end", "document_page", "document_paste", "document_unknown", "fill_template", "json_answer_retry", "loop_note", "loop_warn", "parse_error_message", "schema_instruction", "schema_retry_feedback", "tool_argument_types", "tool_arguments", "tool_failed", "validation_error_message"]
 

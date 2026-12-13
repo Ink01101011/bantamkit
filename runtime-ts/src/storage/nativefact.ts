@@ -10,7 +10,7 @@
  */
 import { BantamError } from '../errors.js';
 import { parseFrontmatter, pySplit, pyStrip } from '../memory/factfile.js';
-import { PyOSError, PyUnicodeDecodeError, pyReadText } from '../memory/pyfs.js';
+import { PyOSError, PyUnicodeDecodeError, pyOSErrorText, pyReadText } from '../memory/pyfs.js';
 
 /**
  * `key:\n  - a\n  - b` is the same list to PyYAML as `key:\n- a\n- b`, and the codec reads only
@@ -95,7 +95,10 @@ export function parseNative(p: string): {
     text = pyReadText(p);
   } catch (e) {
     if (e instanceof PyOSError || e instanceof PyUnicodeDecodeError) {
-      throw new BantamError(`unreadable fact file ${p}: ${e.message}`);
+      // J103-UX (review row a): `str(OSError)` through `pyOSErrorText`; in Python a `PyOSError`
+      // is CPython's own `OSError`, whose `message` a compiled read cannot ask for.
+      const why = e instanceof PyOSError ? pyOSErrorText(e) : e.message;
+      throw new BantamError(`unreadable fact file ${p}: ${why}`);
     }
     throw e;
   }

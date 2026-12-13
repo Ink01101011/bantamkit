@@ -56,7 +56,7 @@ def _is_integer(value):
 def _plain_path(path):
     if not isinstance(path, str) or path == "" or _js_str_includes(path, "\\"):
         return False
-    if path.startswith("/") or _JS_RE_0.search(_js_code_units(path)) is not None:
+    if path.startswith("/") or _JS_RE_0.search((path if path.isascii() else _js_code_units(path))) is not None:
         return False
     return all(segment != "" and segment != "." and segment != ".." for segment in _js_m_split(path, "/"))
 
@@ -84,23 +84,40 @@ def touches_refusal(node_id, touches):
 def _read_nodes(nodes):
     read = []
     for index, raw in _js_m_entries(nodes):
-        if _js_typeof(raw) != "object" or raw is None or isinstance(raw, list):
+        if type(raw) is dict:
+            node = raw
+            id_ = (node["id"] if "id" in node else _JS_UNDEFINED)
+            if not isinstance(id_, str):
+                return _refuse("nodes[" + _js_str(index) + "].id must be a string")
+            depends_on = (node["depends_on"] if "depends_on" in node else _JS_UNDEFINED)
+            if not _js_is_nullish(depends_on) and not (isinstance(depends_on, list) and _js_every_string(depends_on)):
+                return _refuse("nodes[" + _js_str(index) + "].depends_on must be a list of strings")
+            priority = (node["priority"] if "priority" in node else _JS_UNDEFINED)
+            if not _js_is_nullish(priority) and not _is_integer(priority):
+                return _refuse("nodes[" + _js_str(index) + "].priority must be an integer")
+            touches = (node["touches"] if "touches" in node else _JS_UNDEFINED)
+            touches_fault = _touches_refusal__typed(id_, touches)
+            if touches_fault is not None:
+                return _refuse(touches_fault)
+            read.append({"id": id_, "depends_on": [] if _js_is_nullish(depends_on) else depends_on, "priority": 0 if _js_is_nullish(priority) else priority, "touches": None if _js_is_nullish(touches) else touches})
+        elif _js_typeof(raw) != "object" or raw is None or isinstance(raw, list):
             return _refuse("nodes[" + _js_str(index) + "] must be an object")
-        node = raw
-        id_ = _js_get(node, "id")
-        if not isinstance(id_, str):
-            return _refuse("nodes[" + _js_str(index) + "].id must be a string")
-        depends_on = _js_get(node, "depends_on")
-        if not _js_is_nullish(depends_on) and not (isinstance(depends_on, list) and _js_every_string(depends_on)):
-            return _refuse("nodes[" + _js_str(index) + "].depends_on must be a list of strings")
-        priority = _js_get(node, "priority")
-        if not _js_is_nullish(priority) and not _is_integer(priority):
-            return _refuse("nodes[" + _js_str(index) + "].priority must be an integer")
-        touches = _js_get(node, "touches")
-        touches_fault = _touches_refusal__typed(id_, touches)
-        if touches_fault is not None:
-            return _refuse(touches_fault)
-        read.append({"id": id_, "depends_on": [] if _js_is_nullish(depends_on) else depends_on, "priority": 0 if _js_is_nullish(priority) else priority, "touches": None if _js_is_nullish(touches) else touches})
+        else:
+            node = raw
+            id_ = _js_get(node, "id")
+            if not isinstance(id_, str):
+                return _refuse("nodes[" + _js_str(index) + "].id must be a string")
+            depends_on = _js_get(node, "depends_on")
+            if not _js_is_nullish(depends_on) and not (isinstance(depends_on, list) and _js_every_string(depends_on)):
+                return _refuse("nodes[" + _js_str(index) + "].depends_on must be a list of strings")
+            priority = _js_get(node, "priority")
+            if not _js_is_nullish(priority) and not _is_integer(priority):
+                return _refuse("nodes[" + _js_str(index) + "].priority must be an integer")
+            touches = _js_get(node, "touches")
+            touches_fault = _touches_refusal__typed(id_, touches)
+            if touches_fault is not None:
+                return _refuse(touches_fault)
+            read.append({"id": id_, "depends_on": [] if _js_is_nullish(depends_on) else depends_on, "priority": 0 if _js_is_nullish(priority) else priority, "touches": None if _js_is_nullish(touches) else touches})
     return read
 
 
@@ -150,19 +167,19 @@ def _plan__typed(input):
                 ready.append({"id": _js_get(node, "id"), "priority": _js_coalesce_value(_js_get(node, "priority"), 0), "index": index})
         if len(ready) == 0:
             return _refuse("the graph has a cycle: " + _js_list_join(_cycle_path(nodes, emitted), " -> "))
-        _js_sort_lex(ready, ((lambda a, *_: _js_get(a, "priority"), True, False), (lambda a, *_: _js_get(a, "index"), False, False),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, "priority")) - _js_num(_js_get(a, "priority"))), lambda: _js_num(_js_num(_js_get(a, "index")) - _js_num(_js_get(b, "index")))))
+        _js_sort_lex(ready, ((lambda a, *_: (a["priority"] if "priority" in a else _JS_UNDEFINED), True, False), (lambda a, *_: (a["index"] if "index" in a else _JS_UNDEFINED), False, False),), lambda a, b, *_: _js_or(_js_num(_js_num((b["priority"] if "priority" in b else _JS_UNDEFINED)) - _js_num((a["priority"] if "priority" in a else _JS_UNDEFINED))), lambda: _js_num(_js_num((a["index"] if "index" in a else _JS_UNDEFINED)) - _js_num((b["index"] if "index" in b else _JS_UNDEFINED)))))
         batch = []
         owner = _JsMap()
         for entry in ready:
-            touches = _js_coalesce_value(_js_get(_js_list_at(nodes, _js_get(entry, "index")), "touches"), [])
+            touches = _js_coalesce_value(_js_get(_js_list_at(nodes, (entry["index"] if "index" in entry else _JS_UNDEFINED)), "touches"), [])
             clash = _js_m_find(touches, lambda path, *_: (path in owner._entries if type(owner) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_has(owner, path)))
             if clash is not _JS_UNDEFINED:
-                held.append({"id": _js_get(entry, "id"), "batch": len(batches), "by": (owner._entries.get(clash, _JS_UNDEFINED) if type(owner) is _JsMap and (type(clash) is str or type(clash) is int and -9007199254740992 <= clash <= 9007199254740992) else _js_m_get(owner, clash)), "path": clash})
+                held.append({"id": (entry["id"] if "id" in entry else _JS_UNDEFINED), "batch": len(batches), "by": (owner._entries.get(clash, _JS_UNDEFINED) if type(owner) is _JsMap and (type(clash) is str or type(clash) is int and -9007199254740992 <= clash <= 9007199254740992) else _js_m_get(owner, clash)), "path": clash})
                 continue
-            batch.append(_js_get(entry, "id"))
+            batch.append((entry["id"] if "id" in entry else _JS_UNDEFINED))
             for path in touches:
                 if not (path in owner._entries if type(owner) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_has(owner, path)):
-                    _js_m_set(owner, path, _js_get(entry, "id"))
+                    _js_m_set(owner, path, (entry["id"] if "id" in entry else _JS_UNDEFINED))
         batches.append(batch)
         for id_ in batch:
             _js_m_add(emitted, id_)
@@ -204,19 +221,19 @@ def plan(input):
                 ready.append({"id": _js_get(node, "id"), "priority": _js_coalesce_value(_js_get(node, "priority"), 0), "index": index})
         if len(ready) == 0:
             return _refuse("the graph has a cycle: " + _js_list_join(_cycle_path(nodes, emitted), " -> "))
-        _js_sort_lex(ready, ((lambda a, *_: _js_get(a, "priority"), True, False), (lambda a, *_: _js_get(a, "index"), False, False),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, "priority")) - _js_num(_js_get(a, "priority"))), lambda: _js_num(_js_num(_js_get(a, "index")) - _js_num(_js_get(b, "index")))))
+        _js_sort_lex(ready, ((lambda a, *_: (a["priority"] if "priority" in a else _JS_UNDEFINED), True, False), (lambda a, *_: (a["index"] if "index" in a else _JS_UNDEFINED), False, False),), lambda a, b, *_: _js_or(_js_num(_js_num((b["priority"] if "priority" in b else _JS_UNDEFINED)) - _js_num((a["priority"] if "priority" in a else _JS_UNDEFINED))), lambda: _js_num(_js_num((a["index"] if "index" in a else _JS_UNDEFINED)) - _js_num((b["index"] if "index" in b else _JS_UNDEFINED)))))
         batch = []
         owner = _JsMap()
         for entry in ready:
-            touches = _js_coalesce_value(_js_get(_js_list_at(nodes, _js_get(entry, "index")), "touches"), [])
+            touches = _js_coalesce_value(_js_get(_js_list_at(nodes, (entry["index"] if "index" in entry else _JS_UNDEFINED)), "touches"), [])
             clash = _js_m_find(touches, lambda path, *_: (path in owner._entries if type(owner) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_has(owner, path)))
             if clash is not _JS_UNDEFINED:
-                held.append({"id": _js_get(entry, "id"), "batch": len(batches), "by": (owner._entries.get(clash, _JS_UNDEFINED) if type(owner) is _JsMap and (type(clash) is str or type(clash) is int and -9007199254740992 <= clash <= 9007199254740992) else _js_m_get(owner, clash)), "path": clash})
+                held.append({"id": (entry["id"] if "id" in entry else _JS_UNDEFINED), "batch": len(batches), "by": (owner._entries.get(clash, _JS_UNDEFINED) if type(owner) is _JsMap and (type(clash) is str or type(clash) is int and -9007199254740992 <= clash <= 9007199254740992) else _js_m_get(owner, clash)), "path": clash})
                 continue
-            batch.append(_js_get(entry, "id"))
+            batch.append((entry["id"] if "id" in entry else _JS_UNDEFINED))
             for path in touches:
                 if not (path in owner._entries if type(owner) is _JsMap and (type(path) is str or type(path) is int and -9007199254740992 <= path <= 9007199254740992) else _js_m_has(owner, path)):
-                    _js_m_set(owner, path, _js_get(entry, "id"))
+                    _js_m_set(owner, path, (entry["id"] if "id" in entry else _JS_UNDEFINED))
         batches.append(batch)
         for id_ in batch:
             _js_m_add(emitted, id_)

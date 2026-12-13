@@ -258,15 +258,24 @@ _present__typed = _present
 
 
 def _shaped(d):
-    if d is None or _js_typeof(d) != "object" or isinstance(d, list):
+    if type(d) is dict:
+        o = d
+        keys = _js_m_sort(_js_object_keys(o))
+        if len(keys) != len(_KEYS) or _js_m_some(keys, lambda k, i, *_: not _js_strict_eq(k, _js_list_at(_KEYS, i))):
+            return False
+        def is_obj(v, *_js_extra):
+            return v is not None and _js_typeof(v) == "object" and not isinstance(v, list)
+        return _js_and(_js_and(_js_strict_eq((o["version"] if "version" in o else _JS_UNDEFINED), GRAPH_VERSION) and isinstance((o["strong_print"] if "strong_print" in o else _JS_UNDEFINED), str) and isinstance((o["weak_print"] if "weak_print" in o else _JS_UNDEFINED), str) and isinstance((o["files"] if "files" in o else _JS_UNDEFINED), list), lambda: is_obj((o["strong"] if "strong" in o else _JS_UNDEFINED))), lambda: is_obj((o["weak"] if "weak" in o else _JS_UNDEFINED)))
+    elif d is None or _js_typeof(d) != "object" or isinstance(d, list):
         return False
-    o = d
-    keys = _js_m_sort(_js_object_keys(o))
-    if len(keys) != len(_KEYS) or _js_m_some(keys, lambda k, i, *_: not _js_strict_eq(k, _js_list_at(_KEYS, i))):
-        return False
-    def is_obj(v, *_js_extra):
-        return v is not None and _js_typeof(v) == "object" and not isinstance(v, list)
-    return _js_and(_js_and(_js_strict_eq(_js_get(o, "version"), GRAPH_VERSION) and isinstance(_js_get(o, "strong_print"), str) and isinstance(_js_get(o, "weak_print"), str) and isinstance(_js_get(o, "files"), list), lambda: is_obj(_js_get(o, "strong"))), lambda: is_obj(_js_get(o, "weak")))
+    else:
+        o = d
+        keys = _js_m_sort(_js_object_keys(o))
+        if len(keys) != len(_KEYS) or _js_m_some(keys, lambda k, i, *_: not _js_strict_eq(k, _js_list_at(_KEYS, i))):
+            return False
+        def is_obj(v, *_js_extra):
+            return v is not None and _js_typeof(v) == "object" and not isinstance(v, list)
+        return _js_and(_js_and(_js_strict_eq(_js_get(o, "version"), GRAPH_VERSION) and isinstance(_js_get(o, "strong_print"), str) and isinstance(_js_get(o, "weak_print"), str) and isinstance(_js_get(o, "files"), list), lambda: is_obj(_js_get(o, "strong"))), lambda: is_obj(_js_get(o, "weak")))
 
 
 @_mypyc_attr(native_class=False)
@@ -325,7 +334,7 @@ class TouchGraph(_JsObject):
             if old is not None and _js_strict_eq(_js_get(old, "strong_print"), sp) and _js_strict_eq(_js_get(old, "weak_print"), wp):
                 return old
             data = {**_js_spread(old)} if old is not None else {"version": GRAPH_VERSION, "files": [], "strong": {}, "weak": {}, "strong_print": "", "weak_print": ""}
-            if not _js_strict_eq(_js_get(data, "strong_print"), sp):
+            if not _js_strict_eq((data["strong_print"] if "strong_print" in data else _JS_UNDEFINED), sp):
                 files = ls_files(self.repo)
                 ren = renames(self.repo)
                 if files is None or ren is None:
@@ -333,7 +342,7 @@ class TouchGraph(_JsObject):
                 _js_put(data, "files", files)
                 _js_put(data, "strong", build_strong(self.layerRefs(layers), FileSet(files), ren, _js_get(self.repo, "top")))
                 _js_put(data, "strong_print", sp)
-            if not _js_strict_eq(_js_get(data, "weak_print"), wp):
+            if not _js_strict_eq((data["weak_print"] if "weak_print" in data else _JS_UNDEFINED), wp):
                 _js_put(data, "weak", build_weak(_js_invoke(self.log, "read")))
                 _js_put(data, "weak_print", wp)
             text = dump_index(data)

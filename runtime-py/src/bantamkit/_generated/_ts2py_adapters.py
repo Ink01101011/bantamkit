@@ -19,7 +19,6 @@ import secrets as _secrets
 import stat as _stat
 import sys as _sys
 import time as _time
-import typing as _typing
 import unicodedata as _unicodedata
 import zlib as _zlib
 
@@ -81,11 +80,6 @@ def _stdlib312():
             module = _stdlib312_by_path() or _LiveLibrary
         _STDLIB312 = module
     return _STDLIB312
-
-if _typing.TYPE_CHECKING:
-
-    class BantamError(_JsError):
-        pass
 
 
 __all__ = [
@@ -1554,33 +1548,6 @@ def create_hash(algorithm, *_):
     return Hash(algorithm)
 
 
-def _lazy_bantam_error():
-    try:
-        from ..client import BantamError as python_base
-    except ImportError:
-        bases = (_JsError,)
-    else:
-        bases = (_JsError, python_base)
-
-    def __init__(self, message=_JS_UNDEFINED, *_):
-        _JsError.__init__(self, message)
-        self.name = type(self)._js_name
-
-    return type(
-        "BantamError",
-        bases,
-        {
-            "__doc__": "`BantamError` (runtime-ts/src/errors.ts): bantamkit.client.BantamError, "
-            "the base it mirrors, with JS's Error face; `name` is the constructing class's name.",
-            "__module__": __name__,
-            "_js_name": "BantamError",
-            "_js_own": frozenset(),
-            "_js_own_methods": frozenset(),
-            "__init__": __init__,
-        },
-    )
-
-
 
 
 def _docread_module():
@@ -2483,10 +2450,6 @@ def doc_read_python_only(path, kind, *_):
 
 
 def __getattr__(name):
-    if name == "BantamError":
-        cls = _lazy_bantam_error()
-        globals()["BantamError"] = cls
-        return cls
     if name == "PyScalar":
         from .pyyaml import PyScalar as value
     elif name == "VALID_OUTCOMES":
@@ -3215,9 +3178,12 @@ class _PyResolveRuntimeError(_JsError, RuntimeError):
     _js_name = "RuntimeError"
     name = "RuntimeError"
 
+    def __reduce__(self):
+        return (RuntimeError, self.args)
+
 
 _PyResolveRuntimeError.__module__ = "builtins"
-_PyResolveRuntimeError.__qualname__ = "RuntimeError"
+_PyResolveRuntimeError.__name__ = _PyResolveRuntimeError.__qualname__ = "RuntimeError"
 
 
 class _PyResolveValueError(_JsError, ValueError):
@@ -3225,9 +3191,12 @@ class _PyResolveValueError(_JsError, ValueError):
     _js_name = "ValueError"
     name = "ValueError"
 
+    def __reduce__(self):
+        return (ValueError, self.args)
+
 
 _PyResolveValueError.__module__ = "builtins"
-_PyResolveValueError.__qualname__ = "ValueError"
+_PyResolveValueError.__name__ = _PyResolveValueError.__qualname__ = "ValueError"
 
 
 class PyKeyError(_JsError, KeyError):

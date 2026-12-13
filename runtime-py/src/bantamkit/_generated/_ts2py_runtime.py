@@ -13,6 +13,7 @@ import json as _js_jsonlib
 import math as _js_math
 import operator as _js_operator
 import re as _js_re
+import struct as _js_struct
 import sys as _js_sys
 import time as _js_time
 import unicodedata as _js_unicodedata
@@ -285,6 +286,8 @@ _JS_RADIX: _Final = _js_re.compile(r"0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\
 def _js_to_number(value):
     if _js_is_number(value):
         return _js_num(value)
+    if isinstance(value, _JsBigInt):
+        raise _JsTypeError("Cannot convert a BigInt value to a number")
     if value is _JS_UNDEFINED:
         return _js_math.nan
     if value is None:
@@ -465,7 +468,37 @@ def _js_get(obj, key):
         return _js_object_get(obj, key if isinstance(key, str) else _js_str(key))
     if isinstance(key, str) and key in _js_methods_of(obj):
         raise _js_method_value(key)
+    if isinstance(key, str):
+        if isinstance(obj, (_js_re.Pattern, _JsGlobalRegExp)):
+            if key in _JS_REGEXP_PROPS:
+                raise TypeError(
+                    f"ts2py: reading {key!r} of a regular expression is outside the subset"
+                )
+        elif callable(obj) and key in _JS_FUNCTION_PROPS:
+            raise TypeError(f"ts2py: reading {key!r} of a function is outside the subset")
+    if not _js_is_subset_leaf(obj):
+        raise _js_python_object(obj, f"reading {_js_str(key)!r} of")
     return _JS_UNDEFINED
+
+
+_JS_FUNCTION_PROPS: _Final = frozenset(
+    {"name", "length", "prototype", "caller", "arguments", "call", "apply", "bind"}
+)
+_JS_REGEXP_PROPS: _Final = frozenset(
+    {
+        "source",
+        "flags",
+        "global",
+        "ignoreCase",
+        "multiline",
+        "sticky",
+        "unicode",
+        "unicodeSets",
+        "dotAll",
+        "hasIndices",
+        "lastIndex",
+    }
+)
 
 
 def _js_put(obj, key, value):
@@ -846,13 +879,25 @@ def _js_m_includes(receiver, item):
     raise _js_outside("includes", receiver)
 
 
-def _js_m_startsWith(receiver, prefix):
+def _js_m_startsWith(receiver, prefix, position=_JS_UNDEFINED):
     if isinstance(receiver, str):
         prefix = _js_str(prefix)
-        if receiver.isascii() and prefix.isascii():
-            return receiver.startswith(prefix)
-        return _js_code_units(receiver).startswith(_js_code_units(prefix))
+        if position is _JS_UNDEFINED:
+            if receiver.isascii() and prefix.isascii():
+                return receiver.startswith(prefix)
+            return _js_code_units(receiver).startswith(_js_code_units(prefix))
+        units = _js_code_units(receiver)
+        return units.startswith(_js_code_units(prefix), _js_clamp_position(position, len(units)))
     raise _js_outside("startsWith", receiver)
+
+
+def _js_clamp_position(position, length):
+    if type(position) is int:
+        return 0 if position < 0 else (length if position > length else position)
+    if isinstance(position, _JsBigInt):
+        raise _JsTypeError("Cannot convert a BigInt value to a number")
+    n = _js_to_integer(position)
+    return 0 if n < 0 else (length if n > length else int(n))
 
 
 def _js_split_len(receiver, separator):
@@ -1069,11 +1114,10 @@ def _js_m_push(receiver, *items):
 def _js_slice_bound(value, length, default):
     if value is _JS_UNDEFINED:
         return default
-    if value != value:
-        return 0
-    if value in (_js_math.inf, -_js_math.inf):
-        return length if value > 0 else 0
-    value = int(value)
+    if type(value) is not int:
+        value = _js_to_integer(value)
+        if value in (_js_math.inf, -_js_math.inf):
+            return length if value > 0 else 0
     if value < 0:
         return max(length + value, 0)
     return min(value, length)
@@ -1527,7 +1571,26 @@ def _js_m_replace(receiver, pattern, replacement):
         )
     units = _js_code_units(text)
     if isinstance(pattern, _JsGlobalRegExp):
-        return _js_from_units(pattern.pattern.sub(lambda _m: replacement, units))
+        if _js_never_empty(pattern.pattern):
+            return _js_from_units(pattern.pattern.sub(lambda _m: replacement, units))
+        empty = []
+
+        def step(match):
+            if match.end() == match.start():
+                empty.append(match)
+            return replacement
+
+        plain = pattern.pattern.sub(step, units)
+        if not empty:
+            return _js_from_units(plain)
+        pieces = []
+        last = 0
+        for match in _js_global_matches(pattern.pattern, units):
+            pieces.append(units[last : match.start()])
+            pieces.append(replacement)
+            last = match.end()
+        pieces.append(units[last:])
+        return _js_from_units("".join(pieces))
     if isinstance(pattern, _js_re.Pattern):
         return _js_from_units(pattern.sub(lambda _m: replacement, units, count=1))
     needle = _js_code_units(_js_str(pattern))
@@ -1856,9 +1919,7 @@ def _js_parse_int(text, radix=_JS_UNDEFINED):
     if text[:1] in ("+", "-"):
         sign = -1 if text[0] == "-" else 1
         text = text[1:]
-    base = (
-        0 if radix is _JS_UNDEFINED else int(_js_num(_js_to_number(_js_to_primitive(radix))) or 0)
-    )
+    base = 0 if radix is _JS_UNDEFINED else _js_to_int32(radix)
     strip_prefix = base in (0, 16)
     if base == 0:
         base = 10
@@ -1901,6 +1962,49 @@ def _js_int_to_radix(value, radix):
     return ("-" if negative else "") + "".join(reversed(out))
 
 
+def _js_double_to_radix(value, radix):
+    negative = value < 0
+    if negative:
+        value = -value
+    integer = float(_js_math.floor(value))
+    fraction = value - integer
+    delta = max(0.5 * (_js_math.nextafter(value, _js_math.inf) - value), 5e-324)
+    digits = []
+    if fraction >= delta:
+        while True:
+            fraction *= radix
+            delta *= radix
+            digit = int(fraction)
+            digits.append(digit)
+            fraction -= digit
+            if (fraction > 0.5 or (fraction == 0.5 and digit & 1)) and fraction + delta > 1:
+                while True:
+                    if not digits:
+                        integer += 1
+                        break
+                    last = digits.pop() + 1
+                    if last < radix:
+                        digits.append(last)
+                        break
+                break
+            if not fraction >= delta:
+                break
+    head = []
+    while integer / radix >= 9007199254740992.0:
+        integer /= radix
+        head.append("0")
+    while True:
+        remainder = _js_math.fmod(integer, radix)
+        head.append(_JS_DIGITS[int(remainder)])
+        integer = (integer - remainder) / radix
+        if not integer > 0:
+            break
+    text = ("-" if negative else "") + "".join(reversed(head))
+    if digits:
+        text += "." + "".join(_JS_DIGITS[d] for d in digits)
+    return text
+
+
 def _js_m_toString(receiver, radix=_JS_UNDEFINED):
     if isinstance(receiver, _JS_OBJECT_CLASS):
         return _js_object_to_string(receiver)
@@ -1908,7 +2012,7 @@ def _js_m_toString(receiver, radix=_JS_UNDEFINED):
         return _js_buffer_to_string(receiver, radix)
     base = 10 if radix is _JS_UNDEFINED else _js_to_integer(radix)
     if not 2 <= base <= 36:
-        raise _JsRangeError("toString() radix must be between 2 and 36")
+        raise _JsRangeError("toString() radix argument must be between 2 and 36")
     if isinstance(receiver, _JsBigInt):
         return _js_int_to_radix(receiver.value, int(base))
     if _js_is_number(receiver):
@@ -1917,9 +2021,9 @@ def _js_m_toString(receiver, radix=_JS_UNDEFINED):
         value = _js_num(receiver)
         if value != value or value in (_js_math.inf, -_js_math.inf):
             return _js_num_str(value)
-        if value != int(value):
-            raise TypeError("ts2py: .toString(radix) of a fraction is outside the subset")
-        return _js_int_to_radix(int(value), int(base))
+        if type(value) is int and -(2**53) <= value <= 2**53:
+            return _js_int_to_radix(value, int(base))
+        return _js_double_to_radix(float(value), int(base))
     if isinstance(receiver, (str, bool, list)) or receiver is None or isinstance(receiver, dict):
         if receiver is None:
             raise TypeError("Cannot read properties of null (reading 'toString')")
@@ -2108,6 +2212,7 @@ class _JsObject:
     _js_name: _ClassVar[str] = "Object"
     _js_own: _ClassVar[frozenset[str]] = frozenset()
     _js_own_methods: _ClassVar[frozenset[str]] = frozenset()
+    _js_held: _ClassVar[frozenset[str]] = frozenset()
     _js_frozen = False
 
     def __setattr__(self, name, value):
@@ -2126,6 +2231,8 @@ _JS_OBJECT_CLASS: type = _JsObject
 def _js_object_get(obj, key):
     own = obj.__dict__
     if key in own and not key.startswith("_"):
+        if key in type(obj)._js_held:
+            raise _js_held_read(obj, key)
         return own[key]
     if key in _js_class_names(type(obj), "_js_own_methods"):
         raise _js_method_value(key)
@@ -2136,6 +2243,13 @@ def _js_object_get(obj, key):
     if key in ("stack", "cause") and isinstance(obj, _JS_ERROR_CLASS):
         raise TypeError(f"ts2py: reading an Error's {key!r} is outside the subset")
     return _JS_UNDEFINED
+
+
+def _js_held_read(obj, key):
+    return TypeError(
+        f"ts2py: reading {key!r} of {type(obj)._js_name}, a member holding a Promise-callable"
+        " binding for its kept methods, anywhere but in those kept methods is outside the subset"
+    )
 
 
 def _js_object_to_string(obj):
@@ -2155,6 +2269,34 @@ def _js_invoke(receiver, name, *args):
     if receiver is None or receiver is _JS_UNDEFINED:
         raise TypeError(f"Cannot read properties of {_js_str(receiver)} (reading '{name}')")
     raise _js_outside(name, receiver)
+
+
+def _js_invoke_kept(receiver, name, *args):
+    if isinstance(receiver, _JS_OBJECT_CLASS) and name in _js_class_names(
+        type(receiver), "_js_own_methods"
+    ):
+        kept = "_js_kept_" + name
+        method = name
+        for cls in type(receiver).__mro__:
+            names = cls.__dict__
+            if kept in names:
+                method = kept
+                break
+            if name in names:
+                break
+        answer = getattr(receiver, method)(*args)
+        import asyncio
+
+        if asyncio.iscoroutine(answer):
+            return answer
+        return _js_kept_value(answer)
+    if receiver is None or receiver is _JS_UNDEFINED:
+        raise TypeError(f"Cannot read properties of {_js_str(receiver)} (reading '{name}')")
+    raise _js_outside(name, receiver)
+
+
+async def _js_kept_value(value):
+    return value
 
 
 def _js_dispatch(receiver, name, builtin, *args):
@@ -2208,6 +2350,128 @@ class _JsError(_JsObject, Exception):
 _JS_ERROR_CLASS: type = _JsError
 
 
+_JS_PY_ARGS_NAMES: dict = {}
+
+
+@_mypyc_attr(native_class=False)
+class _JsPyArgsMessage:
+
+    def __get__(self, obj, cls=None):
+        if obj is None:
+            return ""
+        args = obj.args
+        if not args:
+            return ""
+        message = _js_py_args_late(args[0])
+        obj.__dict__["message"] = message
+        return message
+
+
+@_mypyc_attr(native_class=False)
+class _JsPyArgsError(_JsError):
+
+    message = _JsPyArgsMessage()  # type: ignore[assignment]
+
+    def __init__(self, *args):
+        Exception.__init__(self, *args)
+        if args and not _js_user_defines(self, "message"):
+            first = args[0]
+            message = first if type(first) is str else _js_py_args_message(first)
+            if message is not None:
+                object.__setattr__(self, "message", message)
+
+    __str__ = Exception.__str__
+
+    @classmethod
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        name = cls.__dict__.get("_js_name")
+        if isinstance(name, str):
+            _JS_PY_ARGS_NAMES[cls] = name
+
+
+def _js_py_args_plain(cls, keys):
+    for klass in cls.__mro__:
+        own = klass.__dict__
+        if "_js_name" in own:
+            return cls.__name__
+        for key in keys:
+            if key in own:
+                return None
+    return None
+
+
+def _js_py_args_message(first):
+    if first is None or first is _JS_UNDEFINED or isinstance(first, (str, int, float)):
+        return _js_str(first)
+    return None
+
+
+_JS_PY_ARGS_DEPTH: _Final = 200
+
+
+def _js_py_args_late(first):
+    try:
+        if isinstance(first, list):
+            return _js_py_args_join(first, [])
+        return _js_str(first)
+    except TypeError:
+        return str(first)
+
+
+def _js_py_args_join(items, path):
+    if len(path) >= _JS_PY_ARGS_DEPTH:
+        raise RecursionError(
+            f"ts2py: String() of a list nested deeper than {_JS_PY_ARGS_DEPTH} lists"
+        )
+    for held in path:
+        if held is items:
+            return ""
+    path.append(items)
+    try:
+        parts = []
+        for item in items:
+            if _js_is_nullish(item):
+                parts.append("")
+            elif isinstance(item, list):
+                parts.append(_js_py_args_join(item, path))
+            else:
+                parts.append(_js_str(item))
+        return _js_from_units(",".join(parts))
+    finally:
+        path.pop()
+
+
+def _js_user_defines(obj, key):
+    if key in obj.__dict__:
+        return True
+    cls = type(obj)
+    if "_js_name" in cls.__dict__:
+        return False
+    for klass in cls.__mro__:
+        own = klass.__dict__
+        if "_js_name" in own:
+            return False
+        if key in own:
+            return True
+    return False
+
+
+def _js_init_own(obj, key, value):
+    if not _js_user_defines(obj, key):
+        object.__setattr__(obj, key, value)
+
+
+def _js_class_doc(cls, doc):
+    cls.__doc__ = doc
+
+
+def _js_new_target_name(obj):
+    cls = type(obj)
+    name = cls.__dict__.get("_js_name")
+    return name if isinstance(name, str) else cls.__name__
+
+
 @_mypyc_attr(native_class=False)
 class _JsTypeError(_JsError, TypeError):
     _js_name = "TypeError"
@@ -2253,6 +2517,21 @@ class _JsPrototype:
 
 
 _JS_OBJECT_PROTOTYPE: _Final = _JsPrototype("Object.prototype")
+
+_JS_SUBSET_LEAVES: _Final = (
+    bool, int, float, _JsBigInt, _js_re.Pattern, _JsGlobalRegExp, _JsMap, _JsSet, _JsPrototype
+)
+
+
+def _js_is_subset_leaf(obj) -> bool:
+    return isinstance(obj, _JS_SUBSET_LEAVES) or callable(obj)
+
+
+def _js_python_object(obj, what):
+    return TypeError(
+        f"ts2py: {what} a {type(obj).__name__} (a Python object that is not a value of the subset)"
+        " is outside the subset"
+    )
 
 
 def _js_get_prototype_of(value):
@@ -2389,6 +2668,8 @@ def _js_in(key, obj):
     if isinstance(obj, (_JsMap, _JsSet)):
         names = _JS_MAP_PROTO_NAMES if isinstance(obj, _JsMap) else _JS_SET_PROTO_NAMES
         return key in names or key in _JS_OBJECT_PROTO_NAMES
+    if not _js_is_subset_leaf(obj) and not isinstance(obj, str):
+        raise _js_python_object(obj, f"{key!r} in")
     raise _JsTypeError(f"Cannot use 'in' operator to search for '{key}' in {_js_str(obj)}")
 
 
@@ -2651,11 +2932,20 @@ def _js_m_subarray(receiver, start=_JS_UNDEFINED, end=_JS_UNDEFINED):
     return memoryview(receiver)[lo : max(lo, hi)]
 
 
-def _js_m_endsWith(receiver, suffix):
-    if type(receiver) is str and type(suffix) is str and receiver.isascii() and suffix.isascii():
-        return receiver.endswith(suffix)
+def _js_m_endsWith(receiver, suffix, end=_JS_UNDEFINED):
+    if (
+        type(receiver) is str
+        and type(suffix) is str
+        and end is _JS_UNDEFINED
+        and receiver.isascii()
+        and suffix.isascii()
+    ):
+        return True if receiver.endswith(suffix) else False
     if isinstance(receiver, str):
         suffix = _js_str(suffix)
+        if end is not _JS_UNDEFINED:
+            units = _js_code_units(receiver)
+            return units.endswith(_js_code_units(suffix), 0, _js_clamp_position(end, len(units)))
         if receiver.isascii() and suffix.isascii():
             return receiver.endswith(suffix)
         return _js_code_units(receiver).endswith(_js_code_units(suffix))
@@ -2835,6 +3125,297 @@ def _js_sar(left, right):
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         raise TypeError("ts2py: >> on a BigInt is outside the subset")
     return _js_to_int32(left) >> (_js_to_int32(right) & 31)
+
+
+
+
+def _js_bitwise_int32(op, left, right):
+    if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
+        raise TypeError(f"ts2py: {op} on a BigInt is outside the subset")
+    return _js_to_int32(left), _js_to_int32(right)
+
+
+def _js_band(left, right):
+    a, b = _js_bitwise_int32("&", left, right)
+    return a & b
+
+
+def _js_bor(left, right):
+    a, b = _js_bitwise_int32("|", left, right)
+    return a | b
+
+
+def _js_bxor(left, right):
+    a, b = _js_bitwise_int32("^", left, right)
+    return a ^ b
+
+
+def _js_ushr(left, right):
+    a, b = _js_bitwise_int32(">>>", left, right)
+    return (a & 0xFFFFFFFF) >> (b & 31)
+
+
+def _js_bnot(value):
+    if isinstance(value, _JsBigInt):
+        raise TypeError("ts2py: ~ on a BigInt is outside the subset")
+    return ~_js_to_int32(value)
+
+
+_JS_BIG_MAX_BITS: _Final = 1 << 30
+
+
+def _js_big_and(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _JsBigInt(a & b)
+
+
+def _js_big_or(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _JsBigInt(a | b)
+
+
+def _js_big_xor(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _JsBigInt(a ^ b)
+
+
+def _js_big_shift(value, count):
+    if count >= 0:
+        if value and abs(value).bit_length() + count > _JS_BIG_MAX_BITS:
+            raise _JsRangeError("Maximum BigInt size exceeded")
+        return _JsBigInt(value << count)
+    if -count > value.bit_length() + 1:
+        return _JsBigInt(-1 if value < 0 else 0)
+    return _JsBigInt(value >> -count)
+
+
+def _js_big_shl(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _js_big_shift(a, b)
+
+
+def _js_big_sar(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _js_big_shift(a, -b)
+
+
+def _js_big_ushr(left, right):
+    _js_bigint_operands(left, right)
+    raise _JsTypeError("BigInts have no unsigned right shift, use >> instead")
+
+
+def _js_big_not(value):
+    value = _js_to_numeric(value)
+    if not isinstance(value, _JsBigInt):
+        raise TypeError("ts2py: ~ of a value proven a BigInt that is not one is outside the subset")
+    return _JsBigInt(~value.value)
+
+
+
+
+def _js_number_arg(value):
+    value = _js_to_primitive(value)
+    if isinstance(value, _JsBigInt):
+        raise _JsTypeError("Cannot convert a BigInt value to a number")
+    return _js_to_number(value)
+
+
+def _js_array_from(items, map_fn=_JS_UNDEFINED):
+    if map_fn is not _JS_UNDEFINED and not callable(map_fn):
+        raise TypeError(
+            "ts2py: Array.from with a mapFn that is not a function is outside the subset"
+        )
+    if items is None or items is _JS_UNDEFINED:
+        shown = "undefined" if items is _JS_UNDEFINED else "object null"
+        raise _JsTypeError(
+            f"{shown} is not iterable (cannot read property Symbol(Symbol.iterator))"
+        )
+    out = []
+    if type(items) is list:
+        index = 0
+        while index < len(items):
+            value = items[index]
+            out.append(value if map_fn is _JS_UNDEFINED else map_fn(value, index))
+            index += 1
+        return out
+    if isinstance(items, (str, _JsSet, _JsMap)):
+        for index, value in enumerate(items):
+            out.append(value if map_fn is _JS_UNDEFINED else map_fn(value, index))
+        return out
+    if isinstance(items, (bool, int, float, _JsBigInt)):
+        return out
+    if type(items) is not dict:
+        raise TypeError(f"ts2py: Array.from of a {type(items).__name__} is outside the subset")
+    length = _js_to_integer(_js_get(items, "length"))
+    length = int(min(max(length, 0), 2**53 - 1))
+    if length > 2**32 - 1:
+        raise _JsRangeError("Invalid array length")
+    for index in range(length):
+        value = _js_get(items, str(index))
+        out.append(value if map_fn is _JS_UNDEFINED else map_fn(value, index))
+    return out
+
+
+def _js_from_char_code(*codes):
+    units = []
+    for code in codes:
+        if type(code) is int and 0 <= code <= 0xFFFF:
+            units.append(chr(code))
+            continue
+        number = _js_number_arg(code)
+        if number != number or number in (_js_math.inf, -_js_math.inf):
+            units.append("\x00")
+        else:
+            units.append(chr(int(number) & 0xFFFF))
+    return _js_from_units("".join(units))
+
+
+def _js_number_is_safe_integer(value):
+    if type(value) is int:
+        return -9007199254740991 <= value <= 9007199254740991
+    if not _js_is_number(value):
+        return False
+    value = _js_num(value)
+    if isinstance(value, int):
+        return -9007199254740991 <= value <= 9007199254740991
+    return (
+        _js_math.isfinite(value) and value.is_integer() and abs(value) <= 9007199254740991.0
+    )
+
+
+def _js_object_is(left, right):
+    if _js_is_number(left) and _js_is_number(right):
+        a = _js_num(left)
+        b = _js_num(right)
+        if a != a:
+            return b != b
+        if a == 0 and b == 0:
+            return _js_math.copysign(1.0, a) == _js_math.copysign(1.0, b)
+        return a == b
+    return _js_strict_eq(left, right)
+
+
+def _js_fround(value):
+    number = float(_js_num(_js_number_arg(value)))
+    try:
+        rounded = _js_struct.unpack("<f", _js_struct.pack("<f", number))[0]
+    except OverflowError:
+        rounded = _js_math.copysign(_js_math.inf, number)
+    return _js_double_out(rounded)
+
+
+
+
+def _js_m_unshift(receiver, *items):
+    items_list = _js_array("unshift", receiver)
+    items_list[0:0] = items
+    return len(items_list)
+
+
+def _js_m_clear(receiver):
+    if isinstance(receiver, _JsMap):
+        receiver._entries.clear()
+        receiver._keys = None
+        return _JS_UNDEFINED
+    if isinstance(receiver, _JsSet):
+        receiver._items.clear()
+        return _JS_UNDEFINED
+    raise _js_outside("clear", receiver)
+
+
+def _js_m_matchAll(receiver, pattern):
+    text = _js_string_receiver("matchAll", receiver)
+    if isinstance(pattern, _js_re.Pattern):
+        raise _JsTypeError("String.prototype.matchAll called with a non-global RegExp argument")
+    if not isinstance(pattern, _JsGlobalRegExp):
+        raise TypeError(
+            "ts2py: .matchAll() of anything but a g regex literal is outside the subset"
+        )
+    found = []
+    for match in _js_global_matches(pattern.pattern, _js_code_units(text)):
+        out = _JsMatchArray(
+            _JS_UNDEFINED if group is None else _js_from_units(group)
+            for group in [match.group(0), *match.groups()]
+        )
+        out.index = match.start()
+        out.input = text
+        found.append(out)
+    return found
+
+
+_JS_NEVER_EMPTY: dict = {}
+
+
+def _js_never_empty(compiled):
+    known = _JS_NEVER_EMPTY.get(compiled)
+    if known is None:
+        try:
+            parsed = _js_re._parser.parse(compiled.pattern, compiled.flags)  # type: ignore[attr-defined]
+            known = parsed.getwidth()[0] > 0
+        except Exception:  # noqa: BLE001 - any failure means "not proven", the slower path
+            known = False
+        _JS_NEVER_EMPTY[compiled] = known
+    return known
+
+
+def _js_global_matches(compiled, units):
+    found = list(compiled.finditer(units))
+    if _js_never_empty(compiled):
+        return found
+    for match in found:
+        if match.end() == match.start():
+            break
+    else:
+        return found
+    found = []
+    at = 0
+    while at <= len(units):
+        match = compiled.search(units, at)
+        if match is None:
+            break
+        found.append(match)
+        at = match.end() + 1 if match.end() == match.start() else match.end()
+    return found
+
+
+def _js_m_replaceAll(receiver, pattern, replacement):
+    text = _js_string_receiver("replaceAll", receiver)
+    if isinstance(pattern, (_js_re.Pattern, _JsGlobalRegExp)):
+        raise TypeError("ts2py: .replaceAll() of a regex is outside the subset")
+    if not isinstance(replacement, str):
+        raise TypeError("ts2py: .replaceAll() with a non-string replacement is outside the subset")
+    if "$" in replacement:
+        raise TypeError(
+            "ts2py: .replaceAll() with a $ pattern in the replacement is outside the subset"
+        )
+    needle = _js_str(pattern)
+    if text.isascii() and needle.isascii() and replacement.isascii():
+        return text.replace(needle, replacement)
+    units = _js_code_units(text)
+    return _js_from_units(units.replace(_js_code_units(needle), _js_code_units(replacement)))
+
+
+def _js_m_toExponential(receiver):
+    if not _js_is_number(receiver):
+        raise _js_outside("toExponential", receiver)
+    value = float(_js_num(receiver))
+    if value != value:
+        return "NaN"
+    if value in (_js_math.inf, -_js_math.inf):
+        return "Infinity" if value > 0 else "-Infinity"
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    if value == 0:
+        return "0e+0"
+    mantissa, _, exponent = repr(value).partition("e")
+    whole, _, fraction = mantissa.partition(".")
+    raw = whole + fraction
+    stripped = raw.lstrip("0")
+    point = len(whole) + (int(exponent) if exponent else 0) - (len(raw) - len(stripped))
+    digits = stripped.rstrip("0")
+    power = point - 1
+    head = digits if len(digits) == 1 else digits[0] + "." + digits[1:]
+    return sign + head + "e" + ("+" if power >= 0 else "-") + str(abs(power))
 
 
 def _js_now():
@@ -3189,7 +3770,7 @@ def _js_m_match(receiver, pattern):
     text = _js_string_receiver("match", receiver)
     if isinstance(pattern, _JsGlobalRegExp):
         units = _js_code_units(text)
-        found = [_js_from_units(m.group(0)) for m in pattern.pattern.finditer(units)]
+        found = [_js_from_units(m.group(0)) for m in _js_global_matches(pattern.pattern, units)]
         return found if found else None
     if isinstance(pattern, _js_re.Pattern):
         return _js_m_exec(pattern, text)
@@ -3991,3 +4572,923 @@ def _js_lifted(value):
     if kind is _JsBigInt:
         return value.value
     raise TypeError(f"ts2py: dumpJsValue of a {kind.__name__} is outside the subset")
+
+
+def _js_run_sync(coro):
+    import asyncio
+
+    running = True
+    host = None
+    try:
+        host = asyncio.get_running_loop()
+    except RuntimeError:
+        running = False
+    if not running:
+        with asyncio.Runner() as runner:
+            _js_jobs_first(runner.get_loop())
+            runner.get_loop().set_task_factory(_js_eager_factory())
+            return runner.run(_js_run_main(coro))
+    import contextvars
+    import threading
+
+    loops = []
+    box = []
+    done = threading.Event()
+
+    def work():
+        try:
+            with asyncio.Runner() as runner:
+                loop = runner.get_loop()
+                _js_jobs_first(loop)
+                loop.set_task_factory(_js_eager_factory())
+                loops.append(loop)
+                box.append((True, runner.run(_js_run_main(coro))))
+        except BaseException as error:  # noqa: BLE001 -- handed to the caller as itself
+            box.append((False, error))
+        finally:
+            done.set()
+
+    worker = threading.Thread(
+        target=contextvars.copy_context().run, args=(work,), name="ts2py-run-sync"
+    )
+    worker.start()
+    try:
+        import time
+
+        base = len(getattr(host, "_ready", ()))
+        since = None
+        while not done.wait(0.25):
+            if loops and _js_run_sync_stalled(host, base, loops[0]):
+                now = time.monotonic()
+                if since is None:
+                    since = now
+                elif now - since >= _JS_RUN_SYNC_STALL[0]:
+                    raise TypeError(_JS_RUN_SYNC_DEADLOCK)
+            else:
+                since = None
+    except BaseException:
+        if loops:
+            try:
+                asyncio.BaseEventLoop.call_soon_threadsafe(loops[0], _js_run_sync_cancel, loops[0])
+            except RuntimeError:
+                pass
+        while not done.is_set():
+            try:
+                done.wait()
+            except BaseException:  # noqa: BLE001 -- the first one leaves below
+                continue
+        worker.join()
+        raise
+    worker.join()
+    ok, value = box[0]
+    if ok:
+        return value
+    raise value
+
+
+_JS_RUN_SYNC_STALL: list = [10.0]
+
+_JS_RUN_SYNC_DEADLOCK: _Final = (
+    "ts2py: a sync wrapper called on the thread of a running event loop, whose kept body waits"
+    " on work handed to that loop, is outside the subset (the loop cannot run until the wrapper"
+    " answers: call the wrapper from another thread, as asyncio.to_thread does)"
+)
+
+
+def _js_run_sync_stalled(host, base, loop):
+    try:
+        ready = getattr(host, "_ready", None)
+        if ready is None or len(ready) <= base:
+            return False
+        if loop._ready or loop._js_threads[0]:
+            return False
+        for handle in list(loop._scheduled):
+            if not handle._cancelled:
+                return False
+        return len(loop._selector.get_map()) <= 1
+    except Exception:  # noqa: BLE001 -- a loop read from another thread mid-change: not stalled
+        return False
+
+
+_JS_ERASED_AWAIT: _Final = (
+    "ts2py: awaiting what an async def answers in a function no host row keeps is outside the"
+    " subset (an erased function cannot wait: name it in an [[async_kept]] row, or its caller"
+    " in an [[async_boundary]] row)"
+)
+
+_JS_CROSS_AWAITABLE: _Final = (
+    "ts2py: a boundary awaiting an awaitable that is not a coroutine (a future, a task) is"
+    " outside the subset (it belongs to an event loop the boundary does not run)"
+)
+
+
+def _js_cross(value):
+    if getattr(value, "__await__", None) is None:
+        return value
+    if getattr(value, "close", None) is None:
+        raise TypeError(_JS_CROSS_AWAITABLE)
+    return _js_run_sync(value)
+
+
+def _js_erased(value):
+    if getattr(value, "__await__", None) is None:
+        return value
+    close = getattr(value, "close", None)
+    if close is not None:
+        close()
+    raise TypeError(_JS_ERASED_AWAIT)
+
+
+def _js_run_sync_cancel(loop):
+    import asyncio
+
+    for task in asyncio.all_tasks(loop):
+        task.cancel()
+
+
+async def _js_run_main(coro):
+    import asyncio
+
+    try:
+        value = await coro
+    except asyncio.CancelledError:
+        raise
+    except BaseException as error:
+        await _js_left_running(error)
+        if not (isinstance(error, TypeError) and str(error).startswith("ts2py: ")):
+            _js_rejected_late()
+        raise
+    await _js_left_running(None)
+    _js_rejected_late()
+    return value
+
+
+def _js_rejected_late():
+    import asyncio
+
+    late = getattr(asyncio.get_running_loop(), "_js_rejected", None)
+    if late:
+        raise TypeError(_JS_UNOBSERVED) from late[0]
+
+
+def _js_quiet(loop, task):
+    outs = loop._js_members.get(task)
+    if not outs or task in loop._js_reacted:
+        return False
+    for out in outs:
+        if not out.done():
+            return False
+    return not _js_is_kept(task.get_coro())
+
+
+_JS_LEFT_RUNNING: _Final = (
+    "ts2py: a kept call that leaves work running when its boundary answers is outside the subset"
+    " (Node runs that work on after the caller resumes; a synchronous caller cannot)"
+)
+
+
+async def _js_left_running(error):
+    import asyncio
+
+    me = asyncio.current_task()
+    rest = [task for task in asyncio.all_tasks() if task is not me]
+    if not rest:
+        return
+    loop = asyncio.get_running_loop()
+    quiet = True
+    for task in rest:
+        if not _js_quiet(loop, task):
+            quiet = False
+            break
+    for task in rest:
+        task.cancel()
+    await asyncio.wait(rest)
+    for task in rest:
+        if not task.cancelled():
+            task.exception()
+    if quiet or (isinstance(error, TypeError) and str(error).startswith("ts2py: ")):
+        return
+    raise TypeError(_JS_LEFT_RUNNING)
+
+
+@_mypyc_attr(native_class=False)
+class _JsMacrotask:
+
+    def __init__(self, loop, callback, args, handle, pending=None, context=None):
+        self.loop = loop
+        self.callback = callback
+        self.args = args
+        self.handle = handle
+        self.pending = pending
+        self.context = context
+
+    def __call__(self):
+        if self.handle is not None and self.handle.cancelled():
+            if self.pending is not None:
+                self.pending.discard(self.handle)
+            return
+        for ready in self.loop._ready:
+            if not ready.cancelled() and not isinstance(ready._callback, _JsMacrotask):
+                self.loop.call_soon(self, context=self.context)
+                return
+        if self.pending is not None:
+            self.pending.discard(self.handle)
+        self.callback(*self.args)
+
+
+_JS_FOREIGN_LOOP: _Final = (
+    "ts2py: a kept body on an event loop that is not asyncio's own (a BaseEventLoop) is outside"
+    " the subset (the turns its tasks take are not known to be asyncio's, so JS job order is not"
+    " known to hold on it)"
+)
+
+
+def _js_jobs_first(loop):
+    if getattr(loop, "_js_jobs_first", False):
+        return
+    import types
+
+    loop.call_at = types.MethodType(_js_jobs_call_at, loop)
+    loop._add_callback = types.MethodType(_js_jobs_add_callback, loop)
+    loop._add_callback_signalsafe = types.MethodType(_js_jobs_add_signal, loop)
+    loop.call_soon_threadsafe = types.MethodType(_js_jobs_call_soon_threadsafe, loop)
+    loop.run_in_executor = types.MethodType(_js_jobs_run_in_executor, loop)
+    loop._js_threads = [0]
+    loop._js_io_pending = set()
+    loop._js_members = {}
+    loop._js_reacted = set()
+    loop._js_rejected = []
+    loop._js_jobs_first = True
+
+
+def _js_jobs_run_in_executor(loop, executor, func, *args):
+    import asyncio
+
+    future = asyncio.BaseEventLoop.run_in_executor(loop, executor, func, *args)
+    count = loop._js_threads
+    count[0] += 1
+    future.add_done_callback(lambda _done: count.__setitem__(0, count[0] - 1))
+    return future
+
+
+def _js_jobs_call_at(loop, when, callback, *args, context=None):
+    import asyncio
+
+    fire = _JsMacrotask(loop, callback, args, None, None, context)
+    handle = asyncio.BaseEventLoop.call_at(loop, when, fire, context=context)
+    fire.handle = handle
+    return handle
+
+
+def _js_jobs_call_soon_threadsafe(loop, callback, *args, context=None):
+    import asyncio
+
+    fire = _JsMacrotask(loop, callback, args, None, None, context)
+    handle = asyncio.BaseEventLoop.call_soon_threadsafe(loop, fire, context=context)
+    fire.handle = handle
+    return handle
+
+
+def _js_jobs_add_signal(loop, handle):
+    import asyncio
+
+    if handle.cancelled():
+        return
+    fire = _JsMacrotask(loop, handle._run, (), handle)
+    loop._ready.append(asyncio.Handle(fire, (), loop))
+    loop._write_to_self()
+
+
+def _js_jobs_add_callback(loop, handle):
+    import asyncio
+
+    if handle.cancelled():
+        return
+    pending = loop._js_io_pending
+    if handle in pending:
+        return
+    pending.add(handle)
+    fire = _JsMacrotask(loop, handle._run, (), handle, pending)
+    loop._ready.append(asyncio.Handle(fire, (), loop))
+
+
+_JS_DONE: _Final = object()
+
+
+def _js_eager_factory():
+    import asyncio
+
+    return getattr(asyncio, "eager_task_factory", _js_eager_311)
+
+
+def _js_eager_311(loop, coro, name=None, context=None):
+    import asyncio
+    import contextvars
+
+    if not loop.is_running():
+        return asyncio.Task(coro, loop=loop, name=name, context=context)
+    tasks = asyncio.tasks
+    task = tasks._PyTask.__new__(tasks._PyTask)
+    asyncio.futures._PyFuture.__init__(task, loop=loop)
+    if task._source_traceback:
+        del task._source_traceback[-1]
+    if not asyncio.iscoroutine(coro):
+        task._log_destroy_pending = False
+        raise TypeError(f"a coroutine was expected, got {coro!r}")
+    task._name = f"Task-{tasks._task_name_counter()}" if name is None else str(name)
+    task._num_cancels_requested = 0
+    task._must_cancel = False
+    task._fut_waiter = None
+    task._coro = coro
+    task._context = contextvars.copy_context() if context is None else context
+    tasks._register_task(task)
+    current = tasks.current_task(loop)
+    if current is not None:
+        tasks._leave_task(loop, current)
+    try:
+        task._context.run(task._Task__step)
+    finally:
+        if current is not None:
+            tasks._enter_task(loop, current)
+    return task
+
+
+_JS_HOST_LOOPS: list = []
+_JS_KEPT_MODULES: set = {__name__}
+
+
+def _js_kept_module(name):
+    _JS_KEPT_MODULES.add(name)
+    return _JS_UNDEFINED
+
+
+def _js_is_kept(coro):
+    frame = getattr(coro, "cr_frame", None)
+    if frame is not None:
+        return frame.f_globals.get("__name__") in _JS_KEPT_MODULES
+    return type(coro).__module__ in _JS_KEPT_MODULES
+
+
+@_mypyc_attr(native_class=False)
+class _JsHostLoop:
+
+    def __init__(self):
+        import weakref
+
+        self.jobs = 0
+        self.count = 0
+        self.waits = {}
+        self.kept = weakref.WeakSet()
+        self.driven = weakref.WeakKeyDictionary()
+        self.queue = []
+        self.epoch = None
+        self.weak = weakref.ref
+
+    def of_host(self, future):
+        if future in self.kept:
+            return False
+        driven = self.driven.get(future)
+        if driven is not None:
+            return driven.waited
+        return True
+
+    def quiet(self):
+        if self.jobs:
+            return False
+        for promise in self.waits.values():
+            if promise.done() and not self.of_host(promise):
+                return False
+        return True
+
+    def wait(self, future):
+        self.count += 1
+        self.waits[self.count] = future
+        return self.count
+
+    def arrived(self, future):
+        if self.same(future) or (not self.queue and self.quiet()):
+            self.observe(future)
+            return None
+        token = [future]
+        self.queue.append(token)
+        return token
+
+    def may_go(self, token):
+        if self.queue[0] is not token:
+            return False
+        if self.same(token[0]) or self.quiet():
+            del self.queue[0]
+            self.observe(token[0])
+            return True
+        return False
+
+    def same(self, future):
+        return self.epoch is not None and self.epoch() is future
+
+    def observe(self, future):
+        self.epoch = self.weak(future)
+
+    def leave(self, token):
+        for at, queued in enumerate(self.queue):
+            if queued is token:
+                del self.queue[at]
+                break
+
+
+def _js_host(loop):
+    if getattr(loop, "_js_jobs_first", False):
+        return None
+    if not _JS_HOST_LOOPS:
+        import weakref
+
+        _JS_HOST_LOOPS.append(weakref.WeakKeyDictionary())
+    import asyncio
+
+    if not isinstance(loop, asyncio.BaseEventLoop):
+        raise TypeError(_JS_FOREIGN_LOOP)
+    state = _JS_HOST_LOOPS[0].get(loop)
+    if state is None:
+        state = _JsHostLoop()
+        _JS_HOST_LOOPS[0][loop] = state
+    return state
+
+
+@_mypyc_attr(native_class=False)
+class _JsDriven:
+
+    def __init__(self, host, coro):
+        self.host = host
+        self.coro = coro
+        self.waited = False
+        self.turn = False
+
+    def __await__(self):
+        return self
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self.send(None)
+
+    def resumed(self):
+        if self.turn:
+            self.turn = False
+            self.host.jobs -= 1
+
+    def yielded(self, value):
+        if value is None:
+            self.turn = True
+            self.host.jobs += 1
+        else:
+            self.waited = True
+        return value
+
+    def send(self, value):
+        self.resumed()
+        return self.yielded(self.coro.send(value))
+
+    def throw(self, *args):
+        self.resumed()
+        return self.yielded(self.coro.throw(*args))
+
+    def close(self):
+        self.resumed()
+        self.coro.close()
+
+
+async def _js_drive(driven):
+    return await driven
+
+
+@_mypyc_attr(native_class=False)
+class _JsWake:
+
+    def __init__(self, host, key, callback):
+        self.host = host
+        self.key = key
+        self.callback = callback
+        self.done = None
+        self.token = None
+
+    def __call__(self, done=None):
+        host = self.host
+        if self.done is None:
+            self.done = done
+            del host.waits[self.key]
+            if not host.of_host(done):
+                self.callback(done)
+                return
+            self.token = host.arrived(done)
+            if self.token is None:
+                self.callback(done)
+                return
+        elif host.may_go(self.token):
+            self.callback(self.done)
+            return
+        self.done.get_loop().call_soon(self)
+
+
+def _js_react(future, callback):
+    host = _js_host(future.get_loop())
+    if host is None:
+        future.add_done_callback(callback)
+    elif future.done():
+        host.jobs += 1
+
+        def job(done):
+            host.jobs -= 1
+            callback(done)
+
+        future.add_done_callback(job)
+    else:
+        future.add_done_callback(_JsWake(host, host.wait(future), callback))
+
+
+def _js_soon(loop, callback):
+    host = _js_host(loop)
+    if host is None:
+        loop.call_soon(callback)
+        return
+
+    def job():
+        host.jobs -= 1
+        callback()
+
+    host.jobs += 1
+    loop.call_soon(job)
+
+
+def _js_future(loop):
+    out = loop.create_future()
+    host = _js_host(loop)
+    if host is not None:
+        host.kept.add(out)
+    return out
+
+
+def _js_task(coro, kept):
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    host = _js_host(loop)
+    if host is None:
+        return _js_eager_factory()(loop, coro)
+    if kept is None:
+        kept = _js_is_kept(coro)
+    if kept:
+        task = _js_eager_factory()(loop, coro)
+        host.kept.add(task)
+        return task
+    driven = _JsDriven(host, coro)
+    task = _js_eager_factory()(loop, _js_drive(driven))
+    host.driven[task] = driven
+    return task
+
+
+def _js_start(coro):
+    return _js_task(coro, None)
+
+
+def _js_promise(value):
+    import asyncio
+
+    value = _js_started(value)
+    if asyncio.isfuture(value):
+        return value
+    future = asyncio.get_running_loop().create_future()
+    future.set_result(value)
+    return future
+
+
+async def _js_await(value):
+    import asyncio
+
+    host = _js_host(asyncio.get_running_loop())
+    value = _js_started(value)
+    if host is None:
+        if asyncio.isfuture(value):
+            if not value.done():
+                return await value
+            await asyncio.sleep(0)
+            return value.result()
+        await asyncio.sleep(0)
+        return value
+    if asyncio.isfuture(value) and not value.done():
+        return await _js_host_wait(host, value)
+    host.jobs += 1
+    try:
+        await asyncio.sleep(0)
+    finally:
+        host.jobs -= 1
+    if asyncio.isfuture(value):
+        return value.result()
+    return value
+
+
+async def _js_host_wait(host, future):
+    import asyncio
+
+    failed = None
+    value = None
+    key = host.wait(future)
+    try:
+        value = await future
+    except Exception as error:  # noqa: BLE001 -- raised again below, once it may be observed
+        failed = error
+    finally:
+        del host.waits[key]
+    if host.of_host(future):
+        token = host.arrived(future)
+        if token is not None:
+            try:
+                while not host.may_go(token):
+                    await asyncio.sleep(0)
+            except BaseException:
+                host.leave(token)
+                raise
+    if failed is not None:
+        raise failed
+    return value
+
+
+_JS_UNOBSERVED: _Final = (
+    "ts2py: a throw that leaves a promise held in a const rejected with nobody observing it is"
+    " outside the subset (Node reports a rejection nobody observes and exits)"
+)
+
+_JS_UNOBSERVED_PENDING: _Final = (
+    "ts2py: a throw that leaves a promise held in a const pending with nobody observing it, on"
+    " a host's event loop, is outside the subset (should it reject, Node reports the rejection"
+    " and exits, and no boundary is there to refuse it then)"
+)
+
+
+def _js_seen(live, promise):
+    for at, held in enumerate(live):
+        if held is promise:
+            del live[at]
+            break
+    return promise
+
+
+def _js_unobserved(live):
+    import asyncio
+
+    late = getattr(asyncio.get_running_loop(), "_js_rejected", None)
+    refusal = None
+    for promise in live:
+        if not promise.done():
+            if late is None:
+                refusal = refusal or _JS_UNOBSERVED_PENDING
+            continue
+        if not promise.cancelled() and promise.exception() is not None:
+            refusal = _JS_UNOBSERVED
+            break
+    if refusal is not None:
+        for held in live:
+            held.add_done_callback(_js_retrieve)
+        raise TypeError(refusal)
+    for promise in live:
+        if not promise.done():
+            promise.add_done_callback(_JsLate(late))
+
+
+@_mypyc_attr(native_class=False)
+class _JsLate:
+
+    def __init__(self, late):
+        self.late = late
+
+    def __call__(self, done):
+        if not done.cancelled() and done.exception() is not None:
+            self.late.append(done.exception())
+
+
+def _js_retrieve(done):
+    if not done.cancelled():
+        done.exception()
+
+
+def _js_settle_like(target, source):
+    if source.cancelled():
+        target.cancel()
+    elif source.exception() is not None:
+        target.set_exception(source.exception())
+    else:
+        target.set_result(source.result())
+
+
+def _js_resolve(target, value):
+    import asyncio
+
+    value = _js_started(value)
+    if asyncio.isfuture(value):
+        source = value
+
+        def job():
+            _js_react(source, lambda done: _js_settle_like(target, done))
+
+        _js_soon(asyncio.get_running_loop(), job)
+    else:
+        target.set_result(value)
+
+
+def _js_started(value):
+    import asyncio
+
+    if asyncio.iscoroutine(value):
+        return _js_start(value)
+    return value
+
+
+def _js_then(promise, on_fulfilled, on_rejected):
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    out = _js_future(loop)
+    promise = _js_promise(promise)
+    reacted = getattr(loop, "_js_reacted", None)
+    if reacted is not None:
+        reacted.add(promise)
+
+    def reaction(done):
+        if done.cancelled():
+            out.cancel()
+            return
+        error = done.exception()
+        handler = on_rejected if error is not None else on_fulfilled
+        if handler is None:
+            _js_settle_like(out, done)
+            return
+        try:
+            answer = handler(error if error is not None else done.result())
+        except Exception as thrown:  # noqa: BLE001 -- a handler's throw rejects the promise
+            out.set_exception(thrown)
+            return
+        _js_resolve(out, answer)
+
+    _js_react(promise, reaction)
+    return out
+
+
+def _js_finally(promise, on_finally):
+
+    def then_finally(value):
+        return _js_then(_js_promise(_js_started(on_finally())), lambda *_: value, None)
+
+    def catch_finally(error):
+        def thrower(*_):
+            raise error
+
+        return _js_then(_js_promise(_js_started(on_finally())), thrower, None)
+
+    return _js_then(promise, then_finally, catch_finally)
+
+
+def _js_combine(items, kind):
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    out = _js_future(loop)
+    members = [_js_promise(item) for item in items]
+    book = getattr(loop, "_js_members", None)
+    if book is not None:
+        for member in members:
+            book.setdefault(member, []).append(out)
+    values = [None] * len(members)
+    left = [len(members)]
+    if not members and kind != "race":
+        out.set_result([])
+        return out
+    for at, member in enumerate(members):
+
+        def reaction(done, at=at):
+            if done.cancelled():
+                if not out.done():
+                    out.cancel()
+                return
+            error = done.exception()
+            if kind == "race":
+                if not out.done():
+                    _js_settle_like(out, done)
+                return
+            if kind == "all":
+                if error is not None:
+                    if not out.done():
+                        out.set_exception(error)
+                    return
+                values[at] = done.result()
+            elif error is not None:
+                values[at] = {"status": "rejected", "reason": error}
+            else:
+                values[at] = {"status": "fulfilled", "value": done.result()}
+            left[0] -= 1
+            if left[0] == 0 and not out.done():
+                out.set_result(values)
+
+        _js_react(member, reaction)
+    return out
+
+
+def _js_promise_all(items):
+    return _js_combine(items, "all")
+
+
+def _js_promise_all_settled(items):
+    return _js_combine(items, "settled")
+
+
+def _js_promise_race(items):
+    return _js_combine(items, "race")
+
+
+async def _js_anext(iterator):
+    return await iterator.__anext__()
+
+
+async def _js_aclose(aclose):
+    return await aclose()
+
+
+@_mypyc_attr(native_class=False)
+class _JsForAwait:
+
+    def __init__(self, iterable, call):
+        self.items = None
+        self.iterator = None
+        if isinstance(iterable, list):
+            self.items = iter(list(iterable))
+        elif hasattr(iterable, "__aiter__"):
+            self.iterator = iterable.__aiter__()
+        elif iterable is None or iterable is _JS_UNDEFINED:
+            raise _JsTypeError(
+                "Cannot read properties of "
+                + _js_str(iterable)
+                + " (reading 'Symbol(Symbol.asyncIterator)')"
+            )
+        elif isinstance(iterable, (str, _JsMap, _JsSet)) or (
+            hasattr(iterable, "__iter__") and not isinstance(iterable, dict)
+        ):
+            raise TypeError(
+                "ts2py: for await over " + type(iterable).__name__ + " is outside the subset"
+            )
+        else:
+            raise _JsTypeError(
+                str(call) + " is not a function or its return value is not async iterable"
+            )
+        self.ended = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, kind, thrown, trace):
+        await self.close(thrown)
+        return False
+
+    async def next(self):
+        if self.items is not None:
+            try:
+                item = next(self.items)
+            except StopIteration:
+                self.ended = True
+                await _js_await(None)
+                await _js_await(None)
+                return _JS_DONE
+            member = _js_promise(item)
+            try:
+                await _js_await(member)
+            except BaseException:
+                if not member.done() or member.cancelled():
+                    raise
+            await _js_await(None)
+            if member.exception() is not None:
+                self.ended = True
+            return member.result()
+        step = _js_task(_js_anext(self.iterator), False)
+        try:
+            return await _js_await(step)
+        except StopAsyncIteration:
+            self.ended = True
+            return _JS_DONE
+        except BaseException:
+            self.ended = True
+            raise
+
+    async def close(self, thrown):
+        if self.ended:
+            return
+        self.ended = True
+        if isinstance(thrown, GeneratorExit):
+            return
+        if self.items is not None:
+            await _js_await(None)
+            return
+        aclose = getattr(self.iterator, "aclose", None)
+        if aclose is None:
+            return
+        try:
+            await _js_await(_js_task(_js_aclose(aclose), False))
+        except Exception:  # what closing raises: see the docstring
+            if thrown is None:
+                raise

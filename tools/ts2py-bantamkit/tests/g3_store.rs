@@ -186,8 +186,8 @@ fn j89_4a_refusals() {
         "t.ts:2:10: unsupported argument count for .keys: m.keys(1)",
     );
     assert_refused(
-        "export function f(a: number): number {\n  return a >>> 1;\n}\n",
-        "t.ts:2:10: unsupported operator >>>: a >>> 1",
+        "export function f(a: number): number {\n  return a ** a;\n}\n",
+        "t.ts:2:10: unsupported operator ** other than of two integer literals with an exact result: a ** a",
     );
     // `copyWithin` needs a target and a start; a hole may not sit beside a rest element.
     assert_refused(
@@ -218,14 +218,15 @@ fn j89_4a_refusals() {
 /// J89-4a, the orchestrator's method-name clash ruling: `message.usage` in tokenledger.ts was
 /// refused because `MemoryStore` declared a method `usage`, and ts2py has no receiver type to tell
 /// the two apart (a fact never comes from a TypeScript type alone). store.ts renamed its private
-/// `usage()` to `usageLedger()` (Node's answers unchanged); a clash is still refused.
+/// `usage()` to `usageLedger()` (Node's answers unchanged); a clash is still refused. J103-U5
+/// (row 4): only where the reader's module can import the class (here a type-only import).
 #[test]
 fn j89_4a_a_method_name_still_refuses_a_property_read_of_that_name() {
-    let reader = "export function usageOf(record: Record<string, unknown>): unknown {\n  const message = record.message as Record<string, unknown>;\n  return message.usage;\n}\n";
+    let reader = "import type { Store } from './store.js';\nexport function usageOf(record: Record<string, unknown>): unknown {\n  const message = record.message as Record<string, unknown>;\n  return message.usage;\n}\n";
     let clashing = "export class Store {\n  private usage(): number {\n    return 1;\n  }\n}\n";
     let lines = refusals(&[("reader.ts", reader), ("store.ts", clashing)]);
     assert!(
-        lines.contains(&"reader.ts:3:10: unsupported method .usage read as a value (a method may only be called directly): message.usage".to_string()),
+        lines.contains(&"reader.ts:4:10: unsupported method .usage read as a value (a method may only be called directly): message.usage".to_string()),
         "{lines:?}"
     );
     let renamed =
@@ -291,6 +292,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/assets.ts",
         // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
         "runtime-ts/src/jsondepth.ts",
+        // J103-U4: `BantamError` is the compiled `errors` module's class.
+        "runtime-ts/src/errors.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -403,7 +406,8 @@ fn j89_5_an_imported_type_declares_its_data_fields() {
     let store = "export interface Pool {\n  facts: number[] | null;\n}\nexport class Store {\n  facts(): number[] {\n    return [];\n  }\n}\n";
     let typed = "import { type Pool } from './store.js';\nexport function rows(pool: Pool): unknown {\n  return pool.facts;\n}\n";
     let whole = "import type { Pool } from './store.js';\nexport function rows(pool: Pool): unknown {\n  return pool.facts;\n}\n";
-    let bare = "export function rows(pool: { names: string[] }): unknown {\n  const p = pool as unknown as Record<string, unknown>;\n  return p.facts;\n}\n";
+    // J103-U5 (row 4): the refused twin's module imports store.ts, so `Store.facts` is in reach.
+    let bare = "import type { Pool } from './store.js';\nexport function rows(pool: { names: string[] }): unknown {\n  const p = pool as unknown as Record<string, unknown>;\n  return p.facts;\n}\n";
     for reader in [typed, whole] {
         let modules = compile_package(&[("store.ts", store), ("reader.ts", reader)]);
         let dir = scratch("j89-5-typed");
@@ -416,7 +420,7 @@ fn j89_5_an_imported_type_declares_its_data_fields() {
     }
     let lines = refusals(&[("store.ts", store), ("reader.ts", bare)]);
     assert!(
-        lines.contains(&"reader.ts:3:10: unsupported method .facts read as a value (a method may only be called directly): p.facts".to_string()),
+        lines.contains(&"reader.ts:4:10: unsupported method .facts read as a value (a method may only be called directly): p.facts".to_string()),
         "{lines:?}"
     );
 }
@@ -428,7 +432,8 @@ fn j89_5_an_imported_type_declares_its_data_fields() {
 fn j89_5_an_annotated_callback_parameter_declares_its_fields() {
     let layer = "export class Layer {\n  count(): number {\n    return 0;\n  }\n}\n";
     let typed = "interface Omission {\n  count: number;\n}\nexport function counts(xs: Omission[]): number[] {\n  return xs.map((o: Omission) => o.count);\n}\n";
-    let bare = "interface Omission {\n  count: number;\n}\nexport function counts(xs: Omission[]): number[] {\n  return xs.map((o) => o.count);\n}\n";
+    // J103-U5 (row 4): the refused twin's module imports layer.ts, so `Layer.count` is in reach.
+    let bare = "import type { Layer } from './layer.js';\ninterface Omission {\n  count: number;\n}\nexport function counts(xs: Omission[], _l: Layer | null): number[] {\n  return xs.map((o) => o.count);\n}\n";
     let modules = compile_package(&[("layer.ts", layer), ("ledger.ts", typed)]);
     let dir = scratch("j89-5-callback");
     package(&dir, &modules);
@@ -439,7 +444,7 @@ fn j89_5_an_annotated_callback_parameter_declares_its_fields() {
     assert_eq!(got.trim(), "[2,5]");
     let lines = refusals(&[("layer.ts", layer), ("ledger.ts", bare)]);
     assert!(
-        lines.contains(&"ledger.ts:5:24: unsupported method .count read as a value (a method may only be called directly): o.count".to_string()),
+        lines.contains(&"ledger.ts:6:24: unsupported method .count read as a value (a method may only be called directly): o.count".to_string()),
         "{lines:?}"
     );
 }
@@ -871,6 +876,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/assets.ts",
         // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
         "runtime-ts/src/jsondepth.ts",
+        // J103-U4: `BantamError` is the compiled `errors` module's class.
+        "runtime-ts/src/errors.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

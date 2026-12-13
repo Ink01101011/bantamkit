@@ -48,7 +48,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, cmp_codepoint, exists_sync, lstat_sync, path_join, read_file_sync, readdir_sync, stat_sync, TextDecoder
+from ._ts2py_adapters import cmp_codepoint, exists_sync, lstat_sync, path_join, read_file_sync, readdir_sync, stat_sync, TextDecoder
+from .errors import BantamError
 from .pricing import MAX_SAFE_INT, TOKEN_CLASSES, load_price_table, price_tokens
 
 __all__ = ["OMISSION_ORDER", "OMIT_DUPLICATE_REQUEST", "OMIT_MALFORMED_USAGE", "OMIT_NOT_ASSISTANT", "OMIT_NOT_OBJECT", "OMIT_NO_REQUEST_ID", "OMIT_NO_SESSION", "OMIT_NO_USAGE", "OMIT_UNDECODABLE", "OMIT_UNPARSED", "TRANSCRIPT_SUFFIX", "TokenLedgerError", "as_dict", "as_json", "read", "walk"]

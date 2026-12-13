@@ -92,7 +92,7 @@ _GIT_ENV: _JsAny = {"GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C", "GIT_TERMINAL_PROM
 
 def _drive_upper__typed(top):
     _jsu_top = _js_code_units(top)
-    return _js_cat(_js_m_toUpperCase(_jsu_top[0] if len(_jsu_top) > 0 else _JS_UNDEFINED), _js_units_slice(_jsu_top, 1)) if _JS_RE_0.search(_js_code_units(top)) is not None else top
+    return _js_cat(_js_m_toUpperCase(_jsu_top[0] if len(_jsu_top) > 0 else _JS_UNDEFINED), _js_units_slice(_jsu_top, 1)) if _JS_RE_0.search((top if top.isascii() else _js_code_units(top))) is not None else top
 
 
 def _drive_upper(top):
@@ -163,7 +163,7 @@ def _git_candidate__typed(pth, ext, win):
         if not d != "":
             continue
         for n in names:
-            c = _entry_join(d, n)
+            c = _entry_join__typed(d, n)
             _js_caught4 = None
             try:
                 if not _js_truthy(_js_invoke(stat_sync(c), "isFile")):
@@ -223,7 +223,15 @@ def _probe_cached__typed(state_dir, key):
         if not age < GIT_PROBE_TTL_S:
             return None
         v = _js_json_parse(_js_m_toString(read_file_sync(f), "utf8"))
-        if _js_typeof(v) == "object" and v is not None and not isinstance(v, list):
+        if type(v) is dict:
+            o = v
+            if (o["key"] if "key" in o else _JS_UNDEFINED) != key:
+                return None
+            if _js_strict_eq((o["timeout"] if "timeout" in o else _JS_UNDEFINED), True):
+                return "timeout" if age < GIT_PROBE_TIMEOUT_TTL_S else None
+            if isinstance((o["ok"] if "ok" in o else _JS_UNDEFINED), bool):
+                return (o["ok"] if "ok" in o else _JS_UNDEFINED)
+        elif _js_typeof(v) == "object" and v is not None and not isinstance(v, list):
             o = v
             if _js_get(o, "key") != key:
                 return None
@@ -248,7 +256,15 @@ def _probe_cached(state_dir, key):
         if not age < GIT_PROBE_TTL_S:
             return None
         v = _js_json_parse(_js_m_toString(read_file_sync(f), "utf8"))
-        if _js_typeof(v) == "object" and v is not None and not isinstance(v, list):
+        if type(v) is dict:
+            o = v
+            if not _js_strict_eq((o["key"] if "key" in o else _JS_UNDEFINED), key):
+                return None
+            if _js_strict_eq((o["timeout"] if "timeout" in o else _JS_UNDEFINED), True):
+                return "timeout" if age < GIT_PROBE_TIMEOUT_TTL_S else None
+            if isinstance((o["ok"] if "ok" in o else _JS_UNDEFINED), bool):
+                return (o["ok"] if "ok" in o else _JS_UNDEFINED)
+        elif _js_typeof(v) == "object" and v is not None and not isinstance(v, list):
             o = v
             if not _js_strict_eq(_js_get(o, "key"), key):
                 return None

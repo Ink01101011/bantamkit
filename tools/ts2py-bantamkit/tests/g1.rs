@@ -202,6 +202,8 @@ fn g1_modules_compile_and_answer_like_node() {
         "runtime-ts/src/assets.ts",
         // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
         "runtime-ts/src/jsondepth.ts",
+        // J103-U4: `BantamError` is the compiled `errors` module's class.
+        "runtime-ts/src/errors.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -214,8 +216,13 @@ fn g1_modules_compile_and_answer_like_node() {
         .collect();
     let modules = compile_package(&pairs);
     assert!(modules[0].code.contains(
-        "from ._ts2py_adapters import BantamError, cmp_codepoint, exists_sync, path_join, process_env, py_repr, read_file_sync\n"
+        "from ._ts2py_adapters import cmp_codepoint, exists_sync, path_join, process_env, py_repr, read_file_sync\n"
     ));
+    assert!(
+        modules[0]
+            .code
+            .contains("from .assets import assets_root\nfrom .errors import BantamError\n")
+    );
     assert!(
         modules[0]
             .code

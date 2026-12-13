@@ -780,7 +780,7 @@ def check_schema(schema, where=_JS_UNDEFINED, draft=_JS_UNDEFINED):
                     _refuse__typed(at, "a boolean", value)
                 bound = "maximum" if keyword == "exclusiveMaximum" else "minimum"
                 if not (bound in own._entries if type(own) is _JsMap else bound in own._items if type(own) is _JsSet else _js_m_has(own, bound)):
-                    raise PyJsonSchemaUnsupported("".join((_js_str(where), ": '", bound, "' is a dependency of '", _js_str(keyword), "'")))
+                    raise PyJsonSchemaUnsupported("".join((_js_str(where), ": '", bound, "' is a dependency of '", keyword, "'")))
             elif _js_get(value, "t") != "int" and _js_get(value, "t") != "float":
                 _refuse__typed(at, "a number", value)
         elif (keyword in _COUNT_KEYWORDS._entries if type(_COUNT_KEYWORDS) is _JsMap and (type(keyword) is str or type(keyword) is int and -9007199254740992 <= keyword <= 9007199254740992) else _js_m_has(_COUNT_KEYWORDS, keyword)):
