@@ -2745,10 +2745,14 @@ def _js_user_defines(obj, key):
     the instance already (set before `super().__init__`), or as a class attribute or property of a
     class `type(obj)`'s MRO reaches before the first compiled one (a class with its own `_js_name`).
     The v0.40 base was `Exception`, so such a subclass's `name` and `message` were its own."""
-    if key in getattr(obj, "__dict__", {}):
+    if key in obj.__dict__:
         return True
-    for cls in type(obj).__mro__:
-        own = cls.__dict__
+    cls = type(obj)
+    if "_js_name" in cls.__dict__:
+        # A compiled class (the common case): nothing above it is a Python subclass's.
+        return False
+    for klass in cls.__mro__:
+        own = klass.__dict__
         if "_js_name" in own:
             return False
         if key in own:
@@ -2758,9 +2762,11 @@ def _js_user_defines(obj, key):
 
 def _js_init_own(obj, key, value):
     """J103-UX (review F2): `this.k = v` in a `[[python_args]]` class's constructor: set unless a
-    Python subclass defines `k` itself (`_js_user_defines`)."""
+    Python subclass defines `k` itself (`_js_user_defines`). A new instance is never frozen and the
+    key is no property of its class (that would be the subclass's own), so the write skips
+    `_JsObject.__setattr__`'s check, as `message`'s does."""
     if not _js_user_defines(obj, key):
-        setattr(obj, key, value)
+        object.__setattr__(obj, key, value)
 
 
 def _js_class_doc(cls, doc):

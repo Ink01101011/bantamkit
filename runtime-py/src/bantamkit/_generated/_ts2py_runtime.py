@@ -2284,10 +2284,13 @@ class _JsPyArgsError(_JsError):
 
 
 def _js_user_defines(obj, key):
-    if key in getattr(obj, "__dict__", {}):
+    if key in obj.__dict__:
         return True
-    for cls in type(obj).__mro__:
-        own = cls.__dict__
+    cls = type(obj)
+    if "_js_name" in cls.__dict__:
+        return False
+    for klass in cls.__mro__:
+        own = klass.__dict__
         if "_js_name" in own:
             return False
         if key in own:
@@ -2297,7 +2300,7 @@ def _js_user_defines(obj, key):
 
 def _js_init_own(obj, key, value):
     if not _js_user_defines(obj, key):
-        setattr(obj, key, value)
+        object.__setattr__(obj, key, value)
 
 
 def _js_class_doc(cls, doc):
