@@ -98,3 +98,61 @@ def test_the_js_message_of_a_value_js_cannot_hold_is_its_str():
     assert B(messages).message == str(messages)
     assert B(None).message == "null" and str(B(None)) == "None"
     assert B().message == "" and B().args == ()
+
+
+# J103-UX (review F2): a Python subclass's own `name` / `message` (set before
+# `super().__init__`, a class attribute, a property) stay its own, as on v0.40's `Exception` base;
+# an attribute it does not define carries the JS face. Each row: (`name`, `message`) as v0.40.1
+# answered where the subclass defines it ("-": the attribute is not there).
+def _user_subclasses():
+    class NameBefore(B):
+        def __init__(self, m):
+            self.name = "own"
+            super().__init__(m)
+
+    class NameAttr(B):
+        name = "own"
+
+    class NameProp(B):
+        @property
+        def name(self):
+            return "own"
+
+    class MsgBefore(B):
+        def __init__(self, m):
+            self.message = "own"
+            super().__init__(m)
+
+    class MsgAttr(B):
+        message = "own"
+
+    class MsgProp(B):
+        @property
+        def message(self):
+            return "own"
+
+    class MsgPropSet(B):
+        @property
+        def message(self):
+            return "own:" + self._m
+
+        @message.setter
+        def message(self, v):
+            self._m = v
+
+    return [
+        (NameBefore, "own", "m"), (NameAttr, "own", "m"), (NameProp, "own", "m"),
+        (MsgBefore, "MsgBefore", "own"), (MsgAttr, "MsgAttr", "own"), (MsgProp, "MsgProp", "own"),
+        (MsgPropSet, "MsgPropSet", "-"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cls", "name", "message"), _user_subclasses(), ids=lambda v: getattr(v, "__name__", None)
+)
+def test_a_python_subclass_keeps_its_own_name_and_message(cls, name, message):
+    e = cls("m")
+    assert getattr(e, "name", "-") == name
+    assert getattr(e, "message", "-") == message
+    assert (str(e), e.args) == ("m", ("m",))
+    assert R._js_catch(e) is e and isinstance(e, B)

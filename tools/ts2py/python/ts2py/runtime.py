@@ -2693,7 +2693,7 @@ class _JsPyArgsError(_JsError):
 
     def __init__(self, *args):
         Exception.__init__(self, *args)
-        if args:
+        if args and not _js_user_defines(self, "message"):
             first = args[0]
             if type(first) is str:
                 message = first
@@ -2706,6 +2706,29 @@ class _JsPyArgsError(_JsError):
             object.__setattr__(self, "message", message)
 
     __str__ = Exception.__str__
+
+
+def _js_user_defines(obj, key):
+    """J103-UX (review F2): whether a Python subclass of a compiled class defines `key` itself: on
+    the instance already (set before `super().__init__`), or as a class attribute or property of a
+    class `type(obj)`'s MRO reaches before the first compiled one (a class with its own `_js_name`).
+    The v0.40 base was `Exception`, so such a subclass's `name` and `message` were its own."""
+    if key in getattr(obj, "__dict__", {}):
+        return True
+    for cls in type(obj).__mro__:
+        own = cls.__dict__
+        if "_js_name" in own:
+            return False
+        if key in own:
+            return True
+    return False
+
+
+def _js_init_own(obj, key, value):
+    """J103-UX (review F2): `this.k = v` in a `[[python_args]]` class's constructor: set unless a
+    Python subclass defines `k` itself (`_js_user_defines`)."""
+    if not _js_user_defines(obj, key):
+        setattr(obj, key, value)
 
 
 def _js_class_doc(cls, doc):

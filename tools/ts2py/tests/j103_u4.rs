@@ -213,7 +213,9 @@ fn j103_u4_python_args_construct_as_cpython_and_read_as_js() {
     );
     assert!(
         module.contains(
-            "    def __init__(self, *_js_args):\n        _JsPyArgsError.__init__(self, *_js_args)\n        self.name = _js_new_target_name(self)\n"
+            // J103-UX (review F2): a `[[python_args]]` constructor's `this.k = v` is
+            // `_js_init_own`, so a Python subclass's own `name` stays its own.
+            "    def __init__(self, *_js_args):\n        _JsPyArgsError.__init__(self, *_js_args)\n        _js_init_own(self, \"name\", _js_new_target_name(self))\n"
         ),
         "{module}"
     );
@@ -299,7 +301,8 @@ fn j103_u4_python_args_binds_the_parameters_the_body_reads() {
     let module = compile_with(source, "t.ts", &host(row));
     assert!(
         module.contains(
-            "        _JsPyArgsError.__init__(self, *_js_args)\n        m = _js_args[0] if len(_js_args) > 0 else _JS_UNDEFINED\n        self.name = "
+            // J103-UX (review F2): `_js_init_own` (see above).
+            "        _JsPyArgsError.__init__(self, *_js_args)\n        m = _js_args[0] if len(_js_args) > 0 else _JS_UNDEFINED\n        _js_init_own(self, \"name\", "
         ),
         "{module}"
     );

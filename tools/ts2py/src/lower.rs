@@ -1040,6 +1040,9 @@ pub struct Lowerer<'s> {
     /// J103-U4: the constructor being lowered (its depth in `rets`, and whether its class extends
     /// an Error class), for `new.target.name` and a `return` of a value.
     ctor: Option<(usize, bool)>,
+    /// J103-UX (review F2): the constructor being lowered is a `[[python_args]]` class's: its
+    /// `this.k = v` sets `k` only where a Python subclass does not define it (`_js_init_own`).
+    python_args_ctor: bool,
     /// J103-U4: lowering the arguments of a constructor's opening `super(...)`, where `this` is
     /// not bound yet.
     before_super: bool,
@@ -1410,6 +1413,7 @@ impl<'s> Lowerer<'s> {
             cyclic_py: HashSet::new(),
             class_ctx: None,
             ctor: None,
+            python_args_ctor: false,
             before_super: false,
             super_base: None,
             defs: Vec::new(),
@@ -5471,6 +5475,24 @@ impl<'s> Lowerer<'s> {
             {
                 let target = self.this_member(m.property.name.as_str(), m.span);
                 let value = self.assigned_value(op, target.clone(), &a.right);
+                // J103-UX (review F2): in a `[[python_args]]` class's own constructor, a Python
+                // subclass's `name` (set before `super().__init__`, a class attribute, a property)
+                // is its own, as on the v0.40 `Exception` base.
+                if op.is_none()
+                    && self.python_args_ctor
+                    && self.ctor.is_some_and(|(depth, _)| depth == self.rets.len())
+                    && let Some(attr) = target.code.strip_prefix("self.")
+                    && attr
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                {
+                    out.push(format!(
+                        "{p}_js_init_own(self, {}, {})",
+                        py_str(attr),
+                        value.code
+                    ));
+                    return;
+                }
                 out.push(format!("{p}{} = {}", target.code, value.code));
             }
             // J89-4a: `re.lastIndex = n` (a `g` regex's position): the subset models no
@@ -11157,6 +11179,8 @@ impl<'s> Lowerer<'s> {
             self.push_scope(locals, owner);
             self.rets.push(None);
             let saved_ctor = self.ctor.replace((self.rets.len(), is_error));
+            let saved_python_args_ctor =
+                std::mem::replace(&mut self.python_args_ctor, python_args.is_some());
             // J103-U4: where a forwarding constructor binds the parameters its body reads.
             let bind_at = out.len();
             if let Some(ctor) = constructor {
@@ -11202,6 +11226,7 @@ impl<'s> Lowerer<'s> {
                 out.push("        pass".to_string());
             }
             self.ctor = saved_ctor;
+            self.python_args_ctor = saved_python_args_ctor;
             self.rets.pop();
             self.pop_scope();
         }

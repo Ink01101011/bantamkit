@@ -2241,7 +2241,7 @@ class _JsPyArgsError(_JsError):
 
     def __init__(self, *args):
         Exception.__init__(self, *args)
-        if args:
+        if args and not _js_user_defines(self, "message"):
             first = args[0]
             if type(first) is str:
                 message = first
@@ -2253,6 +2253,23 @@ class _JsPyArgsError(_JsError):
             object.__setattr__(self, "message", message)
 
     __str__ = Exception.__str__
+
+
+def _js_user_defines(obj, key):
+    if key in getattr(obj, "__dict__", {}):
+        return True
+    for cls in type(obj).__mro__:
+        own = cls.__dict__
+        if "_js_name" in own:
+            return False
+        if key in own:
+            return True
+    return False
+
+
+def _js_init_own(obj, key, value):
+    if not _js_user_defines(obj, key):
+        setattr(obj, key, value)
 
 
 def _js_class_doc(cls, doc):

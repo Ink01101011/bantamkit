@@ -6,6 +6,7 @@
 from ._ts2py_runtime import (  # noqa: F401
     _ClassVar,
     _js_class_doc,
+    _js_init_own,
     _js_new_target_name,
     _JsPyArgsError,
     _mypyc_attr,
@@ -22,7 +23,7 @@ class BantamError(_JsPyArgsError):
 
     def __init__(self, *_js_args):
         _JsPyArgsError.__init__(self, *_js_args)
-        self.name = _js_new_target_name(self)
+        _js_init_own(self, "name", _js_new_target_name(self))
 
 
 _js_class_doc(BantamError, "Base for all bantamkit errors.")

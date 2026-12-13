@@ -1323,6 +1323,9 @@ is data loss). No file that read before reads differently.
     `e.message` (the first argument as JS's `String()`: `'null'` for `None`) and `e.name` (the
     class's name), which compiled code reads (it raised `ts2py: reading 'message' of a Python
     exception is outside the subset`), and the base's MRO holds the runtime's `_JsPyArgsError`.
+    A subclass of your own that defines `name` or `message` itself (on the instance before
+    `super().__init__`, as a class attribute or as a property) keeps its own value, as on v0.40;
+    the face is added only where it does not (J103-UX, review F2).
     `BantamError.__doc__` is unchanged (measured on 3412429d and this tree, CPython 3.12.13, the 19
     classes x 7 argument shapes).
 
