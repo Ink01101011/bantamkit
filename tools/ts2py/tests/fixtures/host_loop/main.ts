@@ -141,6 +141,25 @@ async function turns(): Promise<string> {
   return r.join(',');
 }
 
+// A kept function that waits on kept promises, beside a ticker: its completion is a JS job (the
+// step that awaits it runs among the ticks), not a host completion (which would wait for the
+// ticker's last job). The generated module names itself to the runtime for this.
+async function waiter(): Promise<string> {
+  await Promise.all([ticker(2), ticker(1)]);
+  return 'w';
+}
+
+async function getter(): Promise<string> {
+  const w = await waiter();
+  log.push(`got ${w}`);
+  return w;
+}
+
+async function nested(): Promise<string> {
+  const r = await Promise.all([getter(), ticker(8)]);
+  return r.join(',');
+}
+
 export function buildServer(host: FixtureHost): number {
   onRequest(host, 'race', async (req: Req) => {
     return `${req.name} ${await racer()}`;
@@ -162,6 +181,9 @@ export function buildServer(host: FixtureHost): number {
   });
   onRequest(host, 'turns', async (req: Req) => {
     return `${req.name} ${await turns()}`;
+  });
+  onRequest(host, 'nested', async (req: Req) => {
+    return `${req.name} ${await nested()}`;
   });
   return 7;
 }

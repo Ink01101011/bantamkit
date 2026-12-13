@@ -208,3 +208,18 @@ export async function allTimer(): Promise<string> {
   const r = await oI();
   return `${r} | ${log.join(',')}`;
 }
+
+// A5: the race's loser is kept code that waits on nothing of the host's (it would log `e2`
+// after the caller resumed).
+async function kJ(): Promise<string> {
+  const r = await Promise.race([leaf(1, 2), leaf(2, 50)]);
+  return `${r}`;
+}
+async function oJ(): Promise<string> {
+  return await kJ();
+}
+export async function raceLeaf(): Promise<string> {
+  log.splice(0, log.length);
+  const r = await oJ();
+  return `${r} | ${log.join(',')}`;
+}

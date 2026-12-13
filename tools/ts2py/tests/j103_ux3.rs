@@ -31,7 +31,7 @@ const HOST_ADAPTERS: [(&str, &str, bool); 7] = [
     ("makeHost", "make_host", false),
 ];
 
-const HOST_KEPT: [&str; 14] = [
+const HOST_KEPT: [&str; 17] = [
     "spin",
     "timedLeaf",
     "racer",
@@ -46,6 +46,9 @@ const HOST_KEPT: [&str; 14] = [
     "ioRacer",
     "ticker",
     "stepper",
+    "waiter",
+    "getter",
+    "nested",
 ];
 
 fn host_rows() -> String {
@@ -153,7 +156,7 @@ fn mypyc_build(dir: &Path, mypyc: &str) {
     );
 }
 
-const SCENARIOS: [&str; 7] = [
+const SCENARIOS: [&str; 8] = [
     "race",
     "direct",
     "twoTimers",
@@ -161,6 +164,7 @@ const SCENARIOS: [&str; 7] = [
     "failing",
     "io",
     "turns",
+    "nested",
 ];
 
 /// What Node logs, one process per scenario. `twoTimers` and `same`: the spin's `spun` falls at a
@@ -172,6 +176,7 @@ host request same, spun, a p, b p, host answer same: same a,b,59997
 host request failing, spun, caught host failed, host answer failing: failing caught host failed
 host request io, spun, read, spun, thread, host answer io: io 8999994 8999994
 host request turns, t0, t1, p0, t2, t3, p1, t4, t5, p2, t6, t7, host answer turns: turns ticked,stepped
+host request nested, t0, t0, t0, t1, t1, t2, t3, got w, t4, t5, t6, t7, host answer nested: nested w,ticked
 "#;
 
 fn host_python(dir: &Path) -> (String, String) {
@@ -588,13 +593,14 @@ fn array_from_refuses_a_map_fn_that_is_a_value() {
 
 const LEFT_MAIN: &str = include_str!("fixtures/left_running/main.ts");
 
-const LEFT_KEPT: [&str; 14] = [
+const LEFT_KEPT: [&str; 15] = [
     "leaf", "slow", "kA", "kB", "kB2", "kG", "kG2", "kH", "kC", "kC2", "kD2", "kE", "kF", "kI",
+    "kJ",
 ];
-const LEFT_BOUNDARY: [&str; 9] = ["oA", "oB", "oG", "oH", "oC", "oD", "oE", "oF", "oI"];
+const LEFT_BOUNDARY: [&str; 10] = ["oA", "oB", "oG", "oH", "oC", "oD", "oE", "oF", "oI", "oJ"];
 
 /// (function, arguments, Python name).
-const LEFT_CASES: [(&str, &str, &str); 10] = [
+const LEFT_CASES: [(&str, &str, &str); 11] = [
     ("raceTimeout", "", "race_timeout"),
     ("allTimer", "", "all_timer"),
     ("pendingFulfils", "", "pending_fulfils"),
@@ -602,6 +608,7 @@ const LEFT_CASES: [(&str, &str, &str); 10] = [
     ("pendingLeft", "", "pending_left"),
     ("raceKept", "", "race_kept"),
     ("raceThen", "", "race_then"),
+    ("raceLeaf", "", "race_leaf"),
     ("thenHeld", "true", "then_held"),
     ("thenHeld", "false", "then_held"),
     ("settled", "", "settled"),
@@ -615,6 +622,7 @@ pendingRejects() => "caught sync | s-5,s6,e-5,e6" | exit 1
 pendingLeft() => "caught sync | s5,e5" | exit 0
 raceKept() => "1 | s1,e1" | exit 0
 raceThen() => "1 | s1,e1" | exit 0
+raceLeaf() => "1 | s1,s2,e1" | exit 0
 thenHeld(true) => "caught sync | s-7,e-7,s11,e11" | exit 1
 thenHeld(false) => "caught neg -7 | s-7,e-7,s11,e11" | exit 0
 settled() => "rejected,fulfilled | s-1,e-1,woke h" | exit 0
@@ -625,13 +633,13 @@ const LEFT_REJECTED: &str = "THROW TypeError: ts2py: a throw that leaves a promi
 
 /// Python: Node's line, or the refusal: a rejection Node exits on (`pendingRejects`,
 /// `thenHeld(true)`), generated code that would run after the caller resumed (`pendingLeft`: Node
-/// logs `e5` before the caller reads the log; `raceKept`, `raceThen`: Node logs after it).
+/// logs `e5` before the caller reads the log; `raceKept`, `raceThen`, `raceLeaf`: Node logs after it).
 fn left_python() -> String {
     let mut out = String::new();
     for (line, (name, args, _)) in LEFT_NODE.lines().zip(LEFT_CASES) {
         let refusal = match (name, args) {
             ("pendingRejects", _) | ("thenHeld", "true") => Some(LEFT_REJECTED),
-            ("pendingLeft" | "raceKept" | "raceThen", _) => Some(LEFT_RUNNING),
+            ("pendingLeft" | "raceKept" | "raceThen" | "raceLeaf", _) => Some(LEFT_RUNNING),
             _ => None,
         };
         match refusal {
