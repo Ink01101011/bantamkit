@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"a211780d036bc014e71bb9037a6460b4c59c275441074123bf23d7be8911225e","functions":[
+{"qualname":"replace_file","line":61,"text":null,"name":"replaceFile","length":2},
+{"qualname":"_mode_for","line":85,"text":null,"name":"modeFor","length":1},
+{"qualname":"_write_all","line":98,"text":null,"name":"writeAll","length":2},
+{"qualname":"_discard","line":111,"text":null,"name":"discard","length":1}
+]}

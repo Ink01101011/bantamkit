@@ -30,7 +30,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -40,8 +40,10 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -929,6 +931,64 @@ test('job65/#154: an `on` log never creates the store it lives in', () => {
   }
 });
 
+test('an `on` log is written only as a file of the store; a path the operator names may be a link', { skip: process.platform === 'win32' }, () => {
+  const bed = mkdtempSync(join(tmpdir(), 'bk-linked-'));
+  try {
+    const outside = join(bed, 'outside');
+    for (const [tag, target] of [['file', join(outside, 'f')], ['dir', outside]]) {
+      const store = join(bed, tag);
+      mkdirSync(store, { recursive: true });
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, 'f'), 'mine\n');
+      if (tag === 'file') mkdirSync(join(store, 'events'));
+      symlinkSync(target, tag === 'file' ? join(store, 'events', 'mcp.jsonl') : join(store, 'events'));
+      const log = EventLog.fromEnv(store, { [EVENT_LOG_ENV]: 'on' });
+      log.record('work_plan', 'plan');
+      assert.deepEqual([log.writeFailed, readdirSync(outside), readFileSync(join(outside, 'f'), 'utf8')], [true, ['f'], 'mine\n'], tag);
+    }
+    symlinkSync(join(outside, 'f'), join(bed, 'named'));
+    EventLog.fromEnv(bed, { [EVENT_LOG_ENV]: join(bed, 'named') }).record('work_plan', 'plan');
+    assert.equal(readFileSync(join(outside, 'f'), 'utf8').split('\n').length, 3);
+  } finally {
+    rmSync(bed, { recursive: true, force: true });
+  }
+});
+
+test('an `on` log that becomes a link after the check is not written through', { skip: process.platform === 'win32' }, () => {
+  const bed = mkdtempSync(join(tmpdir(), 'bk-swapped-'));
+  const real = fs.mkdirSync;
+  try {
+    const outside = join(bed, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'mcp.jsonl'), 'mine\n');
+    for (const swapped of ['mcp.jsonl', '.']) {
+      const store = join(bed, `store${swapped}`);
+      const events = join(store, 'events');
+      const at = swapped === '.' ? events : join(events, swapped);
+      mkdirSync(events, { recursive: true });
+      const log = EventLog.fromEnv(store, { [EVENT_LOG_ENV]: 'on' });
+      log.record('work_plan', 'plan');
+      assert.equal(log.writeFailed, false);
+      // the folder is made after the check and before the write
+      fs.mkdirSync = (...args) => {
+        rmSync(at, { recursive: true });
+        symlinkSync(join(outside, swapped), at);
+        fs.mkdirSync = real;
+        syncBuiltinESMExports();
+        return real(...args);
+      };
+      syncBuiltinESMExports();
+      log.record('work_plan', 'plan');
+      assert.equal(fs.mkdirSync, real, 'the swap was made');
+      assert.deepEqual([log.writeFailed, readFileSync(join(outside, 'mcp.jsonl'), 'utf8')], [true, 'mine\n'], swapped);
+    }
+  } finally {
+    fs.mkdirSync = real;
+    syncBuiltinESMExports();
+    rmSync(bed, { recursive: true, force: true });
+  }
+});
+
 test('job65/#154: a literal log path is still created where the operator named it', () => {
   const bed = mkdtempSync(join(tmpdir(), 'bk-ghost-'));
   try {
@@ -939,5 +999,24 @@ test('job65/#154: a literal log path is still created where the operator named i
     assert.equal(existsSync(join(bed, 'absent-store')), false);
   } finally {
     rmSync(bed, { recursive: true, force: true });
+  }
+});
+
+// J88-RF F2: `resolvePath` / `fromEnv` lowercase a spelling only when it is ASCII. That keeps
+// Node's answer for every input exactly when no non-ASCII code point lowercases to a string a
+// switch token could hold; this pins the measurement the argument rests on, so an ICU update that
+// adds such a mapping is red here.
+test('only U+212A lowercases to ASCII, and to a letter no switch token holds (J88-RF F2)', () => {
+  const ascii = /^[\x00-\x7f]*$/;
+  const found = [];
+  for (let cp = 0x80; cp <= 0x10ffff; cp += 1) {
+    const s = cp >= 0xd800 && cp <= 0xdfff ? String.fromCharCode(cp) : String.fromCodePoint(cp);
+    if (ascii.test(s.toLowerCase())) found.push([cp.toString(16), s.toLowerCase()]);
+  }
+  assert.deepEqual(found, [['212a', 'k']]);
+  for (const token of ['', '0', 'off', 'false', 'no', '1', 'on', 'true', 'yes']) assert.equal(token.includes('k'), false);
+  for (const raw of ['Σ', 'Ᲊ', 'onΣ', 'K', 'truK', 'YESİ']) {
+    assert.equal(resolvePath('/s', raw), raw);
+    assert.equal(EventLog.fromEnv('/s', { BANTAMKIT_EVENT_LOG: raw }).requiresDir, null);
   }
 });

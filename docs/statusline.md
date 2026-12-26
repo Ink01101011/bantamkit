@@ -126,7 +126,7 @@ Measured on the development machine 2026-08-24, 25 runs each, p50:
 | `bantamkit-mcp --statusline` | **69.4 ms** | one file, bounded at 256 KiB |
 | `bantamkit-mcp --mcp-report` | **88.6 ms** | 22 slug directories, 112 files, 1674 records, plus the event log |
 
-**AMENDED 2026-10-15 (job67, J67-5, #172): the 69.4 ms and 18.1 ms above are not reproduced, and
+**AMENDED 2026-10-15 (#172): the 69.4 ms and 18.1 ms above are not reproduced, and
 the 19 ms gap between the two flags is gone.** Re-measured on an Apple M4 Pro, Darwin 25.6.0,
 Node v25.2.1, 25 cold runs each on a throwaway `HOME` (machine shared with three other job67
 units, load average 5–9): `node -e 0` **21 ms**, `--statusline` **86 → 34 ms** p50 (p95 90 → 36),
@@ -163,7 +163,8 @@ state rather than a property of the caller's input.
 | `empty-unreadable-layer` | a bound memory layer could not be listed | `memory-layer-unreadable`, from outside |
 
 Deliberately **not** adverse: `refused-validation` (the caller handed over a bad memory),
-`error` and `escalate` (the shiftwork register composing a refusal about a checkpoint),
+`error`, `escalate`, `stopped` and `waiting` (a workflow tool composing a refusal or a hold about a
+job),
 `invalid` (a schema said no, which is the answer), and every other `empty-*` (nothing to
 recall). Every one of those is the tool working on input it was right to refuse, and a bar
 that turned orange for them is a bar the operator learns to ignore.

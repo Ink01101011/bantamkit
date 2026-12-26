@@ -46,11 +46,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
 from bantamkit import repomap
-from bantamkit.mcpserver import (
-    REPO_MAP_EMPTY,
-    REPO_MAP_TAIL,
-    repo_map_reply,
-)
+from bantamkit._generated.reporttools import REPO_MAP_EMPTY, REPO_MAP_TAIL, repo_map_text
+
+
+def repo_map_reply(result: repomap.RepoMap) -> str:
+    """The `repo_map` tool's prose, by the code the tool runs."""
+    js = {
+        "text": result.text,
+        "focus": list(result.focus),
+        "nodes": result.nodes,
+        "edges": result.edges,
+        "definitions": result.definitions,
+        "listingBytes": result.listing_bytes,
+        "filesRendered": result.files_rendered,
+        "definitionsRendered": result.definitions_rendered,
+    }
+    return repo_map_text(js, str(result.budget))
 
 
 def b64(text: str) -> str:

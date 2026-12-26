@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/Ink01101011/bantamkit/main/docs/images/bantamkit-logo.png" alt="bantamkit logo: a rooster" width="180"></p>
+
 # bantamkit-mcp — memory MCP server for Claude Code, Cursor, VS Code Copilot and Claude Desktop
 
 [![npm version](https://img.shields.io/npm/v/bantamkit-mcp?logo=npm&label=npm)](https://www.npmjs.com/package/bantamkit-mcp)
@@ -7,6 +9,9 @@
 [![License: MIT](https://img.shields.io/github/license/Ink01101011/bantamkit)](https://github.com/Ink01101011/bantamkit/blob/main/LICENSE)
 [![npm downloads](https://img.shields.io/npm/dm/bantamkit-mcp?label=npm%20downloads)](https://npm-stat.com/charts.html?package=bantamkit-mcp)
 [![PyPI downloads](https://img.shields.io/pypi/dm/bantamkit?label=PyPI%20downloads)](https://pypistats.org/packages/bantamkit)
+
+Coding agents forget everything when the session ends, so you explain the same preferences,
+decisions and fixes every time.
 
 **Give your coding agent a memory that outlasts the session.** bantamkit-mcp is a pure-Node MCP
 server: the agent saves what is worth keeping — a preference you stated, a decision, the fix
@@ -19,6 +24,11 @@ Python package, [`bantamkit` on PyPI](https://pypi.org/project/bantamkit/), is n
 two differ, but its own install, update and CLI commands live on its page; run them here and
 you get nothing.
 
+<p align="center"><img src="https://raw.githubusercontent.com/Ink01101011/bantamkit/main/docs/images/bantamkit-hero.png" alt="Session 1: you say &quot;use pnpm&quot; and the agent calls memory_save. Session 2: the agent calls memory_recall and uses pnpm without asking. In between, the bantamkit MCP server keeps plain Markdown facts in three layers: project (.bantamkit/memory), granted (other stores, read-only) and profile (~/.bantamkit/memory). It works in Claude Code, Claude Desktop, Cursor, VS Code Copilot and any stdio MCP client." width="800"></p>
+
+In the picture: you say "use pnpm" once, the agent stores it with `memory_save`, and in the next
+session `memory_recall` brings it back, so the agent uses pnpm without asking.
+
 ## 🚀 Quick start
 
 ```bash
@@ -30,29 +40,14 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 
 ## ✨ What you get
 
-- **Memory that persists.** Facts are plain Markdown files under `.bantamkit/memory`, deduped
-  and held to a byte budget. `memory_save` and `memory_recall` do the work; `memory_compact` and
-  `memory_dream` keep the store tidy.
-- **Layered by default.** Recall reads the project store, any stores you grant in
-  `.bantamkit/config.yaml`, and your profile store `~/.bantamkit/memory`. Saves go to the
-  project store.
-- **One command per host.** `--install` writes the entry for Claude Code, Claude Desktop, Cursor
-  or VS Code Copilot, backs up any file it edits, and never prompts.
-- **Offline after one install.** The kept install records node and `cli.js` by absolute path,
-  so no launch needs npx, the registry or your PATH.
-- **Claude Code hooks, if you want them.** `--install-hooks` puts the memory index in front of
-  each new session, surfaces matching facts on each prompt, mirrors each fact Claude Code writes
-  into its own auto-memory into the project store (one way, new writes only), and nudges a save at
-  the end of a long session that saved nothing
-  ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
-- **More than memory.** JSON Schema validation, a token ledger read off the host's transcripts,
-  a skill-catalogue audit, and shift-work tools that plan and hand off multi-step jobs —
-  [the fifteen tools](#-what-it-serves).
-- **Same answers as the Python server.** The Python server serves the same sixteen tools,
-  three prompts (`bantamkit_status`, `skill_audit`, `skill_propose`) and two resource templates, and reads and writes the same memory
-  store. Every surface is compared between both runtimes by a conformance suite
-  (`node tools/conformance/run.mjs --all` in the repository), and every intentional difference
-  is written down as a ruling.
+- **Memory that persists:** facts are plain Markdown files you can read and edit.
+- **Layered recall:** the project store, the stores you grant, and your own profile store.
+- **One command per host:** `--install` sets up Claude Code, Claude Desktop, Cursor or VS Code Copilot.
+- **Offline after one install:** no launch needs npx, the registry or your PATH.
+- **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
+
+There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+[under the hood](#-under-the-hood).
 
 ## 📑 Contents
 
@@ -70,13 +65,14 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 | [Updating](#-updating) | `--update`, the per-install table, then restart |
 | [Troubleshooting](#-troubleshooting) | Connection closed, timeouts, `ENOENT`, refusals, the wrong store |
 | [Configuration](#-configuration) | Every flag and environment variable, with its default |
-| [What it serves](#-what-it-serves) | 15 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
 | [Silent version float](#-silent-version-float) | Why two machines run different builds, and `build_identity` |
 | [The operator CLI: `bantamkit-memory`](#-the-operator-cli-bantamkit-memory) | The second bin: status, lint, compact, archived, archive, restore, list, candidates, merge |
 | [Memory stores are layered by default](#-memory-stores-are-layered-by-default) | Why not to add `--store` by reflex |
 | [The asset pack](#-the-asset-pack) | What ships in `assets/` and how it is found |
 | [Where the Python and Node servers differ](#-where-the-python-and-node-servers-differ) | One store; concurrent writes, the YAML shapes only Python reads |
-| [Module API](#-module-api) | The one entry point, all 141 exports it reaches, and the one break in `clockIn` |
+| [Module API](#-module-api) | A small agent, what the one entry point exports, and what left in 1.0.0 |
+| [Under the hood](#-under-the-hood) | The store, the hooks, and the Python server beside it |
 | [Development](#-development) | Build, test, conformance |
 | [Measurements and history](#-measurements-and-history) | Where the measured numbers behind this page live |
 
@@ -135,6 +131,10 @@ reports only its own handshake timeout.
   resolved to. See [Silent version float](#-silent-version-float).
 - **`npx --offline -y bantamkit-mcp@<version>`** serves a warm cache without the registry (0.40 s
   measured), and fails at once with `npm error code ENOTCACHED` on a cache that never saw it.
+
+**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run this release there. If something fails, open an
+[issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
 
 ## 🔌 Connect to a host
 
@@ -285,14 +285,13 @@ startup. In Claude Code: `/mcp` → reconnect. In Claude Desktop: a full restart
 **Verify with `bantamkit_status`, not the install log.** It reports the version and the
 `build_id` of *the code that is answering you*:
 
-*(The first three lines of a capture from this tree's `dist/` at `0.37.0-beta.2` (job73, #206, at
-`67cb0a8`); line 3 tracks the served surface, which this repo gates against a running server —
-`docs/status.md` has the whole report.)*
+*(The first three lines of a real answer, from a checkout; `docs/status.md` in the repository has the
+whole report.)*
 
 ```
 bantamkit Active 🟢
-version 0.37.0-beta.2, build sha256:7d76bc78…
-serving 16 tools, 3 prompts, 2 resource templates
+version 1.0.0, build sha256:e6febc61…
+serving 22 tools, 3 prompts, 2 resource templates
 ```
 
 A version that moved and a `build_id` that did not means you are reading a config, not a process.
@@ -332,7 +331,7 @@ Flags go in the entry's `args`; environment variables in its `env` block (or
 | `--k K` | Default recall budget | `3` | `"--k", "5"` |
 | `--index-budget BYTES` | Memory index byte budget | `24000` | `"--index-budget", "32000"` |
 | `BANTAMKIT_EVENT_LOG` | Logs tool outcomes as JSONL | off; `on` → `<store>/events/mcp.jsonl`; other values are a path | `"env": {"BANTAMKIT_EVENT_LOG": "on"}` |
-| `BANTAMKIT_SKILL_AUTO` | Skills from experience (#206): lets the daily run install a skill it mined, make low-risk edits to installed skills and promote a much-used one to a native link on its own. Off, the same work waits for you as proposals in the `skill_propose` prompt | **off** in 0.37.0; `on` (or `1`/`true`/`yes`) opts in | `"env": {"BANTAMKIT_SKILL_AUTO": "on"}` |
+| `BANTAMKIT_SKILL_AUTO` | Skills from experience (#206): lets the daily run install a skill it mined from your own sessions, make low-risk edits to installed skills and promote a much-used one to a native link on its own. Off, the same work waits for you as proposals in the `skill_propose` prompt | **off**; `on` (or `1`/`true`/`yes`) opts in | `"env": {"BANTAMKIT_SKILL_AUTO": "on"}` |
 | `BANTAMKIT_SKILL_TRIGGERS` | Skills from experience (#301): lets recall append one `[skill]` line when a trigger phrase mined from your own past prompts appears in the prompt; the top hits are unchanged | **off**; `on` (or `1`/`true`/`yes`) turns it on | `"env": {"BANTAMKIT_SKILL_TRIGGERS": "on"}` |
 | `BANTAMKIT_ASSETS` | Your own asset pack (skills, rubrics, schemas) | the pack inside the package | `"env": {"BANTAMKIT_ASSETS": "/abs/my-assets"}` |
 | `BANTAMKIT_HOST_LOG_ROOT` | Where `--mcp-report` finds the host's MCP logs | macOS `~/Library/Caches/claude-cli-nodejs`; elsewhere unset | `BANTAMKIT_HOST_LOG_ROOT=/abs/logs bantamkit-mcp --mcp-report` |
@@ -349,7 +348,7 @@ serves. `--which` belongs to the checkout launchers `tools/bantamkit-mcp` and
 
 ## 🧰 What it serves
 
-It serves 16 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
+It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`), the same as the Python server:
 
 | Tool | What it does |
@@ -361,14 +360,20 @@ It serves 16 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_
 | `memory_queries` | list the facts that have no likely-prompt queries yet, and store the queries written for them; recall matches a prompt against them |
 | `validate_json` | validate a document against a JSON Schema |
 | `skill_audit` | audit a skill catalogue for findings |
-| `shiftwork_clock_in` | open a unit of work and get its brief |
-| `shiftwork_clock_out` | close a unit with status and accounting |
-| `shiftwork_status` | read-only progress summary of a checkpoint |
-| `shiftwork_plan` | read-only: which units of a checkpoint its `depends_on` graph permits to run at once. Never moves the cursor |
 | `work_plan` | turn any `{id, depends_on, priority}` graph into the batches that may run in parallel, plus the widest fan-out |
+| `workflow_draft` | open a job from units, or convert a Shiftwork checkpoint; a dry run unless `write: true` |
+| `workflow_plan` | read-only: what is ready, held, running or asked |
+| `workflow_next` | delete left-over paths, start units and give each its brief |
+| `workflow_complete` | record how a run ended, with follow-ups, lessons and usage |
+| `workflow_status` | read-only: one job, or all jobs of a repository; searches archived jobs |
+| `workflow_change` | every other change to a job, one `op` per call |
 | `token_ledger` | what a session cost, read off the host's transcripts |
 | `bantamkit_status` | is bantamkit working, and which build: version, `build_id`, store health against its budget |
 | `build_identity` | report the fingerprint of the source on disk, not the executing code — useful when a machine carries two installs under one name |
+
+The six `workflow_*` tools run a job of many agents from one file; [docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md) is the guide.
+The five `shiftwork_*` names they replace are still listed in 1.0.x, which makes the 22: each writes nothing and
+answers with the new name. They are removed in 1.1.0.
 
 <a id="silent-version-float"></a>
 ## 🔍 Silent version float
@@ -387,8 +392,8 @@ kept install from `--install`, which serves the version in `~/.bantamkit/mcp` un
 - **`runtime`** — `"node"` here, absent on the Python server. Its *presence* is the
   discriminator, and it is folded into `build_id` so the two lineages cannot collide.
 - **`assets_digest`** — sha256 over every byte of the asset pack, computed identically in both
-  runtimes (`sha256:e88d9730…` over 93 files from Python and from Node at `1928ae0`; it moves
-  whenever the pack does). Two machines disagreeing here are serving different data.
+  runtimes (`sha256:ea468c68…` over 106 files, from Python and from Node; it moves whenever the
+  pack does). Two machines disagreeing here are serving different data.
 - **`code_digest`** / **`build_id`** — over `dist/**/*.js` here and `*.py` on the Python side, so
   they must differ across runtimes and must match across two installs of one version. `build_id`
   differing between two teammates on the same version string is the float, caught.
@@ -431,8 +436,8 @@ a failure to act on (over budget, a malformed fact, a refused restore), `2` a us
 `lint` drops into a pre-commit hook or CI job unchanged. `compact` prints every name it moved,
 because `archive/` is a directory nothing reads back on its own.
 
-The Python install has no such console script: there the same CLI is
-`python -m bantamkit.memory`, identical bytes apart from the program name and its wrap. Full
+The Python install ships the same `bantamkit-memory` console script, and the two print identical
+bytes (`--suite memorycli` compares them). Full
 reference: [docs/memory.md → The operator CLI](https://github.com/Ink01101011/bantamkit/blob/main/docs/memory.md#the-operator-cli).
 
 ## 🧠 Memory stores are layered by default
@@ -454,8 +459,7 @@ npm cannot reach outside a package directory, so `scripts/sync-assets.mjs` vendo
 `runtime-ts/assets/` on `prepack`; that directory is generated and git-ignored.
 
 `build_identity` hashes **every byte of the whole tree**, not just the files the tools read, so
-the pack ships whole — 93 files / 250,847 bytes at `1928ae0` (`--assets-root` prints the
-count) — or `assets_digest` and `build_id` change. `test/packaging.test.mjs` asserts that
+the pack ships whole — 106 files (`--assets-root` prints the count) — or `assets_digest` and `build_id` change. `test/packaging.test.mjs` asserts that
 against what `npm pack` would put in the tarball.
 
 `assetsRoot()` mirrors `runtime-py/src/bantamkit/assets.py` arm for arm:
@@ -472,14 +476,13 @@ feature lands in both in one change, and a conformance case compares their answe
 are deliberate and each is ruled in the
 [divergence table](https://github.com/Ink01101011/bantamkit/blob/main/docs/porting.md#where-the-two-runtimes-deliberately-differ):
 
-- **Concurrent writes are safe for the memory store and the checkpoint, in both runtimes.**
+- **Concurrent writes are safe for the memory store and a job file, in both runtimes.**
   `index.md` is derived from `facts/`, so the last writer re-enumerates everything and the
   index self-heals, and each fact is written through its own exclusive temp name
   (`<name>.md.<pid>.<hex>.tmp`), so concurrent saves of one name all succeed and a failed
-  write leaves no temp behind. `shiftwork_clock_out` holds `<checkpoint>.lock`
-  (O_EXCL, the same protocol in both runtimes) around the whole call: two clock-outs of
-  different units both land, and a writer that cannot take the lock within 5 s answers
-  `result: error` and writes nothing.
+  write leaves no temp behind. A tool that changes a job holds `<job file>.lock` (O_EXCL, the
+  same protocol in both runtimes): two agents' results both land, and a writer that cannot
+  take the lock within 5 s answers `result: error` and writes nothing.
 - **Hand-edited YAML that only Python reads.** A fact file's frontmatter is read the way PyYAML
   reads it — a bare `description: 2026` is the number 2026 on both runtimes, recalled as
   `2026`. Eight shapes PyYAML accepts are refused by name on Node, because reading them means
@@ -493,28 +496,79 @@ are deliberate and each is ruled in the
 ## 🧩 Module API
 
 The package is a server first, but it is importable too: `exports` maps exactly one entry
-point — `.` — to `dist/index.js` and `dist/index.d.ts`, so `import { clockIn } from
+point — `.` — to `dist/index.js` and `dist/index.d.ts`, so `import { MemoryStore } from
 'bantamkit-mcp'` is a supported call, and the names and arities behind that entry point are
 part of what is published.
 
-Everything in this section was measured against the **tarball**, not the source tree: `npm
-pack`, extracted into a throwaway package's `node_modules`, and imported by `node`. A name in
-`src/` that no entry point reaches is not API; the table below is what an importer gets.
+### A small agent
+
+One tool, a token budget and the errors a run can end with. It talks to any OpenAI-compatible
+endpoint; here a local [Ollama](https://ollama.com). Save it as `agent.ts` in an ES-module
+project (`"type": "module"`).
+
+```ts
+import { Agent, BantamError, MaxTurnsExceeded, OpenAICompatible, TokenBudget, Tool, ToolDef } from 'bantamkit-mcp';
+
+const client = new OpenAICompatible('http://localhost:11434/v1', 'qwen2.5:7b-instruct');
+
+const priceLookup = new ToolDef(
+  new Tool('price_lookup', 'Get the unit price of an item', {
+    type: 'object',
+    required: ['item'],
+    properties: { item: { type: 'string' } },
+  }),
+  ({ item }: { item: string }) => `${item} price: 25`,
+);
+
+const agent = new Agent(client, { tools: [priceLookup], maxTurns: 6 });
+const budget = new TokenBudget(20_000);
+budget.setup(agent);
+
+try {
+  const result = await agent.run('What does a widget cost?');
+  console.log(result.output);
+  console.log(`tokens: ${result.usage.total}`);
+  if (budget.exhausted) console.log('the token ceiling was reached: this is what the run had by then');
+} catch (error) {
+  if (error instanceof MaxTurnsExceeded) console.error(`no final answer: ${error.message}`);
+  else if (error instanceof BantamError) console.error(`the run failed: ${error.message}`);
+  else throw error;
+} finally {
+  client.close();
+}
+```
+
+A handler gets the arguments as one object and may be `async`. One that throws does not end the
+run: the model reads the error and can try again.
+
+### What you can import
 
 **One entry point, and nothing beside it.** There are no subpaths, so every deep import is
 refused by Node's resolver:
 
 | specifier | result |
 | --- | --- |
-| `bantamkit-mcp` | 141 value exports, 28 type-only exports |
+| `bantamkit-mcp` | the library |
 | `bantamkit-mcp/dist/cli.js` | `ERR_PACKAGE_PATH_NOT_EXPORTED` |
-| `bantamkit-mcp/dist/shiftwork.js` | `ERR_PACKAGE_PATH_NOT_EXPORTED` |
+| `bantamkit-mcp/dist/memory/store.js` | `ERR_PACKAGE_PATH_NOT_EXPORTED` |
 | `bantamkit-mcp/package.json` | `ERR_PACKAGE_PATH_NOT_EXPORTED` |
 | `bantamkit-mcp/assets/tools/memory_save.json` | `ERR_PACKAGE_PATH_NOT_EXPORTED` |
 
+The main names, by area. `dist/index.d.ts` is the whole list.
+
+| area | names |
+| --- | --- |
+| the agent loop | `Agent`, `AgentResult`, `ToolDef`, `MaxTurnsExceeded`, `AgentOptions` |
+| what it composes | `TokenBudget`, `LoopGuard`, `FileAccessGraph`, `structured`, `StructuredOutputError`, `JsonAnswerGate`, `CritiqueGate`, `GroundedCritiqueGate`, `Rubric`, `loadRubric`, `memoryHandlers` |
+| the model client | `OpenAICompatible`, `ModelClient`, `Message`, `Response`, `Tool`, `ToolCall`, `Usage`, `APIError`, `TransportError`, `BantamError` |
+| memory | `Memory`, `MemoryStore`, `Fact`, `SaveResult`, `parseFactText`, `formatFact`, `dream`, `compareStores` |
+| contracts and assets | `extractJson`, `schemaError`, `loadContract`, `renderEvidence`, `assetsRoot`, `loadSchema`, `loadSkill`, `loadTool`, `loadProfile`, `AssetNotFound` |
+| the event log | `EventLog`, `encodeRecord`, `resolvePath` |
+| evaluation | `runSuite`, `runTask`, `loadTasks`, `scoreOutput`, `formatReport`, `evalMain`, `criticMain` |
+
 **So what you can import is the library half, not the server.** The MCP server and its
 transport, both CLIs, the host-install and self-update code, the hook adapter, the document
-reader, the repo map, the skill audit, the token ledger, the pricing table and the work planner
+reader, the repo map, the skill audit, the token ledger, the pricing table, the work planner and the workflow tools
 all ship inside `dist/` and none of them is reachable through an import — they are reached by
 running `bantamkit-mcp` and `bantamkit-memory`. Importing the package starts no server and
 opens no transport. The vendored `assets/` is not importable either, but it is *readable*:
@@ -530,76 +584,38 @@ reachable from `index.d.ts` names a Node-only global: a `strict` consumer with `
 and `skipLibCheck: false` type-checks `import ... from 'bantamkit-mcp'` clean.
 `encodeRecord` is declared to return `Uint8Array` (the value is a `Buffer`, a subclass of it).
 
-**What the one entry point exports**, grouped by the module each name comes from:
+**What left in 1.0.0.** `clockIn`, `clockOut`, `status`, `timestamp`, `HISTORY_RING_SIZE`,
+`SCHEMA_NAME`, `TERMINAL_UNIT_STATUS` and the type `ClockOptions` are gone with the Shiftwork code.
+No export replaces them: a job is run through the `workflow_*` tools of the server
+([docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md)).
+The stand-ins for Python's built-ins (the `py*` names, the YAML and JSON readers and writers, the
+JSON Schema validator) are no longer exported either.
 
-| module | what it is | exported names |
-| --- | --- | --- |
-| `errors.js` | The base error every other one extends | `BantamError` |
-| `contract.js` | The JSON-answer contract: load it, pull JSON out of a model reply, compose the retry feedback | `ContractParseError`, `extractJson`, `loadContract`, `parseContractDocument`, `parseErrorMessage`, `REQUIRED_KEYS`, `schemaError`, `schemaRetryFeedback`, `validationErrorMessage` |
-| `pyjson.js` | CPython `json` semantics over a `PyValue` tree — float repr and decode errors included | `dumpJson`, `fromJs`, `parseJson`, `PY_NONE`, `pyFloatRepr`, `PyJSONDecodeError`, `PyValueError`, `rawDecode`, `reprValue`, `toJs`<br>*types:* `DumpOptions`, `PyValue` |
-| `pyjsonschema.js` | The JSON Schema validator, with CPython `jsonschema`'s error ordering and best-match | `absolutePath`, `bestMatch`, `iterErrors`, `pyEqual`, `PyJsonSchemaRefusal`, `PyJsonSchemaUnsupported`, `pyUrlNormalize`, `validate`<br>*types:* `Draft`, `PyValidationError` |
-| `assets.js` | The vendored asset pack: schemas, skills and tool definitions | `AssetNotFound`, `assetsRoot`, `loadSchema`, `loadSkill`, `loadTool`, `loadToolAsset`<br>*types:* `Tool` |
-| `memory/factfile.js` | One fact file: frontmatter, parse, format | `decodeFactBytes`, `FactParseError`, `formatFact`, `parseFactText`, `parseFrontmatter`, `pySplit`, `pyStrip`, `todayLocal`<br>*types:* `Fact`, `FactMeta`, `FactValue`, `ParsedFact` |
-| `memory/pyyaml.js` | The YAML subset PyYAML's safe loader and dumper accept | `constructPlain`, `PyScalar`, `resolveImplicitTag`, `safeDumpMapping`, `YamlConstructError`, `YamlEmitError`<br>*types:* `PyOrder`, `YamlScalar`, `YamlValue` |
-| `memory/layers.js` | Which stores a recall reads, and where the project store is | `countFacts`, `discoverProjectStore`, `loadGrants`, `MEMORY_DIR_ENV`, `PROJECT_STORE`, `resolveProjectStore`<br>*types:* `StoreBinding` |
-| `memory/component.js` | `Memory`, the save/recall/compact/dream component the server calls | `layerLabel`, `Memory`, `normalizeName`, `profileStore`<br>*types:* `CompactOutcome`, `DreamOutcome`, `MemoryOptions`, `RecallOutcome`, `SaveOutcome` |
-| `memory/dream.js` | The consolidation pass: similarity, merge, supersede | `absolutise`, `blockKey`, `claimSlot`, `collapse`, `dream`, `formatFixed3`, `mergeBodies`, `mergeDescriptions`, `mergeLinks`, `PROFILE_LAYER`, `PROJECT_LAYER`, `pyIntDigits`, `sortedNames`, `splitBlocks`, `SUPERSEDED_HEADING`<br>*types:* `DateHit`, `DreamMerge`, `DreamResult`, `SimilarPair`, `Superseded` |
-| `eventlog.js` | The JSONL event log | `CAP_BYTES`, `DEFAULT_RELATIVE_PATH`, `defaultPath`, `encodeRecord`, `EVENT_LOG_ENV`, `EventLog`, `formatTimestamp`, `resolvePath`, `SCHEMA_VERSION`<br>*types:* `DetailValue` |
-| `memory/store.js` | `MemoryStore`: the on-disk store, its budgets and its dedupe | `BANTAMKIT_GITIGNORE_TEXT`, `DEFAULT_INDEX_BUDGET`, `DUPLICATE_JACCARD`, `ensureBantamkitGitignore`, `jaccard`, `MemoryBudgetExceeded`, `MemoryStore`, `MemoryValidationError`, `pyCompareLt`, `pyEqualValue`, `pyHashKey`, `pyText`, `RECALL_MIN_SCORE_RATIO`, `sortScored`, `tokens`, `VALID_TYPES`<br>*types:* `MemoryStoreOptions`, `SaveResult`, `StoreInternals` |
-| `memory/pyfs.js` | CPython `pathlib` and `os.path` semantics over `node:fs`, error numbering included | `asPyOSError`, `cmpCodepoint`, `matchesMd`, `normcase`, `pyAppendText`, `pyCwd`, `pyDecodeUtf8`, `pyExists`, `pyExpanduser`, `pyHome`, `pyIsAbsolute`, `pyIsDir`, `pyIsFile`, `pyJoin`, `pyLexists`, `pyMkdirParents`, `pyMtimeDate`, `pyName`, `PyOSError`, `pyParent`, `pyParents`, `pyReadText`, `pyReplace`, `pyRepr`, `pyResolve`, `PyRuntimeError`, `pyScandirNames`, `pyStatIsDir`, `pySuffix`, `PyUnicodeDecodeError`, `pyUnlink`, `pyWithSuffix`, `pyWriteText`, `sortedPathNames`, `sortedPathParts`, `STRERROR_NAMES` |
-| `shiftwork.js` | The shift-work checkpoint tools | `clockIn`, `clockOut`, `HISTORY_RING_SIZE`, `SCHEMA_NAME`, `status`, `TERMINAL_UNIT_STATUS`, `timestamp`<br>*types:* `ClockOptions` |
-| **14 modules** | | **141 values, 28 types** |
+## 🧱 Under the hood
 
-Two things that table is easy to misread. The `py*` names are not a Python bridge — they are
-this port's re-implementations of CPython semantics (`pyfs.js` alone is 36 of the 141), and
-they are exported because the conformance harness and the operator tooling call them, not
-because an application should. And `Function.length` is not the signature: `clockIn.length` is
-`1` because two of its three parameters have defaults.
-
-**Two seams take what the other half hands them.** `formatFact` accepts what
-`parseFactText` returns — `formatFact(parseFactText(text))` writes the bytes a recall stamp
-writes back for that file (the store's own mapping: `name`, `description` and `type` required
-and named when missing, `links` defaulting to `[]`), where it used to throw
-`cannot emit undefined for key name`. `validate` and `iterErrors` take `PyValue`s, not plain JS
-values: handed `{a: 1}` they now say `the instance must be a PyValue — convert a plain JS value
-with fromJs() — got a plain JS object` instead of `got undefined`. Convert with `fromJs()`.
-
-**One export changed shape.** `clockIn` took a unit id as its **second positional parameter**,
-ahead of the options object:
-
-```ts
-clockIn(checkpoint: string, unitId: string | null = null, options: ClockOptions = {}): PyValue
-```
-
-A caller who wrote `clockIn(path, { now })` must now write `clockIn(path, null, { now })`, and
-`clockIn(path, 'U3')` briefs a named ready unit. TypeScript rejects the old shape at the type;
-plain JavaScript does not — the object lands in the id slot, the call asks for a unit named
-`[object Object]`, and `now` is dropped, which is a wrong answer rather than an error.
-`clockOut` is unchanged. The reasoning and the measurement behind it are in
-[docs/porting.md → The published export surface](https://github.com/Ink01101011/bantamkit/blob/main/docs/porting.md#the-published-export-surface-and-the-one-break-in-it);
-`docs/` is not in the npm tarball (`files: ["dist", "assets"]`), which is why the migration line
-is repeated here.
-
-**Rerun the whole table.** From a clone, in `runtime-ts/`:
-
-```sh
-npm pack --pack-destination /tmp/bk
-mkdir -p /tmp/bk/consumer/node_modules/bantamkit-mcp
-tar -xzf /tmp/bk/bantamkit-mcp-*.tgz -C /tmp/bk/consumer/node_modules/bantamkit-mcp --strip-components=1
-printf '{"name":"c","private":true,"type":"module"}' > /tmp/bk/consumer/package.json
-cd /tmp/bk/consumer && node -e "import('bantamkit-mcp').then((m) => console.log(Object.keys(m).length))"
-```
-
-It prints `141`, with no `npm install` and nothing fetched: `dist/index.js` pulls in none of the
-server code, so the one runtime dependency is never reached. The 28 type-only exports are in the
-same tarball — from `/tmp/bk/consumer`:
-
-```sh
-node -e "const t=require('fs').readFileSync('node_modules/bantamkit-mcp/dist/index.d.ts','utf8');console.log([...t.matchAll(/export type \{([^}]*)\}/g)].flatMap((m) => m[1].split(',')).map((x) => x.trim()).filter(Boolean).length)"
-```
-
-Both numbers move whenever `src/index.ts` does, which is why they are quoted with the command
-that prints them rather than kept in prose.
+- **The store.** Facts live under `.bantamkit/memory`, deduped and held to a byte budget.
+  `memory_save` and `memory_recall` do the work; `memory_compact` and `memory_dream` keep the store
+  tidy.
+- **The layers.** Recall reads the project store, any stores you grant in `.bantamkit/config.yaml`,
+  and your profile store `~/.bantamkit/memory`. Saves go to the project store.
+- **The installer.** `--install` backs up any file it edits and never prompts.
+- **The hooks.** `--install-hooks` puts the memory index in front of each new session, surfaces
+  matching facts on each prompt, mirrors each fact Claude Code writes into its own auto-memory into
+  the project store (one way, new writes only), and nudges a save at the end of a long session that
+  saved nothing ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
+- **More than memory.** JSON Schema validation, a token ledger read off the host's transcripts, a
+  skill-catalogue audit, and workflow tools that plan and hand off multi-step jobs. The rules of a
+  job come from [ex-workflow](https://github.com/Ink01101011/ex-workflow)
+  ([docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md)).
+- **Offline.** The kept install records node and `cli.js` by absolute path.
+- **Same answers as the Python server.** The Python server serves the same 22 tools, three prompts
+  (`bantamkit_status`, `skill_audit`, `skill_propose`) and two resource templates, and reads and
+  writes the same memory store. Every surface is compared between both runtimes by a conformance
+  suite (`node tools/conformance/run.mjs --all` in the repository), and every intentional
+  difference is written down as a ruling.
+- **One source.** This package's TypeScript is where the core logic is written.
+  [crabpot](https://github.com/Ink01101011/crabpot), a Rust compiler in its own repository, compiles
+  it to the Python package's modules; nothing of that runs or ships here.
 
 ## 🧪 Development
 
@@ -620,8 +636,9 @@ node tools/conformance/npx-cold-start.mjs --offline    # + the no-network arms (
 
 The conformance harness shells out to a CPython for the reference side. That is a
 **development-time** dependency of the test tooling; nothing under `tools/` ships, and
-`files: ["dist", "assets"]` is the whole published surface. Runtime dependencies: exactly one,
-`@modelcontextprotocol/sdk`, pinned to `1.32.2`. 1.31.0 was the first release outside advisory
+`files: ["dist", "assets"]` is the whole published surface. Runtime dependencies: exactly two, both
+pinned. `ex-workflow` `1.5.1` is the engine of the `workflow_*` tools, and
+`@modelcontextprotocol/sdk` is at `1.32.2`. SDK 1.31.0 was the first release outside advisory
 GHSA-6qxp-vccf-f47h (`>= 1.12.0, < 1.31.0`, the SDK's OAuth client); 1.32.0 is the first outside
 GHSA-22jm-h49p-29qw, GHSA-46jr-4wx8-v453, GHSA-6prh-2h8m-c8cw and GHSA-rvq5-wwqv-78pq
 (experimental tasks, HTTP request memory, cross-origin redirects, bearer-token audience). None is

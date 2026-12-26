@@ -413,8 +413,25 @@ _AS7_FUNCTIONS = frozenset({
     "_running_package_file",
     "_install_once",
     "current_install",
-    "_install_source_condition",
-    "_current_install_or_none",
+})
+# The two that stayed in `mcpserver.py` when the others moved to `_mcp_identity.py`.
+_AS7_IN_MCPSERVER = frozenset(
+    {"_install_source_condition", "_condition", "_current_install_or_none"}
+)
+# What the compiled half (`_core`) may take from the adapters: files, paths, a hash, one variable.
+_CORE_ADAPTERS = frozenset({
+    "PATH_SEP",
+    "as_py_os_error",
+    "create_hash",
+    "directory_entries",
+    "hash_hex",
+    "path_bytes",
+    "process_env",
+    "py_join",
+    "py_os_error_text",
+    "read_file_sync",
+    "sorted_path_parts",
+    "stat_sync",
 })
 _AS7_ALLOWED = frozenset({
     "Install",
@@ -423,10 +440,15 @@ _AS7_ALLOWED = frozenset({
     "Condition",
     "Path",
     "_Undetermined",
+    "_condition",
+    "_core",
+    "_status_core",
+    "_status_read",
     "_derive_install",
     "_direct_url_record",
     "_dist_owns",
     "_file_url_path",
+    "_install",
     "_install_once",
     "_is_within",
     "_normalized_project_name",
@@ -437,6 +459,9 @@ _AS7_ALLOWED = frozenset({
     "lru_cache",
     "metadata",
     "unquote",
+    # J90-P8F: `Path.exists()`/`is_file()`/`resolve()` and `json.loads` as CPython 3.12 answers
+    # them, on every interpreter. `bantamkit/stdlib312.py` imports the standard library alone.
+    "_stdlib312",
 })
 
 
@@ -552,18 +577,37 @@ def test_no_path_this_unit_added_can_reach_the_network(monkeypatch):
     """
     import ast
 
-    from bantamkit import mcpserver
+    from bantamkit import _mcp_identity, mcpserver
+    from bantamkit._generated import identitycore, statuscore
 
-    source = Path(mcpserver.__file__).read_text(encoding="utf-8")
-    seen = _names_reached_by(source, _AS7_FUNCTIONS, set(vars(mcpserver)))
-    tree = ast.parse(source)
+    for module, functions in ((_mcp_identity, _AS7_FUNCTIONS), (mcpserver, _AS7_IN_MCPSERVER)):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        seen = _names_reached_by(source, functions, set(vars(module)))
+        tree = ast.parse(source)
 
-    assert _AS7_FUNCTIONS <= {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}, (
-        "a function this node claims to cover was renamed or removed"
-    )
-    assert seen <= _AS7_ALLOWED, (
-        f"a new name reached the offline diagnosis path: {sorted(seen - _AS7_ALLOWED)}"
-    )
+        assert functions <= {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}, (
+            "a function this node claims to cover was renamed or removed"
+        )
+        assert seen <= _AS7_ALLOWED, (
+            f"a new name reached the offline diagnosis path: {sorted(seen - _AS7_ALLOWED)}"
+        )
+
+    # A compiled module may be an extension: its text is the `.py` beside it.
+    core = Path(identitycore.__file__).with_name("identitycore.py").read_text(encoding="utf-8")
+    imported = {
+        node.module: {alias.name for alias in node.names}
+        for node in ast.parse(core).body
+        if isinstance(node, ast.ImportFrom)
+    }
+    assert imported.keys() == {"crabpot_runtime", "_crabpot_adapters", "assets"}
+    assert imported["_crabpot_adapters"] <= _CORE_ADAPTERS
+    # What the status decisions reach: the runtime, one number of the store and the text cleaner.
+    status = Path(statuscore.__file__).with_name("statuscore.py").read_text(encoding="utf-8")
+    assert {n.module for n in ast.parse(status).body if isinstance(n, ast.ImportFrom)} == {
+        "crabpot_runtime",
+        "store",
+        "textutil",
+    }
 
 
 def test_the_network_gate_sees_every_shape_a_person_would_write():

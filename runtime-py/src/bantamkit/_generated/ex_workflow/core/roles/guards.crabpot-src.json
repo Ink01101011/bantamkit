@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"25c762310c494507e623aa1e40b40728e6ae6b4e9cb453c7718c82aec13adfa5","functions":[
+{"qualname":"require_capabilities","line":32,"text":null,"name":"requireCapabilities","length":3},
+{"qualname":"separation_lost","line":52,"text":null,"name":"separationLost","length":2},
+{"qualname":"can_do","line":60,"text":null,"name":"canDo","length":2},
+{"qualname":"require_cap","line":79,"text":null,"name":"requireCap","length":2}
+]}

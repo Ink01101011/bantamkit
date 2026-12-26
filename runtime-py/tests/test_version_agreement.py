@@ -47,6 +47,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -153,7 +154,22 @@ def test_a_real_mismatch_is_red(python, node):
     assert disagreement(python, node) is not None
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="publish.sh is a bash script")
+def _publish_bash():
+    if sys.platform != "win32":
+        return shutil.which("bash")
+    # PATH's bash.exe may be the WSL launcher. Git for Windows ships bash and awk together.
+    git = shutil.which("git")
+    if git:
+        bash = Path(git).resolve().parents[1] / "bin" / "bash.exe"
+        if bash.is_file():
+            return str(bash)
+    return None
+
+
+@pytest.mark.skipif(
+    _publish_bash() is None,
+    reason="without bash (Git Bash on Windows) the release script version mapping is unmeasured",
+)
 def test_the_mapping_is_publish_sh_s():
     """The mapping above and the one `publish.sh` runs give the same answer, read out of
     the script the way `tools/release/test_version_map.sh` reads it."""
@@ -166,7 +182,8 @@ def test_the_mapping_is_publish_sh_s():
         'for v in "$@"; do map_pep440_to_semver "$v"; done'
     )
     out = subprocess.run(
-        ["bash", "-c", program, "bash", str(PUBLISH_SH), *spellings],
+        [_publish_bash(), "-c", program, "bash", PUBLISH_SH.name, *spellings],
+        cwd=PUBLISH_SH.parent,
         capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout.splitlines()
     assert out == [pep440_to_semver(v) for v in spellings]

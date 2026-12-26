@@ -9,10 +9,12 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import random
 from collections import Counter
 from pathlib import Path
 
 import pytest
+from _workdone import done_here
 
 from bantamkit import skillmine
 from bantamkit.skillmine import Piece, Signature, doc_freq, meets, signature, similarity
@@ -362,6 +364,7 @@ def _wp(
     repo: str = REPO_A,
     tools: tuple[str, ...] = (),
     failure: str | None = None,
+    paths: frozenset[str] = frozenset(),
 ) -> Piece:
     return Piece(
         id=pid,
@@ -372,6 +375,7 @@ def _wp(
         tools=tools,
         ok=ok,
         failure=failure,
+        paths=paths,
     )
 
 
@@ -432,9 +436,10 @@ def test_session_bar_at_four_and_five() -> None:
     assert got["bravo"]["bar"] == 5 and not got["bravo"]["auto_eligible"]
 
 
-def test_auto_bar_is_twice_the_bar() -> None:
+def test_auto_bar_is_twice_the_bar_and_only_of_sessions() -> None:
     sw = _by_word(skillmine.mine(_corpus([("alpha", 5, 0), ("bravo", 6, 0)], fillers=8), None, NOW))
-    assert not sw["alpha"]["auto_eligible"] and sw["bravo"]["auto_eligible"]
+    assert not sw["alpha"]["auto_eligible"] and not sw["bravo"]["auto_eligible"]
+    assert sw["bravo"]["eligible"] and sw["bravo"]["auto_bar"] == 6
     se = _by_word(
         skillmine.mine(_corpus([("alpha", 9, 0), ("bravo", 10, 0)], "session", 4), None, NOW)
     )
@@ -569,6 +574,44 @@ def test_steps_are_ngrams_in_half_the_successes_in_order() -> None:
     ] + [_wp(f"z/{i}", f"filler{i}", source="session") for i in range(6)]
     c = [c for c in skillmine.cluster(pieces) if len(c.members) == 5][0]
     assert c.steps == ("Read>Edit", "Read>Edit>Bash", "Edit>Bash")
+
+
+def _every_leader(pieces: list[Piece]) -> list[list[str]]:
+    """The rule word for word: every leader is compared, the most alike of those at the bar wins,
+    the older on a tie."""
+    groups: list[list[Piece]] = []
+    df, n = skillmine.doc_freq(pieces)
+    for p in pieces:
+        best, most = None, 0.0
+        for g in groups:
+            num, den = skillmine.similarity(*(skillmine.signature(x, df, n) for x in (g[0], p)))
+            if 2 * num >= den and num / den > most:
+                best, most = g, num / den
+        if best is None:
+            groups.append([p])
+        else:
+            best.append(p)
+    return sorted([m.id for m in g] for g in groups)
+
+
+def test_a_piece_joins_the_leader_that_a_look_at_every_leader_finds() -> None:
+    rng = random.Random(5)
+    joined = 0
+    for _ in range(60):
+        pieces = [
+            _wp(
+                f"{i:02}",
+                " ".join(f"word{rng.randrange(9)}" for _ in range(rng.randrange(6))),
+                paths=frozenset(
+                    f"src/p{rng.randrange(9)}" for _ in range(rng.choice([0, 0, 1, 2]))
+                ),
+            )
+            for i in range(30)
+        ]
+        got = sorted([m.id for m in c.members] for c in skillmine.cluster(pieces))
+        assert got == _every_leader(pieces)
+        joined += 30 - len(got)
+    assert joined > 100
 
 
 def test_leader_ties_go_to_the_older_cluster() -> None:
@@ -959,6 +1002,39 @@ def test_a_prompt_is_cut_to_evidence_prompt_chars(tmp_path: Path) -> None:
     assert p["prompt"] == "😀" * 400 + "a" * 100
 
 
+def test_a_job_unit_counts_when_its_last_run_ended_on_this_machine(tmp_path: Path) -> None:
+    home, repo = _home(tmp_path)
+    sw = repo / ".shiftwork"
+    sw.mkdir()
+
+    def put(job: str, units: list[tuple[str, str, str]], when: int) -> None:
+        (sw / f"checkpoint-{job}.json").write_text(_ckpt(job, units), encoding="utf-8")
+        ledger = "".join(_line(u[0], "done", _ts(when + i)) + "\n" for i, u in enumerate(units))
+        (sw / f"checkpoint-{job}.json.log.jsonl").write_text(ledger, encoding="utf-8")
+
+    def mined() -> list[tuple[str, str]]:
+        cache = MinerCache.for_home(home)
+        got = miner_pieces(home, repo, ClaudeCodeAdapter(), parse_now(NOW), cache)
+        return [(p.id, p.prompt) for p in got]
+
+    own = [("U1", "port it", "b.md")]
+    (repo / "b.md").write_text("the brief\n", encoding="utf-8")
+    put("job9", own, 3)
+    done_here(home, repo)
+    ((uid, prompt),) = mined()
+    assert uid == "job9/U1" and prompt.startswith("port it\n") and "the brief" in prompt
+    # another job, and another unit of the same job, that no run ended here
+    put("job8", own, 3)
+    put("job9", [*own, ("U2", "port that", "b.md")], 3)
+    assert mined() == [("job9/U1", prompt)]
+    # a brief that is another one now is left out, and its unit still counts
+    (repo / "b.md").write_text("words of another\n", encoding="utf-8")
+    assert mined() == [("job9/U1", "port it")]
+    # the same unit with another end is not the run that ended here
+    put("job9", own, 4)
+    assert mined() == []
+
+
 def test_miner_pieces_adds_the_window_repo_tops(tmp_path: Path) -> None:
     home, repo = _home(tmp_path)
     _T(SID, str(repo / "src")).prompt(_ts(1), "fix").call(_ts(2), "Read", {}, "t").write(
@@ -972,9 +1048,15 @@ def test_miner_pieces_adds_the_window_repo_tops(tmp_path: Path) -> None:
     (sw / "checkpoint-job9.json.log.jsonl").write_text(ledger, encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    cache = MinerCache.for_home(home)
-    got = miner_pieces(home, elsewhere, ClaudeCodeAdapter(), parse_now(NOW), cache)
-    assert [(p.source, p.id) for p in got] == [("shiftwork", "job9/U1"), ("session", "sa1b2c3d4#1")]
+
+    def pieces() -> list[tuple[str, str]]:
+        cache = MinerCache.for_home(home)
+        got = miner_pieces(home, elsewhere, ClaudeCodeAdapter(), parse_now(NOW), cache)
+        return [(p.source, p.id) for p in got]
+
+    assert pieces() == [("session", "sa1b2c3d4#1")]
+    done_here(home, repo)
+    assert pieces() == [("shiftwork", "job9/U1"), ("session", "sa1b2c3d4#1")]
 
 
 @pytest.mark.parametrize(
@@ -1068,7 +1150,14 @@ def test_tokenize_label_drops_function_words_digits_and_single_letters() -> None
     # keywords, and the [skill] layer matched prompts on them.
     text = "If the tools are deferred, load ONE ToolSearch call for 2026 job73 C v2 x86"
     assert skillmine.tokenize_label(text) == [
-        "tools", "deferred", "load", "toolsearch", "call", "job73", "v2", "x86",
+        "tools",
+        "deferred",
+        "load",
+        "toolsearch",
+        "call",
+        "job73",
+        "v2",
+        "x86",
     ]
 
 
@@ -1268,3 +1357,138 @@ def test_proposal_record_carries_triggers() -> None:
     # the 6-filler corpus: every bravo phrase is in 3 of 9 pieces, over 1/8, so none
     doc = skillmine.mine(_corpus([("bravo", 3, 0)]), None, NOW)
     assert _by_word(doc)["bravo"]["triggers"] == []
+
+
+def test_j94_8p_respellings_answer_as_before_on_their_edges() -> None:
+    # J94-8P: `cutTags` (the text up to the first `>` looked up), `heredocAt` (one anchored
+    # pattern) and the trigger order (keys compared by code point) answer as before on the edges
+    # their new forms could get wrong (Node's answers at e3e5c2aa); mirrored in skillmine.test.mjs.
+    clean = [
+        "a <system-reminder>x</system-reminder> b",
+        "<local-command-stdout>x",
+        "<local-command-caveat>x</local-command-caveat>y<local-command-stderr>z",
+        "<browser_instruction>q</browser_instruction>w",
+        "a <b <system-reminder>c</system-reminder> d",
+        "x < y and <system-reminder> z",
+        "<<system-reminder>>x</system-reminder>>",
+        "p < q",
+        "a > b <ide_selection>s</ide_selection> c",
+        "<system-reminder >x</system-reminder>",
+        "<System-reminder>x</System-reminder>y",
+        "<system-reminder>a</system-reminder><system-reminder>b",
+        "<x" + "y" * 30 + "> <task-notification>t</task-notification>",
+        "<ide_opened_file>😀</ide_opened_file>ก<ide_diagnostics>",
+    ]
+    assert [skillmine.clean_prompt(t) for t in clean] == [
+        "a  b",
+        "",
+        "y",
+        "w",
+        "a <b  d",
+        "x < y and",
+        "<>",
+        "p < q",
+        "a > b  c",
+        "<system-reminder >x</system-reminder>",
+        "<System-reminder>x</System-reminder>y",
+        "",
+        "<xyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy>",
+        "\u0e01",
+    ]
+    commits = [
+        "git commit -m \"$(cat <<'EOF'\nfeat: a\n\nbody\nEOF\n)\"",
+        'git commit -m "$(cat <<"EOF"\nfeat: b\nEOF\n)"',
+        'git commit -m "$(cat <<EOF\nfeat: c\nEOF\n)"',
+        'git commit -m "$(cat <<-  EOF  \nfeat: d\n  EOF\n)"',
+        'git commit -m "$(cat <<\'EOF"\nfeat: e\nEOF\n)"',
+        "git commit -m \"$(cat <<'EOF' x\nfeat: f\nEOF\n)\"",
+        'git commit -m "$(cat <<1EOF\nfeat: g\n1EOF\n)"',
+        "git commit -m \"$(cat <<''\nfeat: h\n)\"",
+        "git commit -m $(cat <<E_1\nfeat: i\nE_1\n)",
+        "git commit -m \"$(cat\t<<\t'T'\t\nfeat: j\nT\n)\"",
+        'git commit -m "$(cat <<EOF',
+        'git commit -m "$(cat <<EOFé\nfeat: k\n)"',
+        'git commit -m "$(cat <EOF\nfeat: l\nEOF\n)"',
+    ]
+    assert [skillmine.commit_subject(t) for t in commits] == [
+        "feat: a",
+        "feat: b",
+        "feat: c",
+        "feat: d",
+        "$(cat <<'EOF",
+        "$(cat <<'EOF' x",
+        "$(cat <<1EOF",
+        "$(cat <<''",
+        "feat: i",
+        "feat: j",
+        "$(cat <<EOF",
+        "$(cat <<EOF\u00e9",
+        "$(cat <EOF",
+    ]
+    noise = [_tp(10 + i, f"n{i} m{i}") for i in range(30)]
+    for prompt, want in (
+        (
+            lambda i: "a bc ab c zz yy ab cd a bcd",
+            ["ab cd bcd", "ab zz yy", "bc ab zz", "yy ab cd", "zz yy ab"],
+        ),
+        (
+            lambda i: f"ข้อ ความ ab abc ab ab x{i}",
+            [
+                "ab abc ab",
+                "abc ab ab",
+                "\u0e02\u0e49\u0e2d \u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21",
+                "\u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21 ab",
+                "\u0e27\u0e32\u0e21 ab abc",
+            ],
+        ),
+    ):
+        members = [_tp(i, prompt(i)) for i in range(3)]
+        df, n = skillmine.phrase_doc_freq(members + noise)
+        assert list(skillmine.cluster_triggers(members, df, n)) == want
+
+
+def test_similarity_reads_each_signature_as_it_is_now() -> None:
+    # J94-8P: the shim keeps each frozen `Signature`'s JS form; a signature holding mutable sets is
+    # read afresh on every call (it cannot be a cache key), and equal signatures answer alike.
+    a = Signature({"x", "y"}, {"x y"}, {"p"})  # type: ignore[arg-type]
+    b = Signature(frozenset({"x"}), frozenset(), frozenset({"p"}))
+    c = Signature(frozenset({"x"}), frozenset(), frozenset({"p"}))
+    d = Signature(frozenset({"x", "q"}), frozenset({"x q"}), frozenset())
+    assert similarity(a, b) == (1, 2)
+    a.keywords.add("z")  # type: ignore[attr-defined]
+    assert similarity(a, b) == (5, 12)
+    assert [similarity(b, c), similarity(c, c), similarity(b, d), similarity(d, b)] == [
+        (1, 1), (1, 1), (1, 4), (1, 4),
+    ]  # fmt: skip
+
+
+def test_share_cut_at_exactly_one_half_keeps_and_one_fewer_drops() -> None:
+    # J94-8P: the share's right-hand product is computed once; 2 of 4 successes is exactly 1/2.
+    for k, want in ((2, ("gamma delta",)), (1, ())):
+        members = [_tp(i, "gamma delta") for i in range(k)]
+        members += [_tp(5 + i, f"other{i} thing{i}") for i in range(4 - k)]
+        noise = [_tp(10 + i, f"noise item{i}") for i in range(30)]
+        df, n = skillmine.phrase_doc_freq(members + noise)
+        assert skillmine.cluster_triggers(members, df, n) == want
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symlinks and POSIX modes")
+@pytest.mark.parametrize("which", ["proposals", "cache"])
+def test_a_link_planted_at_a_guessable_temp_name_is_not_written_through(
+    tmp_path: Path, which: str
+) -> None:
+    cache = MinerCache.for_home(tmp_path)
+    file = skillmine.proposals_path(tmp_path) if which == "proposals" else Path(cache.path)
+    victim = tmp_path / "user.md"
+    victim.write_text("keep", encoding="utf-8")
+    file.parent.mkdir(parents=True)
+    planted = Path(f"{file}.{os.getpid()}.tmp")
+    planted.symlink_to(victim)
+    if which == "proposals":
+        skillmine.write_proposals(tmp_path, skillmine.mine([], None, NOW))
+    else:
+        cache.save()
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert planted.is_symlink()
+    assert not file.is_symlink() and file.stat().st_mode & 0o777 == 0o600
+    assert sorted(file.parent.iterdir()) == sorted([file, planted])

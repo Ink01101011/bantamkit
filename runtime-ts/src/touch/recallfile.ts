@@ -8,10 +8,15 @@
  * Slices and comparisons are by CODE POINT, as Python's are: `ts[:10]`, `sha[:7]`, the
  * ambiguous names' sort and the weak edges' name tie-break.
  */
+import { pyHome } from '../memory/pyfs.js';
+import { utcNow } from '../memory/store.js';
 import { USAGE_HALF_LIFE_DAYS, parseTs } from '../memory/usage.js';
-import { cmpCodepoint, pyStrip } from '../pysem.js';
+import { cmpCodepoint, pyPow, pyStrip } from '../pysem.js';
+import { type GraphLayer, TouchGraph } from './graph.js';
+import { TouchLog } from './log.js';
 import { FileSet, shortestSuffix } from './refs.js';
-import { git, type Repo } from './repo.js';
+import { findRepo, git, lsFiles, type Repo } from './repo.js';
+import { oneLine } from '../textutil.js';
 
 export const RECALL_NEEDS_QUERY_OR_FILE = 'memory_recall needs a query or a file.';
 export const FILE_NOT_IN_REPO =
@@ -23,16 +28,26 @@ export const QUERY_IGNORED = '(query ignored: file was given)';
 export const AMBIGUOUS_SHOWN = 5;
 const TOUCH = new Set(['read', 'edit', 'write', 'folded']);
 
-/** `str.format` for these sentences: each `{key}` once, replaced literally (no `$` patterns). */
+/**
+ * `str.format` for these sentences: each `{key}` once, replaced literally (no `$` patterns). A
+ * split by the grouped placeholder puts each key at an odd index (crabpot lowers no replace
+ * callback; the same matches, left to right).
+ */
 export function fill(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{([a-z]+)\}/g, (whole, key: string) => (Object.hasOwn(values, key) ? String(values[key]) : whole));
+  const parts = template.split(/\{([a-z]+)\}/);
+  let out = parts[0]!;
+  for (let i = 1; i < parts.length; i += 2) {
+    const key = parts[i]!;
+    out += (Object.hasOwn(values, key) ? String(values[key]) : `{${key}}`) + parts[i + 1]!;
+  }
+  return out;
 }
 
 const cpSlice = (s: string, n: number): string => [...s].slice(0, n).join('');
 
 /** The argument as `FileSet.matches` takes it: stripped, `\` read as `/` (a Windows path). */
 export function normalizeFile(file: string): string {
-  return pyStrip(file).replaceAll('\\', '/');
+  return pyStrip(file).split('\\').join('/');
 }
 
 /** `FILE_AMBIGUOUS`: the matches' shortest suffixes by code point, the first five, `(+k)`. */
@@ -67,7 +82,7 @@ export function historyLine(repo: Repo, p: string, rows: ReadonlyArray<Record<st
     const subject = at < 0 ? '' : body.slice(at + 1);
     if (sha) line += `; last commit ${cpSlice(sha, 7)} ${subject}`;
   }
-  return line;
+  return oneLine(line);
 }
 
 interface LinkGraph {
@@ -92,7 +107,7 @@ export function linkedNames(graph: LinkGraph, p: string, now: string): string[] 
       for (const ts of stamps) {
         const t = typeof ts === 'string' ? parseTs(ts) : NaN;
         if (Number.isNaN(t)) continue; // not a ledger stamp: no use
-        w += Math.pow(0.5, Math.max(0.0, (tNow - t) / 1000 / 86400.0) / USAGE_HALF_LIFE_DAYS);
+        w += pyPow(0.5, Math.max(0.0, (tNow - t) / 1000 / 86400.0) / USAGE_HALF_LIFE_DAYS);
       }
       weak.push([w, fact]);
     }
@@ -100,4 +115,41 @@ export function linkedNames(graph: LinkGraph, p: string, now: string): string[] 
   weak.sort((a, b) => b[0] - a[0] || cmpCodepoint(a[1], b[1]));
   for (const [, f] of weak) out.push(f);
   return out;
+}
+
+/**
+ * What `Memory.recallFile` reads off the repository for one `file`: `said` when the call ends in
+ * one of this module's sentences (no repository, no tracked match, several), else `null` with the
+ * history line, the linked fact names in order, and `none`, the reply when no layer holds any of
+ * them. Moved out of `component.ts` statement for statement (#316 G3 U4, J89-6) so the compiled
+ * component reaches the working directory, the repository, the touch graph, the touch log and git
+ * through one adapter row: the touch modules are not compiled, and the Python adapter makes the
+ * same calls on the reference's functions (`Memory.recall_file`'s), in the same order.
+ */
+export function fileLinks(
+  file: string,
+  layers: readonly GraphLayer[],
+): { said: string | null; history: string; names: string[]; none: string } {
+  const ended = (said: string) => ({ said, history: '', names: [], none: '' });
+  let cwd: string | null;
+  try {
+    cwd = process.cwd();
+  } catch {
+    cwd = null;
+  }
+  const repo = cwd === null ? null : findRepo(cwd);
+  if (repo === null) return ended(FILE_NOT_IN_REPO);
+  const home = pyHome();
+  const loaded = new TouchGraph(home, repo).load(layers);
+  const graph = loaded ?? { files: lsFiles(repo) ?? [], strong: {}, weak: {} };
+  const fs = new FileSet(graph.files.filter((f): f is string => typeof f === 'string'));
+  const want = normalizeFile(file);
+  const found = fs.matches(want);
+  if (found.length === 0) return ended(fill(FILE_UNKNOWN, { file: want }));
+  if (found.length > 1) return ended(ambiguous(want, found, fs));
+  const p = found[0]!;
+  const suffix = shortestSuffix(p, fs);
+  const history = historyLine(repo, p, new TouchLog(home, repo.id).read(), suffix);
+  const names = linkedNames(graph, p, utcNow());
+  return { said: null, history, names, none: `${history}\n\n${fill(FILE_NO_FACTS, { suffix })}` };
 }

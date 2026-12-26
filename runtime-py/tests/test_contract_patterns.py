@@ -69,8 +69,9 @@ def test_a_construct_outside_the_shared_dialect_is_answered_eagerly(pattern):
 
 def test_the_default_flag_and_a_broken_pattern_are_not_the_refusal():
     assert schema_error('{"s": "a"}', s_of("(?u)^a$")) is None
-    assert not contract._pattern_unsupported("(")  # left to check_schema, which raises
-    with pytest.raises(Exception, match="regex"):
+    assert not contract._pattern_unsupported("(")  # left to the schema check, which raises
+    # F18 (J103-D6): the port's sentence on both runtimes (`jsonschema`'s was "is not a 'regex'").
+    with pytest.raises(Exception, match="is not a regular expression: missing \\), unterminated"):
         schema_error('{"n": 1}', s_of("("))
 
 

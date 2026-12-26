@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"be35b297267d7386d6b3e290141b2f9c2160a6f40b27acb8f6a1c40640e4cbbd","functions":[
+{"qualname":"core_rules_for","line":33,"text":null,"name":"coreRulesFor","length":1},
+{"qualname":"core_rules_for.<locals>._js_fn0","line":34,"text":null,"name":"check","length":2},
+{"qualname":"core_rules_for.<locals>._js_fn1","line":39,"text":null,"name":"check","length":2}
+]}

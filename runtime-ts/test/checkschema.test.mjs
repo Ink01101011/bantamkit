@@ -119,7 +119,7 @@ test('a schema that IS a schema still answers, and the answer is unchanged', () 
     "JSON does not match schema at 'a': 'x' is not of type 'integer'",
   );
   // Every tool asset ships its own parameter block through this path on every call.
-  for (const tool of ['memory_save', 'memory_recall', 'shiftwork_clock_out', 'validate_json']) {
+  for (const tool of ['memory_save', 'memory_recall', 'workflow_complete', 'validate_json']) {
     const parameters = assets.loadToolAsset(tool)['parameters'];
     assert.doesNotThrow(() => pyjsonschema.checkSchema(pyjson.fromJs(parameters)));
   }
@@ -239,6 +239,25 @@ test('an asset that is not UTF-8 raises CPython\'s decode message, not U+FFFD', 
     else process.env.BANTAMKIT_ASSETS = saved;
     rmSync(bed, { recursive: true, force: true });
   }
+});
+
+// J103-D8: `posixpath.splitroot` keeps EXACTLY two leading separators as a root of their own,
+// `//` alone included. `'//'.split('/')` is three empty pieces, and counting them read `//` as
+// three separators (`/`). The differential half is `tools/conformance/suites/store.mjs`, case
+// `PurePosixPath with exactly two leading separators (J103-D8)`.
+test('PurePosixPath: `//` alone is a root of its own, `///` is not', { skip: process.platform === 'win32' }, () => {
+  assert.equal(pyfs.pyJoin('//'), '//');
+  assert.equal(pyfs.pyJoin('//.'), '//');
+  assert.equal(pyfs.pyJoin('//', 'facts'), '//facts');
+  assert.equal(pyfs.pyJoin('/x', '//'), '//');
+  assert.equal(pyfs.pyJoin('//', '..', 'a'), '//../a');
+  assert.equal(pyfs.pyParent('//'), '//');
+  assert.deepEqual(pyfs.pyParents('//a/b'), ['//a', '//']);
+  assert.equal(pyfs.pyExpanduser('//'), '//');
+  assert.equal(pyfs.pyJoin('///'), '/');
+  assert.equal(pyfs.pyJoin('///a'), '/a');
+  assert.equal(pyfs.pyJoin('/'), '/');
+  assert.equal(pyfs.pyJoin(''), '.');
 });
 
 // ------------------------------------------------------- what Windows answers, from here

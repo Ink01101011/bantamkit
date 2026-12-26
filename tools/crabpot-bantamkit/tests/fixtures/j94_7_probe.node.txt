@@ -1,0 +1,12 @@
+{"tmpdir":"/tmp","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/x","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/x/","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/tmp","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/t","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/e","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/t","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/t","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"rel","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}
+{"tmpdir":"/a/./b/../c","made":true,"missing":"ENOENT","file":"ENOTDIR","readOnly":"EACCES"}

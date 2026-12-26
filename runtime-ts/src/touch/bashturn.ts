@@ -3,17 +3,18 @@
  * status` at Stop. A path already dirty before the turn is caught by its stat moving. Port of
  * `runtime-py/src/bantamkit/touch/bashturn.py`; `touch-turn` compares the two.
  *
- * `snapshot` reads `git status --porcelain=v1 -z -uall` into `path -> [xy, mtime_ns, size]`
+ * `snapshot` reads `git status --porcelain=v1 -z -uall` (`workStatus`) into `path -> [xy, mtime_ns, size]`
  * (`mtime_ns` the exact bigint as a decimal string, Python's `st_mtime_ns`; `"-"` and `-1`
  * when the path cannot be statted). A rename or copy entry keys on the destination. `changed`
  * sorts in code-point order, never UTF-16 order. The turn file's keys are written sorted, so
  * its bytes are the reference's `sort_keys=True` output. Maps, so a path named `__proto__` is
  * a key like any other.
  */
-import fs from 'node:fs';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
-import { workStatus, type Repo } from './repo.js';
+import { replaceFile } from '../storage/tempfile.js';
+import { joinParts, type Repo, workStatus } from './repo.js';
 
 export type Entry = [string, string, number];
 export type Snapshot = Map<string, Entry>;
@@ -34,7 +35,7 @@ export function snapshot(repo: Repo): Snapshot | null {
     const p = entry.slice(3);
     if (xy[0] === 'R' || xy[0] === 'C') i += 1; // the source path follows; key on the destination
     try {
-      const st = fs.statSync(path.join(repo.top, ...p.split('/')), { bigint: true });
+      const st = fs.statSync(joinParts(repo.top, p.split('/')), { bigint: true });
       snap.set(p, [xy, st.mtimeNs.toString(), Number(st.size)]);
     } catch {
       snap.set(p, [xy, '-', -1]);
@@ -73,20 +74,9 @@ function turnPath(stateDir: string, session: string): string {
 export function saveTurn(stateDir: string, session: string, snap: Snapshot, seq: number): void {
   const p = turnPath(stateDir, session);
   fs.mkdirSync(stateDir, { recursive: true });
-  const status: Record<string, Entry> = Object.create(null) as Record<string, Entry>;
-  for (const k of [...snap.keys()].sort(codePointCmp)) status[k] = snap.get(k)!;
-  const tmp = `${p}.${process.pid}.${Math.random().toString(16).slice(2, 10)}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify({ seq, status }));
-    fs.renameSync(tmp, p);
-  } catch (e) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* never written */
-    }
-    throw e;
-  }
+  // Own data properties in code-point order (a key `__proto__` included), as `fromEntries` makes them.
+  const status = Object.fromEntries([...snap.keys()].sort(codePointCmp).map((k) => [k, snap.get(k)!]));
+  replaceFile(p, JSON.stringify({ seq, status }));
 }
 
 export function loadTurn(stateDir: string, session: string): [number, Snapshot] | null {

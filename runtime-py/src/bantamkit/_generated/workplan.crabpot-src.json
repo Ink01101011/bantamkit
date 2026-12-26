@@ -1,0 +1,9 @@
+{"crabpot_function_sources":1,"source_sha256":"fecb8f428526bf07ee705438b491331e66e34aa3f3afaa937ac0adf92784f74e","functions":[
+{"qualname":"_refuse","line":59,"text":null,"name":"refuse","length":1},
+{"qualname":"_is_integer","line":63,"text":null,"name":"isInteger","length":1},
+{"qualname":"_plain_path","line":67,"text":null,"name":"plainPath","length":1},
+{"qualname":"touches_refusal","line":84,"text":null,"name":"touchesRefusal","length":2},
+{"qualname":"_read_nodes","line":95,"text":null,"name":"readNodes","length":1},
+{"qualname":"_cycle_path","line":142,"text":null,"name":"cyclePath","length":2},
+{"qualname":"plan","line":220,"text":null,"name":"plan","length":1}
+]}

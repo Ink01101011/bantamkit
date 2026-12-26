@@ -12,7 +12,7 @@
 # Edit this file, re-run the builder, never hand-edit a generated task.
 
 version: 1
-date: 2026-08-17
+date: "2026-08-17"
 
 surface:
   name: svc-ledger

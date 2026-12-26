@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from bantamkit.mcpstdio import lone_surrogate_argument, refusal_for
+from bantamkit.mcpstdio import lone_surrogate_argument
 from bantamkit.memory.component import Memory
 from bantamkit.memory.store import NAME_MAX_CHARS, MemoryStore, MemoryValidationError
 
@@ -248,29 +248,6 @@ def test_160_the_wire_refusal_names_the_argument_path():
     assert lone_surrogate_argument({"description": "pair \U0001f600"}) is None
 
 
-def test_160_only_a_served_tools_call_with_an_id_is_answered_by_the_reader():
-    line = (
-        '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"memory_save",'
-        '"arguments":{"description":"a\\ud800"}}}'
-    )
-    response = refusal_for(line, frozenset({"memory_save"}))
-    assert response is not None and response.id == 7
-    assert response.result == {
-        "content": [
-            {
-                "text": "Error executing tool memory_save: argument 'description' holds a "
-                "lone surrogate (U+D800), which is not text; nothing was done",
-                "type": "text",
-            }
-        ],
-        "isError": True,
-    }
-    assert refusal_for(line, frozenset({"memory_recall"})) is None  # not served: the SDK's
-    assert refusal_for(line.replace('"id":7,', ""), frozenset({"memory_save"})) is None
-    paired = line.replace("\\ud800", "\\ud83d\\ude00")
-    assert refusal_for(paired, frozenset({"memory_save"})) is None
-
-
 # ------------------------------------------------------------------ #119 recall half
 
 
@@ -372,13 +349,13 @@ def test_186_at_or_over_the_budget_the_note_says_every_save_is_refused(tmp_path)
         assert condition is not None and condition.sentence == (
             f"the memory index is {size} bytes of a {budget}-byte budget, so it is full and "
             "every save is refused until it is compacted — archive or shorten facts with "
-            "`python -m bantamkit.memory compact`."
+            "`bantamkit-memory compact`."
         )
     condition = _index_pressure_condition(_seeded(tmp_path / "c", size + 1))
     assert condition is not None and condition.sentence == (
         f"the memory index is {size} bytes of a {size + 1}-byte budget, so the next save is "
         "close to being refused — archive or shorten facts with "
-        "`python -m bantamkit.memory compact`."
+        "`bantamkit-memory compact`."
     )
 
 

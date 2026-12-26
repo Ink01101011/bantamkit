@@ -1,8 +1,7 @@
-"""#266 — a unit's subagent: clock_out records `agent_id`, the hook stamps use rows with it,
-and the X10 signals attribute those uses to the unit.
+"""#266 — a unit's subagent: the miner reads `agent_id` off an old clock-out line, the hook
+stamps use rows with it, and the X10 signals attribute those uses to the unit.
 
-Literals for the refusal, the ledger key and the use row; the disk byte-unchanged on a
-refusal. Spec: the #266 comment "Spec — #266, option (a)". `runtime-ts/test/unit-agent-id.test.mjs`
+Spec: the #266 comment "Spec — #266, option (a)". `runtime-ts/test/unit-agent-id.test.mjs`
 mirrors this file.
 """
 
@@ -13,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from bantamkit import shiftwork as ops
 from bantamkit import skillfile as sf
 from bantamkit import skillinstall as si
 from bantamkit import skillmine as sm
@@ -23,102 +21,6 @@ AGENT = "a9443875b21b8ca8f"  # the shape the probe of 2026-11-03 saw on a real r
 NOW = "2026-10-27T12:00:00.000Z"
 LATER = "2026-10-28T12:00:00.000Z"
 AFTER = "2026-10-27T13:00:00.000Z"
-
-
-def _write(tmp_path: Path) -> Path:
-    doc = {
-        "version": 1,
-        "job": {"id": "t266", "goal": "g", "done_definition": "d", "constraints": ["c"]},
-        "plan": {
-            "cursor": "A",
-            "units": [
-                {
-                    "id": u,
-                    "title": u,
-                    "brief_path": f"b/{u}.md",
-                    "status": "todo",
-                    "role": "implementer",
-                    "depends_on": [],
-                    "verify": "true",
-                }
-                for u in ("A", "B")
-            ],
-        },
-        "state": {
-            "repo": {"branch": "b", "head_sha": "0", "dirty": False},
-            "artifacts": [],
-            "external": [],
-        },
-        "history": [],
-        "retro": [],
-        "handoff": {"next_action": "go", "open_questions": [], "do_not": [], "notes": ""},
-    }
-    path = tmp_path / "checkpoint.json"
-    path.write_text(json.dumps(doc), encoding="utf-8")
-    return path
-
-
-def _out(path: Path, agent_id, accounting=None):
-    entry = {"unit": "A", "outcome": "done"}
-    return ops.clock_out(str(path), "A", "done", {}, entry, accounting, None, None, None, agent_id)
-
-
-def _ledger(path: Path) -> list[dict]:
-    log = Path(f"{path}.log.jsonl")
-    if not log.exists():
-        return []
-    return [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x]
-
-
-# ------------------------------------------------------------------ D1/D2: clock_out
-
-
-def test_the_agent_id_goes_on_the_accounting_line_and_nowhere_else(tmp_path):
-    path = _write(tmp_path)
-    assert _out(path, AGENT, {"tokens": 5, "duration_ms": 9})["result"] == "ok"
-    (line,) = _ledger(path)
-    assert line["agent_id"] == AGENT and line["tokens"] == 5
-    assert AGENT not in path.read_text(encoding="utf-8")  # never in the checkpoint
-
-
-def test_an_accounting_null_line_carries_it_too(tmp_path):
-    path = _write(tmp_path)
-    assert _out(path, AGENT)["result"] == "ok"
-    assert _ledger(path)[0]["agent_id"] == AGENT
-
-
-def test_without_one_the_line_is_todays(tmp_path):
-    path = _write(tmp_path)
-    assert _out(path, None)["result"] == "ok"
-    assert "agent_id" not in _ledger(path)[0]
-
-
-@pytest.mark.parametrize("bad", ["", "a" * 65, "a b", "a/b", "ä", "a\n", 7, ["a"]])
-def test_a_bad_agent_id_is_refused_and_nothing_is_written(tmp_path, bad):
-    path = _write(tmp_path)
-    before = path.read_bytes()
-    r = _out(path, bad)
-    assert r == {"result": "error", "reason": ops.AGENT_ID_REFUSAL}
-    assert ops.AGENT_ID_REFUSAL == (
-        "agent_id must be 1 to 64 characters, each a letter, a digit, - or _"
-    )
-    assert path.read_bytes() == before and _ledger(path) == []
-
-
-def test_sixty_four_characters_pass(tmp_path):
-    path = _write(tmp_path)
-    assert _out(path, "A-_9" * 16)["result"] == "ok"
-
-
-def test_a_self_reported_agent_id_is_a_reserved_key(tmp_path):
-    path = _write(tmp_path)
-    before = path.read_bytes()
-    r = _out(path, None, {"tokens": 1, "duration_ms": 1, "agent_id": AGENT})
-    assert r["reason"] == (
-        "unit A in role implementer reported an accounting line "
-        "that sets the runtime's own keys: agent_id"
-    )
-    assert path.read_bytes() == before and _ledger(path) == []
 
 
 # -------------------------------------------------------------------- D3: the use row
@@ -289,11 +191,12 @@ def _skill(home: Path) -> str:
     return (sf.skills_root(home) / "sk-one" / "SKILL.md").read_text(encoding="utf-8")
 
 
-def test_a_use_inside_a_blocked_unit_is_a_pitfall_citing_the_unit(home):
+def test_a_use_inside_a_blocked_unit_is_a_proposed_pitfall_citing_the_unit(home):
     units = [_unit("job9/U1", False, failure="blocked on the lexer\nmore")]
     events, state = _improve(home, {"units": units, "uses": [_use()]})
-    assert events == ["improved skill sk-one to v2", "proposed a change to sk-one"]
-    doc = sf.parse_skill(_skill(home))
+    assert events == ["proposed a change to sk-one"]
+    assert "lexer" not in _skill(home)
+    doc = sf.parse_skill(state["skills"]["sk-one"]["proposal"]["text"])
     assert "## Pitfalls\n\n- [job9/U1] blocked on the lexer\n\n## Example" in doc.body
     assert doc.metadata["bantamkit-evidence"] == "job1/U1,job9/U1"
 

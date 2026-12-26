@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/bantamkit-logo.png" alt="bantamkit logo: a rooster" width="180"></p>
+
 # bantamkit — memory MCP server for Claude Code, Cursor, VS Code Copilot and Claude Desktop
 
 [![npm version](https://img.shields.io/npm/v/bantamkit-mcp?logo=npm&label=npm)](https://www.npmjs.com/package/bantamkit-mcp)
@@ -8,11 +10,19 @@
 [![npm downloads](https://img.shields.io/npm/dm/bantamkit-mcp?label=npm%20downloads)](https://npm-stat.com/charts.html?package=bantamkit-mcp)
 [![PyPI downloads](https://img.shields.io/pypi/dm/bantamkit?label=PyPI%20downloads)](https://pypistats.org/packages/bantamkit)
 
+Coding agents forget everything when the session ends, so you explain the same preferences,
+decisions and fixes every time.
+
 **Give your coding agent a memory that outlasts the session.** bantamkit is an MCP server: the
 agent saves what is worth keeping — a preference you stated, a decision, the fix that worked —
 and recalls it next session instead of asking you again. It works with **Claude Code**, **Claude
 Desktop**, **Cursor**, **GitHub Copilot in VS Code** and any stdio MCP client. Install it once
 from **npm** or **PyPI**; after that it starts **offline**.
+
+<p align="center"><img src="docs/images/bantamkit-hero.png" alt="Session 1: you say &quot;use pnpm&quot; and the agent calls memory_save. Session 2: the agent calls memory_recall and uses pnpm without asking. In between, the bantamkit MCP server keeps plain Markdown facts in three layers: project (.bantamkit/memory), granted (other stores, read-only) and profile (~/.bantamkit/memory). It works in Claude Code, Claude Desktop, Cursor, VS Code Copilot and any stdio MCP client." width="800"></p>
+
+In the picture: you say "use pnpm" once, the agent stores it with `memory_save`, and in the next
+session `memory_recall` brings it back, so the agent uses pnpm without asking.
 
 ## 🚀 Quick start
 
@@ -26,28 +36,14 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 
 ## ✨ What you get
 
-- **Memory that persists.** Facts are plain Markdown files under `.bantamkit/memory`, deduped
-  and held to a byte budget. `memory_save` and `memory_recall` do the work; `memory_compact` and
-  `memory_dream` keep the store tidy.
-- **Layered by default.** Recall reads the project store, any stores you grant in
-  `.bantamkit/config.yaml`, and your profile store `~/.bantamkit/memory`. Saves go to the
-  project store.
-- **One command per host.** `--install` writes the entry for Claude Code, Claude Desktop, Cursor
-  or VS Code Copilot, backs up any file it edits, and never prompts.
-- **Offline after one install.** Both install routes record the server by absolute path, so no
-  launch needs the network or your shell's PATH.
-- **Claude Code hooks, if you want them.** `--install-hooks` puts the memory index in front of
-  each new session, surfaces matching facts on each prompt, and nudges a save at the end of a
-  long session that saved nothing ([docs/hooks.md](docs/hooks.md)).
-- **More than memory.** JSON Schema validation, a token ledger read off the host's transcripts,
-  a skill-catalogue audit, and shift-work tools that plan and hand off multi-step jobs —
-  [the fifteen tools](#-what-it-serves).
-- **Two runtimes, one store.** Pure Node on npm and Python on PyPI read and write the same
-  files, and every surface is compared between both runtimes by a conformance suite
-  (`node tools/conformance/run.mjs --all`).
-- **A Python library for small models, too.** `pip install bantamkit` lifts small-model agents
-  (~1B–8B, any OpenAI-compatible endpoint): malformed output, unreviewed answers, forgotten
-  context and runaway loops are absorbed by code, and a bundled eval suite measures the uplift.
+- **Memory that persists:** facts are plain Markdown files you can read and edit.
+- **Layered recall:** the project store, the stores you grant, and your own profile store.
+- **One command per host:** `--install` sets up Claude Code, Claude Desktop, Cursor or VS Code Copilot.
+- **Offline after one install:** no launch needs the network or your shell's PATH.
+- **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](docs/hooks.md)).
+
+There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+[under the hood](#-under-the-hood).
 
 ## 📑 Contents
 
@@ -66,9 +62,10 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 | [Configuration](#-configuration) | Every flag and environment variable, with its default |
 | [Update](#-update) | `--update`, then restart the server |
 | [Troubleshooting](#-troubleshooting) | Timeouts, Connection closed, refusals, the wrong store |
-| [What it serves](#-what-it-serves) | 15 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
 | [Use it as a Python library](#-use-it-as-a-python-library) | `pip install bantamkit` and a minimal agent |
 | [Recommended defaults](#-recommended-defaults) | Which components to attach, measured on four models |
+| [Under the hood](#-under-the-hood) | The store, the hooks, one source for two runtimes |
 | [Documentation](#-documentation) | Every page under `docs/` |
 | [Repo layout](#-repo-layout) | What lives where |
 
@@ -128,6 +125,13 @@ bantamkit-mcp --install claude          # or claude-desktop, copilot, cursor
 needs the network. With no network at all, `pip download` a wheelhouse on a machine with the
 same OS, CPU architecture and Python version, then `pip install --no-index --find-links`:
 [steps](runtime-py/README.md#install-once-run-offline).
+
+There is one wheel, pure Python (`py3-none-any`), for every system and for CPython 3.11 and later.
+It needs no Rust and no C compiler: [the wheel](docs/install.md#the-wheel-and-the-compiled-build).
+
+**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run this release there. If something fails, open an
+[issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
 
 ## 🔌 Connect to a host
 
@@ -242,13 +246,13 @@ Flags go in the entry's `args`; environment variables in its `env` block (or
 | `--k K` | Default recall budget | `3` | `"--k", "5"` |
 | `--index-budget BYTES` | Memory index byte budget | `24000` | `"--index-budget", "32000"` |
 | `BANTAMKIT_EVENT_LOG` | Logs tool outcomes as JSONL | off; `on` → `<store>/events/mcp.jsonl`; other values are a path | `"env": {"BANTAMKIT_EVENT_LOG": "on"}` |
-| `BANTAMKIT_RETENTION` | The daily Retention job: deletes session read ledgers older than 7 days, folds log lines older than 30 days, archives closed `.shiftwork` jobs 7 days after they close (verified before delete). It does not stop the daily skill audit, which has its own switch (next row) | on; `off` (or `0`/`false`/`no`) turns it off | `"env": {"BANTAMKIT_RETENTION": "off"}` — [docs/storage.md](docs/storage.md#retention) |
+| `BANTAMKIT_RETENTION` | The daily Retention job: deletes session read ledgers older than 7 days, folds log lines older than 30 days, archives finished `.workflow` and `.shiftwork` jobs 7 days after they close (verified before delete). It does not stop the daily skill audit, which has its own switch (next row) | on; `off` (or `0`/`false`/`no`) turns it off | `"env": {"BANTAMKIT_RETENTION": "off"}` — [docs/storage.md](docs/storage.md#retention) |
 | `BANTAMKIT_SKILL_AUDIT` | The daily skill audit (#205): the same once-a-day child audits your skills and writes `~/.bantamkit/skill-audit.json`; `bantamkit_status` prints its last run. Its own switch: with `BANTAMKIT_RETENTION=off` and this on, the child still wakes once a day, audits, and deletes nothing. Off also silences the SessionStart skill-audit line, even over an older record; the `skill_audit` prompt still runs on request | on; `off` (or `0`/`false`/`no`) turns it off | `"env": {"BANTAMKIT_SKILL_AUDIT": "off"}` — [docs/storage.md](docs/storage.md#retention) |
-| `BANTAMKIT_SKILL_AUTO` | Skills from experience (#206): lets the daily run INSTALL a skill it mined (twice the bar, a gated draft, one a day, five live, 30 days of probation) and make the low-risk EDITS to installed skills (keyword widening, a Pitfalls line, a drafted description) and PROMOTE a skill used 3 times in 30 days to a native link, on its own. Off, the same work waits for you as proposals in the `skill_propose` prompt (a skill you approve there is promoted at once, #301); the judge still rolls back a change of bantamkit's that made things worse. `bantamkit_status`'s `skills:` line ends with `auto on` or `auto off (BANTAMKIT_SKILL_AUTO=on to opt in)` | **off** in 0.37.0; `on` (or `1`/`true`/`yes`, any case) opts in, and any other value leaves it off | `"env": {"BANTAMKIT_SKILL_AUTO": "on"}` |
+| `BANTAMKIT_SKILL_AUTO` | Skills from experience (#206): lets the daily run INSTALL a skill it mined from your own sessions (twice the bar, a gated draft, one a day, five live, 30 days of probation) and make the low-risk EDITS to installed skills (keyword widening, a Pitfalls line, a drafted description) and PROMOTE a skill used 3 times in 30 days to a native link, on its own. Off, the same work waits for you as proposals in the `skill_propose` prompt (a skill you approve there is promoted at once, #301); the judge still rolls back a change of bantamkit's that made things worse. `bantamkit_status`'s `skills:` line ends with `auto on` or `auto off (BANTAMKIT_SKILL_AUTO=on to opt in)` | **off**; `on` (or `1`/`true`/`yes`, any case) opts in, and any other value leaves it off | `"env": {"BANTAMKIT_SKILL_AUTO": "on"}` |
 | `BANTAMKIT_SKILL_TRIGGERS` | Skills from experience (#301): lets recall append ONE `[skill]` line when a trigger phrase mined from your own past prompts appears in the prompt (after every other line; the top hits are unchanged; never a promoted skill). Mining and stamping the phrases run either way | **off** until the #301 ship bar is measured; `on` (or `1`/`true`/`yes`, any case) turns it on, and any other value leaves it off | `"env": {"BANTAMKIT_SKILL_TRIGGERS": "on"}` — [docs/skills.md](docs/skills.md#trigger-phrases-301) |
 | `BANTAMKIT_REPLY_NATIVE` | Reply-native (#292), opt-in: the hook tells the model to think in English and reply in your language (Thai, Japanese). `on` / `1` / `true` / `yes` turns it on; see [docs/hooks.md](docs/hooks.md#reply-native-292) | off | `"env": {"BANTAMKIT_REPLY_NATIVE": "on"}` |
 | `BANTAMKIT_REPLY_LANG` | Reply-native (#292): a two-letter code (`th`, `ja`, `en`, ...) makes the reply language fixed, injected at every `SessionStart` except `resume`; unset follows each prompt. Only read when `BANTAMKIT_REPLY_NATIVE` is on. See [docs/hooks.md](docs/hooks.md#reply-native-292) | unset | `"env": {"BANTAMKIT_REPLY_LANG": "th"}` |
-| `BANTAMKIT_LLM_URL`, `BANTAMKIT_LLM_MODEL` | Skills from experience (#206): an OpenAI-compatible endpoint (`<url>/chat/completions`) bantamkit itself may ask to draft a skill, after MCP sampling and before the host agent. Both must be set. No key is sent but `Bearer none`, which local endpoints (Ollama, LM Studio) accept. The daily run drafts through it only when `BANTAMKIT_SKILL_AUTO` is on | unset: no endpoint | `"env": {"BANTAMKIT_LLM_URL": "http://localhost:11434/v1", "BANTAMKIT_LLM_MODEL": "qwen2.5-coder"}` — [docs/skills.md](docs/skills.md#the-drafter) |
+| `BANTAMKIT_LLM_URL`, `BANTAMKIT_LLM_MODEL` | Skills from experience (#206): an OpenAI-compatible endpoint (`<url>/chat/completions`) bantamkit itself may ask to draft a skill, after MCP sampling and before the host agent. Both must be set. No key is sent but `Bearer none`, which local endpoints (Ollama, LM Studio) accept. The daily run drafts through it only when `BANTAMKIT_SKILL_AUTO` is on | unset: no endpoint | `"env": {"BANTAMKIT_LLM_URL": "http://localhost:11434/v1", "BANTAMKIT_LLM_MODEL": "qwen2.5-coder"}` — [docs/skills.md](docs/skills.md) |
 | `BANTAMKIT_SKILL_BUDGET` | Skills from experience (#206): the catalogue budget in bytes (the summed `description` bytes of every skill the host loads) that promoting a skill to a native link may not exceed | `8192`; any value that is not 1–15 digits falls back to it | `"env": {"BANTAMKIT_SKILL_BUDGET": "12000"}` |
 | `BANTAMKIT_INDEX_DIR` | Where the derived recall indexes live (hot and cold); deleting them loses nothing | `~/.bantamkit/index` | `"env": {"BANTAMKIT_INDEX_DIR": "/abs/scratch/index"}` |
 | `BANTAMKIT_ASSETS` | Your own asset pack (skills, rubrics, schemas) | the pack inside the package | `"env": {"BANTAMKIT_ASSETS": "/abs/my-assets"}` |
@@ -298,7 +302,7 @@ means an old process. Per-install table: [npm README → Updating](runtime-ts/RE
 
 ## 🧰 What it serves
 
-Both servers serve the same 16 tools, three prompts and two resource templates
+Both servers serve the same 22 tools, three prompts and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`). The prompts are what a person invokes from
 the host's slash menu: `bantamkit_status` (the status report), `skill_audit` (#205: gathers the
 skills this host loads, audits them, and inserts the report plus a proposed `settings.json` change
@@ -316,14 +320,19 @@ the ones it installed, and approves, rejects, undoes, promotes or demotes one; i
 | `memory_queries` | list the facts that have no likely-prompt queries yet, and store the queries written for them; recall matches a prompt against them |
 | `validate_json` | validate a document against a JSON Schema |
 | `skill_audit` | audit a skill catalogue for findings |
-| `shiftwork_clock_in` | open a unit of work and get its brief |
-| `shiftwork_clock_out` | close a unit with status and accounting |
-| `shiftwork_status` | read-only progress summary of a checkpoint |
-| `shiftwork_plan` | read-only: which units of a checkpoint its `depends_on` graph permits to run at once. Never moves the cursor |
 | `work_plan` | turn any `{id, depends_on, priority}` graph into the batches that may run in parallel, plus the widest fan-out |
 | `token_ledger` | what a session cost, read off the host's transcripts |
 | `bantamkit_status` | is bantamkit working, and which build: version, `build_id`, store health against its budget |
 | `build_identity` | report the fingerprint of the source on disk, not the executing code — useful when a machine carries two installs under one name |
+| `workflow_draft` | open a job from planned units, or convert a Shiftwork checkpoint |
+| `workflow_plan` | read-only: what of a job is ready, held, running and asked |
+| `workflow_next` | start units and get the brief of each |
+| `workflow_complete` | record how a unit ended, with its handoff and usage |
+| `workflow_status` | read-only report of one job or all jobs; searches archived ones |
+| `workflow_change` | every other change to a job, one `op` per call |
+
+The list also holds the five former `shiftwork_*` names. They write nothing, answer with the new
+name, and are removed in 1.1.0.
 
 ## 🐍 Use it as a Python library
 
@@ -375,6 +384,40 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 - **`full` (memory + schema + grounded critique) is a 4b-reference result** — 66/66 there only.
 - **Prefer `GroundedCritiqueGate` over `CritiqueGate` when the agent has tools** — same 4b scope.
 
+## 🧱 Under the hood
+
+- **The store.** Facts live under `.bantamkit/memory`, deduped and held to a byte budget.
+  `memory_save` and `memory_recall` do the work; `memory_compact` and `memory_dream` keep the store
+  tidy.
+- **The layers.** Recall reads the project store, any stores you grant in `.bantamkit/config.yaml`,
+  and your profile store `~/.bantamkit/memory`. Saves go to the project store.
+- **The installer.** `--install` backs up any file it edits and never prompts.
+- **The hooks.** `--install-hooks` puts the memory index in front of each new session, surfaces
+  matching facts on each prompt, mirrors each fact Claude Code writes into its own auto-memory into
+  the project store (one way, new writes only), and nudges a save at the end of a long session that
+  saved nothing ([docs/hooks.md](docs/hooks.md)).
+- **More than memory.** JSON Schema validation, a token ledger read off the host's transcripts, a
+  skill-catalogue audit, and workflow tools that plan and hand off multi-step jobs. The rules of a
+  job come from [ex-workflow](https://github.com/Ink01101011/ex-workflow)
+  ([docs/workflow.md](docs/workflow.md)).
+- **Two runtimes, one store.** Pure Node on npm and Python on PyPI read and write the same files,
+  and every surface is compared between both runtimes by a conformance suite
+  (`node tools/conformance/run.mjs --all`). Where they still deliberately differ is listed in
+  [docs/porting.md](docs/porting.md).
+- **One source.** The core logic is written once, in TypeScript.
+  [crabpot](https://github.com/Ink01101011/crabpot), a Rust compiler in its own repository, turns
+  it into the Python modules in `bantamkit/_generated/`: the memory store, recall, layers and
+  dream, the storage layer's lock, indexes, retention and tiers, the fact-file codec, the event
+  log, the token ledger, the work planner, the workflow jobs, the skill catalogue, the touch graph,
+  the status line and the hook's dispatch among them. They are committed and run on the
+  `crabpot-runtime` package, so installing from PyPI or npm needs no Rust.
+- **The Python API.** It is unchanged. A few edge-case Python answers moved to Node's on the way:
+  [the 1.0.0 migration note](docs/python-1.0.0-migration.md).
+- **A Python library for small models, too.** `pip install bantamkit` lifts small-model agents
+  (~1B–8B, any OpenAI-compatible endpoint): malformed output, unreviewed answers, forgotten
+  context and runaway loops are absorbed by code, and a bundled eval suite measures the uplift
+  ([Use it as a Python library](#-use-it-as-a-python-library)).
+
 ## 📚 Documentation
 
 | Page | Covers |
@@ -382,7 +425,7 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | [Install](docs/install.md) | Requirements, editable install, endpoints, `BANTAMKIT_ASSETS`, measured MCP install detail |
 | [Architecture](docs/architecture.md) | The 5-layer model and the no-mixing rule |
 | [Usage](docs/usage.md) | Client, agent, tools, components, `structured()`, errors, recommended defaults |
-| [Memory](docs/memory.md) | Store layout, the four ops, dedupe and budget, layers, the operator CLI (`python -m bantamkit.memory` / `bantamkit-memory`) |
+| [Memory](docs/memory.md) | Store layout, the four ops, dedupe and budget, layers, the operator CLI (`bantamkit-memory`) |
 | [File-access graph](docs/filegraph.md) | The read ledger and the `file_graph` query tool |
 | [Eval](docs/eval.md) | Running the suite, the config matrix, [current results](docs/eval.md#current-results) |
 | [MCP](docs/mcp.md) | `bantamkit-mcp` for Claude Code, Codex and any MCP client |
@@ -394,11 +437,19 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | [Token ledger](docs/ledger.md) | `token_ledger`: what a session cost, and the price table |
 | [Skill audit](docs/skill-audit.md) | `skill_audit`: what the skill catalogue costs every session |
 | [Skills from experience](docs/skills.md) | `skill_propose`: skills bantamkit mines from repeated, successful work, the `[skill]` layer, promotion and self-improvement |
-| [Shift-work](docs/shiftwork.md) | Checkpoint contract and clock-in/clock-out driver (experimental) |
+| [Workflow jobs](docs/workflow.md) | Plan a job once, give each unit to a fresh agent: the six `workflow_*` tools |
 | [Porting](docs/porting.md) | The Node port, `PyScalar`, and where the two runtimes deliberately differ |
+| [Python 1.0.0 migration](docs/python-1.0.0-migration.md) | Edge-case Python answers that moved to Node's in 1.0.0, each with its conformance case ([CHANGELOG](CHANGELOG.md)) |
 | [Conformance](docs/conformance.md) | The two-runtime diff harness and what a `ruling:` pins |
 | [1.0.0 roadmap](docs/roadmap-1.0.0.md) | One TypeScript source, npm and PyPI targets, and release criteria |
+| [Release notes 1.0.0](docs/release-notes-1.0.0.md) | What changes with 1.0.0, for people who upgrade |
 | [Releasing to npm](docs/release-npm.md) | What ships and the pre-publish checklist |
+| [Storage](docs/storage.md) | The indexes, logs, cold tier and the daily Retention job under the memory store |
+| [Touch graph](docs/touch.md) | What the agent touched, linked to what it remembers |
+| [Repo map](docs/repomap.md) | A ranked listing of a source tree's definitions, cut to a byte budget |
+| [Record vs pointer](docs/record-vs-pointer.md) | Which evidence is amend-only (a record) and which is corrected in place (a pointer), and the checker (`tools/amendguard`) |
+| [Roadmap: agent toolbox](docs/roadmap-toolbox.md) | bantamkit as the master agent toolbox: the plan and what was measured |
+| [Roadmap: agent stack](docs/roadmap-agent-stack.md) | The nine agent-stack concerns, audited against what bantamkit has |
 
 ## 📁 Repo layout
 
@@ -408,7 +459,7 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | `runtime-ts/` | The pure-Node MCP server (`bantamkit-mcp` on npm) |
 | `assets/` | Language-agnostic asset pack: skills, rubrics, tool schemas, eval tasks |
 | `examples/` | Runnable starter scripts (quickstart, structured output, layered memory) |
-| `tools/` | Repo tools that ship outside the wheel (e.g. the shift-work driver) |
+| `tools/` | Repo tools that ship outside the wheel (e.g. `tools/crabpot/`, the pin and the script by which the crabpot compiler generates `runtime-py`'s `_generated/` modules from `runtime-ts`) |
 | `docs/` | This runbook |
 
 Design notes live in `docs/superpowers/specs/`.

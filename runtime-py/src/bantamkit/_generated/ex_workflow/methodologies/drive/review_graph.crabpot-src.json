@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"d50793c4a23ef64a4a9d280565d75c58174af7b1d230cd6791bab65da74dd41d","functions":[
+{"qualname":"dependents_of","line":48,"text":null,"name":"dependentsOf","length":2},
+{"qualname":"_dependencies_of","line":66,"text":null,"name":"dependenciesOf","length":3},
+{"qualname":"sync","line":105,"text":null,"name":"sync","length":3},
+{"qualname":"drop_review","line":132,"text":null,"name":"dropReview","length":3}
+]}

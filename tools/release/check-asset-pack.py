@@ -43,6 +43,15 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+#: The most an archive may say it unpacks to; a release archive is a small part of it.
+MAX_UNPACKED = 512_000_000
+
+
+def _refuse_large(archive: Path, size: int) -> None:
+    if size > MAX_UNPACKED:
+        print(f"check-asset-pack: {archive} unpacks to more than {MAX_UNPACKED:,} bytes", file=sys.stderr)
+        raise SystemExit(2)
+
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -54,7 +63,10 @@ def _read_members(archive: Path) -> dict[str, bytes]:
     members: dict[str, bytes] = {}
     if name.endswith((".tgz", ".tar.gz")):
         with tarfile.open(archive, "r:gz") as tar:
-            for info in tar.getmembers():
+            size = 0
+            for info in tar:
+                size += info.size
+                _refuse_large(archive, size)
                 if not info.isfile():
                     continue
                 handle = tar.extractfile(info)
@@ -63,6 +75,7 @@ def _read_members(archive: Path) -> dict[str, bytes]:
                 members[info.name] = handle.read()
     elif name.endswith((".whl", ".zip")):
         with zipfile.ZipFile(archive) as zf:
+            _refuse_large(archive, sum(info.file_size for info in zf.infolist()))
             for info in zf.infolist():
                 if info.is_dir():
                     continue

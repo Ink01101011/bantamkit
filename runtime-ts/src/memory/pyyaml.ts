@@ -17,8 +17,10 @@
  * the same string — the store would just silently stop being diffable against Python's.
  *
  * So this is not a YAML emitter. It is PyYAML's emitter for one document shape: a
- * root-level block mapping whose values are strings, `null`, or lists of strings.
- * Everything outside that shape throws rather than guessing.
+ * root-level block mapping whose values are strings, `null`, `PyScalar`s, and lists and
+ * plain-object mappings of those, to any depth (#315, J86-4: Claude Code's native memory
+ * files carry a nested `metadata:` mapping, and this used to throw on it). Everything
+ * outside that shape throws rather than guessing.
  *
  * COLUMNS ARE CODEPOINTS. PyYAML does `self.column += len(data)` on a `str`, which counts
  * codepoints. `String.length` in JS counts UTF-16 units and charges 2 for an astral
@@ -46,8 +48,16 @@ const YAML_TAG = 'tag:yaml.org,2002:yaml';
  * `created: 2026-08-23` has to go back through `safe_dump` unchanged. See the constructor
  * half at the bottom of this file.
  */
-export type YamlValue = YamlScalar | ReadonlyArray<YamlScalar>;
+export type YamlValue = YamlScalar | ReadonlyArray<YamlValue> | YamlMapping;
 export type YamlScalar = string | null | PyScalar;
+/**
+ * A nested block mapping (#315, J86-4): a plain object, emitted in `Object.entries` order. That
+ * is insertion order for every key that is not an array index, and an array-index key is
+ * refused (see `emitNode`), so the order emitted is the order the mapping was built in.
+ */
+export interface YamlMapping {
+  readonly [key: string]: YamlValue;
+}
 
 export class YamlEmitError extends Error {}
 
@@ -110,11 +120,8 @@ export function resolveImplicitTag(value: string): string {
 interface ScalarAnalysis {
   empty: boolean;
   multiline: boolean;
-  allowFlowPlain: boolean;
   allowBlockPlain: boolean;
   allowSingleQuoted: boolean;
-  allowDoubleQuoted: boolean;
-  allowBlock: boolean;
 }
 
 const BREAKS = '\n\x85\u2028\u2029';
@@ -122,22 +129,33 @@ const WS_OR_BREAK = '\0 \t\r\n\x85\u2028\u2029';
 
 const isBreak = (ch: string): boolean => BREAKS.includes(ch);
 
+/**
+ * What a usual text has none of; nearly every value of a fact is one. It is an empty text, an indicator
+ * at the start, a space at the end, `: `, ` #`, a line break, or a character that is not printable (or
+ * half of a surrogate pair). `analyzeScalar`'s walk answers `USUAL_ANALYSIS` for every text without one.
+ * The characters past Latin-1 stand apart, not in one class: Python takes a millisecond to compile such a class.
+ */
+const UNUSUAL_TEXT =
+  /^(?:$|[ -#%-'*,-.:>?@[\]`{-}])|[: ]$|: | #|[\x00-\x1f\x7f-\x9f]|\u2028|\u2029|[\ud800-\udfff]|\ufeff|\ufffe|\uffff/;
+const USUAL_ANALYSIS: ScalarAnalysis = {
+  empty: false,
+  multiline: false,
+  allowBlockPlain: true,
+  allowSingleQuoted: true,
+};
+
 /** `Emitter.analyze_scalar`, with `allow_unicode=True` fixed (that is what `_write_fact` passes). */
-function analyzeScalar(chars: string[]): ScalarAnalysis {
+function analyzeScalar(value: string, chars: string[]): ScalarAnalysis {
+  if (!UNUSUAL_TEXT.test(value)) return USUAL_ANALYSIS;
   if (chars.length === 0) {
     return {
       empty: true,
       multiline: false,
-      allowFlowPlain: false,
       allowBlockPlain: true,
       allowSingleQuoted: true,
-      allowDoubleQuoted: true,
-      allowBlock: false,
     };
   }
-  const scalar = chars.join('');
   let blockIndicators = false;
-  let flowIndicators = false;
   let lineBreaks = false;
   let specialCharacters = false;
   let leadingSpace = false;
@@ -147,9 +165,8 @@ function analyzeScalar(chars: string[]): ScalarAnalysis {
   let breakSpace = false;
   let spaceBreak = false;
 
-  if (scalar.startsWith('---') || scalar.startsWith('...')) {
+  if (value.startsWith('---') || value.startsWith('...')) {
     blockIndicators = true;
-    flowIndicators = true;
   }
 
   let precededByWhitespace = true;
@@ -162,25 +179,19 @@ function analyzeScalar(chars: string[]): ScalarAnalysis {
     const ch = chars[index]!;
     if (index === 0) {
       if ('#,[]{}&*!|>\'"%@`'.includes(ch)) {
-        flowIndicators = true;
         blockIndicators = true;
       }
       if (ch === '?' || ch === ':') {
-        flowIndicators = true;
         if (followedByWhitespace) blockIndicators = true;
       }
       if (ch === '-' && followedByWhitespace) {
-        flowIndicators = true;
         blockIndicators = true;
       }
     } else {
-      if (',?[]{}'.includes(ch)) flowIndicators = true;
       if (ch === ':') {
-        flowIndicators = true;
         if (followedByWhitespace) blockIndicators = true;
       }
       if (ch === '#' && precededByWhitespace) {
-        flowIndicators = true;
         blockIndicators = true;
       }
     }
@@ -220,32 +231,24 @@ function analyzeScalar(chars: string[]): ScalarAnalysis {
       index + 1 >= chars.length || WS_OR_BREAK.includes(chars[index + 1]!);
   }
 
-  let allowFlowPlain = true;
   let allowBlockPlain = true;
   let allowSingleQuoted = true;
-  const allowDoubleQuoted = true;
-  let allowBlock = true;
 
   if (leadingSpace || leadingBreak || trailingSpace || trailingBreak) {
-    allowFlowPlain = allowBlockPlain = false;
+    allowBlockPlain = false;
   }
-  if (trailingSpace) allowBlock = false;
-  if (breakSpace) allowFlowPlain = allowBlockPlain = allowSingleQuoted = false;
+  if (breakSpace) allowBlockPlain = allowSingleQuoted = false;
   if (spaceBreak || specialCharacters) {
-    allowFlowPlain = allowBlockPlain = allowSingleQuoted = allowBlock = false;
+    allowBlockPlain = allowSingleQuoted = false;
   }
-  if (lineBreaks) allowFlowPlain = allowBlockPlain = false;
-  if (flowIndicators) allowFlowPlain = false;
+  if (lineBreaks) allowBlockPlain = false;
   if (blockIndicators) allowBlockPlain = false;
 
   return {
     empty: false,
     multiline: lineBreaks,
-    allowFlowPlain,
     allowBlockPlain,
     allowSingleQuoted,
-    allowDoubleQuoted,
-    allowBlock,
   };
 }
 
@@ -291,9 +294,10 @@ class Emitter {
     return this.parts.join('');
   }
 
-  private push(data: string): void {
+  /** `data`, of `length` codepoints. */
+  private push(data: string, length: number): void {
     this.parts.push(data);
-    this.column += [...data].length;
+    this.column += length;
   }
 
   increaseIndent(flow: boolean, indentless: boolean): void {
@@ -314,10 +318,10 @@ class Emitter {
   }
 
   writeIndicator(indicator: string, needWhitespace: boolean, whitespace = false, indention = false): void {
-    const data = this.whitespace || !needWhitespace ? indicator : ' ' + indicator;
+    const data = this.whitespace || !needWhitespace ? indicator : ' ' + indicator; // ASCII, as every indicator is
     this.whitespace = whitespace;
     this.indention = this.indention && indention;
-    this.push(data);
+    this.push(data, data.length);
   }
 
   writeLineBreak(data = '\n'): void {
@@ -342,19 +346,19 @@ class Emitter {
   /** `Emitter.process_scalar` for the three styles a `style=None` scalar can take. */
   writeScalar(value: string, tag: string, simpleKeyContext: boolean): void {
     const chars = [...value];
-    const analysis = analyzeScalar(chars);
+    const analysis = analyzeScalar(value, chars);
     const implicit = resolveImplicitTag(value) === tag;
     const split = !simpleKeyContext;
     // `choose_scalar_style`, with `flow_level` fixed at 0: this document shape puts no
-    // scalar inside a flow collection (the only flow collection it emits is `[]`).
+    // scalar inside a flow collection (the only flow collections it emits are the empty `[]` and `{}`).
     let style = '"';
     if (implicit && !(simpleKeyContext && (analysis.empty || analysis.multiline)) && analysis.allowBlockPlain) {
       style = '';
     } else if (analysis.allowSingleQuoted && !(simpleKeyContext && analysis.multiline)) {
       style = "'";
     }
-    if (style === '') this.writePlain(chars, split);
-    else if (style === "'") this.writeSingleQuoted(chars, split);
+    if (style === '') this.writePlain(value, chars.length, split);
+    else if (style === "'") this.writeSingleQuoted(value, chars, split);
     else this.writeDoubleQuoted(chars, split);
   }
 
@@ -364,50 +368,22 @@ class Emitter {
    * becomes a line break plus the current indent. A run of two or more spaces is written
    * literally and never split, and a scalar with no space in it never wraps at all.
    */
-  private writePlain(chars: string[], split: boolean): void {
-    if (chars.length === 0) return;
-    if (!this.whitespace) this.push(' ');
+  private writePlain(value: string, length: number, split: boolean): void {
+    if (length === 0) return;
+    if (!this.whitespace) this.push(' ', 1);
     this.whitespace = false;
     this.indention = false;
-    let spaces = false;
-    let breaks = false;
-    let start = 0;
-    let end = 0;
-    while (end <= chars.length) {
-      const ch = end < chars.length ? chars[end]! : null;
-      if (spaces) {
-        if (ch !== ' ') {
-          if (start + 1 === end && this.column > this.bestWidth && split) {
-            this.writeIndent();
-            this.whitespace = false;
-            this.indention = false;
-          } else {
-            this.push(chars.slice(start, end).join(''));
-          }
-          start = end;
-        }
-      } else if (breaks) {
-        // Unreachable for a plain scalar: `line_breaks` clears `allow_block_plain`, so a
-        // multiline value is never written plain. Kept because Python keeps it.
-        if (ch === null || !isBreak(ch)) {
-          if (chars[start] === '\n') this.writeLineBreak();
-          for (const br of chars.slice(start, end)) this.writeLineBreak(br);
-          this.writeIndent();
-          this.whitespace = false;
-          this.indention = false;
-          start = end;
-        }
-      } else {
-        if (ch === null || ch === ' ' || isBreak(ch)) {
-          this.push(chars.slice(start, end).join(''));
-          start = end;
-        }
-      }
-      if (ch !== null) {
-        spaces = ch === ' ';
-        breaks = isBreak(ch);
-      }
-      end += 1;
+    if (!split || this.column + length <= this.bestWidth) {
+      this.push(value, length); // no word of it starts past the width
+      return;
+    }
+    // A plain value holds no line break (`line_breaks` clears `allow_block_plain`), so it is words and runs of spaces.
+    for (const run of value.split(/( +)/)) {
+      if (run === ' ' && this.column > this.bestWidth) {
+        this.writeIndent();
+        this.whitespace = false;
+        this.indention = false;
+      } else if (run !== '') this.push(run, [...run].length);
     }
   }
 
@@ -418,8 +394,13 @@ class Emitter {
    * arm IS reachable: a description containing `\n` is single-quoted, not double-quoted,
    * because a line break clears only `allow_block_plain`.
    */
-  private writeSingleQuoted(chars: string[], split: boolean): void {
+  private writeSingleQuoted(value: string, chars: string[], split: boolean): void {
     this.writeIndicator("'", true);
+    if ((!split || this.column + chars.length <= this.bestWidth) && !/['\n\x85\u2028\u2029]/.test(value)) {
+      this.push(value, chars.length); // one line, with nothing to double
+      this.writeIndicator("'", false);
+      return;
+    }
     let spaces = false;
     let breaks = false;
     let start = 0;
@@ -431,7 +412,7 @@ class Emitter {
           if (start + 1 === end && this.column > this.bestWidth && split && start !== 0 && end !== chars.length) {
             this.writeIndent();
           } else {
-            this.push(chars.slice(start, end).join(''));
+            this.push(chars.slice(start, end).join(''), end - start);
           }
           start = end;
         }
@@ -445,13 +426,13 @@ class Emitter {
       } else {
         if (ch === null || ch === ' ' || isBreak(ch) || ch === "'") {
           if (start < end) {
-            this.push(chars.slice(start, end).join(''));
+            this.push(chars.slice(start, end).join(''), end - start);
             start = end;
           }
         }
       }
       if (ch === "'") {
-        this.push("''");
+        this.push("''", 2);
         start = end + 1;
       }
       if (ch !== null) {
@@ -477,7 +458,7 @@ class Emitter {
         !((cp >= 0x20 && cp <= 0x7e) || (cp >= 0xa0 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd));
       if (mustEscape) {
         if (start < end) {
-          this.push(chars.slice(start, end).join(''));
+          this.push(chars.slice(start, end).join(''), end - start);
           start = end;
         }
         if (ch !== null) {
@@ -487,7 +468,7 @@ class Emitter {
           else if (cp <= 0xff) data = '\\x' + hex(cp, 2);
           else if (cp <= 0xffff) data = '\\u' + hex(cp, 4);
           else data = '\\U' + hex(cp, 8);
-          this.push(data);
+          this.push(data, data.length);
           start = end + 1;
         }
       }
@@ -500,12 +481,12 @@ class Emitter {
       ) {
         const data = chars.slice(start, end).join('') + '\\';
         if (start < end) start = end;
-        this.push(data);
+        this.push(data, [...data].length);
         this.writeIndent();
         this.whitespace = false;
         this.indention = false;
         if (chars[start] === ' ') {
-          this.push('\\');
+          this.push('\\', 1);
         }
       }
       end += 1;
@@ -520,60 +501,139 @@ class Emitter {
  * `entries` is an ordered array rather than an object because the ORDER is the contract —
  * `sort_keys=False` means the emitted order is the insertion order of `_write_fact`'s
  * dict literal, and an object here would invite someone to reorder it without noticing.
+ *
+ * A value may nest (#315, J86-4): lists and plain-object mappings of the scalars below, to any
+ * depth, emitted by the same states PyYAML's `Emitter` walks — `expect_block_mapping_key`,
+ * `expect_block_sequence_item`, and the flow path for an EMPTY collection only (`[]`, `{}`).
+ * WAS: anything but a scalar or a list of scalars threw `cannot emit object for key metadata`,
+ * so a recall stamp on a Claude Code native memory file (478 of 495 on the machine J86-2
+ * measured) failed in Node where runtime-py wrote it. Refused, by name, rather than guessed:
+ * a value of any other type, a non-string key, an array-index key (JS orders those first, so
+ * the object no longer holds the order it was built in), and a list or mapping that appears
+ * twice in one document (PyYAML writes the second as an `&id001` / `*id001` alias).
  */
 export function safeDumpMapping(entries: ReadonlyArray<readonly [string, YamlValue]>): string {
   const e = new Emitter();
+  const seen = new Set<object>();
   e.increaseIndent(false, false); // expect_block_mapping: indent None -> 0
   for (const [key, value] of entries) {
-    e.writeIndent();
-    e.writeScalar(key, STR_TAG, true);
-    e.writeIndicator(':', false);
-    if (value === null) {
-      // `represent_none` emits the scalar `null` under the null tag, which resolves back
-      // to null and is therefore written plain.
-      e.increaseIndent(false, false);
-      e.writeScalar('null', NULL_TAG, false);
-      e.popIndent();
-    } else if (Array.isArray(value)) {
-      if (value.length === 0) {
-        // `check_empty_sequence()` sends an empty sequence down the FLOW path even under
-        // `default_flow_style=False`, which is why this one collection is `[]`.
-        e.writeIndicator('[', true, true);
-        e.writeIndicator(']', false);
-      } else {
-        // `expect_block_sequence`: `indentless = mapping_context and not indention`, and
-        // writing the `:` cleared `indention`, so the dashes sit at column 0.
-        e.increaseIndent(false, !e.atIndention);
-        for (const item of value) {
-          e.writeIndent();
-          e.writeIndicator('-', true, false, true);
-          e.increaseIndent(false, false);
-          // `links:\n- ~` puts a `None` in the list, and `represent_none` writes `null`.
-          if (item === null) e.writeScalar('null', NULL_TAG, false);
-          else if (item instanceof PyScalar) e.writeScalar(item.yaml, item.tag, false);
-          else e.writeScalar(item, STR_TAG, false);
-          e.popIndent();
-        }
-        e.popIndent();
-      }
-    } else if (typeof value === 'string') {
-      e.increaseIndent(false, false);
-      e.writeScalar(value, STR_TAG, false);
-      e.popIndent();
-    } else if (value instanceof PyScalar) {
-      // The node carries its own tag, so `choose_scalar_style` finds the implicit spelling
-      // and writes it PLAIN — `2026-08-23`, `true`, `31`, `.inf` — exactly as PyYAML does
-      // for the object `safe_load` handed back.
-      e.increaseIndent(false, false);
-      e.writeScalar(value.yaml, value.tag, false);
-      e.popIndent();
-    } else {
-      throw new YamlEmitError(`cannot emit ${typeof value} for key ${key}`);
-    }
+    emitMappingEntry(e, key, value, key, seen);
   }
   e.popIndent(); // the MappingEndEvent pop, before expect_document_end's write_indent
   e.writeIndent();
   return e.toString();
+}
+
+/**
+ * `check_simple_key` for a `str` key. The length it measures is the prepared tag (`!!str`, 5)
+ * plus the scalar's codepoints, so a key of 123 codepoints or more is not simple, nor is an
+ * empty or multi-line one; PyYAML writes those as `? key` / `: value`.
+ */
+function isSimpleKey(key: string): boolean {
+  if (key.length < 123 && !UNUSUAL_TEXT.test(key)) return true;
+  const chars = [...key];
+  const analysis = analyzeScalar(key, chars);
+  return 5 + chars.length < 128 && !analysis.empty && !analysis.multiline;
+}
+
+/** `expect_block_mapping_key` and the value state after it, for one entry. */
+function emitMappingEntry(e: Emitter, key: string, value: YamlValue, path: string, seen: Set<object>): void {
+  e.writeIndent();
+  if (isSimpleKey(key)) {
+    e.writeScalar(key, STR_TAG, true);
+    e.writeIndicator(':', false); // expect_block_mapping_simple_value
+  } else {
+    e.writeIndicator('?', true, false, true);
+    e.increaseIndent(false, false); // expect_scalar's increase_indent(flow=True)
+    e.writeScalar(key, STR_TAG, false);
+    e.popIndent();
+    e.writeIndent(); // expect_block_mapping_value
+    e.writeIndicator(':', true, false, true);
+  }
+  emitNode(e, value, true, path, seen);
+}
+
+/** `represent_data`'s alias check: a list or mapping seen before is an alias PyYAML would write. */
+function claim(value: object, path: string, seen: Set<object>): void {
+  if (seen.has(value)) {
+    throw new YamlEmitError(
+      `cannot emit ${path}: the same collection appears twice in one document, which PyYAML writes as an anchor and an alias`,
+    );
+  }
+  seen.add(value);
+}
+
+/** An array index in JS's own-key order (`0` .. `2**32 - 2`), which `Object.entries` lists first. */
+export function isArrayIndexKey(key: string): boolean {
+  return /^(?:0|[1-9][0-9]{0,9})$/.test(key) && Number(key) < 4294967295;
+}
+
+/** `expect_node` for one value, `mappingContext` true when it is a mapping value. */
+function emitNode(e: Emitter, value: YamlValue, mappingContext: boolean, path: string, seen: Set<object>): void {
+  if (value === null) {
+    // `represent_none` emits the scalar `null` under the null tag, which resolves back
+    // to null and is therefore written plain.
+    e.increaseIndent(false, false);
+    e.writeScalar('null', NULL_TAG, false);
+    e.popIndent();
+  } else if (typeof value === 'string') {
+    e.increaseIndent(false, false);
+    e.writeScalar(value, STR_TAG, false);
+    e.popIndent();
+  } else if (value instanceof PyScalar) {
+    // The node carries its own tag, so `choose_scalar_style` finds the implicit spelling
+    // and writes it PLAIN — `2026-08-23`, `true`, `31`, `.inf` — exactly as PyYAML does
+    // for the object `safe_load` handed back.
+    e.increaseIndent(false, false);
+    e.writeScalar(value.yaml, value.tag, false);
+    e.popIndent();
+  } else if (Array.isArray(value)) {
+    claim(value, path, seen);
+    const items = value as ReadonlyArray<YamlValue>;
+    if (items.length === 0) {
+      // `check_empty_sequence()` sends an empty sequence down the FLOW path even under
+      // `default_flow_style=False`, which is why an empty list is `[]`.
+      e.writeIndicator('[', true, true);
+      e.writeIndicator(']', false);
+    } else {
+      // `expect_block_sequence`: `indentless = mapping_context and not indention`. Under a
+      // `key:` the `:` cleared `indention`, so the dashes sit at the key's column; under a
+      // `- ` or a `? ` it did not, so a nested list steps in two.
+      e.increaseIndent(false, mappingContext && !e.atIndention);
+      let i = 0;
+      for (const item of items) {
+        e.writeIndent();
+        e.writeIndicator('-', true, false, true);
+        emitNode(e, item, false, `${path}[${i}]`, seen);
+        i += 1;
+      }
+      e.popIndent();
+    }
+  } else if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    claim(value, path, seen);
+    const entries = Object.entries(value as YamlMapping);
+    if (entries.length === 0) {
+      // `check_empty_mapping()`: the flow path again, so an empty mapping is `{}`.
+      e.writeIndicator('{', true, true);
+      e.writeIndicator('}', false);
+    } else {
+      e.increaseIndent(false, false); // expect_block_mapping
+      for (const [key, item] of entries) {
+        if (typeof key !== 'string') {
+          throw new YamlEmitError(`cannot emit ${typeof key} key under ${path}`);
+        }
+        if (isArrayIndexKey(key)) {
+          throw new YamlEmitError(
+            `cannot emit key ${key} under ${path}: an array-index key is listed first by Object.entries, so the mapping no longer holds its own order`,
+          );
+        }
+        emitMappingEntry(e, key, item, `${path}.${key}`, seen);
+      }
+      e.popIndent();
+    }
+  } else {
+    throw new YamlEmitError(`cannot emit ${typeof value} for key ${path}`);
+  }
 }
 
 // ------------------------------------------------------------------- the constructor half

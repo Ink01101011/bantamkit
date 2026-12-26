@@ -45,6 +45,8 @@ each under its own `env` (a null value unsets the variable):
     {"op": "daily", "home", "cwd", "now", "env"} -> null      `skillmine.daily`
     {"op": "status", "home", "sampling", "env"} -> str          `skillmine.status_line`
     {"op": "read", "paths": [...]} -> [str | null, ...]         the files' text, null if absent
+    {"op": "candidate", "doc"} -> dict | null                   `skillmine.draft_candidate(doc)`
+        (J94-RF, migration row 63: a doc that is not a mapping)
 
 `session_runs` mine `<home>/.claude/projects` through `select_adapter(home)` with the cache at
 `cache` (loaded first; saved after when `save`). `miner_runs` run `miner_pieces` and `mine`.
@@ -253,6 +255,11 @@ def _daily_op(o: dict):
         return _with_env(o.get("env"), lambda: skillmine.status_line(o["home"], o["sampling"]))
     if o["op"] == "read":
         return [_read(p) for p in o["paths"]]
+    if o["op"] == "candidate":
+        try:
+            return skillmine.draft_candidate(o["doc"])
+        except (AttributeError, TypeError) as exc:  # a raise is an answer here, not the end
+            return {"raised": type(exc).__name__}
     raise ValueError(o["op"])
 
 

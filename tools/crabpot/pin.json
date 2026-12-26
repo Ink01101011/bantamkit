@@ -1,0 +1,25 @@
+{
+  "url": "https://github.com/Ink01101011/crabpot",
+  "rev": "5114e271a6dc8958d75f621439c7a8f6bd12798a",
+  "version": "1.0.0",
+  "runtime_sha256": "d9ad807e02d7c60b2a3a02ae0b52e5af94783c1150e34abe5e8b9ebd671a0f1c",
+  "wheel_source_date_epoch": 1798269025,
+  "wheel_sha256": "606eb32a309b4eedb7fe3637f591bc5de81cd09df7e4a1c650a640f463392b36",
+  "packages": {
+    "ex-workflow": {
+      "url": "https://github.com/Ink01101011/ex-workflow",
+      "rev": "7c1bafdf5e35878d585a58bbe3ddf6d600705205",
+      "sha256": "ff7d7aef4481ff12e7f5d6c72277e51a745ebdf5dca01620e45740da8d36b256"
+    },
+    "ex-flow": {
+      "url": "https://github.com/Ink01101011/ex-flow",
+      "rev": "5490108745ecc0ce4a084fbd9211f28ede507955",
+      "sha256": "e347a02b02ff0686e846093490be09aa36d12e94060bc1ae467f6df077665eec"
+    },
+    "exsorted": {
+      "url": "https://github.com/Ink01101011/exsorted",
+      "rev": "a32224305b41141693f9c8cbc55a02b53d0534bc",
+      "sha256": "80f9d0d41f2c734da9dc44f79ad672eca5b24fca7eeb4dec39fdcf7e150bb06e"
+    }
+  }
+}

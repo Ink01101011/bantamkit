@@ -2,6 +2,11 @@
  * CPython 3.12 `argparse`'s USER-FACING SURFACE, ported: the help text, the usage line, the
  * error sentences, and the parse rules that produce them.
  *
+ * COMPILED to Python (`_generated/pyargparse.py`): the two commands of both runtimes parse with it,
+ * `bantamkit-memory` (`memory/command.ts`, #316 J105-PT29) and `bantamkit-mcp` (`servecommand.ts`,
+ * J105-PT43), so their text is 3.12's on every interpreter. The two `_parse_args` named below are the
+ * Python parsers those files replaced.
+ *
  * WHY THIS EXISTS. `cli.ts` used to carry a single hardcoded `USAGE` string and a `switch`
  * over whole argv tokens. Both were wrong in ways nothing in the repository could see until
  * `tools/conformance/suites/cli.mjs` ran the two CLIs as PROCESSES: the help went to stderr
@@ -12,10 +17,8 @@
  * is NO literal usage string here: everything is computed from `ParserSpec`, at the width
  * argparse would have used, by the algorithm argparse uses.
  *
- * WHAT IS PORTED, AND WHAT IS DELIBERATELY NOT. This module serves TWO reference parsers,
- * and the second one is why it grew. `_parse_args` in
- * `runtime-py/src/bantamkit/mcpserver.py` is optionals only; `_parse_args` in
- * `runtime-py/src/bantamkit/memory/__main__.py` is a subparsers tree with five commands, a
+ * WHAT IS PORTED, AND WHAT IS DELIBERATELY NOT. This module serves two commands: `bantamkit-mcp`
+ * is optionals only; `bantamkit-memory` is a subparsers tree with five commands, a
  * required subcommand, a `type=` that raises `ArgumentTypeError`, and a positional under
  * `restore`. So `consume_positionals`, `_match_arguments_partial`, `_get_nargs_pattern`,
  * `_check_value` and the `required=` sweep ARE here now — each written against the running
@@ -35,6 +38,7 @@
  * and the fix would be a ruling, not a code change.
  */
 import { pyRepr } from './memory/pyfs.js';
+import { decimalValue } from './unicodetables.js';
 
 // --------------------------------------------------------------------------- the spec
 
@@ -105,15 +109,15 @@ export interface ParserSpec {
  * `argparse.ArgumentParser.error`: the usage block, one sentence, stderr, exit 2.
  *
  * `spec` is WHOSE usage block, and it is not decoration. A sub-parser reports its own prog
- * and its own usage (`python -m bantamkit.memory status: error: …`) while an unrecognized
+ * and its own usage (`bantamkit-memory status: error: …`) while an unrecognized
  * argument that a sub-parser handed back reports the TOP parser's — measured, both.
  */
 export class ArgvError extends Error {
-  constructor(
-    readonly spec: ParserSpec | null,
-    message: string,
-  ) {
+  readonly spec: ParserSpec | null;
+
+  constructor(spec: ParserSpec | null, message: string) {
     super(message);
+    this.spec = spec;
   }
 }
 
@@ -123,8 +127,11 @@ export class ArgvError extends Error {
  * `spec` is whose help: `restore -h` prints the sub-parser's, not the top parser's.
  */
 export class HelpRequested extends Error {
-  constructor(readonly spec: ParserSpec | null = null) {
+  readonly spec: ParserSpec | null;
+
+  constructor(spec: ParserSpec | null = null) {
     super();
+    this.spec = spec;
   }
 }
 
@@ -148,7 +155,7 @@ export class ArgumentTypeError extends Error {}
 export function pyIntStrict(text: string): number {
   // job66/#174: CPython's `int(str)`, measured on 3.12 rather than recalled. It first maps
   // every NON-ASCII character through `_PyUnicode_TransformDecimalAndSpaceToASCII`: a Unicode
-  // decimal digit (category Nd, any script, astral included) becomes its ASCII digit and a
+  // decimal digit (UCD 15.0, any script, astral included) becomes its ASCII digit and a
   // Unicode space becomes ' '. ASCII passes through untouched, so the only ASCII whitespace
   // the parser then skips is ` \t\n\v\f\r` — `int('3\x1c')` is a ValueError although
   // `'\x1c'.isspace()` is true — and U+FEFF is not a space at all. Single underscores may sit
@@ -161,8 +168,11 @@ export function pyIntStrict(text: string): number {
     const cp = ch.codePointAt(0)!;
     if (cp < 0x80) ascii += ch;
     else if (PY_UNICODE_SPACE.has(cp)) ascii += ' ';
-    else if (/\p{Nd}/u.test(ch)) ascii += String(ndValue(cp));
-    else throw new TypeError('not an int');
+    else {
+      const digit = decimalValue(cp);
+      if (digit < 0) throw new TypeError('not an int');
+      ascii += String(digit);
+    }
   }
   const match = /^[ \t\n\v\f\r]*([+-]?)([0-9]+(?:_[0-9]+)*)[ \t\n\v\f\r]*$/.exec(ascii);
   if (match === null) throw new TypeError('not an int');
@@ -180,18 +190,6 @@ const PY_UNICODE_SPACE: ReadonlySet<number> = new Set([
   0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008,
   0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
 ]);
-
-/**
- * `unicodedata.decimal(ch)` for a category-Nd code point. Unicode allocates every decimal
- * digit set as ten contiguous code points from 0 to 9, and sets that touch are back to back
- * (the five mathematical sets at U+1D7CE), so the value is the offset from the start of the
- * contiguous Nd run, modulo ten.
- */
-function ndValue(cp: number): number {
-  let start = cp;
-  while (start > 0 && /\p{Nd}/u.test(String.fromCodePoint(start - 1))) start -= 1;
-  return (cp - start) % 10;
-}
 
 /** `_get_action_name`: the name argparse puts after `argument `. */
 const actionName = (action: ActionSpec): string =>
@@ -324,33 +322,6 @@ export function wrap(text: string, width: number): string[] {
 export const fill = (text: string, width: number): string => wrap(text, width).join('\n');
 
 // ---------------------------------------------------------------------- the width
-
-/** `int(...)` as `shutil.get_terminal_size` calls it: a whole number, nothing else. */
-function pyIntOrNull(text: string): number | null {
-  if (!/^[ \t\n\r\f\v]*[+-]?\d+(?:_\d+)*[ \t\n\r\f\v]*$/.test(text)) return null;
-  return Number(text.trim().replace(/_/g, ''));
-}
-
-/**
- * `shutil.get_terminal_size().columns`, which is what `HelpFormatter` asks for.
- *
- * `COLUMNS` wins when it parses to a positive integer; otherwise the size of STDOUT's
- * terminal; otherwise 80. `spawnSync` hands a child pipes rather than a tty, so 80 is the
- * width the conformance suite and every MCP host actually see — the DEFAULT help is the
- * wrapped form, not the wide one.
- */
-export function terminalColumns(): number {
-  const raw = process.env.COLUMNS;
-  const fromEnv = raw === undefined ? null : pyIntOrNull(raw);
-  if (fromEnv !== null && fromEnv > 0) return fromEnv;
-  if (process.stdout.isTTY && typeof process.stdout.columns === 'number' && process.stdout.columns > 0) {
-    return process.stdout.columns;
-  }
-  return 80;
-}
-
-/** `HelpFormatter.__init__`: `width = shutil.get_terminal_size().columns - 2`. */
-export const helpWidth = (): number => terminalColumns() - 2;
 
 // ------------------------------------------------------------------- the formatter
 
@@ -485,7 +456,7 @@ export function formatUsage(spec: ParserSpec, width: number, prefix = 'usage: ')
     if (prefix.length + prog.length <= 0.75 * textWidth) {
       // Short prog: the first optional follows it, and every continuation lines up under it.
       // The positionals then start their OWN run at the same indent — which is why
-      // `{status,…} ...` lands on a line of its own under `python -m bantamkit.memory [-h]`
+      // `{status,…} ...` lands on a line of its own under `bantamkit-memory [-h]`
       // instead of being packed onto it.
       const indent = ' '.repeat(prefix.length + prog.length + 1);
       if (optParts.length > 0) {
@@ -638,7 +609,7 @@ type OptionTuple = {
  *
  * NOT PORTED: `parse_intermixed_args`, `fromfile_prefix_chars`, `choices` on anything but a
  * subparsers action, required mutually exclusive groups (`one of the arguments … is
- * required`), and every `nargs` outside the three `_getNargsPattern` names.
+ * required`), and every `nargs` that `ActionSpec` does not declare.
  */
 export function parseKnownArgs(
   spec: ParserSpec,

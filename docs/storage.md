@@ -4,7 +4,9 @@ Issue #204, milestone 0.37.0-beta, built in job69 (commits `3fa3f06`..`f780012`,
 J69-8). Spec: `docs/superpowers/specs/2026-10-15-storage-layer-design.md`. Both runtimes carry
 the same layer, `runtime-py/src/bantamkit/storage/` and `runtime-ts/src/storage/`, and six
 conformance suites compare them (`storage-log`, `storage-lock`, `storage-index`, `storage-cold`,
-`storage-retention`, `storage-tiers`; see `docs/conformance.md`).
+`storage-retention`, `storage-tiers`; see `docs/conformance.md`). Since #316 G4 the Python
+modules are shims over `bantamkit/_generated/`, compiled from the TypeScript by crabpot
+(`docs/porting.md`, *The lock and the hot index* and *The cold index, retention and the tiers*).
 
 **Files stay the source of truth.** Fact Markdown and checkpoint JSON are still what you edit,
 diff and commit. Every index below is derived: delete it and the next reader rebuilds it, with
@@ -17,17 +19,21 @@ nothing lost.
 | `~/.bantamkit/index/<sha16>.json` | Hot-index HEAD for one fact source | recall, lookup, every store write (write-through) | yes, rebuilt on the next read |
 | `~/.bantamkit/index/<sha16>.postings-NN.json`, `.words-NN.json` | 16 + 16 term-hash shards of that index | same | yes |
 | `~/.bantamkit/index/<sha16>.qterms.json` | #207's term cache: the store's queries sidecar (`~/.bantamkit/queries/<sha16>.json`) with every qdoc already tokenized, stamped with the sha1 of the sidecar bytes it came from (J72-30) | any recall of a store that has a sidecar, in both runtimes, byte for byte | yes; a cache whose sha1 is not the sidecar's is never used, and the next recall rebuilds it |
-| `~/.bantamkit/cold/<name>/` | Cold index: `manifest.json`, `seg-<id>.json`, `shard-NN.json` | `memory_recall(include_archived)`, `shiftwork_status(search)`, Retention | yes, rebuilt from the archives on the next search |
+| `~/.bantamkit/cold/<name>/` | Cold index: `manifest.json`, `seg-<id>.json`, `shard-NN.json` | `memory_recall(include_archived)`, `workflow_status(search)`, Retention | yes, rebuilt from the archives on the next search |
 | `~/.bantamkit/hooks/hook-log.jsonl` + `.N.gz` | The hook log and its rotated segments | the hook | the `.gz` files are history; see *Logs* |
 | `~/.bantamkit/usage/<store>.jsonl` + `.N.gz` | #199's usage ledger | recall and save | it feeds ranking; do not |
 | `~/.bantamkit/touch/<repo-id>.jsonl` + `.N.gz` | #200's touch log: one line per Read/Edit/Write, per fact used, per file a Bash turn changed; paths only (`docs/touch.md`) | the hook (PostToolUse, Stop) | it feeds the graph's weak half and the SessionStart summary; deleting it forgets what was touched |
 | `~/.bantamkit/graph/<repo-id>.json` | #200's touch graph, a derived index (file -> facts) | the hook (UserPromptSubmit), `memory_recall({file})` | yes, rebuilt on the next load |
 | `~/.bantamkit/hooks/ledger-<session>.seq.json`, `.turn.json` | #200's per-session tool-call counter and the turn's `git status` snapshot | the hook | yes; Retention's 7-day ledger rule prunes them |
 | `~/.bantamkit/hooks/git-probe.json` | #208's kept answer to "can the `git` on PATH run": `{"key","ok"}`, `key` hashing the candidate's path, mtime and size; believed for 600 s (`docs/touch.md`, *Errors*) | the hook (PostToolUse), both runtimes, byte for byte | yes; the next PostToolUse runs `git --version` again |
+| `~/.bantamkit/update-check.json` | The latest versions the package indexes answered, each with its time ([Hooks](hooks.md#the-stale-install-signal-j57-4-2026-09-19)) | `--update`, the `SessionStart` background check | yes; the next check writes it again |
 | `~/.bantamkit/retention.json` | When Retention last ran, and its report | the Retention child | yes; Retention then runs at the next session start |
-| `<repo>/.shiftwork/archive/<job>.json.gz` | A closed job, archived | Retention | **no**: once written, it is the only copy |
+| `<repo>/.workflow/jobs/<id>.json` (+ `.lock`) | One workflow job (`docs/workflow.md`) | the `workflow_*` tools | **no**: it is the only record of the job |
+| `<repo>/.workflow/archive/<id>.json.gz` | A finished job, archived | Retention | **no**: once written, it is the only copy |
+| `<repo>/.shiftwork/archive/<job>.json.gz` | A closed Shiftwork job (before 1.0.0), archived | Retention | **no**: once written, it is the only copy |
 | `~/.bantamkit/skill-proposals.json` | #206's proposals: one evidence bundle per cluster of repeated work, its status, its stored draft (`docs/skills.md`) | the daily miner in the Retention child; `skill_propose` | yes, but a rejection is remembered here: deleting it lets a rejected cluster be offered again |
 | `~/.bantamkit/skill-miner-cache.json` | #206's per-transcript read offsets and the pieces already mined | the daily miner | yes; the next run reads every transcript in its 30-day window again |
+| `~/.bantamkit/skill-work.jsonl` + `.N.gz` | One line per job unit that ended a run on this machine: a time and two hashes (`docs/skills.md`) | `workflow_complete` | yes, but the miner then no longer counts those units |
 | `~/.bantamkit/skills-state.json` | #206's installed skills: level, versions and their counts, probation, promotion, pending changes, the `events` and `surfaced` the SessionStart line reads | the daily miner, `skill_propose`, the hook (`surfaced` only) | **no**: it is what makes undo, probation, the judge and the auto caps work |
 | `~/.bantamkit/skill-drafts.jsonl` + `.N.gz` | #206's drafts log: one line per draft attempt (drafter, verdict, gate reasons); never the draft text | the drafter | yes |
 | `~/.bantamkit/skill-backups/<name>/<stamp>/` | #206's backup of a skill directory before every change bantamkit makes to it | the installer | **no**: undo restores from here; nothing prunes it |
@@ -44,6 +50,12 @@ indexes (`<dir>/cold/<name>/`) to another directory. Nothing else moves: stores,
 set it to a scratch directory, so no test writes the operator's `~/.bantamkit/index`. An
 operator rarely needs it; it exists so a run can be isolated.
 
+**File modes.** A new index, archive, state or miner file is readable by you alone (`0600`). A file that
+is already there keeps its mode. Logs and fact files get the usual mode of your umask.
+
+**Lock files.** `<file>.lock` next to an index or a log, `store.lock` in a store and
+`update-check.json.lock` appear while something writes and are removed after.
+
 ## Capability tiers (S2)
 
 | Tier | Needs | Gives | When absent |
@@ -54,8 +66,8 @@ operator rarely needs it; it exists so a run can be isolated.
 
 `bantamkit_status` names them on its storage line (`storage: core on; hooks on|off; host data
 on|off`) and follows it with one `index` line per memory layer, one `logs` line and one
-`retention` line. See `docs/status.md`. The `storage-tiers` suite drives every one of the 14
-tools on an MCP-only profile (no hook, no host data) to pin that tier 1 runs complete alone.
+`retention` line. See `docs/status.md`. The `storage-tiers` suite drives every one of the 22
+served tools on an MCP-only profile (no hook, no host data) to pin that tier 1 runs complete alone.
 
 ## The hot index
 
@@ -113,10 +125,11 @@ without being loaded on the hook path:
 - **`memory_recall` with `include_archived: true`** also searches every layer's `archive/`.
   Archived matches come after the live ones, tagged `[archived]`, and are never stamped. Without
   the flag, recall is unchanged. The index is `~/.bantamkit/cold/facts-archive-<store id>/`.
-- **`shiftwork_status` with `search: "<words>"`** searches the jobs archived under that
-  checkpoint's `.shiftwork/archive/` and answers `search: [{job, file, line}]`: every line (1-based)
-  of an archived file that holds every word of the query, at most 50. Without `search`, the reply
-  is unchanged. The index is `~/.bantamkit/cold/shiftwork-<repo id>/`.
+- **`workflow_status` with `search: "<words>"`** searches the archived jobs of the repository, both
+  kinds (`.workflow/archive/` and the older `.shiftwork/archive/`), and answers
+  `matches: [{job, file, line}]`: every line (1-based) of an archived file that holds every word of
+  the query, at most 50. A job file is one line, so `line` is 1 there. A finished job that is not
+  archived yet is not searched. The index is `~/.bantamkit/cold/shiftwork-<repo id>/`.
 
 A cold index is immutable segments plus a manifest plus 16 term-hash shards. It is read only
 when one of those two calls asks, never by the hook.
@@ -165,13 +178,15 @@ Once a day, a detached and silent child does five things, in this order:
    never rewritten. The event log is not folded.
 3. **Idle logs.** A log whose live file was last written more than 30 days ago is gzipped into its
    next segment.
-4. **Closed jobs.** In the `.shiftwork/` directly under the session's working directory (no
-   walk-up), a job whose units are ALL `done` or `dropped`, and whose newest file is more than 7
-   days old, is bundled into `.shiftwork/archive/<job>.json.gz`. The bundle holds the checkpoint,
-   its `.log.jsonl`, and every regular file under `briefs-<job>/` and `notes-<job>/`. A
-   `briefs-<job>` or `notes-<job>` that is a link to another directory is not followed (J69-8).
-   With `.shiftwork/archive` a link, no job is archived: each is listed under `refused`.
-5. **Cold indexes.** Archived jobs are indexed for `shiftwork_status(search)`; every cold index is
+4. **Finished jobs.** Under the session's working directory (no walk-up), two kinds. A workflow
+   job, `.workflow/jobs/<id>.json`, that is closed and more than 7 days old goes to
+   `.workflow/archive/<id>.json.gz`: the job file only, its briefs stay. A job over 4 MB stays where
+   it is. A Shiftwork job in `.shiftwork/` whose units are ALL `done` or `dropped`, and whose newest
+   file is more than 7 days old, is bundled into `.shiftwork/archive/<job>.json.gz`. That bundle
+   holds the checkpoint, its `.log.jsonl`, and every regular file under `briefs-<job>/` and
+   `notes-<job>/`. A `briefs-<job>` or `notes-<job>` that is a link to another directory is not
+   followed (J69-8).
+5. **Cold indexes.** Archived jobs are indexed for `workflow_status(search)`; every cold index is
    compacted, dropping names whose archive file is gone.
 
 **Touch logs (#200).** Step 2 also folds each `touch/<repo-id>.jsonl` once its live file holds a
@@ -213,7 +228,7 @@ an existing archive of the same name with different content are never touched.
 Measured by J69-6 on a COPY of this repository's `.shiftwork/` (2026-10-16): 25 closed jobs
 archived, `.shiftwork` 11 MB → 8.9 MB, 0 deleted outside them, 0 refused. A path such as
 `.shiftwork/notes-job64/J64-2.md` that a memory or a commit message cites is then inside
-`.shiftwork/archive/job64.json.gz`, not at its path. To find it, use `shiftwork_status(search=…)`,
+`.shiftwork/archive/job64.json.gz`, not at its path. To find it, use `workflow_status(search=…)`,
 or read the bundle, which is JSON of `{relative path: text | {"base64": bytes}}`:
 
 ```sh

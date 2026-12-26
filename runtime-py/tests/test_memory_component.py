@@ -308,6 +308,14 @@ def test_layered_k_budget_is_total_across_layers(tmp_path, fake_home):
     ]
 
 
+def _granted_by_user(home: Path, grant: Path) -> None:
+    """The user's own word for a store outside the project, in the config beside the profile."""
+    (home / ".bantamkit").mkdir(parents=True, exist_ok=True)
+    (home / ".bantamkit" / "config.yaml").write_text(
+        f"extra_stores:\n  - {grant}\n", encoding="utf-8"
+    )
+
+
 def test_layered_save_writes_project_layer_only(tmp_path, fake_home):
     project = tmp_path / "companyA"
     project.mkdir()
@@ -317,6 +325,7 @@ def test_layered_save_writes_project_layer_only(tmp_path, fake_home):
     (project / ".bantamkit" / "config.yaml").write_text(
         "extra_stores:\n  - ../../companyB/.bantamkit/memory\n", encoding="utf-8"
     )
+    _granted_by_user(fake_home, tmp_path / "companyB" / ".bantamkit" / "memory")
     grant_before = sorted(p.name for p in (other / "facts").glob("*.md"))
 
     mem = Memory.layered(start=project)
@@ -527,6 +536,7 @@ def test_layered_corrupt_grant_does_not_break_project_recall(tmp_path, fake_home
     (project / ".bantamkit" / "config.yaml").write_text(
         "extra_stores:\n  - ../../companyB/.bantamkit/memory\n", encoding="utf-8"
     )
+    _granted_by_user(fake_home, tmp_path / "companyB" / ".bantamkit" / "memory")
 
     out = Memory.layered(start=project)._recall("deploy")
     assert "[project] [deploy]" in out
@@ -639,7 +649,9 @@ def test_layered_reads_every_layer_and_ranks_them_as_one(
     _seed(profile_store, "prof", "y", description="fact from profile")
 
     mem = Memory.layered(start=project, k=4)
-    profile_layer_store = mem._layers[-1][1]  # Get the profile store
+    # The profile store's core: the generated component pools the cores it holds (#316 G3 U4,
+    # J89-6), so the spy sits on the method it calls, not on the Python shim's.
+    profile_layer_store = mem._layers[-1][1]._core
     original_pool = profile_layer_store.pool
     pool_called = []
 
@@ -675,6 +687,7 @@ def test_layered_readonly_layer_with_invalid_utf8_does_not_break_recall(tmp_path
     (project / ".bantamkit" / "config.yaml").write_text(
         "extra_stores:\n  - ../../companyB/.bantamkit/memory\n", encoding="utf-8"
     )
+    _granted_by_user(fake_home, tmp_path / "companyB" / ".bantamkit" / "memory")
 
     # Verify the project fact is returned despite the corrupt grant layer
     out = Memory.layered(start=project)._recall("deploy")
@@ -821,6 +834,7 @@ def test_batch_isolation_does_not_snapshot_read_only_layers(tmp_path, fake_home)
     (project / ".bantamkit" / "config.yaml").write_text(
         "extra_stores:\n  - ../../companyB/.bantamkit/memory\n", encoding="utf-8"
     )
+    _granted_by_user(fake_home, tmp_path / "companyB" / ".bantamkit" / "memory")
     client = FakeClient(
         [
             assistant(tool_calls=[call("memory_recall", {"query": "deploy"})]),

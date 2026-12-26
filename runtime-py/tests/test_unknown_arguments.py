@@ -2,9 +2,9 @@
 
 User ruling 2026-10-15 (job67, J67-1). Until 0.36.0 pydantic's default `extra="ignore"`
 dropped a key the tool does not take, so `unitId` for `unit_id` ran the call as if the
-argument had never been sent. Now `_ArgMetadata.validate_arguments` refuses it before the
+argument had never been sent. Now `pyargs.ts` (behind `_mcp_args.bind`) refuses it before the
 handler runs: `unknown argument '<key>'; known: <fields in schema order>`, behind the SDK's
-`Error executing tool <name>: ` prefix, `isError: true`. The port says the same sentence
+`Error executing tool <name>: ` prefix, `isError: true`. Node runs the same code
 (`unknownArgument` in `runtime-ts/src/mcp/pyargs.ts`), and `tools/conformance/suites/wire.mjs`
 pins both sides against a literal per tool.
 """
@@ -20,6 +20,7 @@ pytest.importorskip("mcp")
 
 from mcp import Client  # noqa: E402
 
+from bantamkit._generated.pyargs import ARG_MODELS  # noqa: E402
 from bantamkit.assets import assets_root  # noqa: E402
 from bantamkit.mcpserver import build_server  # noqa: E402
 from bantamkit.memory import Memory  # noqa: E402
@@ -29,7 +30,8 @@ def _assets() -> dict[str, dict]:
     tools = {}
     for path in sorted((assets_root() / "tools").glob("*.json")):
         asset = json.loads(path.read_text(encoding="utf-8"))
-        if "mcp" in asset["surfaces"]:
+        # an old Shiftwork name takes any arguments (`test_mcpserver.py`)
+        if "mcp" in asset["surfaces"] and not asset["name"].startswith("shiftwork_"):
             tools[asset["name"]] = asset
     return tools
 
@@ -54,19 +56,16 @@ def _calls(tmp_path, calls: list[tuple[str, dict]]) -> list[tuple[bool, str]]:
 def test_every_served_asset_closes_its_top_level_arguments():
     """The schema says what the runtime enforces: `additionalProperties: false`, every tool."""
     assets = _assets()
-    assert len(assets) == 16  # + memory_queries (#207 amendment 3), shiftwork_draft (#226)
+    assert len(assets) == 17  # the 22 served without the five old names
     assert {name: a["parameters"].get("additionalProperties") for name, a in assets.items()} == {
         name: False for name in assets
     }
 
 
-def test_the_known_list_is_the_asset_order_and_the_signature_order(tmp_path):
+def test_the_known_list_is_the_asset_order_and_the_table_order():
     """`known:` lists the model's fields; the model's order must be the asset's order."""
-    server = build_server(Memory(store=tmp_path / "store"))
-    tools = {t.name: t for t in server._tool_manager.list_tools()}  # noqa: SLF001
     for name, asset in _assets().items():
-        model = tools[name].fn_metadata.arg_model
-        fields = [f.alias or n for n, f in model.model_fields.items()]
+        fields = [field["name"] for field in ARG_MODELS[name]["fields"]]
         assert fields == list(asset["parameters"]["properties"]), name
 
 

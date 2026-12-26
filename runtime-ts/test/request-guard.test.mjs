@@ -10,6 +10,8 @@
  *   `data: ""`, never `-32603` with a zod issue list; a `_meta` the reference's model refuses
  *   is the same answer under the client's id; a `null` optional field is the field left out.
  * * #178 — nothing but `ping` before an ACCEPTED `initialize`.
+ * * F23 — what `lineage.ts` decides where the two SDKs differ: the version, unknown methods, an
+ *   undeclared prompt argument, `task`, the 2026-07-28 envelope and the order of keys.
  * * #180 — `resources/read` on a URI no template takes is `-32602 Unknown resource: <uri>`,
  *   and a template's name is percent-decoded the way the reference decodes it.
  */
@@ -152,4 +154,61 @@ test('#180: a URI no template takes is -32602 Unknown resource; a matched name i
   );
   assert.match(JSON.parse(matched.get('20')).result.contents[0].text, /^# Memory/);
   assert.deepEqual(JSON.parse(matched.get('21')).error, { code: -32603, message: 'unknown skill asset: a/b', data: { uri: 'bantamkit://skills/a%2Fb' } });
+});
+
+const ERROR = (id, code, message, ...data) =>
+  JSON.stringify({ jsonrpc: '2.0', id, error: { code, message, ...(data.length === 0 ? {} : { data: data[0] }) } });
+
+test('F23: a method nobody serves is -32601 with its name, whatever its params and before initialize too', async () => {
+  const { ask } = await server();
+  const odd = [rpc(2, 'nosuch'), rpc(3, 'logging/setLevel', { level: 5 }), rpc(4, '__proto__', {}), rpc(5, 'toString', { _meta: 5 }), rpc(6, '')];
+  for (const [i, method] of ['nosuch', 'logging/setLevel', '__proto__', 'toString', ''].entries()) {
+    assert.equal((await ask([odd[i]], 1))[0], ERROR(i + 2, -32601, 'Method not found', method));
+  }
+});
+
+test('F23: the draft 2024-10-07 is answered with the newest version, and the keys are sorted', async () => {
+  for (const [asked, answered] of [['2024-10-07', '2025-11-25'], ['2024-11-05', '2024-11-05'], ['__proto__', '2025-11-25']]) {
+    const { ask } = await server();
+    const { result } = JSON.parse((await ask([INIT.replace('2025-06-18', asked)], 1))[0]);
+    assert.equal(result.protocolVersion, answered);
+    assert.deepEqual(Object.keys(result), ['capabilities', 'instructions', 'protocolVersion', 'serverInfo']);
+  }
+});
+
+test('F23: an argument the prompt does not declare is refused by name', async () => {
+  const { ask } = await server();
+  await ask([INIT], 1);
+  const got = byId(
+    await ask(
+      [
+        rpc(2, 'prompts/get', { name: 'skill_propose', arguments: { zz: '1', action: 'show', extra: 'x' } }),
+        '{"jsonrpc":"2.0","id":3,"method":"prompts/get","params":{"name":"bantamkit_status","arguments":{"__proto__":"x"}}}',
+        rpc(4, 'prompts/get', { name: 'nosuch', arguments: { a: 'b' } }),
+      ],
+      3,
+    ),
+  );
+  assert.equal(got.get('2'), ERROR(2, -32602, 'Unknown argument for prompt skill_propose: extra, zz', null));
+  assert.equal(got.get('3'), ERROR(3, -32602, 'Unknown argument for prompt bantamkit_status: __proto__', null));
+  assert.equal(got.get('4'), ERROR(4, -32602, 'Unknown prompt: nosuch', null));
+});
+
+test('F23: a well-formed `task` is ignored, a malformed one is refused', async () => {
+  const { ask } = await server();
+  await ask([INIT], 1);
+  const call = (id, task) => rpc(id, 'tools/call', { name: 'work_plan', arguments: { nodes: [] }, task });
+  const got = byId(await ask([call(2, { ttl: 5 }), call(3, {}), call(4, null), call(5, { ttl: 'x' }), call(6, 5)], 5));
+  for (const id of ['2', '3', '4']) assert.equal(JSON.parse(got.get(id)).result.isError, false);
+  for (const id of [5, 6]) assert.equal(got.get(String(id)), INVALID(id));
+});
+
+test('F23: the 2026-07-28 envelope: a probe is not found, and a handshake connection refuses it', async () => {
+  const { ask } = await server();
+  const params = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } };
+  assert.equal((await ask([rpc(1, 'server/discover', params)], 1))[0], ERROR(1, -32601, 'Method not found', 'server/discover'));
+  await ask([INIT], 1);
+  const { error } = JSON.parse((await ask([rpc(2, 'tools/list', params)], 1))[0]);
+  assert.equal(error.code, -32600);
+  assert.match(error.message, /^this connection serves the handshake protocol era;/);
 });

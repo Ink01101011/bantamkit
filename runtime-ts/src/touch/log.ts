@@ -18,13 +18,13 @@
  * point), until the file is at or under `TOUCH_LOG_FOLD_TARGET_BYTES`; the reference's header
  * says the whole rule. A fold that fails is silent.
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import { cmpCodepoint } from '../pysem.js';
 import { exclusive } from '../storage/lock.js';
 import { LogSegment, dumpsLine, rewriteHeld, type Row } from '../storage/logsegment.js';
+import { replaceFile } from '../storage/tempfile.js';
 
 export const TOUCH_OPS: ReadonlyMap<string, string> = new Map([
   ['Read', 'read'],
@@ -46,6 +46,10 @@ const clampN = (n: number): number => Math.max(-TOUCH_N_CAP, Math.min(TOUCH_N_CA
 export const USE_HEADER = /^(?:\[[^\]\n]+\] )*\[([^\]\n]+)\] \([a-z]+\) /;
 /** #266: a subagent id the use row may carry; the rule `shiftwork.AGENT_ID` checks at clock-out. */
 export const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** `AGENT_ID.test(s)`, as a function a compiled module reaches through an adapter row (J94-8). */
+export function isAgentId(s: string): boolean {
+  return AGENT_ID.test(s);
+}
 const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookadapter
 const RECALL = 'mcp__bantamkit__memory_recall';
 const SAVE = 'mcp__bantamkit__memory_save';
@@ -205,7 +209,7 @@ export class TouchLog {
 
 /** `rows` as lines, the oldest (`ts`, then `path`, code point) dropped until they fit `budget`. */
 function age(rows: Row[], budget: number): Buffer {
-  const lines = rows.map(dumpsLine);
+  const lines = rows.map((r) => dumpsLine(r));
   let total = lines.reduce((a, b) => a + b.length, 0);
   const drop = new Set<number>();
   const order = rows.map((_, i) => i).sort((a, b) => cmpCodepoint(rows[a]!['ts'] as string, rows[b]!['ts'] as string) || cmpCodepoint(rows[a]!['path'] as string, rows[b]!['path'] as string));
@@ -265,18 +269,7 @@ export function nextSeq(stateDir: string, session: string): number {
   fs.mkdirSync(stateDir, { recursive: true });
   return exclusive(p, () => {
     const n = currentSeq(stateDir, session) + 1;
-    const tmp = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    try {
-      fs.writeFileSync(tmp, JSON.stringify({ seq: n }));
-      fs.renameSync(tmp, p);
-    } catch (e) {
-      try {
-        fs.rmSync(tmp, { force: true });
-      } catch {
-        /* nothing to clean */
-      }
-      throw e;
-    }
+    replaceFile(p, JSON.stringify({ seq: n }));
     return n;
   });
 }
@@ -294,7 +287,7 @@ function textOf(response: unknown): string {
   }
   if (typeof response === 'object' && response !== null) {
     for (const key of ['content', 'result']) {
-      if (Object.prototype.hasOwnProperty.call(response, key)) return textOf((response as Row)[key]);
+      if (Object.hasOwn(response, key)) return textOf((response as Row)[key]);
     }
   }
   return '';
@@ -334,7 +327,7 @@ export function touchReducer(rows: Row[]): Row[] {
     const op = r['op'];
     const p = r['path'];
     if ((op === 'read' || op === 'edit' || op === 'write' || op === 'folded') && typeof p === 'string') {
-      const raw = Object.prototype.hasOwnProperty.call(r, 'n') ? r['n'] : 1;
+      const raw = Object.hasOwn(r, 'n') ? r['n'] : 1;
       const n = op === 'folded' ? (isInt(raw) ? clampN(raw) : 1) : 1;
       const ts = typeof r['ts'] === 'string' ? r['ts'] : '';
       const cur = by.get(p) ?? ['', 0];

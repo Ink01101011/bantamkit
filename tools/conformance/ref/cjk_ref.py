@@ -1,12 +1,10 @@
 """Reference side of the `charsets` suite's CJK half: CPython's multi-byte codecs, live.
 
 `runtime-ts/src/charsets.ts` carries CPython's SINGLE-byte tables, and `charsets_ref.py`
-pins them. The ten CJK codecs are not in that file at all: `docread.ts` decodes them through
-ICU's `TextDecoder` (`MULTI_BYTE_LABELS`), wearing CPython's replacement policy on top
-(`decodeMultiByte`), and the six `iso2022_jp*` labels go to ICU's `iso-2022-jp` decoder
-whole (`ESCAPE_LABELS`). ICU's tables are not CPython's, so the two answer differently on
-some inputs — a difference roadmap row 8 (o) has registered in prose since 2026-08-29 and
-NOTHING has ever compared.
+pins them. The multi-byte and stateful codecs are not in that file: the port decodes them in
+`cjkseams.ts`, `bytecodecseams.ts` and `statefulcharsets.ts` (J105-PT48, PT49, PT51), from
+tables measured off CPython. Until then they went to ICU's `TextDecoder`, whose tables are
+not CPython's (roadmap row 8 (o)), and this script was written to compare the two.
 
 This script produces the reference half of that comparison: the corpora, and CPython's own
 answer for every input in them.

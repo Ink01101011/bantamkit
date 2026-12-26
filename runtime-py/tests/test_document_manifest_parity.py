@@ -26,13 +26,15 @@ from mcp import Client  # noqa: E402
 from test_docread import inline_cell, row, write_xlsx  # noqa: E402
 
 from bantamkit import docread  # noqa: E402
+from bantamkit._generated import pyargs  # noqa: E402
 from bantamkit.assets import assets_root  # noqa: E402
 from bantamkit.evalrun import DocumentFixture, _document_tools  # noqa: E402
 from bantamkit.eventlog import EventLog  # noqa: E402
-from bantamkit.mcpserver import OFFSET_MAXIMUM, build_server  # noqa: E402
+from bantamkit.mcpserver import build_server  # noqa: E402
 from bantamkit.memory import Memory  # noqa: E402
 
 FIXED_MS = 1756029153412
+OFFSET_MAXIMUM = pyargs.OFFSET_MAXIMUM.value
 
 #: `bantamkit_read` left the MCP roster on the user's ruling of 2026-09-12 (job50 I5); its
 #: handler and document cache are DORMANT in `mcpserver.py`. Every node below that reaches
@@ -292,8 +294,8 @@ def asset() -> dict:
 def test_the_asset_bounds_are_the_constants_each_runtime_enforces(tmp_path):
     """(c)/(l): the published contract, read off disk, against the numbers in the code.
 
-    Four numbers, one source. `offset.maximum` is `mcpserver.OFFSET_MAXIMUM` and is bound in
-    the signature; `limit.maximum` is `docread.PAGE_MAX_ROWS` and is what the handler clamps
+    Four numbers, one source. `offset.maximum` is `OFFSET_MAXIMUM` of `pyargs.ts` and is bound in
+    its table; `limit.maximum` is `docread.PAGE_MAX_ROWS` and is what the handler clamps
     to; `limit.minimum` is the floor the same clamp applies. The asset's `limit` description
     prints two more — the default row count and the byte ceiling — and those are built from
     the constants here so a moved number cannot leave a stale sentence behind it.

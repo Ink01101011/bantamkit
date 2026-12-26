@@ -11,10 +11,11 @@ Protocol: one JSON request on stdin, one JSON response on stdout.
      "gates": [{"text", "record", "home", "cwd"}, ...],
      "env": [{"url": str | null, "model": str | null, "sampling": bool}, ...],
      "drafts": [{"record", "home", "cwd", "now",
-                 "chain": [{"kind": "sampling", "answer": str | null, "fail": bool,
-                            "absent": bool}
-                           | {"kind": "endpoint", "url": str}
-                           | {"kind": "host"}]}, ...]}
+                 "chain": [{"kind": "sampling" | "plain", "answer": str | int | null,
+                            "fail": bool, "absent": bool}
+                           | {"kind": "endpoint", "url": str} | {"kind": "endpoint-none"}
+                           | {"kind": "host"}]}, ...],
+     "generated": bool}
       -> {"bundles": [{"json", "system", "user", "sha"}, ...],
           "unfence": [str, ...],
           "gates": [{"ok", "reasons", "name"}, ...],
@@ -27,6 +28,7 @@ Protocol: one JSON request on stdin, one JSON response on stdout.
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -79,6 +81,37 @@ def run_env(case: dict) -> dict:
                 os.environ[key] = value
 
 
+class Plain:
+    """J103-H1: a hand-written drafter (not a bantamkit class), as a caller may pass one; it
+    raises a plain Python exception where the Node half throws a TypeError."""
+
+    label = "plain stub"
+
+    def __init__(self, link: dict, calls: list[str]) -> None:
+        self.link, self.calls = link, calls
+
+    def ask(self, system: str, user: str) -> str:
+        self.calls.append(hashlib.sha256(f"{system}\0{user}".encode()).hexdigest())
+        if self.link.get("fail"):
+            raise RuntimeError("plain refused")
+        return self.link.get("answer")  # type: ignore[return-value]
+
+
+def generated() -> dict:
+    """J103-H1: whether the walks this reference runs are the generated ones."""
+    from bantamkit._generated import skilldraftcore as g
+    from bantamkit._generated import skillinstallcore as gi
+
+    return {
+        "classes": sd.HostAgentDrafter is getattr(g, "HostAgentDrafter", None)
+        and sd.SamplingDrafter is getattr(g, "SamplingDrafter", None)
+        and sd.Unreachable is getattr(g, "Unreachable", None),
+        "draft": hasattr(g, "draft"),
+        "improve": hasattr(g, "improve"),
+        "improveStep": hasattr(gi, "improve_step"),
+    }
+
+
 def run_draft(case: dict) -> dict:
     calls: list[str] = []
     chain = []
@@ -97,6 +130,10 @@ def run_draft(case: dict) -> dict:
             chain.append(sd.SamplingDrafter(send))
         elif link["kind"] == "endpoint":
             chain.append(sd.EndpointDrafter(link["url"], "m1", max_retries=1))
+        elif link["kind"] == "endpoint-none":
+            chain.append(sd.EndpointDrafter("", ""))
+        elif link["kind"] == "plain":
+            chain.append(Plain(link, calls))
         else:
             chain.append(sd.HostAgentDrafter())
     out = sd.draft(case["record"], chain, case["home"], case["cwd"], case["now"])
@@ -122,6 +159,54 @@ def run_draft(case: dict) -> dict:
     }
 
 
+def run_edge(case: dict) -> dict:
+    """J94-7 (#316 G6): the edges generating `skilldraftcore` moved toward Node (the suite says
+    which), each answered here as the suite's Node half answers it."""
+    op = case["op"]
+    if op == "tmpgate":
+        saved = {k: os.environ.get(k) for k in ("TMPDIR", "TMP", "TEMP")}
+        try:
+            for key in ("TMP", "TEMP"):
+                os.environ.pop(key, None)
+            os.environ["TMPDIR"] = case["tmpdir"]
+            try:
+                g = sd.gate(case["text"], sd.bundle(case["record"]), case["home"], case["cwd"])
+            except OSError as e:
+                return {"raised": errno.errorcode.get(e.errno, str(e.errno))}
+            return {"ok": g.ok, "reasons": g.reasons}
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+    if op == "paths":
+        return {
+            "log": str(sd.drafts_log(case["home"])),
+            "target": sd.target_root({"level": "project", "top": case["home"]}, case["home"]),
+        }
+    if op == "logwalk":
+        sd.draft({"id": "c"}, [], case["home"], None, case["now"])
+        return {k: os.path.exists(p) for k, p in case["probe"].items()}
+    if op == "bundle":
+        return {"json": sd.bundle_json(sd.bundle(case["record"]))}
+    if op == "counts":
+        counts = case["counts"]
+        if case.get("floats"):  # J94-RF: text lifted to float, as the suite lifts it with Number
+            counts = {k: float(v) for k, v in counts.items()}
+        user = sd.improve_prompt(["narrow"], "x", sd.bundle({}), counts)[1]
+        return {"line": next(x for x in user.split("\n") if x.startswith("The counts:"))}
+    raise ValueError(op)
+
+
+def edge(case: dict) -> dict:
+    """`run_edge`, a raise answered as its class (so a moved edge fails its case, not the run)."""
+    try:
+        return run_edge(case)
+    except Exception as e:  # noqa: BLE001 - the answer is the raise
+        return {"raisedPython": type(e).__name__}
+
+
 def main() -> None:
     request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     json.dump(
@@ -131,6 +216,8 @@ def main() -> None:
             "gates": [run_gate(c) for c in request.get("gates", [])],
             "env": [run_env(c) for c in request.get("env", [])],
             "drafts": [run_draft(c) for c in request.get("drafts", [])],
+            "edges": [edge(c) for c in request.get("edges", [])],
+            "generated": generated() if request.get("generated") else None,
         },
         sys.stdout,
     )

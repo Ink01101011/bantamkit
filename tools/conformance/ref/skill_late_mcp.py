@@ -36,4 +36,4 @@ async def main(req):
 
 
 if __name__ == '__main__':
-    print(json.dumps(asyncio.run(main(json.load(sys.stdin)))))
+    print(json.dumps(asyncio.run(main(json.loads(sys.stdin.buffer.read().decode("utf-8"))))))

@@ -98,7 +98,7 @@
 {"fixture": "invalid-utf8.docx", "error": "DocumentReadError", "message": "invalid-utf8.docx is a zip but its word/document.xml is not well-formed XML, so this reader cannot parse it"}
 {"fixture": "latin1-decl.docx", "kind": "docx", "text_bytes": 5, "parts": [{"name": "document", "index": 0, "row_count": 1, "text_bytes": 5, "rows": ["caf\u00e9"], "omissions": []}], "omissions": []}
 {"fixture": "cp1252-decl.docx", "kind": "docx", "text_bytes": 16, "parts": [{"name": "document", "index": 0, "row_count": 1, "text_bytes": 16, "rows": ["\u201cquoted\u201d \u20ac"], "omissions": []}], "omissions": []}
-{"fixture": "bogus-encoding.docx", "error": "builtins.LookupError", "message": "unknown encoding: x-nope"}
+{"fixture": "bogus-encoding.docx", "error": "DocumentReadError", "message": "bogus-encoding.docx is a zip but its word/document.xml declares the encoding x-nope, which this reader does not read"}
 {"fixture": "cdata-end-in-text.docx", "error": "DocumentReadError", "message": "cdata-end-in-text.docx is a zip but its word/document.xml is not well-formed XML, so this reader cannot parse it"}
 {"fixture": "control-char.docx", "error": "DocumentReadError", "message": "control-char.docx is a zip but its word/document.xml is not well-formed XML, so this reader cannot parse it"}
 {"fixture": "dtd-entity-nested.docx", "error": "DocumentReadError", "message": "dtd-entity-nested.docx is a zip but its word/document.xml is not well-formed XML, so this reader cannot parse it"}

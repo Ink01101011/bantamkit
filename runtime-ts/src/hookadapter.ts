@@ -40,72 +40,59 @@
  * Registration (user scope, `~/.claude/settings.json`): see `docs/hooks.md`.
  * Pure Node, POSIX + Windows; nothing here shells Python.
  */
-import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { Memory } from './memory/component.js';
 import type { RecallOutcome } from './memory/component.js';
-import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
-import { parseFrontmatter, pySplit, pyTruthy as pyTruthyValue } from './memory/factfile.js';
+import { isInside } from './memory/atomicwrite.js';
+import { discoverProjectStore, grantsRefusal, grantsRefusedNotice, resolveProjectStore } from './memory/layers.js';
+import { parseFrontmatterCodec, pySplit } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
-import { pyStrip } from './pysem.js';
-import { oneEvent } from './gitsafe.js';
-import { DURABLE_TYPES, MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, oneLine, pyEqualValue, pyText, tokens, utcNow } from './memory/store.js';
-import type { Fact } from './memory/store.js';
+import { MemoryStore, MemoryValidationError, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
-import { keptCli, keptManifest, keptPrefix } from './npminstall.js';
+import {
+  collapseWhitespace,
+  exportToNative,
+  NATIVE_INDEX,
+  rankBySessionDropRule,
+  nativeRealpath,
+  realDir,
+  resolveNativeMemory,
+  sameStore,
+  tolerantFacts,
+  type IndexedFact,
+  type NativeExport,
+  type SkippedFact,
+} from './hooknative.js';
+import { message } from './hookmessage.js';
+import { pyExpanduser, pyIsAbsolute, pyRealpath } from './memory/pyfs.js';
+import { renameSync } from './osfs.js';
+import { contextWeight } from './memory/retrieval.js';
 import { exclusive } from './storage/lock.js';
-import { parseJson, PyJSONDecodeError, PyValueError, type PyValue } from './pyjson.js';
-import { pyLstrip, pyStrip as pyStripSem, pyTruthy } from './pysem.js';
-import { classify, mode as replyMode, plan as replyPlan, STATE_FILE as REPLY_STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
+import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
+import { dropGitAnswers, keepGitAnswers } from './gitsafe.js';
+import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
+import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
-import { maybeSpawn as maybeSpawnRetention } from './storage/retention.js';
-import { sessionLine } from './skillreport.js';
+import { maybeSpawn } from './storage/retention.js';
+import { replaceFile } from './storage/tempfile.js';
 import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
-import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window as touchWindow } from './touch/context.js';
-import { W_CONTEXT } from './memory/retrieval.js';
+import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
 import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
 import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
-import { SUMMARY_COMMIT_GRACE_S, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
-import {
-  decide as decideUpdate,
-  KEY as UPDATE_KEY,
-  loadRecord,
-  PROGRAM as UPDATE_PROGRAM,
-  recordPath,
-  STATE_AVAILABLE,
-  type State as UpdateState,
-} from './updatecheck.js';
-
-/**
- * The directory `p` names, as the KERNEL names it. `realpathSync.native`, not `realpathSync`.
- *
- * Added 2026-09-11 (J47-7); the mechanism is J47-3B's (`6766033`) and the reason is the same.
- * `fs.realpathSync` hands its argument to `path.resolve` before it resolves anything, and
- * `path.resolve` pops `..` LEXICALLY — before the symlink in front of it has been followed —
- * so it throws `ENOENT` on a directory that is there. `realpathSync.native` is libuv's
- * `uv_fs_realpath`, the platform's own `realpath(3)` / `GetFinalPathNameByHandle`: it pops
- * `..` in the kernel's order, agrees with `os.path.realpath` byte for byte, and keeps the
- * macOS `/var` vs `/private/var` resolution every comparison in this file was written for.
- * `statSync` identity (`dev` + `ino`) was the other candidate and was not taken, for J47-3B's
- * reason: `ino` is not dependable on every Windows filesystem, and this file runs there too.
- *
- * A path that is genuinely not on disk cannot be realpathed at all, and `path.resolve` is the
- * fallback — it can only under-report a match, never invent one.
- */
-function realDir(p: string): string {
-  try {
-    return fs.realpathSync.native(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
+import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
+import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
+import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
+import { readRegular } from './regularfile.js';
+import { olderHooks, updateSignal, type UpdateSignal } from './updatesignal.js';
+import { oneLine, shownText } from './textutil.js';
+/** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
+export { nativeMemoryDir } from './hooknative.js';
 
 const T0 = Date.now();
 // HOME IS RESOLVED, NOT TAKEN AS SPELLED (2026-09-11, J47-7). `os.homedir()` hands back
@@ -124,11 +111,6 @@ const T0 = Date.now();
 function homeDir(): string {
   return realDir(os.homedir());
 }
-
-/** This module's own directory: `<package>/dist` in an install, `runtime-ts/dist` in a checkout. */
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-/** The built memory layer, beside this module. Was `<repo>/runtime-ts/dist/memory`. */
-const DIST = path.join(HERE, 'memory');
 
 // Budgets, in BYTES of injected context. SessionStart is paid once; UserPromptSubmit is
 // paid on every later call of the session, which is why it is the small one.
@@ -187,18 +169,8 @@ const PRECOMPACT_STDOUT_MAX = 4000;
 const PRECOMPACT_FILES_MAX = 40;
 const CHECKPOINT_LINE_MAX = 600; // one checkpoint line: an absolute path, a cursor, a title
 
-// The host kills the WHOLE hook at 10 s (`timeout: 10` in the registration), so the child's
-// bound has to sit under that. A measured consolidation of the 121 facts on this machine
-// took 72 ms, so the headroom is two orders of magnitude.
-//
-// THE ENV OVERRIDE IS A TEST SEAM AND NOTHING ELSE. Without it the timeout is a constant no
-// test can reach, and this repo has been bitten twice by arithmetic in this file that drifted
-// because nothing ran it. With it, `hooks.test.mjs` sets a 1 ms bound and exercises a REAL
-// SIGTERM kill of a real child, which is the only way to show that a slow pass degrades to a
-// log line instead of eating the session.
-function dreamTimeoutMs(): number {
-  return Number(process.env['BANTAMKIT_DREAM_TIMEOUT_MS']) || 8000;
-}
+// The dream child's bound (`BANTAMKIT_DREAM_TIMEOUT_MS`, a test seam) is read by `hookchildren.dreamChild`,
+// each runtime with its own number parse, as each always had (J95-7).
 
 // ---------------------------------------------------------------- the payload
 
@@ -207,6 +179,18 @@ function dreamTimeoutMs(): number {
  * per event and this module is handed whatever arrives — including, on a malformed line,
  * nothing at all. Narrowing happens in the arm that needs the field, never here.
  */
+/** J95-7: fields named like a compiled class's METHOD (`facts`, `index`, `weights`, `count`, `at`,
+ * `store`) are read through a binding: crabpot takes `x.count` for the method of that name (J86-R,
+ * J94-5's `labelOf`); the same own-property read. */
+/** `fs.constants.R_OK` (4 wherever Node runs, as `access(2)` defines it), spelled out as hooknative does. */
+const R_OK = 4;
+const FACTS = 'facts';
+const INDEX = 'index';
+const WEIGHTS = 'weights';
+const COUNT = 'count';
+const AT = 'at';
+const STORE = 'store';
+
 export interface HookInput {
   hook_event_name?: string;
   session_id?: string;
@@ -227,6 +211,19 @@ export interface HookInput {
 /** One `hook-log.jsonl` record, before the `ts`/`ms` stamp is prepended. */
 type LogRecord = Record<string, unknown>;
 
+/** What the arms call that a test, or the Python shell, may replace (#316 PT22). */
+export interface HookHost {
+  /** #205's skill-audit line at SessionStart (`skillreport.sessionLine`), handed in by each entry, which
+   *  loads that module for this event alone; without it there is no line. */
+  sessionLine?: (home: string) => string | null;
+  /** The random part of an exclusive temp name. */
+  randomBytes?: (size: number) => Buffer;
+  /** Whether a touch context is built for via admission (#200). */
+  viaEnabled?: () => boolean;
+  /** stdout, the environment and the children (`hookchildren.ts`). Every entry that dispatches hands it in. */
+  platform?: HookPlatform;
+}
+
 /**
  * Everything one `--hook` process carries between its arms.
  *
@@ -234,7 +231,12 @@ type LogRecord = Record<string, unknown>;
  * imported by the server too, and a module-level `HOME` would be whatever the FIRST import
  * saw. One object, threaded, is also what makes `STORE_SCOPE` (below) not a global.
  */
-interface HookRun {
+export interface HookRun {
+  readonly sessionLine: (home: string) => string | null;
+  readonly randomBytes: (size: number) => Buffer;
+  readonly viaEnabled: () => boolean;
+  /** Absent only in a run that just logs (`logHookFailure`). */
+  readonly platform: HookPlatform | undefined;
   readonly home: string;
   readonly state: string;
   readonly log: string;
@@ -244,7 +246,7 @@ interface HookRun {
   storeScope: string | null;
 }
 
-function newRun(): HookRun {
+export function newRun(host: HookHost = {}): HookRun {
   const home = homeDir();
   const state = path.join(home, '.bantamkit', 'hooks');
   return {
@@ -254,6 +256,10 @@ function newRun(): HookRun {
     profile: path.join(home, '.bantamkit', 'memory'),
     dreamState: path.join(state, 'dream-state.json'),
     storeScope: null,
+    sessionLine: host.sessionLine ?? ((): string | null => null),
+    randomBytes: host.randomBytes ?? randomBytes,
+    viaEnabled: host.viaEnabled ?? viaEnabled,
+    platform: host.platform,
   };
 }
 
@@ -271,8 +277,8 @@ function log(run: HookRun, record: LogRecord): void {
   }
 }
 
-function emit(obj: unknown): void {
-  process.stdout.write(JSON.stringify(obj));
+function emit(run: HookRun, obj: unknown): void {
+  run.platform!.writeStdout(JSON.stringify(obj));
 }
 
 /**
@@ -290,21 +296,15 @@ function emit(obj: unknown): void {
  * does. Returns the number of bytes ACTUALLY written, so the caller's log line cannot claim
  * bytes that never left the process.
  */
-function emitText(text: string): number {
+function emitText(run: HookRun, text: string): number {
   const out = String(text).trim();
   if (!out) return 0;
-  process.stdout.write(out);
+  run.platform!.writeStdout(out);
   return Buffer.byteLength(out);
 }
 
-/** Truncate to at most `max` BYTES without splitting a UTF-8 character. */
-function capBytes(text: string, max: number): string {
-  const buf = Buffer.from(String(text), 'utf8');
-  if (buf.length <= max) return String(text);
-  let end = max;
-  while (end > 0 && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1; // back off a continuation byte
-  return buf.subarray(0, end).toString('utf8');
-}
+// `capBytes` (at most `max` BYTES, no UTF-8 character split) is `touch/summary.ts`'s, the same
+// statements spelled without `&` (J95-7).
 
 function capLines(text: string, max: number): string {
   if (Buffer.byteLength(text) <= max) return text;
@@ -338,6 +338,8 @@ interface Ledger {
   stopNudged?: boolean;
   /** #292: per context, reply-native part -> ISO stamp it was injected at. */
   replyNative?: Record<string, Record<string, string>>;
+  /** J103-B7: the grants-refusal notice this session was last shown, so a prompt repeats none. */
+  grantsNotice?: string;
 }
 
 /**
@@ -386,7 +388,7 @@ function readLedger(run: HookRun, sessionId: string | undefined): Ledger {
 function writeLedger(run: HookRun, sessionId: string | undefined, ledger: Ledger): void {
   fs.mkdirSync(run.state, { recursive: true });
   const file = ledgerPath(run, sessionId);
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  const tmp = `${file}.${process.pid}.${run.randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'wx'); // throws before anything of ours exists at `tmp`
   try {
     try {
@@ -394,7 +396,7 @@ function writeLedger(run: HookRun, sessionId: string | undefined, ledger: Ledger
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, file);
+    renameSync(tmp, file);
   } catch (err) {
     try {
       fs.unlinkSync(tmp); // ours: created above
@@ -441,346 +443,6 @@ function updateLedger(run: HookRun, sessionId: string | undefined, update: (ledg
   );
 }
 
-// ------------------------------------- the host's auto-memory directory, and A's export
-//
-// WHAT THIS REPLACED, AND WHY IT HAD TO GO (2026-09-20, job62 / J62-6). Until this change the
-// question "does the host have an auto-memory store here" was answered by
-//
-//     const slug = cwd.replace(/[\\/:]/g, '-');
-//     fs.existsSync(path.join(run.home, '.claude', 'projects', slug, 'memory', 'MEMORY.md'))
-//
-// — an incomplete reimplementation of Claude Code's own slug, on the hook path. S0
-// (`.shiftwork/notes-job62/S0-prep-probe.md`) dumped the real resolver out of `2.1.278`:
-//
-//     resolveEntry() = CLAUDE_COWORK_MEMORY_PATH_OVERRIDE
-//                   ?? autoMemoryDirectory from policySettings, flagSettings,
-//                      [localSettings, projectSettings], userSettings   (in that order)
-//                   ?? defaultPath()
-//     defaultPath()  = join(<root>, "projects", ok(gitRoot(projectRoot) ?? projectRoot), "memory")
-//     ok(e)          = k(e).length <= 200 ? k(e) : k(e).slice(0,200) + "-" + base36(hash(e))
-//
-// Three things the old rule is missing, and each one is a wrong answer on a real machine: the
-// 200-character cap with its base36 hash suffix; the four-branch precedence in front of
-// `defaultPath` at all; and — the one that matters most here — the KEY, which is the
-// canonicalized git WORKTREE ROOT and not the session cwd. Job62 itself runs inside a
-// worktree, which is precisely the case the old rule gets wrong.
-//
-// The fix is not a better slug. RULING Q1.2/Q1.6 of `.shiftwork/notes-job62/S1-delivery-path.md`
-// forbids reimplementing `oS`/`ok`/`Gr` at all, because re-deriving a four-branch resolver from
-// a minified binary is the exact instruction/surface drift job60 built its gate to stop. A
-// learns the directory by OBSERVATION WITH VERIFICATION instead, and when no branch answers it
-// exports nothing rather than guessing (RULING Q1.3): a directory at a slug the host does not
-// resolve to is a store nobody reads and nobody prunes.
-//
-// `native_store_root()` in `runtime-py/src/bantamkit/memory/divergence.py` is a DIFFERENT
-// function, off the MCP path, and RULING Q1.6 leaves it exactly where it is.
-
-/** The file whose presence makes a candidate directory an ANSWER rather than a guess. */
-const NATIVE_INDEX = 'MEMORY.md';
-/** The host's top-precedence branch, and the one on the MCP passthrough allowlist. */
-const NATIVE_OVERRIDE_ENV = 'CLAUDE_COWORK_MEMORY_PATH_OVERRIDE';
-/**
- * The one heading in the host's index that A writes under.
- *
- * A owns this line and nothing else in the file. It does NOT sort its entries into the host's
- * own sections, because the host's taxonomy is the host's to change and a writer that guesses
- * at it has to keep guessing right forever. One heading, appended once, at the end.
- */
-const NATIVE_SECTION = '## bantamkit';
-/** Names exported per hook run. The binding bound in practice; see `exportToNative`. */
-const NATIVE_EXPORT_MAX = 10;
-/**
- * Bytes A may append to `MEMORY.md` per hook run.
- *
- * This is the budget that means anything, because these are the only bytes the export puts in
- * front of the model: the host injects its index, and reads a fact file only when something
- * asks for it. 2000 B is two thirds of `SESSION_INJECT_MAX`, paid at most once per session and
- * — unlike an injection — never paid again for a name already there.
- */
-const NATIVE_INDEX_BYTES_MAX = 2000;
-/**
- * A fact name A is willing to join into a path.
- *
- * `MemoryStore.save` enforces `^[a-z0-9][a-z0-9-]*$`, but `facts()` does NOT revalidate on
- * READ — measured 2026-09-20: a hand-written `facts/*.md` whose frontmatter says
- * `name: ../escape` parses and is handed out with that name. So this guard is reachable from
- * disk, and `nativeexport.test.mjs` drives it with exactly that file.
- */
-const NATIVE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-
-/** The host's own auto-memory directory, and which branch named it. */
-interface NativeMemory {
-  /** The directory, or `null` when no branch answered. */
-  dir: string | null;
-  branch: 'env' | 'settings' | 'transcript' | 'unknown';
-  /** The branches tried and REJECTED, in order — the one line RULING Q1.3 asks for. */
-  tried: string[];
-}
-
-/** `p` is a regular file this process can read. Not "exists": a directory is not an index. */
-function readableFile(p: string): boolean {
-  try {
-    if (!fs.statSync(p).isFile()) return false;
-    fs.accessSync(p, fs.constants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * `os.path.lexists`: something is AT this path, symlink or not.
- *
- * `existsSync` follows links, so a dangling symlink would read as absent and A would write
- * THROUGH it into whatever it points at. A dangling link is an entry A did not create, and
- * "absent" is the only condition under which A writes.
- */
-function lexists(p: string): boolean {
-  try {
-    fs.lstatSync(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * RULING Q1.2 — the four branches, first one that ANSWERS wins.
- *
- *   1. `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`, non-empty → that value IS the directory, with no
- *      verification: it is the host's own top-precedence branch, so there is nothing above it
- *      that could overrule what A sees.
- *   2. `autoMemoryDirectory` from `<home>/.claude/settings.json` ONLY. A CANDIDATE, never an
- *      answer: three higher-precedence sources exist in the host (`policySettings`,
- *      `flagSettings`, and the env var) that A cannot read, so the candidate is accepted only
- *      when it holds a readable `MEMORY.md`.
- *   3. `dirname(transcript_path)/memory`, with the same `MEMORY.md` test. This is reading back
- *      the slug the HOST computed, which is the whole distinction invariant 5 is about.
- *   4. UNKNOWN. No fallback slug, no mkdir.
- *
- * Branch 3 is why A is a rider on B and not a feature of its own (RULING Q1.4): only a hook
- * receives `transcript_path`.
- */
-function resolveNativeMemory(run: HookRun, input: HookInput): NativeMemory {
-  const tried: string[] = [];
-
-  const override = String(process.env[NATIVE_OVERRIDE_ENV] ?? '').trim();
-  if (override) return { dir: override, branch: 'env', tried };
-  tried.push('env');
-
-  try {
-    const raw = fs.readFileSync(path.join(run.home, '.claude', 'settings.json'), 'utf8');
-    const settings = JSON.parse(raw) as Record<string, unknown>;
-    const configured = settings['autoMemoryDirectory'];
-    if (typeof configured === 'string' && configured.trim()) {
-      const dir = configured.trim();
-      if (readableFile(path.join(dir, NATIVE_INDEX))) return { dir, branch: 'settings', tried };
-    }
-  } catch {
-    /* no settings file, unreadable, or not JSON — all of them mean "this branch has no answer" */
-  }
-  tried.push('settings');
-
-  const transcript = String(input.transcript_path ?? '').trim();
-  if (transcript) {
-    const dir = path.join(path.dirname(transcript), 'memory');
-    if (readableFile(path.join(dir, NATIVE_INDEX))) return { dir, branch: 'transcript', tried };
-  }
-  tried.push('transcript');
-
-  return { dir: null, branch: 'unknown', tried };
-}
-
-/**
- * RULING Q1.2 for a caller with no hook payload: branches 1 and 2 only (#204, J69-7). The
- * capability tiers ask this from the MCP server, which never receives `transcript_path`, so
- * branch 3 has nothing to read. Never throws; `null` is "no host data". The reference's
- * `native_memory_dir`.
- */
-export function nativeMemoryDir(home: string): string | null {
-  const run: HookRun = { home, state: '', log: '', profile: '', dreamState: '', storeScope: null };
-  return resolveNativeMemory(run, {}).dir;
-}
-
-/** What one export run did, in numbers the operator can rerun the arm against. */
-interface NativeExport {
-  /** Names for which SOMETHING was written this run. */
-  exported: number;
-  files: number;
-  indexLines: number;
-  bytes: number;
-  indexBytes: number;
-  skipped: string[];
-  /** Fact files that could not be read as a fact, left out of the export (#119). */
-  unparsed: SkippedFact[];
-  /** Whether the host's index was there to append to. A never creates it. */
-  index: 'present' | 'absent';
-  error?: string;
-}
-
-/**
- * Whitespace collapsed to single spaces, then trimmed.
- *
- * THE CLASS IS SPELLED OUT rather than `\s`, and the Python half must spell it the same way:
- * `\s` is not the same set in the two languages (JavaScript's includes NBSP, BOM and the
- * Unicode separators; Python's `str` pattern includes its own list), so a description carrying
- * one of those characters would be exported differently by the two runtimes — a divergence
- * invented by a helper nobody would think to compare.
- */
-function collapseWhitespace(text: string): string {
-  return String(text)
-    .replace(/[ \t\n\r\f\u000b]+/g, ' ')
-    .trim();
-}
-
-/**
- * One exported file, in the host's own auto-memory shape: `name`, `description`,
- * `metadata.type`, and a body.
- *
- * THE BODY IS NOT THE FACT'S BODY, and the unit is titled for it: A exports DESCRIPTIONS. The
- * file is an entry that names where the body lives, for two reasons. The description is what
- * the host injects; and copying a user's fact bodies into a store whose dream rewords and
- * deletes them would be duplicating the user's data into a place bantamkit does not own.
- *
- * `metadata.source: bantamkit` is provenance, so an operator reading this directory can see at
- * a glance which entries are exports. Nothing reads it back — RULING Q1.5 forbids A treating
- * its own writes as state, and the test that deletes both halves and re-runs pins that.
- *
- * The description is a JSON string, which is a valid YAML 1.2 double-quoted scalar, so the
- * escaping needs no YAML writer on either side. `json.dumps(desc, ensure_ascii=False)` agrees
- * with `JSON.stringify` byte for byte on this input.
- */
-function nativeFactText(name: string, type: string, description: string): string {
-  return [
-    '---',
-    `name: ${name}`,
-    `description: ${JSON.stringify(description)}`,
-    'metadata:',
-    '  node_type: memory',
-    `  type: ${type}`,
-    '  source: bantamkit',
-    '---',
-    '',
-    "Exported from bantamkit's project memory store. The body of this fact is not here: call",
-    `\`mcp__bantamkit__memory_recall\` with the name \`${name}\` to read it.`,
-    '',
-    'Written once, only because the name was absent from this directory. bantamkit never',
-    'rewrites and never deletes an entry here, so whatever the host does to this file stands.',
-    '',
-  ].join('\n');
-}
-
-/** One index line, in the host's own index shape. The em dash is a raw U+2014. */
-function nativeIndexLine(name: string, description: string): string {
-  return `- [${name}](${name}.md) — ${description}\n`;
-}
-
-/**
- * A — the export, one way and non-destructive (RULING Q1.5).
- *
- * WRITE A NAME ONLY WHEN IT IS ABSENT. The two halves are gated INDEPENDENTLY: the fact file
- * is written when nothing is at its path, the index line is appended when `](<name>.md)` does
- * not appear in the index. They are independent because job59 measured Claude Code's own dream
- * rewording or removing 8 of 8 foreign index lines and deleting one file, so the two halves
- * really do go missing separately, and A must do exactly the one thing that is missing.
- *
- * A NEVER READS BACK ITS OWN WRITES AS STATE. The presence check above is not "did we export
- * this" — it is "is this name in the host's directory right now", which is the write-when-absent
- * predicate itself. When the dream removes an entry, A puts it back next session; when the
- * dream REWORDS one, A leaves it alone, because the name is still there. Any later unit that
- * wants "have we exported X" must answer it from bantamkit's own store.
- *
- * A NEVER CREATES ANYTHING THE HOST WOULD NOT HAVE. No `mkdir`, and no `MEMORY.md`: when the
- * index is absent (reachable only through branch 1, which accepts its directory unverified)
- * the files are written and no index is conjured into existence.
- *
- * ORDER IS `SESSION_DROP_RULE`, the same order the session block keeps facts in, so a store
- * larger than one run's budget exports its most durable and most recently used facts first and
- * the rest on later sessions. A failed write is caught, recorded and ends the run: an arm whose
- * whole posture is exit 0 does not get to throw, and retrying every remaining name against a
- * directory that just refused one is spending syscalls to learn the same thing again.
- */
-function exportToNative(dir: string, store: string): NativeExport {
-  const result: NativeExport = {
-    exported: 0,
-    files: 0,
-    indexLines: 0,
-    bytes: 0,
-    indexBytes: 0,
-    skipped: [],
-    unparsed: [],
-    index: 'absent',
-  };
-  const indexFile = path.join(dir, NATIVE_INDEX);
-  let seeded = '';
-  if (readableFile(indexFile)) {
-    try {
-      seeded = fs.readFileSync(indexFile, 'utf8');
-      result.index = 'present';
-    } catch {
-      /* readable a moment ago, not now: treat it as absent rather than as empty */
-    }
-  }
-  let named = seeded;
-  const appended: string[] = [];
-  try {
-    const source = new MemoryStore(store);
-    const { indexLine } = source.internals();
-    const { facts, skipped } = tolerantFacts(source);
-    result.unparsed = skipped;
-    const ranked = rankBySessionDropRule(
-      facts.map((fact, position) => ({
-        fact,
-        position,
-        line: indexLine(fact),
-        name: pyText(fact.name),
-      })),
-      new UsageLedger(os.homedir(), source.root).lastUsedMap(),
-    );
-    for (const f of ranked) {
-      if (result.exported >= NATIVE_EXPORT_MAX) break;
-      const name = f.name;
-      if (!NATIVE_NAME_RE.test(name) || name === 'MEMORY') {
-        result.skipped.push(name);
-        continue;
-      }
-      const file = path.join(dir, `${name}.md`);
-      const needFile = !lexists(file);
-      const needLine = result.index === 'present' && !named.includes(`](${name}.md)`);
-      if (!needFile && !needLine) continue;
-      const description = collapseWhitespace(f.fact.description == null ? '' : pyText(f.fact.description));
-      const line = needLine ? nativeIndexLine(name, description) : '';
-      if (result.indexBytes + Buffer.byteLength(line) > NATIVE_INDEX_BYTES_MAX) break;
-      if (needFile) {
-        const text = nativeFactText(name, pyText(f.fact.type), description);
-        fs.writeFileSync(file, text, { flag: 'wx' });
-        result.files += 1;
-        result.bytes += Buffer.byteLength(text);
-      }
-      if (needLine) {
-        appended.push(line);
-        named += line;
-        result.indexLines += 1;
-        result.indexBytes += Buffer.byteLength(line);
-        result.bytes += Buffer.byteLength(line);
-      }
-      result.exported += 1;
-    }
-    if (appended.length) {
-      // The heading is emitted only when the file does not already carry it as a whole LINE,
-      // so a second session appends under the first session's heading. If the host later moves
-      // that heading, A's later lines land at the end of the file rather than under it — a
-      // cosmetic limit, accepted, because the alternative is A rewriting the host's index.
-      const separator = seeded.endsWith('\n') ? '' : '\n';
-      const heading = seeded.split('\n').includes(NATIVE_SECTION) ? '' : `\n${NATIVE_SECTION}\n\n`;
-      fs.appendFileSync(indexFile, `${separator}${heading}${appended.join('')}`);
-    }
-  } catch (e) {
-    result.error = message(e);
-  }
-  return result;
-}
-
 // The rule a capped session block keeps facts by, in the words the block, the log and
 // `docs/hooks.md` all quote. Until J50-2E (2026-09-12) the block was `capLines` over the
 // store's index text, so what was dropped was whatever sorted LAST in the index — the
@@ -797,13 +459,6 @@ function exportToNative(dir: string, store: string): NativeExport {
 // before its own byte cap (J49-B3), so this is a stated rule, not a claim of importance.
 const SESSION_DROP_RULE =
   'durable types first, then most recently recalled (else created) first, then name';
-
-interface IndexedFact {
-  fact: Fact;
-  position: number;
-  line: string;
-  name: string;
-}
 
 interface CappedIndex {
   block: string;
@@ -830,33 +485,6 @@ interface CappedIndex {
  * `header(count)` is handed `"15 of 20"` when something was dropped and `"20"` when not, so
  * a reader who sees a bare number knows the block is whole.
  */
-/**
- * `SESSION_DROP_RULE` as a sort, extracted 2026-09-20 (J62-6) so that the session block and
- * A's export cannot come to disagree about which facts matter most.
- *
- * It was inline in `cappedIndex` and had exactly one caller; the export is the second, and a
- * second copy of a four-key comparator is how "the same rule" stops being the same rule.
- */
-function rankBySessionDropRule(
-  all: readonly IndexedFact[],
-  used: ReadonlyMap<string, string> = new Map(),
-): IndexedFact[] {
-  const text = (value: unknown): string => (value == null ? '' : pyText(value));
-  const decays = (f: IndexedFact): number =>
-    DURABLE_TYPES.some((durable) => pyEqualValue(f.fact.type, durable)) ? 0 : 1;
-  // SINCE #199 (D5): the store's usage ledger first (read-only here — the hook writes nothing),
-  // because recall no longer dates `last_recalled`. The reference's `evidence`.
-  const evidence = (f: IndexedFact): string =>
-    (typeof f.fact.name === 'string' ? used.get(f.fact.name) : undefined) ||
-    text(f.fact.last_recalled) ||
-    text(f.fact.created);
-  const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  return [...all].sort(
-    (a, b) =>
-      decays(a) - decays(b) || cmp(evidence(b), evidence(a)) || cmp(a.name, b.name) || a.position - b.position,
-  );
-}
-
 function cappedIndex(root: string, header: (count: string, total: number) => string, max: number): CappedIndex {
   const store = new MemoryStore(root);
   const { indexLine } = store.internals();
@@ -904,35 +532,6 @@ function countFacts(store: string): number {
   }
 }
 
-// ------------------------------------------- one unreadable fact costs one fact (#119)
-// `MemoryStore.facts()` parses EVERY file and throws on the first it cannot read as a fact,
-// so before job65 one empty, truncated or non-UTF-8 file in the profile store blanked
-// SessionStart outright (the profile block was outside any try) and one in the project store
-// silenced every UserPromptSubmit injection. The hook's contract is "never loud" and the
-// memory doc's is "one bad neighbour cannot take down recall"; neither was true of one file.
-//
-// The store DECLARES the tolerant read (job65/J65-9): `MemoryStore.readableFacts()` answers
-// every fact it can parse and `{file, reason}` for each file it cannot, and
-// `Memory.recallOutcome` reads every layer the same way and hands the left-out files back as
-// `RecallOutcome.skipped`. The hook used to get there by narrowing the store's private
-// `factPaths` on its own instance; it now asks the store, so a file the hook keeps is a file
-// the store read, through the one parser, with no seam the store does not declare.
-
-/** One fact file left out, and the store's own sentence for why. */
-interface SkippedFact {
-  file: string;
-  reason: string;
-}
-
-/**
- * Every fact `store` can read, and the files it could not: `MemoryStore.readableFacts`. A
- * store whose `facts/` cannot be LISTED still throws, exactly as before: that is a layer that
- * could not be read, not a fact.
- */
-function tolerantFacts(store: MemoryStore): { facts: Fact[]; skipped: SkippedFact[] } {
-  return store.readableFacts();
-}
-
 /** "1 fact" / "N facts" (#188). The noun follows the block's TOTAL, the last number shown. */
 function factNoun(total: number): string {
   return total === 1 ? 'fact' : 'facts';
@@ -942,7 +541,7 @@ function factNoun(total: number): string {
 function skippedLine(skipped: readonly SkippedFact[]): string {
   const n = skipped.length;
   return capBytes(
-    `[${n} fact ${n === 1 ? 'file' : 'files'} not read — not a valid fact: ${skipped.map((s) => s.file).join(', ')}; ~/.bantamkit/hooks/hook-log.jsonl has the reason]`,
+    `[${n} fact ${n === 1 ? 'file' : 'files'} not read — not a valid fact: ${skipped.map((s) => oneLine(s.file)).join(', ')}; ~/.bantamkit/hooks/hook-log.jsonl has the reason]`,
     SKIPPED_LINE_MAX,
   );
 }
@@ -950,200 +549,46 @@ function skippedLine(skipped: readonly SkippedFact[]): string {
 /** A footer naming many broken files is still bounded, like everything else this file injects. */
 const SKIPPED_LINE_MAX = 500;
 
-// ------------------------------------------------------- the stale-install signal
-// Reader 2 and Writer 1 of `docs/superpowers/specs/2026-09-19-stale-version-signal-design.md`.
-// One line at SessionStart when the install this hook can SEE is older than what the package
-// index serves, and a detached probe that keeps the record it reads from fresh.
-//
-// NOTHING ON THIS PATH REACHES THE NETWORK. The line is decided from one file on disk; the
-// only thing here that asks a registry anything is `update-probe.mjs`, which is spawned
-// `detached` with `stdio: 'ignore'` and never waited for. That is the whole design: measured
-// 2026-09-19, one registry GET is 0.14-0.46 s on a good network and 10.0 s on a captive one,
-// against a 0.09 s cold server boot, so a fetch anywhere on this function's path would be a
-// visible pause at the top of every session for a fact that is not urgent.
+// ------------------------------------------------- a refused grants config (J103-B7)
 
 /**
- * The detached writer, which lives in the CHECKOUT and not in the package.
- *
- * `tools/hooks/update-probe.mjs` is 239 lines that no operator running `npx bantamkit-mcp`
- * has on disk, for the same measured reason this module moved: `files: ["dist","assets"]`.
- * Resolved relative to THIS module, `../../tools/hooks/update-probe.mjs` is the repo path in
- * a checkout (`<repo>/runtime-ts/dist` → `<repo>/tools/hooks`) and is simply absent in an
- * install — where `maybeProbe` already answers `'missing'` and the SessionStart arm is
- * otherwise unchanged. That degradation is DELIBERATE and named rather than hidden: porting
- * the probe into the package is a separate surface with its own network reach, and a unit
- * that quietly gave an npx install a background registry fetch would be the opposite of the
- * "defaults off" rule `--update` is registered under.
+ * The notice for a refused grants config behind `e`, or `null` when `e` is not one (owner ruling
+ * 2026-12-12). `e` is what binding `Memory.layered(cwd)` raised; it is the grants config's refusal
+ * exactly when the reader, asked again for the store `cwd` binds, gives the same sentence. Total:
+ * any failure of the second ask is "not a grants refusal", so a caller's `catch` cannot throw.
  */
-const UPDATE_PROBE = path.resolve(HERE, '..', '..', 'tools', 'hooks', 'update-probe.mjs');
-
-/**
- * At most one probe per 24 h, decided from the `checked_at` of the record already in hand.
- *
- * THE TTL LIVES HERE AND NOWHERE ELSE. Neither runtime's reader has one, deliberately: the
- * comparison is between the version that is RUNNING and the version the record last saw, so an
- * old record cannot manufacture a false "you are stale" — if the operator updated since,
- * running >= recorded and the line goes quiet by itself. Freshness is the writer's problem, and
- * this is the writer's side of the fence.
- */
-const UPDATE_TTL_MS = 24 * 60 * 60 * 1000;
-
-/**
- * The line's byte budget, the same mechanism `SESSION_INJECT_MAX` and `PROMPT_INJECT_MAX` are:
- * nothing this file injects is unbounded. The sentence itself is 137 bytes plus two version
- * numbers; the one component that is not fixed is the operator's home path inside `{path}`, so
- * the cap is generous and exists to bound that, not to trim the sentence.
- *
- * AMENDED 2026-10-15 (job66/#171): 500 → 1024. The line now carries THREE absolute paths (the
- * manifest, `process.execPath`, the kept `cli.js`), and a cap that cuts the line cuts the
- * command the operator is told to run — a truncated command is worse than none. Measured: the
- * conformance bed's home (a long `$TMPDIR` scratch path) put the line past 500 and the printed
- * command was cut before its closing backtick. 1024 still bounds it.
- */
-const UPDATE_LINE_MAX = 1024;
-
-/**
- * THE SENTENCE. Only in the stale state, silent in the other four.
- *
- * It is NOT `updatecheck.UPDATE_AVAILABLE` and must not be made into it: that one is the status
- * tool's, prefixed `update:` and naming no path, because a caller of `bantamkit_status` already
- * knows which endpoint answered it. This hook does not — the host may talk to any registered
- * endpoint, and this line names the install it ACTUALLY compared so the claim can be checked.
- * Same reason `_install_source_condition` is the one condition allowed to name a path.
- *
- * `{program}` is `updatecheck.PROGRAM` — the COMMAND, `bantamkit-mcp`, never a package name:
- * the PyPI distribution is `bantamkit` and the npm package is `bantamkit-mcp`, and the command
- * is the one word that is true on both sides.
- *
- * "then reconnect the host" is measured reason 1 in `selfupdate.py:13-20`: a running server
- * keeps serving the code it loaded at startup, so an updated install does nothing for THIS
- * session.
- *
- * THE COMMAND IS THE KEPT INSTALL'S OWN `cli.js`, RUN WITH NODE — not the bare `{program}`
- * (2026-09-26). `--install` puts `bantamkit-mcp` in `<prefix>/node_modules/.bin`, which is on
- * nobody's PATH, so the bare word this line used to print answered `command not found` on the
- * machine it was measured on. `node "<cli>"` is what a host is already told to run
- * (`npminstall.keptCli`), needs no PATH and no `.cmd` shim on Windows, and the double quotes
- * hold a home directory with a space in it in zsh, bash, cmd and PowerShell alike.
- *
- * AMENDED 2026-10-15 (job66/#171): "needs no PATH" was true of `{cli}` and false of `node`.
- * Run through `/bin/sh` with `PATH=/usr/bin:/bin` — a GUI-launched host's PATH — the bare
- * `node` answered `exit 127, node: command not found`. `{node}` is `process.execPath`, the
- * absolute interpreter running THIS hook (the one the hook registration launched), quoted
- * like `{cli}`. A quoted first word is a string in PowerShell, which runs it with `& `
- * in front; zsh, bash, sh and cmd run it as printed.
- */
-const UPDATE_LINE =
-  '[bantamkit] {program} {installed} at {path} is running; the package index has {latest} — run `"{node}" "{cli}" --update`, then reconnect the host.';
-
-/** `{name}` substitution. A missing key is left alone rather than rendered `undefined`. */
-function fillLine(template: string, values: Readonly<Record<string, string>>): string {
-  return template.replace(/\{([a-z]+)\}/g, (whole, name: string) => values[name] ?? whole);
-}
-
-/**
- * The kept install's `{path, version}`, or `null`.
- *
- * `<homedir>/.bantamkit/mcp/node_modules/bantamkit-mcp/package.json` — the install `--install`
- * makes and a host launches. It is the only install this hook can see; the endpoint the host
- * actually talks to may be another one entirely, which is exactly why the line names this path
- * instead of claiming to speak for all of them. No manifest means no line: a machine with no
- * kept install has nothing here to be stale.
- *
- * `keptPrefix`/`keptManifest` are IMPORTED rather than respelled, and that is the point:
- * `npminstall` owns the kept install's paths and `updatecheck` owns the record path, the
- * record key and the five-state decision. Writing any of those a second time here would be a
- * second thing to keep in step with two runtimes. There is no comparator in this file.
- */
-function keptInstall(home: string): { path: string; cli: string; version: string } | null {
-  const prefix = keptPrefix(home);
-  const manifest = keptManifest(prefix);
+function grantsNotice(e: unknown, cwd: string): string | null {
+  if (!(e instanceof MemoryValidationError)) return null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(manifest, 'utf8')) as { version?: unknown };
-    const version = parsed && typeof parsed.version === 'string' ? parsed.version.trim() : '';
-    return version === '' ? null : { path: manifest, cli: keptCli(prefix), version };
+    const refusal = grantsRefusal(resolveProjectStore(cwd).path);
+    return refusal !== null && refusal === e.message ? oneLine(grantsRefusedNotice(refusal)) : null;
   } catch {
     return null;
   }
 }
 
-interface UpdateSignal {
-  line: string | null;
-  state: UpdateState | null;
-  probe: string;
-}
-
 /**
- * The line to inject (or `null`), and what was done about the record. Never throws.
- *
- * ORDER IS DELIBERATE: the record is read ONCE, the line is decided from it, and the probe
- * decision is made from the SAME load. A second read would be a second answer.
+ * Record `notice` as shown in this session's ledger; `true` when the ledger did not already
+ * hold it (the first showing this session). WHERE THE HOST SHOWS IT: the `systemMessage`
+ * field, which Claude Code's hook-output schema describes as "Warning message shown to the
+ * user" and renders as `<hook> says: <text>` (read off the 2.1.337 binary); never
+ * `additionalContext`, which is model context and would read as a memory. The ledger is the
+ * session's own file, reset where a compaction or `/clear` rebuilds the window. A ledger
+ * that cannot be written answers `true`: a warning shown twice beats one never shown.
  */
-function updateSignal(run: HookRun): UpdateSignal {
-  const file = recordPath(run.home);
-  const { source, record } = loadRecord(file);
-
-  let line: string | null = null;
-  let state: UpdateState | null = null;
-  const kept = keptInstall(run.home);
-  if (kept) {
-    // `updatecheck.KEY` is `npm` in this runtime, which is the registry the kept install came
-    // from — so the key the reader picks is right by construction, not by a choice made here.
-    const status = decideUpdate(kept.version, source, record, UPDATE_KEY);
-    state = status.state;
-    if (state === STATE_AVAILABLE) {
-      const entry = record ? (record[UPDATE_KEY] as { latest?: unknown } | undefined) : undefined;
-      const latest = entry ? String(entry.latest) : '';
-      line = capBytes(
-        fillLine(UPDATE_LINE, {
-          program: UPDATE_PROGRAM,
-          installed: kept.version,
-          path: kept.path,
-          cli: kept.cli,
-          node: process.execPath,
-          latest,
-        }),
-        UPDATE_LINE_MAX,
-      );
-    }
-  }
-
-  return { line, state, probe: maybeProbe(run, record) };
-}
-
-/**
- * Fork the probe and forget it, at most once per 24 h. Returns the word the log records.
- *
- * `detached: true` + `stdio: 'ignore'` + `.unref()` is the whole mechanism, and each third of
- * it is load-bearing: `detached` puts the child in its own process group so the host reaping
- * this hook does not reap it, `stdio: 'ignore'` means nothing it might ever print can reach the
- * host's screen or hold a pipe open, and `unref()` releases the event loop so THIS process can
- * exit while the child keeps running. Take any one away and SessionStart waits on a registry.
- *
- * A record that cannot say when it was written is treated as due, not as fresh — the same
- * direction `updatecheck` takes it (an unparseable `checked_at` is not a record), and the safe
- * one: the cost of an extra probe is a detached GET nobody waits for.
- */
-function maybeProbe(run: HookRun, record: Record<string, unknown> | null): string {
-  const stamp = record && typeof record['checked_at'] === 'string' ? record['checked_at'] : null;
-  const checkedAt = stamp === null ? NaN : Date.parse(stamp);
-  if (Number.isFinite(checkedAt) && Date.now() - checkedAt < UPDATE_TTL_MS) return 'fresh';
-  if (!fs.existsSync(UPDATE_PROBE)) return 'missing';
+function firstShowing(run: HookRun, sessionId: string | undefined, notice: string): boolean {
+  let first = true;
   try {
-    const child = spawn(process.execPath, [UPDATE_PROBE], { detached: true, stdio: 'ignore' });
-    child.unref();
-    return 'spawned';
-  } catch (e) {
-    // A spawn this hook cannot make is a log line, never a session that fails to start.
-    log(run, { event: 'SessionStart', warn: `update-probe: ${message(e)}` });
-    return 'failed';
+    updateLedger(run, sessionId, (ledger) => {
+      first = ledger.grantsNotice !== notice;
+      if (!first) return false;
+      ledger.grantsNotice = notice;
+      return true;
+    });
+  } catch {
+    first = true;
   }
-}
-
-/** `String(e.message || e)`, which is what every `catch` in the original wrote by hand. */
-function message(e: unknown): string {
-  if (e instanceof Error) return e.message || String(e);
-  return String(e);
+  return first;
 }
 
 // ---------------------------------------------------------------- SessionStart
@@ -1173,7 +618,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   // SessionStart is the event because it is the one that already had to answer this question,
   // it is paid once per session, and `transcript_path` — branch 3, the only branch that works
   // on a machine the operator has not configured — arrives on it.
-  const native = resolveNativeMemory(run, input);
+  const native = resolveNativeMemory(run.home, input.transcript_path);
   //
   // A project store that is NOT the profile dir, and one of two things:
   //   - the host has no auto-memory store we can find → inject the index, as before;
@@ -1187,7 +632,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   let exported: NativeExport | null = null;
   try {
     const store = discoverProjectStore(cwd);
-    if (path.resolve(store) !== path.resolve(run.profile) && countFacts(store) > 0) {
+    if (!sameStore(store, run.profile) && countFacts(store) > 0) {
       if (native.dir === null) {
         project = cappedIndex(
           store,
@@ -1211,7 +656,9 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     '[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.',
   );
   // #207 amendment 3 (Q8): S12, only while some fact has no likely-prompt queries, in its own
-  // try — a nudge is never worth a dead session.
+  // try — a nudge is never worth a dead session. J103-B7: it is also this arm's one binding of
+  // the layered memory, so a refused grants config surfaces here, at no cost to a valid one.
+  let notice: string | null = null;
   try {
     const [n, m] = Memory.layered(cwd, { native: native.dir }).queriesCoverage();
     if (n < m) {
@@ -1221,25 +668,28 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
       );
     }
   } catch (e) {
+    notice = grantsNotice(e, cwd);
     log(run, { event: 'SessionStart', warn: `queries: ${message(e)}` });
   }
   // #205 (K1): one line, only for a skill-audit finding not shown before; absent otherwise, so a
   // session with nothing new carries the block it always did (the 0-byte bar). Before the
   // stale-install line, which stays LAST by its own ruling.
-  const skillLine = sessionLine(run.home);
+  const skillLine = run.sessionLine(run.home);
   if (skillLine) parts.push(skillLine);
   // #206 Task 11: the skills line — an install, a probation removal, a promotion, a rollback or a
   // newly pending proposal, each named once with its undo route. After #205's line and before
   // the stale-install line; absent when nothing is new, so the 0-byte bar holds for both.
   const skillsLine = proposeLine(run.home);
   if (skillsLine) parts.push(skillsLine);
+  const older = olderHooks(run.home);
+  if (older) parts.push(`[bantamkit] ${older}`);
   // LAST, AND ONLY WHEN IT IS TRUE. The toolbox line above is constant boilerplate the agent
   // sees every session; this one appears in one of five states and asks for an action, so it
   // gets the strongest position in the block. Everything above it is unchanged when it is
   // absent, which is the other four states and most sessions.
   let update: UpdateSignal = { line: null, state: null, probe: 'error' };
   try {
-    update = updateSignal(run);
+    update = updateSignal(run.platform!.update, run.home, (text) => log(run, { event: 'SessionStart', warn: text }));
   } catch (e) {
     log(run, { event: 'SessionStart', warn: `update-signal: ${message(e)}` });
   }
@@ -1293,7 +743,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     ...(profile.skipped.length ? { profileSkipped: profile.skipped } : {}),
     ...(project
       ? {
-          projectFacts: project.facts,
+          projectFacts: project[FACTS],
           projectInjected: project.injected,
           projectDropped: project.dropped,
           ...(project.skipped.length ? { projectSkipped: project.skipped } : {}),
@@ -1316,7 +766,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
           nativeIndexBytes: exported.indexBytes,
           nativeSkipped: exported.skipped,
           ...(exported.unparsed.length ? { nativeUnparsed: exported.unparsed } : {}),
-          nativeIndex: exported.index,
+          nativeIndex: exported[INDEX],
           ...(exported.error ? { nativeError: exported.error } : {}),
         }
       : {}),
@@ -1330,14 +780,22 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     updateState: update.state,
     updateProbe: update.probe,
     updateBytes: Buffer.byteLength(update.line || ''),
+    // J103-B7: present only when the grants config was refused, so a healthy record keeps its shape.
+    ...(notice !== null ? { grantsRefused: true } : {}),
   });
   // RETENTION (#204, J69-6): at most once a day, a detached silent child prunes, folds,
   // rotates and archives closed `.shiftwork` jobs under this session's cwd. Never inline,
   // never waited for; only a spawn this hook could not make is a log line.
-  if (maybeSpawnRetention(run.home, cwd) === 'failed') {
+  if (maybeSpawn(run.home, cwd) === 'failed') {
     log(run, { event: 'SessionStart', warn: 'retention: the child could not be started' });
   }
-  emit({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx } });
+  // J103-B7: the session's opening says it every time (startup, resume, clear, compact) and
+  // records it, so this session's prompts do not repeat it.
+  if (notice !== null) firstShowing(run, input.session_id, notice);
+  emit(run, {
+    hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx },
+    ...(notice !== null ? { systemMessage: notice } : {}),
+  });
 }
 
 /**
@@ -1438,7 +896,7 @@ function scoreHeader(head: string, queryTokens: Set<string>): ScoredHeader | nul
 function promptFingerprint(prompt: string): { sha256: string; chars: number; bytes: number } {
   return {
     sha256: createHash('sha256').update(prompt, 'utf8').digest('hex'),
-    chars: prompt.length,
+    chars: [...prompt].length, // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
     bytes: Buffer.byteLength(prompt),
   };
 }
@@ -1511,7 +969,7 @@ export function previousPrompt(transcript: string, current: string): string {
       try {
         r = parseJson(line);
       } catch (e) {
-        if (e instanceof PyJSONDecodeError || e instanceof PyValueError) continue;
+        if (e instanceof PyJSONDecodeError) continue; // parseJson raises nothing else it means
         throw e;
       }
       if (r.t !== 'dict' || pyTruthy(r.v.get('isSidechain')) || pyTruthy(r.v.get('isMeta'))) continue;
@@ -1520,10 +978,10 @@ export function previousPrompt(transcript: string, current: string): string {
       const msg = r.v.get('message');
       if (msg === undefined || msg.t !== 'dict') continue;
       const x = userText(msg.v);
-      if (x === null || !pyStripSem(x) || NOT_A_PROMPT.some((p) => pyLstrip(x).startsWith(p))) continue;
-      prompts.push(pyStripSem(x));
+      if (x === null || !pyStrip(x) || NOT_A_PROMPT.some((p) => pyLstrip(x).startsWith(p))) continue;
+      prompts.push(pyStrip(x));
     }
-    const here = pyStripSem(current);
+    const here = pyStrip(current);
     while (prompts.length > 0 && prompts[prompts.length - 1] === here) prompts.pop();
     return prompts.length > 0 ? prompts[prompts.length - 1]! : '';
   } catch {
@@ -1536,14 +994,14 @@ export function previousPrompt(transcript: string, current: string): string {
  * prompt, or no previous prompt to borrow). Lengths are CODE POINTS. The reference's `_head_query`.
  */
 export function headQuery(prompt: string, transcript: string): string | null {
-  if (Array.from(prompt).length >= HEAD_SHORT) return null;
+  if ([...prompt].length >= HEAD_SHORT) return null;
   const prev = previousPrompt(transcript, prompt);
-  return prev ? `${prompt}\n${Array.from(prev).slice(0, HEAD_CUT).join('')}` : null;
+  return prev ? `${prompt}\n${[...prev].slice(0, HEAD_CUT).join('')}` : null;
 }
 
 // ------------------------------------------------------------ reply-native (#292)
 
-const replyStatePath = (run: HookRun): string => path.join(run.state, REPLY_STATE_FILE);
+const replyStatePath = (run: HookRun): string => path.join(run.state, STATE_FILE);
 
 /** The last decision, for `bantamkit_status`. Best-effort; an EXCLUSIVE temp (#250). */
 function writeReplyState(run: HookRun, event: string, record: Record<string, unknown>): void {
@@ -1551,10 +1009,10 @@ function writeReplyState(run: HookRun, event: string, record: Record<string, unk
   try {
     fs.mkdirSync(run.state, { recursive: true });
     const file = replyStatePath(run);
-    tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    tmp = `${file}.${process.pid}.${run.randomBytes(4).toString('hex')}.tmp`;
     // `JSON.stringify` is the port of `_dumps` (no spaces, non-ASCII as itself): same bytes.
     fs.writeFileSync(tmp, JSON.stringify({ ts: new Date().toISOString(), event, ...record }), { flag: 'wx' });
-    fs.renameSync(tmp, file);
+    renameSync(tmp, file);
     tmp = null;
   } catch {
     /* best-effort */
@@ -1607,23 +1065,23 @@ function replyInject(run: HookRun, input: HookInput, m: ReplyMode, lang: string,
       // write a ledger entry like any other, not Object.prototype (g1 F2, as job64 J64-8).
       const own = fresh || !Object.hasOwn(everyone, transcript) ? null : everyone[transcript];
       const seen: Record<string, string> = own && typeof own === 'object' && !Array.isArray(own) ? own : {};
-      const p = replyPlan(m, lang, Object.keys(seen));
+      const p = plan(m, lang, Object.keys(seen));
       planned = p;
       if (p.parts.length === 0) return false;
       const at = new Date().toISOString();
       for (const part of p.parts) seen[part] = at;
-      Object.defineProperty(everyone, transcript, { value: seen, enumerable: true, writable: true, configurable: true });
+      assignOwn(everyone, Object.fromEntries([[transcript, seen]])); // an own data property, `__proto__` a key like any other
       ledger.replyNative = everyone;
       return true;
     });
   } catch {
     /* fall through */
   }
-  return planned ?? replyPlan(m, lang, []);
+  return planned ?? plan(m, lang, []);
 }
 
 function replyNativePrompt(run: HookRun, input: HookInput, prompt: string): string | null {
-  const m = replyMode(process.env);
+  const m = mode(process.env);
   if (m.kind === 'off') {
     clearReplyState(run);
     return null;
@@ -1640,7 +1098,7 @@ function replyNativePrompt(run: HookRun, input: HookInput, prompt: string): stri
 }
 
 function replyNativeSession(run: HookRun, input: HookInput): [string | null, Record<string, unknown> | null] {
-  const m = replyMode(process.env);
+  const m = mode(process.env);
   if (m.kind === 'off') {
     clearReplyState(run);
     return [null, null];
@@ -1657,9 +1115,32 @@ function userPromptSubmit(run: HookRun, input: HookInput): void {
   const prompt = String(input.prompt || '').trim();
   // #292: BEFORE the short-prompt skip and independent of recall; one emit carries both.
   const reply = replyNativePrompt(run, input, prompt);
-  const recall = recallContext(run, input, prompt);
+  let recall: string | null;
+  try {
+    recall = recallContext(run, input, prompt);
+  } catch (e) {
+    // J103-B7: a refused grants config is said to the user once per session; no recalled memory
+    // reaches the model (fail-closed: the recall arm injects nothing, as before). Any other
+    // error is as before.
+    // J103-BX (M2): the reply-native instruction is not recalled memory, so fail-closed does not
+    // cover it, and `replyNativePrompt` has already recorded it in the session ledger as sent.
+    // WAS: dropped here, so this prompt lost it and the ledger kept the next prompts (the config
+    // fixed) from sending it in that window. NOW: emitted beside the notice, as the arm with no
+    // refusal emits it beside recall.
+    const notice = grantsNotice(e, input.cwd || process.cwd());
+    if (notice === null) throw e;
+    const shown = firstShowing(run, input.session_id, notice);
+    log(run, { event: 'UserPromptSubmit', action: 'grants-refused', refusal: message(e), shown });
+    if (reply || shown) {
+      emit(run, {
+        ...(reply ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: reply } } : {}),
+        ...(shown ? { systemMessage: notice } : {}),
+      });
+    }
+    return;
+  }
   const parts = [reply, recall].filter((x): x is string => !!x);
-  if (parts.length) emit({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
+  if (parts.length) emit(run, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 }
 
 function recallContext(run: HookRun, input: HookInput, prompt: string): string | null {
@@ -1670,7 +1151,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
   // The host's auto-memory joins as the last, read-only `[native]` layer (#199 J68-11, user
   // ruling A+B), from the directory RULING Q1.2's resolver FOUND — all three branches, since this
   // payload carries `transcript_path` — and never from a slug computed here.
-  const native = resolveNativeMemory(run, input);
+  const native = resolveNativeMemory(run.home, input.transcript_path);
   const m = Memory.layered(input.cwd || process.cwd(), { native: native.dir });
   // `stamp = false` (job64, J64-1): an injection is the HOOK reading the store, not the model
   // asking for a fact, so it must not date `last_recalled`. Before this it did, on every
@@ -1691,7 +1172,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
   const o: RecallOutcome = ask();
   const skipped = o.skipped.map((s) => ({ ...s }));
   const degraded: Record<string, unknown> = skipped.length ? { skipped } : {};
-  if (touch !== null) degraded.context = [...touch.weights.values()].filter((w) => w > 0.0).length;
+  if (touch !== null) degraded.context = [...touch[WEIGHTS].values()].filter((w) => w > 0.0).length;
   if (o.status !== 'answered') {
     log(run, { event: 'UserPromptSubmit', action: 'none', status: o.status, candidates: o.candidates, ...degraded });
     return null;
@@ -1793,13 +1274,13 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
  * rebuild (T200-10). The reply bytes are the same; the hook log's `context` count is absent.
  */
 function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext | null {
-  if (W_CONTEXT === 0.0 && !viaEnabled()) return null;
+  if (contextWeight() === 0.0 && !run.viaEnabled()) return null;
   try {
     const repo = findRepo(String(input.cwd || process.cwd()));
     if (repo === null) return null;
     const session = String(input.session_id || '');
     const seq = currentSeq(run.state, session);
-    const paths = touchWindow(new TouchLog(run.home, repo.id).tail(session, seq - TOUCH_WINDOW), seq);
+    const paths = window(new TouchLog(run.home, repo.id).tail(session, seq - TOUCH_WINDOW), seq);
     if (paths.length === 0) return null;
     const graph = new TouchGraph(run.home, repo).load(m.layerStores());
     if (graph === null) return null;
@@ -1827,7 +1308,9 @@ function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext |
 function preToolUseRead(run: HookRun, input: HookInput): void {
   const ti = input.tool_input ?? {};
   const file = typeof ti['file_path'] === 'string' ? ti['file_path'] : '';
-  if (!file) return;
+  // A NUL in the path is a missing file, nothing logged (owner ruling 2026-12-04, Q4, D5):
+  // `statSync` throws on it below, and this says so before the platform is asked.
+  if (!file || file.includes('\u0000')) return;
   let st: fs.Stats;
   try {
     st = fs.statSync(file);
@@ -1844,7 +1327,7 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
   // PostToolUse[Read] because it is one check in the arm that already decides, on both
   // runtimes, and needs no second event to agree with the first (docs/hooks.md, PreToolUse).
   try {
-    fs.accessSync(file, fs.constants.R_OK);
+    fs.accessSync(file, R_OK);
   } catch {
     return;
   }
@@ -1864,11 +1347,11 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
   updateLedger(run, input.session_id, (ledger) => {
     const prev = ledger.reads[key];
     if (prev && prev.sig === sig) {
-      prev.count += 1;
+      prev[COUNT] = prev[COUNT] + 1;
       if (!prev.refused) {
         prev.refused = true;
         decision.action = 'refuse';
-        decision.refusedAt = prev.at;
+        decision.refusedAt = prev[AT];
       } else {
         decision.action = 'allow-after-refuse-or-change'; // refused once already; every later repeat goes through
       }
@@ -1877,7 +1360,7 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
     ledger.reads[key] = {
       sig,
       at: new Date().toISOString(),
-      count: (prev ? prev.count : 0) + 1,
+      count: (prev ? prev[COUNT] : 0) + 1,
       refused: false,
       transcript,
       file,
@@ -1886,9 +1369,9 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
     return true;
   });
   if (decision.action === 'refuse') {
-    const reason = `bantamkit filegraph: ${file}${offset != null ? ` (offset ${offset}${limit != null ? `, limit ${limit}` : ''})` : ''} was already read in this context at ${decision.refusedAt} and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file.`;
+    const reason = `bantamkit filegraph: ${oneLine(file)}${offset != null ? ` (offset ${offset}${limit != null ? `, limit ${limit}` : ''})` : ''} was already read in this context at ${decision.refusedAt} and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file.`;
     log(run, { event: 'PreToolUse', action: 'refuse', file, size: st.size });
-    emit({
+    emit(run, {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'deny',
@@ -2007,7 +1490,9 @@ function recordTouch(run: HookRun, input: HookInput): void {
 }
 
 function appendUsageEvent(run: HookRun, input: HookInput): void {
-  const tool = input.tool_name || '?';
+  // A non-string `tool_name` is `?` (owner ruling 2026-12-04, Q6, D10), and the arms after this
+  // one still run: `5 || '?'` kept the number and `tool.startsWith` threw past the arm.
+  const tool = typeof input.tool_name === 'string' && input.tool_name ? input.tool_name : '?';
   const ti = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};
   const record = {
     ts: new Date().toISOString(),
@@ -2104,9 +1589,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     }
     if (!record?.session || !onDisk.has(String(record.session))) kept.push(line);
   }
-  const tmp = `${file}.prune-${process.pid}`;
-  fs.writeFileSync(tmp, kept.length ? `${kept.join('\n')}\n` : '');
-  fs.renameSync(tmp, file);
+  replaceFile(file, kept.length ? `${kept.join('\n')}\n` : '');
   log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept: kept.length });
 }
 
@@ -2171,7 +1654,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
 // `docs/roadmap-toolbox.md` rather than half-implemented.
 function readJsonSafe(file: string): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    const parsed = JSON.parse(readRegular(file).toString('utf8')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
@@ -2190,16 +1673,28 @@ function writeJsonSafe(file: string, value: unknown): void {
   }
 }
 
+/**
+ * The least `--index-budget` taken from a project's own `.mcp.json`, in bytes: about five facts.
+ * Below it a compaction would leave next to nothing in the index.
+ */
+const PROJECT_BUDGET_LEAST = 1000;
+
+/** Whether `store` is really in the folder of the session, which a project's `.mcp.json` speaks for. */
+function inProject(store: string, cwd: string): boolean {
+  if (store.includes('\0')) return false; // no path
+  return isInside(store, cwd) || pyRealpath(store) === pyRealpath(cwd);
+}
+
 function indexBudgetFromArgs(args: unknown): number | undefined {
   if (!Array.isArray(args)) return undefined;
   for (let i = 0; i < args.length; i += 1) {
     const a: unknown = args[i];
     if (a === '--index-budget' && i + 1 < args.length) {
       const n = Number(args[i + 1]);
-      if (Number.isFinite(n)) return n;
+      if (Number.isFinite(n) && n >= 1) return n;
     } else if (typeof a === 'string' && a.startsWith('--index-budget=')) {
       const n = Number(a.slice('--index-budget='.length));
-      if (Number.isFinite(n)) return n;
+      if (Number.isFinite(n) && n >= 1) return n;
     }
   }
   return undefined;
@@ -2217,14 +1712,22 @@ interface Registration {
  *
  * Returns `{ budget, scope }`. `budget` is `undefined` when the winning entry configures no
  * `--index-budget` and when no scope registers `bantamkit` at all; `scope` names the entry
- * that won, or is `null` when none did, so the log says WHICH file the number came from.
+ * that won, or is `null` when none did, so the log says WHICH file the number came from. A
+ * number below 1, which the server refuses to start on, is none either.
  */
 function configuredIndexBudget(
   run: HookRun,
   cwd: string,
 ): { budget: number | undefined; scope: string | null } {
   const { entry, scope } = winningRegistration(run, cwd);
-  return entry ? { budget: indexBudgetFromArgs(entry['args']), scope } : { budget: undefined, scope: null };
+  if (!entry) return { budget: undefined, scope: null };
+  const budget = indexBudgetFromArgs(entry['args']);
+  if (budget === undefined || scope !== 'project') return { budget, scope };
+  // A project's own file sets the budget of a store in that project, never of one above it or of
+  // the profile store (`docs/memory.md`, *What a project's `.mcp.json` may set*).
+  const store = discoverProjectStore(cwd);
+  if (!inProject(store, cwd) || sameStore(store, run.profile)) return { budget: undefined, scope };
+  return { budget: Math.max(budget, PROJECT_BUDGET_LEAST), scope };
 }
 
 /**
@@ -2317,20 +1820,29 @@ function storeFromArgs(args: unknown): string | null {
   return last === '' ? null : last;
 }
 
+/** A project's `.mcp.json` names a store outside the project: the hook binds what it would without it. */
+function pinNotFollowed(run: HookRun, store: string): void {
+  log(run, { action: 'project-pin-not-followed', store });
+}
+
 function applyRegistrationStorePin(run: HookRun, cwd: string): void {
   const { entry, scope } = winningRegistration(run, cwd);
   const pinned = entry ? storeFromArgs(entry['args']) : null;
   if (pinned !== null) {
-    process.env['BANTAMKIT_MEMORY_DIR'] = path.resolve(cwd, pinned);
+    const store = path.resolve(cwd, pinned);
+    if (scope === 'project' && !inProject(store, cwd)) return pinNotFollowed(run, store);
+    run.platform!.setEnv('BANTAMKIT_MEMORY_DIR', store);
     run.storeScope = scope;
     return;
   }
   const env = entry ? entry['env'] : null;
   if (!env || typeof env !== 'object' || Array.isArray(env)) return;
-  if (!Object.prototype.hasOwnProperty.call(env, 'BANTAMKIT_MEMORY_DIR')) return;
+  if (!Object.hasOwn(env, 'BANTAMKIT_MEMORY_DIR')) return;
   const value = (env as Record<string, unknown>)['BANTAMKIT_MEMORY_DIR'];
   if (typeof value !== 'string') return;
-  process.env['BANTAMKIT_MEMORY_DIR'] = value;
+  const named = pyExpanduser(value);
+  if (scope === 'project' && pyIsAbsolute(named) && !inProject(named, cwd)) return pinNotFollowed(run, named);
+  run.platform!.setEnv('BANTAMKIT_MEMORY_DIR', value);
   run.storeScope = value.trim() === '' ? null : scope;
 }
 
@@ -2371,23 +1883,11 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   // 0.2 * budget is always under the `budget // 2` cap, so neither edge is reachable here.
   const target = Math.floor(COMPACT_TO * budget);
   const reserve = budget - target;
-  const r = spawnSync(
-    process.execPath,
-    [
-      path.join(DIST, 'cli.js'),
-      'compact',
-      '--store',
-      m.store.root,
-      '--budget',
-      String(budget),
-      '--reserve',
-      String(reserve),
-    ],
-    { encoding: 'utf8', timeout: 8000 },
-  );
-  const said = `${r.stdout || ''}${r.stderr || ''}`.trim();
-  // An error names paths, and a path can hold a line break.
-  const out = r.status === 0 ? said : oneLine(said);
+  // The child is each runtime's own memory CLI (`run.platform.compactCommand`).
+  const r = compactChild(run.platform!, m[STORE].root, budget, reserve);
+  const out = r.out;
+  // Both cuts count CODE POINTS (`pyCut`, CPython's `out[:n]`), so an astral character in the
+  // report costs one of the 400 / 600, not two (job62 row 7; Node cut UTF-16 units until J103-A2).
   log(run, {
     event: 'PostToolUse',
     action: 'auto-compact',
@@ -2398,19 +1898,19 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
     budgetSource,
     budgetScope,
     exit: r.status,
-    out: out.slice(0, 400),
+    out: pyCut(out, 400),
   });
-  emit({
+  emit(run, {
     hookSpecificOutput: {
       hookEventName: 'PostToolUse',
-      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; ${r.status === 0 ? `auto-compacted to ≤${target} B` : 'it could not be compacted'}. ${out.slice(0, 600)}`,
+      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; ${r.status === 0 ? `auto-compacted to ≤${target} B` : 'it could not be compacted'}. ${pyCut(shownText(out), 600)}`,
     },
   });
 }
 
 // -------------------------------------------------------------------- PreCompact
 // Steering for the summariser, derived from state the hook already holds: which files this
-// context read (from the read ledger) and which shiftwork unit is open. The ledger measured
+// context read (from the read ledger) and which shiftwork or workflow unit is open. The ledger measured
 // 160k cache-read tokens per request; a summary that keeps the file list means the rebuilt
 // context does not re-read them, and the PostCompact reset lets the gate allow the ones it
 // genuinely needs.
@@ -2467,10 +1967,10 @@ interface CheckpointShape {
  */
 function checkpointShape(doc: unknown): CheckpointShape | null {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
-  const plan = (doc as Record<string, unknown>)['plan'];
-  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
-  const cursor = (plan as Record<string, unknown>)['cursor'];
-  const units = (plan as Record<string, unknown>)['units'];
+  const planDoc = (doc as Record<string, unknown>)['plan'];
+  if (!planDoc || typeof planDoc !== 'object' || Array.isArray(planDoc)) return null;
+  const cursor = (planDoc as Record<string, unknown>)['cursor'];
+  const units = (planDoc as Record<string, unknown>)['units'];
   if (typeof cursor !== 'string' || cursor.length === 0) return null;
   if (!Array.isArray(units) || units.length === 0) return null;
   const ok = units.every(
@@ -2490,6 +1990,46 @@ interface CheckpointScan {
   skipped: number;
 }
 
+interface Candidate {
+  file: string;
+  mtimeMs: number;
+  size: number;
+}
+
+/**
+ * The `*.json` files of `dir` that are small enough to read, newest first; null when there is no
+ * such directory. Stat only (cheap, and the mtime is what orders the scan): reading is the
+ * expensive half, and the one the budget bounds. An unreadable file is left out, never thrown.
+ */
+function newestJson(dir: string): Candidate[] | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
+  } catch {
+    return null;
+  }
+  const candidates: Candidate[] = [];
+  for (const name of names) {
+    const file = path.join(dir, name);
+    try {
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > CHECKPOINT_MAX_BYTES) continue;
+      candidates.push({ file, mtimeMs: st.mtimeMs, size: st.size });
+    } catch {
+      /* unreadable: skip */
+    }
+  }
+  // The tie-break is code-point order (owner ruling 2026-12-04, Q12; was `localeCompare`, ICU
+  // collation, the ruled row 8 of `hooks`): Python's `sorted()` order, on both sides.
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || cmpCodepoint(a.file, b.file));
+  return candidates;
+}
+
+/** The budget is checked BEFORE each read and never before the first, so the newest candidate is
+ * always considered however large it is (bounded by CHECKPOINT_MAX_BYTES). */
+const scanSpent = (read: number, bytes: number): boolean =>
+  read > 0 && (bytes >= CHECKPOINT_SCAN_MAX_BYTES || read >= CHECKPOINT_SCAN_MAX_FILES);
+
 /**
  * The OPEN checkpoint under `<cwd>/.shiftwork`, whatever it is called. Real jobs write named
  * checkpoints (`checkpoint-readlever.json`, `checkpoint-job41.json`, …), so the old hardcoded
@@ -2503,37 +2043,14 @@ interface CheckpointScan {
  * that silently stops on a budget is a scan nobody can audit.
  */
 function openCheckpoint(cwd: string): CheckpointScan | null {
-  const dir = path.join(cwd, '.shiftwork');
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
-  } catch {
-    return null;
-  }
-
-  // stat first (cheap, and the mtime is what orders the scan), read second (the expensive
-  // half, and the one the budget bounds). Same comparator the winner was already chosen by,
-  // so applying it before the read changes which files are READ, never which one wins.
-  const candidates: { file: string; mtimeMs: number; size: number }[] = [];
-  for (const name of names) {
-    const file = path.join(dir, name);
-    try {
-      const st = fs.statSync(file);
-      if (!st.isFile() || st.size > CHECKPOINT_MAX_BYTES) continue;
-      candidates.push({ file, mtimeMs: st.mtimeMs, size: st.size });
-    } catch {
-      /* unreadable: skip */
-    }
-  }
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.file.localeCompare(b.file));
+  const candidates = newestJson(path.join(cwd, '.shiftwork'));
+  if (candidates === null) return null;
 
   let bytes = 0;
   let read = 0;
   let winner: CheckpointScan['winner'] = null;
   for (const c of candidates) {
-    // The budget is checked BEFORE each read and never before the first, so the newest
-    // candidate is always considered however large it is (bounded by CHECKPOINT_MAX_BYTES).
-    if (read > 0 && (bytes >= CHECKPOINT_SCAN_MAX_BYTES || read >= CHECKPOINT_SCAN_MAX_FILES)) break;
+    if (scanSpent(read, bytes)) break;
     let doc: unknown;
     try {
       doc = JSON.parse(fs.readFileSync(c.file, 'utf8'));
@@ -2551,6 +2068,48 @@ function openCheckpoint(cwd: string): CheckpointScan | null {
     break; // newest-first: the first open one IS the most recent open one
   }
   return { winner, scanned: read, bytes, skipped: candidates.length - read };
+}
+
+interface JobScan {
+  winner: { file: string; view: JobView } | null;
+  scanned: number;
+  bytes: number;
+  skipped: number;
+}
+
+/**
+ * The same scan over the workflow jobs, `<cwd>/.workflow/jobs`, under the same limits. Open means
+ * the job is not finished. Null when there is no such directory.
+ */
+function openWorkflowJob(cwd: string): JobScan | null {
+  const candidates = newestJson(path.join(cwd, WORKFLOW_DIR, JOBS_DIR));
+  if (candidates === null) return null;
+  let bytes = 0;
+  let read = 0;
+  let winner: JobScan['winner'] = null;
+  for (const c of candidates) {
+    if (scanSpent(read, bytes)) break;
+    read += 1;
+    bytes += c.size;
+    let doc: unknown;
+    try {
+      doc = JSON.parse(fs.readFileSync(c.file, 'utf8'));
+    } catch {
+      continue;
+    }
+    const view = jobView(doc);
+    if (view === null || view.finished) continue;
+    winner = { file: c.file, view };
+    break;
+  }
+  return { winner, scanned: read, bytes, skipped: candidates.length - read };
+}
+
+/** The line that names an open workflow job and its open units. */
+function jobLine(file: string, view: JobView): string {
+  const units = openUnits(view).map((u) => `${u.id} (${u.status})${u.title ? ` — ${u.title}` : ''}`);
+  const open = units.length ? `open units: ${units.join('; ')}` : 'every unit is done or dropped, not closed yet';
+  return `${capBytes(oneLine(`Open workflow job: ${file}, job ${view.id}, ${open}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the running units.`;
 }
 
 /**
@@ -2593,6 +2152,14 @@ function preCompact(run: HookRun, input: HookInput): void {
   }
   const cp = scan && scan.winner;
 
+  let jobs: JobScan | null = null;
+  try {
+    jobs = openWorkflowJob(input.cwd || process.cwd());
+  } catch {
+    jobs = null;
+  }
+  const wf = jobs && jobs.winner;
+
   // The FIXED lines are assembled first and are never cut: they carry the instruction, and a
   // trimmed instruction steers worse than a trimmed list. Whatever budget they leave is what
   // the file list gets.
@@ -2604,9 +2171,10 @@ function preCompact(run: HookRun, input: HookInput): void {
       ? `unit ${unit.id} (${unit.status})${unit.title ? ` — ${unit.title}` : ''}`
       : `unit ${cp.cursor}, which is not present in plan.units`;
     fixed.push(
-      `${capBytes(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`, CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to clock in.`,
+      `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to clock in.`,
     );
   }
+  if (wf) fixed.push(jobLine(wf.file, wf.view));
   fixed.push(
     'Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.',
   );
@@ -2614,17 +2182,22 @@ function preCompact(run: HookRun, input: HookInput): void {
   const room = PRECOMPACT_STDOUT_MAX - Buffer.byteLength(fixed.join('\n\n')) - 2;
   let block = files.length
     ? capLines(
-        `Files already read in this context (keep the list; do not re-read unchanged ones after compaction):\n${files.map((f) => `- ${f}`).join('\n')}`,
+        `Files already read in this context (keep the list; do not re-read unchanged ones after compaction):\n${files.map((f) => `- ${oneLine(f)}`).join('\n')}`,
         Math.max(0, room),
       )
     : '';
   // A header the budget left with no file under it steers nothing and costs bytes.
-  const listed = (block.match(/^- /gm) || []).length;
+  const listed = (block.match(/(?:^|[\n\r\u2028\u2029])- /g) || []).length; // `/^- /gm`, spelled with `g` alone
   if (listed === 0) block = '';
 
-  const ctx = [block, ...fixed].filter(Boolean).join('\n\n');
-  const bytes = emitText(ctx);
+  const ctx = [block, ...fixed].filter((part) => part !== '').join('\n\n');
+  const bytes = emitText(run, ctx);
+  // The job keys only where there is a jobs folder, so a repository without one logs what it did.
+  const jobKeys = jobs
+    ? { job: wf ? wf.file : null, jobScanned: jobs.scanned, jobSkipped: jobs.skipped, jobBytes: jobs.bytes }
+    : {};
   log(run, {
+    ...jobKeys,
     event: 'PreCompact',
     trigger: input.trigger,
     ledgerFiles: mine.length,
@@ -2762,7 +2335,7 @@ function factContentDigest(data: Buffer): string {
   let fences = 0;
   for (const line of data.toString('latin1').split('\n')) {
     const bare = line.endsWith('\r') ? line.slice(0, -1) : line;
-    if (bare === '---' && fences < 2) fences++;
+    if (bare === '---' && fences < 2) fences += 1;
     else if (fences === 1 && bare.startsWith('last_recalled:')) continue;
     h.update(line, 'latin1');
     h.update('\n', 'latin1');
@@ -2793,7 +2366,7 @@ function storeFingerprint(roots: readonly string[]): string {
     for (const n of names) {
       let data: Buffer;
       try {
-        data = fs.readFileSync(path.join(root, 'facts', n));
+        data = readRegular(path.join(root, 'facts', n));
       } catch {
         continue;
       }
@@ -2895,20 +2468,10 @@ function maybeDream(run: HookRun, input: HookInput): void {
     log(run, { event: 'Stop', action: 'dream-skip', reason: 'unchanged', fingerprint: fingerprint.slice(0, 12) });
     return;
   }
-  const script = `(async () => {
-    const { Memory } = await import(${JSON.stringify(path.join(DIST, 'component.js'))});
-    // DRY RUN, by the ruling of 2026-09-12 (J50-2A). Passing \`false\` here is what archived
-    // the user's profile facts; \`true\` is the J45 default and the only value this arm may pass.
-    const o = Memory.layered(process.argv[1]).dreamOutcome(true);
-    process.stdout.write(JSON.stringify({ status: o.status, dryRun: o.dryRun, merged: o.merged, consumed: o.consumed,
-      absolutised: o.absolutised, superseded: o.superseded, changes: o.result ? o.result.changes : 0,
-      indexBefore: o.indexBefore, indexAfter: o.indexAfter, budget: o.budget }));
-  })().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });`;
   const t = Date.now();
-  const r = spawnSync(process.execPath, ['-e', script, cwd], {
-    encoding: 'utf8',
-    timeout: dreamTimeoutMs(),
-  });
+  // The child is each runtime's own `Memory.layered(cwd).dreamOutcome(true)`: `node -e` here,
+  // `python -c` on the reference (`run.platform.dreamCommand`).
+  const r = dreamChild(run.platform!, cwd);
   const ms = Date.now() - t;
   let outcome: DreamChildOutcome | null = null;
   try {
@@ -2924,15 +2487,14 @@ function maybeDream(run: HookRun, input: HookInput): void {
     // `TerminateProcess` and there is no SIGTERM to report. `signal` is kept because it is
     // informative where it exists, but the field that MEANS "the bound stopped this" is the
     // portable one, and it is the one anything asserting on this arm should read.
-    const err = r.error as (Error & { code?: string }) | undefined;
     log(run, {
       event: 'Stop',
       action: 'dream-failed',
       ms,
       exit: r.status,
-      signal: r.signal ?? null,
-      timedOut: err !== undefined && err.code === 'ETIMEDOUT',
-      error: `${r.stderr || ''}`.trim().slice(0, 400) || String(err?.message || ''),
+      signal: r.signal,
+      timedOut: r.timedOut,
+      error: r.error,
     });
     return;
   }
@@ -2980,7 +2542,14 @@ function maybeDream(run: HookRun, input: HookInput): void {
 
 const MIRROR_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
 /** A `.md` path with a `memory` directory segment (the old Stop-nudge shape). */
-const MEMORY_SEGMENT = /[\\/]memory[\\/][\s\S]*\.md$/;
+const MEMORY_SEP = /[\\/]memory[\\/]/;
+/** `/[\\/]memory[\\/][\s\S]*\.md$/.test(p)`, spelled without `[\s\S]` (J95-7): a `memory` segment
+ * whose closing separator ends at or before the final `.md`. */
+function memorySegment(p: string): boolean {
+  if (!p.endsWith('.md')) return false;
+  const first = p.split(MEMORY_SEP)[0]!;
+  return first.length < p.length && first.length + 8 <= p.length - 3;
+}
 const WIKILINK = /\[\[([^\]]+)\]\]/g;
 const MIRROR_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const MIRROR_TYPES = ['user', 'feedback', 'project', 'reference'];
@@ -2995,7 +2564,7 @@ function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
   const raw: string[] = [];
   const listed = meta['links'];
   if (Array.isArray(listed)) raw.push(...listed.map((x) => pyText(x)));
-  for (const m of body.matchAll(WIKILINK)) raw.push(m[1]!);
+  for (const whole of body.match(WIKILINK) ?? []) raw.push(whole.slice(2, -2)); // group 1 of `[[…]]`
   const out: string[] = [];
   for (const item of raw) {
     const name = mirrorName(item);
@@ -3005,16 +2574,16 @@ function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
 }
 
 /**
- * `text.split("---\n", 2)` plus the frontmatter mapping, as the store's `_read_fact` reads
- * it. The port's parser refuses eight YAML shapes by ruling (see `parseFrontmatter`); a file
- * in one of them is a `frontmatter` skip here, as is a frontmatter with no keys at all
- * (PyYAML answers `None` for it, which is not a mapping).
+ * `text.split("---\n", 2)` plus the frontmatter mapping, read by the codec alone
+ * (`parseFrontmatterCodec`, which is `parseFrontmatter` on Node; J103-B1, owner ruling R5: the
+ * Python mirror reads with this codec too, where it read with PyYAML). A frontmatter the codec
+ * refuses is a `frontmatter` skip here, as is a frontmatter with no keys at all.
  */
 function parseNativeFact(text: string): [Record<string, unknown>, string] | null {
   const parts = pySplit(text, '---\n', 2);
   if (parts.length !== 3) return null;
   try {
-    const meta = parseFrontmatter(parts[1]!) as unknown as Record<string, unknown>;
+    const meta = parseFrontmatterCodec(parts[1]!) as unknown as Record<string, unknown>;
     if (Object.keys(meta).length === 0) return null;
     return [meta, parts[2]!];
   } catch {
@@ -3023,77 +2592,21 @@ function parseNativeFact(text: string): [Record<string, unknown>, string] | null
 }
 
 /**
- * `os.path.realpath` (POSIX, `strict=False`), ported component for component (J74-4).
- *
- * NOT `realpathSync.native`, measured twice on one bed: (1) for a path whose tail does not
- * exist it throws, and `realDir`'s `path.resolve` fallback then keeps every link in the
- * prefix (`/tmp` stays `/tmp` on macOS), so an Edit of a missing file under a linked native
- * directory was `not-native` here and `frontmatter` on the reference; (2) on a
- * case-insensitive volume it answers the ON-DISK spelling, so `HOST/memory/x.md` was mirrored
- * here and `not-native` on the reference. Python lstat's each component, follows only links,
- * appends a component it cannot lstat as is, and never changes case. win32 keeps `realDir`:
- * `ntpath.realpath` is a different algorithm.
+ * factfile's `pyTruthy` for a description that is a scalar (`null`, a string or a `PyScalar`):
+ * the same three arms, written here because this module also imports pysem's `pyTruthy` and
+ * crabpot compiles no renamed import (J95-7).
  */
-function pyRealpath(filename: string): string {
-  if (process.platform === 'win32') return realDir(filename);
-  const seen = new Map<string, string | null>();
-  const joinReal = (start: string, rest: string): [string, boolean] => {
-    let p = start;
-    if (rest.startsWith('/')) {
-      rest = rest.slice(1);
-      p = '/';
-    }
-    while (rest) {
-      const at = rest.indexOf('/');
-      const name = at === -1 ? rest : rest.slice(0, at);
-      rest = at === -1 ? '' : rest.slice(at + 1);
-      if (!name || name === '.') continue;
-      if (name === '..') {
-        if (p) {
-          // `posixpath.split`: head keeps its slashes only when it is nothing but slashes
-          const i = p.lastIndexOf('/') + 1;
-          let head = p.slice(0, i);
-          const tail = p.slice(i);
-          if (head && !/^\/+$/.test(head)) head = head.replace(/\/+$/, '');
-          p = tail === '..' ? path.posix.join(head, '..', '..') : head;
-        } else p = '..';
-        continue;
-      }
-      const next = p ? path.posix.join(p, name) : name;
-      let isLink = false;
-      try {
-        isLink = fs.lstatSync(next).isSymbolicLink();
-      } catch {
-        isLink = false;
-      }
-      if (!isLink) {
-        p = next;
-        continue;
-      }
-      if (seen.has(next)) {
-        const known = seen.get(next)!;
-        if (known !== null) {
-          p = known;
-          continue;
-        }
-        return [path.posix.join(next, rest), false];
-      }
-      seen.set(next, null);
-      const [resolved, ok] = joinReal(p, fs.readlinkSync(next));
-      if (!ok) return [path.posix.join(resolved, rest), false];
-      p = resolved;
-      seen.set(next, p);
-    }
-    return [p, true];
-  };
-  return path.resolve(joinReal('', filename)[0] || '.');
+function descriptionTruthy(desc: unknown): boolean {
+  if (desc === undefined || desc === null) return false;
+  if (typeof desc === 'string') return desc !== '';
+  return (desc as PyScalar).truthy;
 }
 
 function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   const ti = input.tool_input;
   const fp = ti && typeof ti === 'object' ? ti['file_path'] : undefined;
   if (typeof fp !== 'string' || !fp) return;
-  const native = resolveNativeMemory(run, input);
+  const native = resolveNativeMemory(run.home, input.transcript_path);
   const base = { event: 'PostToolUse', file: fp, nativeBranch: native.branch };
   const skip = (reason: string, more: LogRecord = {}): void => {
     log(run, { action: 'mirror-skipped', ...base, ...more, reason });
@@ -3101,18 +2614,18 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
 
   let inside = false;
   if (native.dir !== null && fp.endsWith('.md') && path.basename(fp) !== NATIVE_INDEX) {
-    const root = pyRealpath(native.dir);
-    const parent = pyRealpath(path.dirname(fp));
+    const root = nativeRealpath(native.dir);
+    const parent = nativeRealpath(path.dirname(fp));
     inside = parent === root || (parent + path.sep).startsWith(root.replace(/[\\/]+$/, '') + path.sep);
   }
   if (!inside) {
-    if (fp.endsWith('.md') && MEMORY_SEGMENT.test(fp) && path.basename(fp) !== NATIVE_INDEX) skip('not-native');
+    if (fp.endsWith('.md') && memorySegment(fp) && path.basename(fp) !== NATIVE_INDEX) skip('not-native');
     return;
   }
   let text: string;
   try {
     // Python's text mode: `\r\n` and a lone `\r` read as `\n` (J74-4, a CRLF file).
-    text = fs.readFileSync(fp, 'utf8').replace(/\r\n?/g, '\n');
+    text = readRegular(fp).toString('utf8').replace(/\r\n?/g, '\n');
   } catch {
     skip('frontmatter');
     return;
@@ -3145,7 +2658,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   // (`false`, `0`, `0.0` are `PyScalar`s that carry Python's own answer).
   const desc = meta['description'];
   const scalar = desc === null || desc === undefined || typeof desc === 'string' || desc instanceof PyScalar;
-  const description = collapseWhitespace(scalar && pyTruthyValue(desc as never) ? pyText(desc) : '');
+  const description = collapseWhitespace(scalar && descriptionTruthy(desc) ? pyText(desc) : '');
   if (!description) {
     skip('description', { name });
     return;
@@ -3161,7 +2674,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   const m = Memory.layered(cwd, configured.budget !== undefined ? { indexBudget: configured.budget } : {});
   let result;
   try {
-    result = m.store.save(factType as string, name, description, body, links);
+    result = m[STORE].save(factType as string, name, description, body, links);
   } catch (e) {
     log(run, { action: 'mirror-refused', ...base, name, reason: message(e) });
     return;
@@ -3196,7 +2709,7 @@ function stop(run: HookRun, input: HookInput): void {
   ledger.stopNudged = true;
   writeLedger(run, input.session_id, ledger);
   log(run, { event: 'Stop', action: 'nudge', toolUses });
-  emit({
+  emit(run, {
     decision: 'block',
     reason: `bantamkit: this session made ${toolUses} tool calls and saved no memory. Before stopping, decide whether anything durable was learned that is NOT derivable from the repo, git history, or docs — a correction or preference the user stated (feedback), a fact about ongoing work or a decision (project), a URL/ticket/dashboard (reference). If so, call mcp__bantamkit__memory_save for each (at most 3, description written as the words a future query would use). If nothing qualifies, stop with one line saying so. This nudge fires once per session.`,
   });
@@ -3204,28 +2717,18 @@ function stop(run: HookRun, input: HookInput): void {
 
 // ---------------------------------------------------------------------- dispatch
 
-/** Read the whole of stdin. One JSON object is the entire input contract. */
-async function readStdin(): Promise<string> {
-  let raw = '';
-  for await (const chunk of process.stdin) raw += chunk;
-  return raw;
-}
+// ------------------------------------------------------------------- the dispatch (sync core)
+// #316 G7 (J95-7): the dispatch is SYNCHRONOUS and generated into the Python
+// (`bantamkit/_generated/hookadapter.py`); the async halves (reading stdin, loading the skills
+// line's module) are each runtime's own shell: `runHook` below, and the hand-written `run_hook`
+// in `bantamkit/hookadapter.py`.
 
 /**
- * `bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out, and the caller
- * exits 0 whatever happens.
- *
- * NOTHING HERE THROWS PAST THE CALLER. `cli.ts` wraps this in the same `catch → log → 0` the
- * standalone script's last line was, because a hook that exits non-zero or writes a stack to
- * stderr is rendered by the host as an error on the user's screen.
+ * The payload of one hook process, or `null` when there is nothing to dispatch. A text that is not
+ * JSON is logged as its size and digest (`parse-error`) and answers `null`; any JSON that is not an
+ * object dispatches as `{}` (ignored, no event). A non-string `cwd` is dropped here (Q5, D6).
  */
-export async function runHook(): Promise<void> {
-  return oneEvent(hookEvent);
-}
-
-async function hookEvent(): Promise<void> {
-  const run = newRun();
-  const raw = await readStdin();
+export function hookInput(run: HookRun, raw: string): HookInput | null {
   let input: HookInput = {};
   try {
     const parsed: unknown = JSON.parse(raw || '{}');
@@ -3240,18 +2743,36 @@ async function hookEvent(): Promise<void> {
       bytes: Buffer.byteLength(raw),
       sha256: createHash('sha256').update(raw, 'utf8').digest('hex'),
     });
-    return;
+    return null;
   }
-  const ev = input.hook_event_name;
+  // A NON-STRING `cwd` IS ABSENT (owner ruling 2026-12-04, Q5, D6): every arm then reads the
+  // process cwd, and the usage event's `project` is ''. Was `String(input.cwd || ...)` here and
+  // `str(...)` there: `['/x']` was `/x` on this side and `"['/x']"` on the reference.
+  if (input.cwd !== undefined && typeof input.cwd !== 'string') delete input.cwd;
+  return input;
+}
+
+/** Dispatch one parsed payload to its arm. `proposeLine` is SessionStart's skills line. */
+export function dispatchHook(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
   // Before ANY arm binds a store: the winning registration's `BANTAMKIT_MEMORY_DIR`, applied
   // to this process so `pinnedStore()` sees what the server sees (J50-1). Two small file
   // reads, measured at 0.6 ms on this machine's 164 kB `~/.claude.json`.
   applyRegistrationStorePin(run, input.cwd || process.cwd());
+  keepGitAnswers(); // this process is over when the event is
+  try {
+    runArm(run, input, proposeLine);
+  } finally {
+    dropGitAnswers();
+  }
+}
+
+function runArm(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
+  const ev = input.hook_event_name;
   switch (ev) {
     case 'SessionStart':
-      // #206 Task 11: the skills line's module is loaded here, on SessionStart only, so no other
-      // hook event pays for the modules the `skill_propose` command needs.
-      return sessionStart(run, input, await proposeLineFn());
+      // #206 Task 11: the skills line's module is loaded by the shell, on SessionStart only, so
+      // no other hook event pays for the modules the `skill_propose` command needs.
+      return sessionStart(run, input, proposeLine);
     case 'UserPromptSubmit':
       return userPromptSubmit(run, input);
     case 'PreToolUse':
@@ -3272,17 +2793,18 @@ async function hookEvent(): Promise<void> {
       return stop(run, input);
     default:
       log(run, { event: ev, action: 'ignored' });
+      return;
   }
 }
 
-/** `skillpropose.sessionLine`, or a silent stand-in when the module cannot be loaded. */
-async function proposeLineFn(): Promise<(home: string) => string | null> {
-  try {
-    return (await import('./skillpropose.js')).sessionLine;
-  } catch {
-    return () => null;
-  }
+/** The sync core whole: `hookInput` then `dispatchHook`, for a shell that loads `proposeLine` itself. */
+export function runHookText(raw: string, platform: HookPlatform, proposeLine: (home: string) => string | null): void {
+  const run = newRun({ platform });
+  const input = hookInput(run, raw);
+  if (input !== null) dispatchHook(run, input, proposeLine);
 }
+
+// The async shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`.
 
 /** The `catch` half of the contract, so `cli.ts` states it in one line. */
 export function logHookFailure(e: unknown): void {

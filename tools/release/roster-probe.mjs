@@ -10,7 +10,7 @@
  * one `npm install`ed from the registry, or one `pip install`ed into a throwaway venv --
  * so the thing under test is the thing the user will actually run.
  *
- * WHAT IT COMPARES AGAINST. `MCP_TOOLS` in `runtime-ts/src/mcp/server.ts`, parsed with the
+ * WHAT IT COMPARES AGAINST. `MCP_TOOLS` in `runtime-ts/src/mcp/toolrun.ts`, parsed with the
  * same regex `npx-cold-start.mjs` uses, because that declaration is what `build_server`
  * maps straight onto `tools/list`. Names AND order. A parse that finds nothing is a hard
  * stop (exit 2), never a silent pass -- an empty expectation makes the check vacuous
@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(dirname(here));
-const servedDecl = join(repoRoot, 'runtime-ts', 'src', 'mcp', 'server.ts');
+const servedDecl = join(repoRoot, 'runtime-ts', 'src', 'mcp', 'toolrun.ts');
 
 const argv = process.argv.slice(2);
 let label = 'published artifact';

@@ -1,0 +1,7 @@
+{"crabpot_function_sources":1,"source_sha256":"963fb6c102ec4722c30d9e227b62c819237dd335d56ff1ad048abb6d6207e176","functions":[
+{"qualname":"names","line":42,"text":null,"name":"names","length":1},
+{"qualname":"members_of","line":55,"text":null,"name":"membersOf","length":2},
+{"qualname":"reviews_in","line":64,"text":null,"name":"reviewsIn","length":1},
+{"qualname":"all_dropped","line":72,"text":null,"name":"allDropped","length":1},
+{"qualname":"with_drive","line":78,"text":null,"name":"withDrive","length":2}
+]}

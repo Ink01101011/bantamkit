@@ -1,0 +1,860 @@
+{
+ "docread": {
+  "(none)": {
+   "bad.docx": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "bad.docx is a zip but its word/document.xml is not well-formed XML, so this reader cannot parse it",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='docx', what='an OOXML package holding word/document.xml', named='docx')"
+    ]
+   },
+   "blank.txt": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read blank.txt: it is plain text in no document container, 5 bytes on disk. no line in it carries a character, so this reader has no text for it",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='text', what='plain text in no document container', named='txt')"
+    ]
+   },
+   "book.xlsx": {
+    "extract": {
+     "kind": "xlsx",
+     "omissions": [
+      [
+       "Omission",
+       "Omission(subject='media', count=1, size=8, where=(), what='png', facts=())"
+      ]
+     ],
+     "parts": [
+      [
+       "Part",
+       "S1",
+       0,
+       [
+        "héllo w\t\tx",
+        "2\t45000",
+        "far\tpast",
+        "bad\t\t\tshared one",
+        "",
+        "\t\t\t\tTRUE"
+       ],
+       [
+        [
+         "Omission",
+         "Omission(subject='blank-rows', count=1, size=0, where=(), what='', facts=())"
+        ],
+        [
+         "Omission",
+         "Omission(subject='number-format', count=1, size=0, where=('B',), what='mm-dd-yy', facts=())"
+        ],
+        [
+         "Omission",
+         "Omission(subject='unplaced-cell', count=2, size=0, where=('A', 'B'), what='the column of a cell past XFD, the last column the format has', facts=())"
+        ],
+        [
+         "Omission",
+         "Omission(subject='unplaced-cell', count=1, size=0, where=('A',), what='the column of a cell whose reference is not letters then digits', facts=())"
+        ],
+        [
+         "Omission",
+         "Omission(subject='duplicate-cell', count=1, size=0, where=('A',), what='the text of a cell a later cell in the same row and column replaced', facts=())"
+        ]
+       ]
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='xlsx', what='an OOXML package holding xl/workbook.xml', named='xlsx')"
+    ]
+   },
+   "column": "(7, 'the column of a cell past XFD, the last column the format has')",
+   "db.bin": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read db.bin: it is a SQLite 3 database, 48 bytes on disk. this reader reads text, xlsx, docx, pdf, html and mhtml directly, and doc and rtf through /usr/bin/textutil",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='sqlite', what='a SQLite 3 database', named='bin')"
+    ]
+   },
+   "doc.docx": {
+    "extract": {
+     "kind": "docx",
+     "omissions": [],
+     "parts": [
+      [
+       "Part",
+       "document",
+       0,
+       [
+        "one two three",
+        "a b"
+       ],
+       []
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='docx', what='an OOXML package holding word/document.xml', named='docx')"
+    ]
+   },
+   "empty.html": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read empty.html: it is a html container but its markup carried no text outside script and style, so this reader has no text for it — it is not an empty document",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='html', what='an HTML document', named='html')"
+    ]
+   },
+   "letter": "'AB'",
+   "mail.mht": {
+    "extract": {
+     "kind": "mhtml",
+     "omissions": [],
+     "parts": [
+      [
+       "Part",
+       "part0",
+       0,
+       [
+        "line one x",
+        "line two"
+       ],
+       []
+      ],
+      [
+       "Part",
+       "part1",
+       1,
+       [
+        "cafÃ©"
+       ],
+       []
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='mhtml', what='a MIME message / MHTML web archive', named='mht')"
+    ]
+   },
+   "nodoc.docx": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read nodoc.docx: it is a zip archive that is no OOXML package; it holds: [Content_Types].xml, word/other.xml, 256 bytes on disk; its name says .docx, which its bytes do not. this reader reads text, xlsx, docx, pdf, html and mhtml directly, and doc and rtf through /usr/bin/textutil",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='zip', what='a zip archive that is no OOXML package; it holds: [Content_Types].xml, word/other.xml', named='docx')"
+    ]
+   },
+   "notes.txt": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read notes.txt: it is not a recognised container; it starts with b'first line\\ns', 39 bytes on disk. this reader reads text, xlsx, docx, pdf, html and mhtml directly, and doc and rtf through /usr/bin/textutil",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='unknown', what=\"not a recognised container; it starts with b'first line\\\\ns'\", named='txt')"
+    ]
+   },
+   "notzip.docx": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read notzip.docx: it is a truncated or damaged zip archive (it starts with b'PK\\x03\\x04garb'), 21 bytes on disk; its name says .docx, which its bytes do not. this reader reads text, xlsx, docx, pdf, html and mhtml directly, and doc and rtf through /usr/bin/textutil",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='zip', what=\"a truncated or damaged zip archive (it starts with b'PK\\\\x03\\\\x04garb')\", named='docx')"
+    ]
+   },
+   "page": [
+    "Page",
+    "Page(part='S1', offset=0, rows=('héllo w\\t\\tx', '2\\t45000'), total_rows=6, next_offset=2, truncated_bytes=0)"
+   ],
+   "page.html": {
+    "extract": {
+     "kind": "html",
+     "omissions": [],
+     "parts": [
+      [
+       "Part",
+       "document",
+       0,
+       [
+        "Hello you",
+        "a b"
+       ],
+       []
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='html', what='an HTML document', named='html')"
+    ]
+   },
+   "part": [
+    "Part",
+    "Part(name='S1', index=0, rows=('héllo w\\t\\tx', '2\\t45000', 'far\\tpast', 'bad\\t\\t\\tshared one', '', '\\t\\t\\t\\tTRUE'), omissions=(Omission(subject='blank-rows', count=1, size=0, where=(), what='', facts=()), Omission(subject='number-format', count=1, size=0, where=('B',), what='mm-dd-yy', facts=()), Omission(subject='unplaced-cell', count=2, size=0, where=('A', 'B'), what='the column of a cell past XFD, the last column the format has', facts=()), Omission(subject='unplaced-cell', count=1, size=0, where=('A',), what='the column of a cell whose reference is not letters then digits', facts=()), Omission(subject='duplicate-cell', count=1, size=0, where=('A',), what='the text of a cell a later cell in the same row and column replaced', facts=())))"
+   ],
+   "pic.xlsx": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read pic.xlsx: it is a png file, 40 bytes on disk; its name says .xlsx, which its bytes do not. this reader reads text, xlsx, docx, pdf, html and mhtml directly, and doc and rtf through /usr/bin/textutil",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='png', what='a png file', named='xlsx')"
+    ]
+   },
+   "plain.txt": {
+    "extract": {
+     "kind": "text",
+     "omissions": [],
+     "parts": [
+      [
+       "Part",
+       "document",
+       0,
+       [
+        "just text"
+       ],
+       []
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='text', what='plain text in no document container', named='txt')"
+    ]
+   },
+   "tail.txt": {
+    "extract": {
+     "kind": "text",
+     "omissions": [
+      [
+       "Omission",
+       "Omission(subject='unread-tail', count=10, size=10, where=(), what='byte 6010 is control code 0x01, which is binary framing', facts=())"
+      ]
+     ],
+     "parts": [
+      [
+       "Part",
+       "document",
+       0,
+       [
+        "start\u000bvt",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line",
+        "filler line"
+       ],
+       []
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='text', what='plain text in no document container', named='txt')"
+    ]
+   },
+   "words.txt": {
+    "extract": {
+     "kind": "text",
+     "omissions": [],
+     "parts": [
+      [
+       "Part",
+       "document",
+       0,
+       [
+        "hello world"
+       ],
+       []
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='text', what='plain text in no document container', named='txt')"
+    ]
+   },
+   "x.pdf": {
+    "extract": {
+     "mod": "bantamkit.docread",
+     "msg": "cannot read x.pdf: it is a PDF document (PDF-1.4), 15 bytes on disk. its structure yielded no page at all: 0 objects were parsed and none of them is a page tree or a /Type/Page",
+     "raise": "DocumentReadError"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='pdf', what='a PDF document (PDF-1.4)', named='pdf')"
+    ]
+   },
+   "x.rtf": {
+    "extract": {
+     "kind": "rtf",
+     "omissions": [],
+     "parts": [
+      [
+       "Part",
+       "document",
+       0,
+       [
+        "hi"
+       ],
+       []
+      ]
+     ],
+     "type": "Document"
+    },
+    "sniff": [
+     "Container",
+     "Container(kind='rtf', what='an RTF document', named='rtf')"
+    ]
+   }
+  }
+ },
+ "repomap": {
+  "(none)": {
+   "lang": "None",
+   "map": [
+    "RepoMap",
+    "RepoMap(text='b.py\\n  1 def helper_fn\\n  4 def helper_two\\n# omitted: unknown-language=1 unreadable-bytes=1 unreachable=4', ranked=(RankedFile(path='b.py', rank_units=166666666, definitions=(Definition(path='b.py', line=1, kind='def', name='helper_fn'), Definition(path='b.py', line=4, kind='def', name='helper_two')), score=0.16666666666666669),), omissions=(Omission(subject='unknown-language', count=1, size=16, facts=()), Omission(subject='unreadable-bytes', count=1, size=20, facts=()), Omission(subject='unreachable', count=4, size=0, facts=())), focus=('a.py',), nodes=6, edges=4, definitions=39, damping=0.2, iterations=30, budget=4000, per_file=4, listing_bytes=41, files_rendered=1, definitions_rendered=2)"
+   ],
+   "map_files": [
+    "RepoMap",
+    "RepoMap(text='a.py\\n  3 class Alpha\\n  5 def run_alpha\\n# omitted: unknown-language=1 unreachable=1', ranked=(RankedFile(path='a.py', rank_units=166666666, definitions=(Definition(path='a.py', line=3, kind='class', name='Alpha'), Definition(path='a.py', line=5, kind='def', name='run_alpha')), score=0.16666666666666669),), omissions=(Omission(subject='unknown-language', count=1, size=16, facts=()), Omission(subject='unreachable', count=1, size=0, facts=())), focus=('b.py',), nodes=3, edges=3, definitions=6, damping=0.2, iterations=30, budget=4000, per_file=4, listing_bytes=38, files_rendered=1, definitions_rendered=2)"
+   ],
+   "map_small": [
+    "RepoMap",
+    "RepoMap(text='b.py\\n  1 def helper_fn\\n# omitted: unknown-language=1 unreadable-bytes=1 unreachable=4 per-file-cap=1', ranked=(RankedFile(path='b.py', rank_units=166666666, definitions=(Definition(path='b.py', line=1, kind='def', name='helper_fn'),), score=0.16666666666666669),), omissions=(Omission(subject='unknown-language', count=1, size=16, facts=()), Omission(subject='unreadable-bytes', count=1, size=20, facts=()), Omission(subject='unreachable', count=4, size=0, facts=()), Omission(subject='per-file-cap', count=1, size=0, facts=(('per_file', 1),))), focus=('a.py',), nodes=6, edges=4, definitions=39, damping=0.2, iterations=30, budget=120, per_file=1, listing_bytes=22, files_rendered=1, definitions_rendered=1)"
+   ],
+   "refs": "['Alpha', 'class', 'def', 'from', 'helper_fn', 'helper_two', 'import', 'pass', 'return', 'run_alpha']",
+   "scan": "(Definition(path='a.py', line=3, kind='class', name='Alpha'), Definition(path='a.py', line=5, kind='def', name='run_alpha'))",
+   "strip": "['from b import helper_fn', '', 'class Alpha:', '    pass', 'def run_alpha():', '    return helper_fn() + helper_two()', '']",
+   "walk": "['a.py', 'b.py', 'bad.py', 'big.py', 'empty.py', 'notes.md', 'sub/c.ts', 'é.py']"
+  }
+ }
+}

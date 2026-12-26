@@ -30,13 +30,20 @@
  * argument.
  */
 import { randomBytes } from 'node:crypto';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
+import { openRegular, readRegular } from '../regularfile.js';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
+import { openInPlace } from './appendseams.js';
 import { LOCK_POLL_MS, LOCK_STALE_MS, exclusive, type ExclusiveOptions } from './lock.js';
 
 export const ROTATE_BYTES = 1_000_000;
+/**
+ * A segment is unpacked up to this, sixteen times what fills one. A job's archive may hold four times
+ * as much, but each line here becomes an object: 64 MB of `{}` are 62 KB on disk and over 2 GB in memory.
+ */
+export const SEGMENT_MAX_BYTES = 16 * ROTATE_BYTES;
 
 export type Row = Record<string, unknown>;
 
@@ -70,13 +77,29 @@ function isOld(row: Row, olderThan: string): boolean {
   return typeof row.ts === 'string' && row.ts < olderThan;
 }
 
-/** `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`. */
+/**
+ * Every byte of `data` to `fd`, or a throw: one `writeSync` may write fewer bytes than asked
+ * (a full disk does exactly that), so the rest is written by the next call, whose refusal is
+ * the error. Python's buffered `write` loops the same way, so the file is never left short
+ * while the caller is told it was written (J88-RF F1).
+ */
+function writeAll(fd: number, data: Buffer): void {
+  let done = 0;
+  while (done < data.length) {
+    const n = fs.writeSync(fd, data.subarray(done));
+    // write(2) answers 0 only for an empty buffer; never spin on one that answers 0 anyway
+    if (n <= 0) throw Object.assign(new Error('EIO: i/o error, write wrote no bytes'), { code: 'EIO' });
+    done += n;
+  }
+}
+
+/** `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`; a short write renames nothing. */
 export function writeOver(target: string, data: Buffer): void {
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'wx');
   try {
     try {
-      fs.writeSync(fd, data);
+      writeAll(fd, data);
     } finally {
       fs.closeSync(fd);
     }
@@ -100,7 +123,7 @@ function mark(p: string): string | null {
 
 /** Every byte of `p` from `offset` to EOF. */
 function readFrom(p: string, offset: number): Buffer {
-  const fd = fs.openSync(p, 'r');
+  const fd = openRegular(p);
   try {
     const parts: Buffer[] = [];
     let pos = offset;
@@ -198,8 +221,14 @@ export class LogSegment {
   size = -1;
   private readonly lockOptions: ExclusiveOptions;
 
-  /** `lockOptions` left out take `storage/lock`'s defaults; the usage ledger passes its own. */
-  constructor(p: string, lockOptions: ExclusiveOptions = {}) {
+  private readonly lock: typeof exclusive;
+
+  /**
+   * `lockOptions` left out take `storage/lock`'s defaults; the usage ledger passes its own.
+   * `lock` is what holds the file for a write (a test watches it).
+   */
+  constructor(p: string, lockOptions: ExclusiveOptions = {}, lock: typeof exclusive = exclusive) {
+    this.lock = lock;
     this.path = p;
     this.lockOptions = lockOptions;
   }
@@ -213,58 +242,68 @@ export class LogSegment {
 
   // ------------------------------------------------------------------------- reading
 
-  private parse(data: Buffer): Row[] {
-    const out: Row[] = [];
+  private parse(data: Buffer, out: Row[]): void {
     for (const line of split(data)) {
       const row = load(line);
       if (row === null) this.skipped += 1;
       else out.push(row);
     }
-    return out;
   }
 
-  /** Every segment in order, then the live file. Never throws an `fs` error. */
+  /**
+   * Every segment in order, then the live file. Never throws an `fs` error. A segment that is, or
+   * unpacks to, more than `SEGMENT_MAX_BYTES` is one skip, as an unreadable one is.
+   */
   read(): Row[] {
     this.skipped = 0;
     const out: Row[] = [];
     for (const seg of this.segments()) {
       let data: Buffer;
       try {
-        data = zlib.gunzipSync(fs.readFileSync(seg));
+        if (fs.statSync(seg).size > SEGMENT_MAX_BYTES) throw new RangeError('the segment is too large');
+        data = zlib.gunzipSync(readRegular(seg), { maxOutputLength: SEGMENT_MAX_BYTES });
       } catch {
         this.skipped += 1;
         continue;
       }
-      out.push(...this.parse(data));
+      this.parse(data, out);
     }
     let live: Buffer | null = null;
     try {
-      live = fs.readFileSync(this.path);
+      live = readRegular(this.path);
     } catch {
       /* no live file reads as no lines */
     }
-    if (live !== null) out.push(...this.parse(live));
+    if (live !== null) this.parse(live, out);
     return out;
   }
 
   // ------------------------------------------------------------------------- writing
 
-  /** Write one line under the lock. `false` when it could not be written. */
-  append(obj: Row): boolean {
+  /**
+   * Write one line under the lock. `false` when it could not be written; with `inPlace` that is also
+   * when the file or its folder is a link at the moment of the write.
+   */
+  append(obj: Row, inPlace: boolean = false): boolean {
+    return this.appendAll([obj], inPlace);
+  }
+
+  /** `append` for several lines, in one write under one lock: all of them, or `false`. */
+  appendAll(rows: readonly Row[], inPlace: boolean = false): boolean {
     let data: Buffer;
     try {
-      data = dumpsLine(obj);
+      data = rows.length === 1 ? dumpsLine(rows[0]!) : Buffer.concat(rows.map(dumpsLine));
     } catch {
       return false;
     }
     try {
       fs.mkdirSync(path.dirname(this.path), { recursive: true });
-      exclusive(
+      this.lock(
         this.path,
         (held) => {
           const m = held ? null : mark(this.path);
           try {
-            const fd = fs.openSync(this.path, 'a+');
+            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+');
             try {
               const size = fs.fstatSync(fd).size;
               if (size > 0) {
@@ -272,7 +311,7 @@ export class LogSegment {
                 fs.readSync(fd, last, 0, 1, size - 1);
                 if (last[0] !== 10) data = Buffer.concat([Buffer.from('\n'), data]);
               }
-              fs.writeSync(fd, data);
+              writeAll(fd, data); // a short write is `false`, as a refused one is
               this.size = size + data.length;
             } finally {
               fs.closeSync(fd);
@@ -300,7 +339,7 @@ export class LogSegment {
     const fd = fs.openSync(tmp, 'wx');
     try {
       try {
-        fs.writeSync(fd, data);
+        writeAll(fd, data);
       } finally {
         fs.closeSync(fd);
       }
@@ -330,7 +369,7 @@ export class LogSegment {
 
   /** `rewriteHeld` under this log's lock; `false`, untouched, when the lock is not held. */
   private rewrite(build: (data: Buffer) => Buffer | null): boolean {
-    return exclusive(
+    return this.lock(
       this.path,
       (held) =>
         held && rewriteHeld(this.path, build, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS),

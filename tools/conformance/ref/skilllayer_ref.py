@@ -60,7 +60,7 @@ def _tree(root: Path) -> dict[str, str]:
 
 
 def main() -> None:
-    req = json.loads(sys.stdin.read())
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     today = req["today"]
     mem = Memory.layered(req["start"], native=req.get("native"))
     for _, store, _ in mem._layers:

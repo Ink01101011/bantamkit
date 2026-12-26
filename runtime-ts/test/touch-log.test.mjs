@@ -5,15 +5,16 @@
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import childProcess, { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { GIT_PROBE_FILE, GIT_PROBE_TTL_S, TOUCH_LOG_CAP_BYTES, TOUCH_LOG_FOLD_TARGET_BYTES, TOUCH_N_CAP, TOUCH_TAIL_BYTES, TouchLog, boundBody, currentSeq, findRepo, foldCutoff, gitOnPath, nextSeq, relPath, repoId, touchReducer, useNames } from '../dist/touch/index.js';
+import { GIT_PROBE_FILE, GIT_PROBE_TIMEOUT_TTL_S, GIT_PROBE_TTL_S, TOUCH_LOG_CAP_BYTES, TOUCH_LOG_FOLD_TARGET_BYTES, TOUCH_N_CAP, TOUCH_TAIL_BYTES, TouchLog, boundBody, currentSeq, findRepo, foldCutoff, gitOnPath, nextSeq, relPath, repoId, touchReducer, useNames } from '../dist/touch/index.js';
 import { sha16 } from '../dist/storage/hotindex.js';
 
 import { inflight } from './_inflight.mjs';
@@ -252,7 +253,7 @@ test('gitOnPath is a stat walk', () => {
   chmodSync(join(exe, 'git'), 0o755);
   writeFileSync(join(plain, 'git'), 'x');
   chmodSync(join(plain, 'git'), 0o644);
-  writeFileSync(join(win, 'git.exe'), 'x');
+  writeFileSync(join(win, 'git.EXE'), 'x'); // as PATHEXT spells it: this disk may tell the two apart
   assert.equal(gitOnPath(exe, '', false), true);
   assert.equal(gitOnPath(plain, '', false), false); // no execute bit
   assert.equal(gitOnPath(`::${plain}:${exe}`, '', false), true);
@@ -268,7 +269,7 @@ test('gitOnPath never counts a batch file (208 item 6)', () => {
   for (const x of [cmd, both]) mkdirSync(x);
   writeFileSync(join(cmd, 'git.cmd'), 'x');
   writeFileSync(join(cmd, 'git.BAT'), 'x');
-  writeFileSync(join(both, 'git.exe'), 'x');
+  writeFileSync(join(both, 'git.EXE'), 'x');
   assert.equal(gitOnPath(cmd, '', true), false);
   assert.equal(gitOnPath(cmd, '.CMD;.BAT', true), false);
   assert.equal(gitOnPath(`${cmd};${both}`, '', true), true); // the .exe further on is found
@@ -294,6 +295,56 @@ test('gitOnPath runs the git it finds (208 item 6)', { skip: process.platform ==
   const probe = JSON.parse(readFileSync(join(state, GIT_PROBE_FILE), 'utf8'));
   assert.equal(probe.ok, false);
   assert.equal(probe.key.length, 16);
+});
+
+// #347, and owner ruling 2026-12-04 Q13 policy (a) (J95-4): a spawn error or a signal is never
+// kept; a timeout is kept GIT_PROBE_TIMEOUT_TTL_S, in memory (per PATH spelling) and on disk as
+// {"key", "timeout": true}, then retried.
+test('gitOnPath retries incomplete probes; a timeout is kept a minute', (t) => {
+  const firstResults = [
+    { error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }), status: null, signal: 'SIGTERM' },
+    { error: Object.assign(new Error('spawn failed'), { code: 'EAGAIN' }), status: null, signal: null },
+    { status: null, signal: 'SIGTERM' },
+  ];
+  for (const first of firstResults) {
+    const dir = tmp();
+    const candidate = join(dir, process.platform === 'win32' ? 'git.exe' : 'git');
+    writeFileSync(candidate, '');
+    chmodSync(candidate, 0o755);
+    const state = join(dir, 'state');
+    let calls = 0;
+    const probe = t.mock.method(childProcess, 'spawnSync', () => ++calls === 1 ? first : { status: 0, signal: null });
+    syncBuiltinESMExports();
+    const sep = process.platform === 'win32' ? ';' : ':';
+    const f = join(state, GIT_PROBE_FILE);
+    let p = dir;
+    try {
+      assert.equal(gitOnPath(p, '.exe', null, state), false);
+      if (first.error && first.error.code === 'ETIMEDOUT') {
+        const kept = JSON.parse(readFileSync(f, 'utf8'));
+        assert.equal(kept.timeout, true);
+        assert.equal('ok' in kept, false);
+        assert.equal(gitOnPath(p, '.exe', null, state), false); // kept in memory
+        p += sep; // another PATH spelling: no memory entry, the record on disk
+        assert.equal(gitOnPath(p, '.exe', null, state), false);
+        assert.equal(calls, 1);
+        const old = statSync(f).mtimeMs / 1000 - GIT_PROBE_TIMEOUT_TTL_S - 5;
+        utimesSync(f, old, old);
+        p += sep; // a spelling whose memory is empty, the record past the minute: retried
+      } else {
+        assert.equal(existsSync(f), false);
+      }
+      assert.equal(gitOnPath(p, '.exe', null, state), true);
+      assert.equal(JSON.parse(readFileSync(f, 'utf8')).ok, true);
+      assert.equal(gitOnPath(p, '.exe', null, state), true);
+      // Another PATH spelling misses the process cache, but reads the same disk key.
+      assert.equal(gitOnPath(p + sep, '.exe', null, state), true);
+      assert.equal(calls, 2);
+    } finally {
+      probe.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
 });
 
 test('gitOnPath keeps its answer on disk', { skip: process.platform === 'win32' && 'a #!/bin/sh git cannot run on Windows; the git.cmd rule is injected instead' }, () => {

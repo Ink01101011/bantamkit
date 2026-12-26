@@ -12,20 +12,22 @@
  * `pyDecodeUtf8` (Python's strict decode: a leading BOM is kept as U+FEFF, so the parse refuses
  * it and the sidecar is malformed, as in the reference). Written with Python's `dumps` options
  * (sorted keys by code point, `ensure_ascii=False`, compact) under the storage lock, through a
- * `<name>.<pid>.tmp` file and a rename. A text Python's UTF-8 encoder would refuse (a lone
+ * temp file and a rename (`replaceFile`). A text Python's UTF-8 encoder would refuse (a lone
  * surrogate) is refused here too rather than written as U+FFFD.
  */
 import { createHash } from 'node:crypto';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { dumpJson, encodeBasestringAscii, parseJson, type PyValue } from '../pyjson.js';
 import { cmpCodepoint } from '../pysem.js';
+import { readRegular } from '../regularfile.js';
 import { INDEX_DIR_ENV, sha16 } from '../storage/hotindex.js';
 import { exclusive } from '../storage/lock.js';
-import { pyDecodeUtf8 } from './pyfs.js';
+import { replaceFile } from '../storage/tempfile.js';
+import { asPyOSError, pyDecodeUtf8, PyOSError, pyOSErrorText } from './pyfs.js';
 import { stripNospace, tokenizeV2 } from './retrieval.js';
-import { loneSurrogate, MemoryValidationError } from './store.js';
+import { loneSurrogate, refusedByStore } from './store.js';
 
 export const SIDECAR_VERSION = 1;
 export const MAX_QUERIES = 8;
@@ -35,13 +37,24 @@ export const BODY_EXCERPT = 600;
 export const QUERIES_DIR = 'queries';
 export const WRITE_FAILED = 'the sidecar could not be saved';
 
-/** Any failure to write a sidecar: the reference's `OSError` / `UnicodeError` there. */
+/**
+ * Any failure to write a sidecar: the reference's `OSError` / `UnicodeError` there. `name` is a
+ * class field: an own, writable, enumerable property set once `super` returns, the property
+ * `this.name = ...` in a constructor sets (J89-5a: a field is what crabpot compiles).
+ */
 export class SidecarWriteError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SidecarWriteError';
-  }
+  override name = 'SidecarWriteError';
 }
+
+/** The message of a failure to write: CPython's `str(e)` of the `OSError` the reference raised. */
+function writeFailed(e: unknown, p: string): SidecarWriteError {
+  return new SidecarWriteError(pyOSErrorText(e instanceof PyOSError ? e : asPyOSError(e, p)));
+}
+
+/** A value `JSON.parse` answers: data, never a function. */
+type JsonValue = string | number | boolean | null | readonly unknown[] | Record<string, unknown>;
+/** The top of a JSON document read as an object: `facts` a data field, never a method. */
+type JsonTop = { readonly facts?: JsonValue };
 
 export function sidecarPath(home: string, root: string): string {
   return path.join(home, '.bantamkit', QUERIES_DIR, `${sha16(root)}.json`);
@@ -142,7 +155,10 @@ export type Row = readonly [ReadonlyMap<string, number>, number];
  * of a term wins, as in the reference.
  */
 class CountsView implements Pick<ReadonlyMap<string, number>, 'has' | 'get' | 'keys'> {
-  constructor(private readonly flat: readonly unknown[]) {}
+  private readonly flat: readonly unknown[];
+  constructor(flat: readonly unknown[]) {
+    this.flat = flat;
+  }
   private at(t: string): number {
     for (let i = 0; i < this.flat.length; i += 2) if (this.flat[i] === t) return i;
     return -1;
@@ -196,7 +212,8 @@ function cached(p: string, sha: string): Map<string, Row> | null {
     return null;
   }
   if (!isObject(doc) || !isCount(doc['v']) || doc['v'] !== TERMS_VERSION) return null;
-  const facts = doc['facts'];
+  const top: JsonTop = doc as JsonTop;
+  const facts = top['facts'];
   if (doc['sidecar'] !== sha || !isObject(facts)) return null;
   const out = new Map<string, Row>();
   for (const name of Object.keys(facts)) {
@@ -247,7 +264,8 @@ function sidecarEntries(raw: Uint8Array): Map<string, string[]> {
     }
     if (isObject(doc) && doc['v'] === 1) {
       const out = new Map<string, string[]>();
-      const facts = doc['facts'];
+      const top: JsonTop = doc as JsonTop;
+      const facts = top['facts'];
       if (!isObject(facts)) return out;
       for (const name of Object.keys(facts)) {
         const entry = facts[name];
@@ -283,6 +301,13 @@ export function dumpTerms(facts: ReadonlyMap<string, readonly [number, ReadonlyM
   return `{"facts":{${parts.join(',')}},"sidecar":${jsonAscii(sha)},"v":${TERMS_VERSION}}`;
 }
 
+/** A row's terms in code-point order, each followed by its count, as the cache lists them. */
+function flatTerms(counts: ReadonlyMap<string, number>): PyValue[] {
+  const out: PyValue[] = [];
+  for (const t of [...counts.keys()].sort(byCodepoint)) out.push({ t: 'str', v: t }, pyInt(counts.get(t)!));
+  return out;
+}
+
 /** The same document through `dumpJson`: the oracle `dumpTerms` is tested against. */
 export function dumpTermsSlow(facts: ReadonlyMap<string, readonly [number, ReadonlyMap<string, number>]>, sha: string): string {
   const doc: PyValue = {
@@ -293,11 +318,11 @@ export function dumpTermsSlow(facts: ReadonlyMap<string, readonly [number, Reado
         {
           t: 'dict',
           v: new Map(
-            [...facts].map(([n, [dl, c]]): [string, PyValue] => [
+            [...facts].map(([n, row]): [string, PyValue] => [
               n,
               {
                 t: 'list',
-                v: [pyInt(dl), { t: 'list', v: [...c.keys()].sort(byCodepoint).flatMap((t): PyValue[] => [{ t: 'str', v: t }, pyInt(c.get(t)!)]) }],
+                v: [pyInt(row[0]), { t: 'list', v: flatTerms(row[1]) }],
               },
             ]),
           ),
@@ -335,20 +360,14 @@ export function layerTerms(home: string, root: string): Map<string, Row> {
   if (got !== null) return got;
   const facts = new Map<string, [number, Map<string, number>]>();
   for (const [name, qs] of sidecarEntries(raw)) facts.set(name, countsOf(qs));
-  const tmp = path.join(path.dirname(cache), `${path.basename(cache)}.${process.pid}.tmp`);
   try {
     fs.mkdirSync(path.dirname(cache), { recursive: true });
-    fs.writeFileSync(tmp, dumpTerms(facts, sha), 'utf8');
-    fs.renameSync(tmp, cache);
+    replaceFile(cache, dumpTerms(facts, sha));
   } catch {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      /* best-effort: the rows below are the answer either way */
-    }
+    /* best-effort: the rows below are the answer either way */
   }
   const out = new Map<string, Row>();
-  for (const [n, [dl, c]] of facts) out.set(n, [c, dl]);
+  for (const [n, row] of facts) out.set(n, [row[1], row[0]]);
   return out;
 }
 
@@ -361,15 +380,15 @@ const cps = (s: string): number => {
 /** Q5's limits, in the spec's sentences (S1, S2, S3). Lengths are code points. */
 export function checkQueries(queries: unknown): string[] {
   if (!Array.isArray(queries) || !queries.every((x) => typeof x === 'string')) {
-    throw new MemoryValidationError('queries must be a list of strings');
+    throw refusedByStore('queries must be a list of strings');
   }
   if (queries.length > MAX_QUERIES) {
-    throw new MemoryValidationError(`queries: at most ${MAX_QUERIES} per fact, got ${queries.length}`);
+    throw refusedByStore(`queries: at most ${MAX_QUERIES} per fact, got ${queries.length}`);
   }
   queries.forEach((x: string, i) => {
     const n = cps(x);
     if (n > MAX_QUERY_CHARS) {
-      throw new MemoryValidationError(
+      throw refusedByStore(
         `queries: each at most ${MAX_QUERY_CHARS} characters; query ${i + 1} has ${n}`,
       );
     }
@@ -381,7 +400,7 @@ export function checkQueries(queries: unknown): string[] {
 export function factSha(p: string | null | undefined): string {
   if (p === null || p === undefined) return '';
   try {
-    return createHash('sha1').update(fs.readFileSync(p)).digest('hex');
+    return createHash('sha1').update(readRegular(p)).digest('hex');
   } catch {
     return '';
   }
@@ -396,18 +415,22 @@ export function writeEntries(p: string, entries: ReadonlyMap<string, readonly [r
   try {
     fs.mkdirSync(path.dirname(p), { recursive: true });
   } catch (e) {
-    throw new SidecarWriteError(String((e as Error).message));
+    throw writeFailed(e, path.dirname(p));
   }
   exclusive(p, () => {
     const doc: Dict = docOf(p) ?? new Map<string, PyValue>([
       ['v', { t: 'int', v: BigInt(SIDECAR_VERSION) }],
       ['facts', { t: 'dict', v: new Map() }],
     ]);
-    const facts = (doc.get('facts') as { t: 'dict'; v: Dict }).v;
+    // A new Map, not `delete` in place: the sidecar is written with sorted keys, so the order the
+    // names are held in never reaches its bytes.
+    const facts: Dict = new Map();
+    for (const [name, held] of (doc.get('facts') as { t: 'dict'; v: Dict }).v) {
+      if (!entries.has(name)) facts.set(name, held);
+    }
+    doc.set('facts', { t: 'dict', v: facts });
     for (const [name, entry] of entries) {
-      if (entry === null) {
-        facts.delete(name);
-      } else {
+      if (entry !== null) {
         facts.set(name, {
           t: 'dict',
           v: new Map<string, PyValue>([
@@ -417,22 +440,14 @@ export function writeEntries(p: string, entries: ReadonlyMap<string, readonly [r
         });
       }
     }
-    const tmp = path.join(path.dirname(p), `${path.basename(p)}.${process.pid}.tmp`);
+    const text = dumpJson({ t: 'dict', v: doc }, { sortKeys: true, ensureAscii: false, separators: [',', ':'] });
+    // Python's `write_text(encoding="utf-8")` raises on a lone surrogate; Buffer would write U+FFFD.
+    const bad = loneSurrogate(text);
+    if (bad !== null) throw new SidecarWriteError(`'utf-8' codec can't encode character ${bad}`);
     try {
-      const text = dumpJson({ t: 'dict', v: doc }, { sortKeys: true, ensureAscii: false, separators: [',', ':'] });
-      // Python's `write_text(encoding="utf-8")` raises on a lone surrogate; Buffer would write U+FFFD.
-      const bad = loneSurrogate(text);
-      if (bad !== null) throw new SidecarWriteError(`'utf-8' codec can't encode character ${bad}`);
-      fs.writeFileSync(tmp, text, 'utf8');
-      fs.renameSync(tmp, p);
+      replaceFile(p, text);
     } catch (e) {
-      try {
-        fs.rmSync(tmp, { force: true });
-      } catch {
-        /* nothing more to remove */
-      }
-      if (e instanceof SidecarWriteError) throw e;
-      throw new SidecarWriteError(String((e as Error).message));
+      throw writeFailed(e, p);
     }
   });
 }

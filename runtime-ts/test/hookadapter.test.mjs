@@ -683,9 +683,10 @@ test('MEMORY.md and files outside the native dir are not mirrored', () => {
 test('a budget refusal is logged and the store is unchanged', async () => {
   const { home, cwd, native, transcript } = nativeBed('mirror-refused');
   const store = await seedStore(cwd);
+  // The local scope: the least budget a project's own `.mcp.json` sets is 1000.
   writeFileSync(
-    join(cwd, '.mcp.json'),
-    JSON.stringify({ mcpServers: { bantamkit: { command: 'bantamkit-mcp', args: ['--index-budget', '64'] } } }),
+    join(home, '.claude.json'),
+    JSON.stringify({ projects: { [cwd]: { mcpServers: { bantamkit: { command: 'bantamkit-mcp', args: ['--index-budget', '64'] } } } } }),
   );
   const before = readdirSync(join(store, 'facts')).sort();
   const file = join(native, 'lesson-one.md');
@@ -942,4 +943,32 @@ test('#292 reply-native: fixed mode at SessionStart', () => {
   const ko = rnSession({ home: newDir('home'), cwd: newDir('cwd') }, 'startup', { BANTAMKIT_REPLY_NATIVE: 'on', BANTAMKIT_REPLY_LANG: 'ko' });
   assert.ok(ko.includes('ISO 639-1 code is ko,') && !ko.includes('[reply-native'));
   assert.ok(!rnSession({ home: newDir('home'), cwd: newDir('cwd') }, 'startup', { BANTAMKIT_REPLY_NATIVE: 'on', BANTAMKIT_REPLY_LANG: 'en' }).includes('[bantamkit reply-native]'));
+});
+
+test('#316 PT27: the child policy, over a platform that records what it was asked', async () => {
+  const { compactChild, dreamChild } = await import('../dist/hookchildren.js');
+  const asked = [];
+  const answer = { status: null, signal: null, stdout: ' out ', stderr: 'e'.repeat(500), timedOut: false, failure: 'no such program' };
+  const platform = {
+    compactCommand: ['p', 'c'],
+    dreamCommand: ['p', '-e', 's'],
+    runChild: (argv, timeoutMs) => {
+      asked.push([argv, timeoutMs]);
+      return asked.length === 3 ? { ...answer, stderr: '  ' } : answer;
+    },
+  };
+  assert.deepEqual(compactChild(platform, 'root', 100, 20), { status: null, out: `out ${'e'.repeat(500)}` });
+  assert.equal(dreamChild(platform, '/w').error, 'e'.repeat(400));
+  assert.equal(dreamChild(platform, '/w').error, 'no such program');
+  assert.deepEqual(asked[0], [['p', 'c', 'compact', '--store', 'root', '--budget', '100', '--reserve', '20'], 8000]);
+  assert.deepEqual(asked[1][0], ['p', '-e', 's', '/w']);
+});
+
+test('a time limit from the environment is one that spawn takes', async () => {
+  const { boundMs } = await import('../dist/hookchildren.js');
+  const texts = ['1.5', '250', '1e9', '1e30', 'Infinity', '0.5', '0', '-5', '', 'text', undefined];
+  const limits = texts.map((text) => boundMs(text, 8000));
+  assert.deepEqual(limits, [1, 250, 1e9, 2 ** 31 - 1, 2 ** 31 - 1, 8000, 8000, 8000, 8000, 8000, 8000]);
+  // `Infinity` and a fraction are what the unread text gave `spawnSync`, which threw.
+  for (const timeout of limits) assert.equal(spawnSync(process.execPath, ['--version'], { timeout }).error?.code ?? 'none', timeout === 1 ? 'ETIMEDOUT' : 'none');
 });

@@ -1,0 +1,14 @@
+{"crabpot_function_sources":1,"source_sha256":"f8727d7cbeeb09e461d0f9cceebc7cb15a8b08e7550eac9761fdf7c7c10ede81","functions":[
+{"qualname":"_error_result","line":60,"text":null,"name":"errorResult","length":1},
+{"qualname":"acquire_lock","line":114,"text":null,"name":"acquireLock","length":3},
+{"qualname":"still_held","line":151,"text":null,"name":"stillHeld","length":1},
+{"qualname":"release_lock","line":161,"text":null,"name":"releaseLock","length":1},
+{"qualname":"_steal_if_stale","line":224,"text":null,"name":"stealIfStale","length":2},
+{"qualname":"_lock_content","line":282,"text":null,"name":"lockContent","length":0},
+{"qualname":"lock_holder","line":298,"text":null,"name":"lockHolder","length":1},
+{"qualname":"lock_foreign","line":332,"text":null,"name":"lockForeign","length":1},
+{"qualname":"lock_seen","line":352,"text":null,"name":"lockSeen","length":1},
+{"qualname":"_lock_is_stale","line":367,"text":null,"name":"lockIsStale","length":2},
+{"qualname":"sweep_leftovers","line":434,"text":null,"name":"sweepLeftovers","length":3},
+{"qualname":"_write_lock_file","line":504,"text":null,"name":"writeLockFile","length":2}
+]}

@@ -18,11 +18,11 @@ transferred fine. The layer split makes that seam physical
 
 | layer | owns | lives in |
 |---|---|---|
-| **1 — Core** | deterministic mechanics, proven cross-model: agent loop, gate control flow, memory store, filegraph ledger/cache, token accounting, dependency-graph batching | `agent.py`, `memory/`, `filegraph.py`, gate mechanics in `critique.py` / `structured.py`, `textutil.py`, `workplan.py` / `workplan.ts` (the Kahn batcher: pure computation over the nodes it is handed — `workplan.py`'s only import is `typing.Any` and `workplan.ts` imports nothing, read off the two files rather than asserted by a gate; see the note below) |
+| **1 — Core** | deterministic mechanics, proven cross-model: agent loop, gate control flow, memory store, filegraph ledger/cache, token accounting, dependency-graph batching | `agent.py`, `memory/` (most of it compiled from TypeScript into `_generated/`: [Generated modules](#generated-modules-where-they-sit)), `storage/` (the lock, the log segment, the hot and cold indexes, retention and the tiers: every module a shim over `_generated/`), `filegraph.py`, gate mechanics in `critique.py` / `structured.py`, `textutil.py`, `workplan.ts` (the Kahn batcher: pure computation over the nodes it is handed — `workplan.ts` imports nothing, and the Python compiled from it, `_generated/workplan.py`, imports only `crabpot_runtime`; the shim `workplan.py` adds `typing.Any`. Read off the files rather than asserted by a gate; see the note below) |
 | **2 — Contract** | everything the model reads or writes: instruction/feedback/evidence wording (data) + outbound parsing (code) | `contract.py` + `assets/contracts/`; rubrics, skills, tool schemas in `assets/` |
-| **3 — Transport** | wire protocol, retries, timeouts, (future) server capability detection | `client.py` |
+| **3 — Transport** | wire protocol, retries, timeouts, (future) server capability detection | `client.py`, `_httpx_transport.py` (the requests, loaded with `httpx` when a client is made) |
 | **4 — Policy/Profile** | tunables as named data: turn budgets, retry caps, evidence budgets | `profile.py` + `assets/profiles/` |
-| **5 — Composition** | user-owned recipes: `Agent.use(...)`, eval configs (`lean`/`full` are named compositions), the MCP server | `mcpserver.py`, `eventlog.py` (the MCP event log — a deployment diagnostic, off unless an operator asks for it: [eventlog.md](eventlog.md)), `mcpreport.py` (the read-only analyst over that log and the host's: [mcpreport.md](mcpreport.md)), `shiftwork.py` (the shift-work adapter surface — its logic imports no `mcp`, only `mcpserver.py` does), `examples/`, eval config wiring |
+| **5 — Composition** | user-owned recipes: `Agent.use(...)`, eval configs (`lean`/`full` are named compositions), the MCP server | `mcpserver.py`, `eventlog.py` (the MCP event log — a deployment diagnostic, off unless an operator asks for it: [eventlog.md](eventlog.md)), `mcpreport.py` (the read-only analyst over that log and the host's: [mcpreport.md](mcpreport.md)), the workflow tools (compiled from `runtime-ts/src/workflow/` into `_generated/workflow/`, over the pinned ex-workflow package; none of it imports `mcp`, only `_mcp_server.py`, `_mcp_entries.py` and `mcpstdio.py` do, which `mcpserver.py` loads when it serves; [workflow.md](workflow.md)), `examples/`, eval config wiring |
 
 **Measurement** is not a product layer — it is the boundary keeper:
 `evalrun.py` produces the evidence, the claims-transfer table in the eval
@@ -31,6 +31,75 @@ docs is the regression test that contract hasn't leaked into core, and
 byte-identity for every contract string, core-purity scan, import
 direction, profile-value guard). New primitives must measure uplift on
 more than one model before promotion.
+
+## Generated modules: where they sit
+
+Part of runtime-py is not hand-written. The TypeScript in `runtime-ts/src` is the one source
+for these modules, and crabpot (a Rust compiler built on oxc, in its own repository, pinned by
+`tools/crabpot/pin.json`; that repository documents the subset it accepts) compiles them into
+`runtime-py/src/bantamkit/_generated/`, where they are committed. The JS-semantics support they
+import is the installed package `crabpot_runtime`:
+
+| generated module | TypeScript source | layer | Python shim (the public name) |
+|---|---|---|---|
+| `workplan.py` | `workplan.ts` | 1 — Core | `bantamkit/workplan.py` |
+| `pyyaml.py`, `factfile.py` | `memory/pyyaml.ts`, `memory/factfile.ts` | 1 — Core | `bantamkit/memory/factcodec.py` |
+| `store.py`, `native.py`, `retrieval.py`, `usage.py`, `queries.py`, `layers.py`, `grantconfig.py` (J103-B2; read through `layers.py`), `dream.py`, `component.py`, `skills.py` (#316 G6) | `memory/*.ts`, same names | 1 — Core | `bantamkit/memory/<name>.py` |
+| `pricing.py`, `tokenledger.py` | `pricing.ts`, `tokenledger.ts` | 1 — Core (token accounting) | `bantamkit/<name>.py` |
+| `logsegment.py` | `storage/logsegment.ts` | 1 — Core | `bantamkit/storage/logsegment.py` |
+| `lock.py`, `hotindex.py`, `nativefact.py`, `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names; `storage/appendseams.ts` (an append that takes no link) and `regularfile.ts` (a read that takes regular files only) are adapter rows | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
+| `index.py` | `storage/index.ts` (the re-export table) | 1 — Core | none: `bantamkit/storage/__init__.py` stays the hand-written package file over the shims |
+| `eventlog.py` | `eventlog.ts` | 5 — Composition | `bantamkit/eventlog.py` |
+| `workflow/` | `workflow/*.ts` without `host.ts` (the store and lock, the call into ex-workflow, one file per tool, the migration from Shiftwork); `host.ts` is the only file that asks the operating system, and is an adapter row | 5 — Composition | none: `mcpserver.py` calls it |
+| `ex_workflow/`, `ex_flow/`, `exsorted/` | the TypeScript of the three packages `tools/crabpot/pin.json` pins (`docs/porting.md`, *Packages*) | 2 — Contract (the rules of a job) | none |
+| `workflowread.py` | `workflowread.ts`: what the hook, Retention and the skill miner read from a job file; it imports neither `workflow/` nor ex-workflow | 1 — Core | none |
+| `contract.py`, `contractdoc.py`, `contractrender.py` | `contract.ts`, `contractdoc.ts`, `contractrender.ts` | 2 — Contract | `bantamkit/contract.py` |
+| `jsondepth.py`, `schemacheck.py` | `jsondepth.ts`, `schemacheck.ts` | 1 — Core | none: the generated readers and `mcpserver.py` import them |
+| `assets.py` | `assets.ts`: the asset pack's root and loaders (`assetsRoot`, `loadTool`, `loadToolAsset`, `loadSchema`, `loadSkill`, `loadLang`, `AssetNotFound`; #316 G11, J103-D3); the two directories the installed package's own file names are adapter rows over `assetsseams.ts` (each registry installs its own package) | 2 — Contract (reads the pack `assets/` holds) | `bantamkit/assets.py`: the root as a `pathlib.Path`, a `Tool` from `load_tool`, and CPython's `JSONDecodeError` / `UnicodeDecodeError` classes |
+| `skillfile.py`, `skillhost.py`, `skillaudit.py`, `skilllabel.py`, `skillpromote.py`, `skillreport.py` | `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `skilllabel.ts`, `skillpromote.ts`, `skillreport.ts` (#316 G6) | the layer of the hand-written module each replaced; generation moved none (`skillaudit.py` is one of `test_layers.py`'s core modules) | `bantamkit/<name>.py` (`skilllabel` through `bantamkit/skillmine.py`) |
+| `skilldraftcore.py`, `skillinstallcore.py`, `skillminecore.py`, `skillproposecore.py` | `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillproposecore.ts`: the synchronous half of `skilldraft.ts`, `skillinstall.ts`, `skillmine.ts` and `skillpropose.ts`, which re-export it and keep, uncompiled, the half that awaits a drafter (#316 G6) | as the row above | `bantamkit/skilldraft.py`, `skillinstall.py`, `skillmine.py`, `skillpropose.py`; each also keeps that awaiting half hand-written in Python (`docs/porting.md`, *G6 as it stands*) |
+| `statusline.py` | `statusline.ts`: the `--statusline` line (#316 G7) | 5 — Composition (beside `mcpreport.py`; it imports the generated `mcpreport`'s `resolve_event_log_path`, an adapter row to the hand-written one until J97-3) | `bantamkit/statusline.py` |
+| `log.py`, `context.py` | `touch/log.ts` (the touch log: append, bound and fold, tail, the seq counter, `useNames`), `touch/context.ts` (the window, the context weights, the via admission; #316 G7) | 1 — Core (the touch graph is core, #200 T200-9), as the hand-written `touch/` modules they replaced | `bantamkit/touch/log.py`, `bantamkit/touch/context.py` (`AGENT_ID` and `VIA_ON` stay there) |
+| `refs.py`, `summary.py` | `touch/refs.ts` (path references in fact text, `FileSet`, `resolveRef`, `shortestSuffix`), `touch/summary.ts` (the SessionStart edit summaries; #316 G7) | 1 — Core, as the hand-written `touch/` modules they replaced | `bantamkit/touch/refs.py`, `bantamkit/touch/summary.py` |
+| `replynative.py` | `replynative.ts`: reply-native's mode, frame, classify, plan and status line (#316 G7) | the layer of the hand-written module it replaced | `bantamkit/replynative.py` (`Mode`, `Plan`) |
+| `repo.py`, `bashturn.py` | `touch/repo.ts` (the repository a hook runs in, `relPath`, `git`, the git probe, `headPrint`), `touch/bashturn.ts` (the per-turn `git status` snapshot; #316 G7) | 1 — Core, as the hand-written `touch/` modules they replaced | `bantamkit/touch/repo.py` (`Repo`), `bantamkit/touch/bashturn.py` (`changed`, `save_turn`, `load_turn` stay hand-written: `docs/porting.md`, *G7: the repository rulings*) |
+| `graph.py`, `recallfile.py` | `touch/graph.ts` (the touch graph: the strong and weak halves, their prints, the cache file), `touch/recallfile.ts` (`memory_recall({file})`'s sentences, history line and linked names; #316 G7) | 1 — Core, as the hand-written `touch/` modules they replaced | `bantamkit/touch/graph.py` (`TouchGraph`), `bantamkit/touch/recallfile.py` (`linked_names` keeps the hand-written refusals: `docs/porting.md`, *G7: the touch graph rulings*); `touch/index.ts` stays the hand-written `touch/__init__.py` |
+| `hooknative.py` | `hooknative.ts`: `realDir`, the host's native memory directory (`resolveNativeMemory`, `nativeMemoryDir`) and A's export into it, split out of `hookadapter.ts` so the capability tiers do not import the hook dispatcher (#316 G7) | 1 — Core, as `storage/tiers`, which imports it (the hook adapter `hookadapter.py` imports it too) | `bantamkit/hooknative.py` (`NativeMemory`, `NativeExport`; the hand-written resolver, `_real_dir` fallback and fact text it kept until J95-F are gone, owner rulings S1-S5 of 2026-12-05: `docs/porting.md`, *G7: the owner rulings of 2026-12-05 landed*); `hookmessage.ts` is an adapter row |
+| `hookadapter.py` | `hookadapter.ts`: the hook dispatch's synchronous core, every arm (#316 G7); its process steps (`hookio.ts`: stdout, the compaction and dream children, the update probe) are adapter rows, and its stdin shell is hand-written on each side (`hookshell.ts` on Node) | the layer of the hand-written module it replaced (`mcpserver.py`'s `--hook` runs it) | `bantamkit/hookadapter.py`: the hand-written stdin shell (`run_hook`: stdin read whole and decoded once, the SessionStart skills-line loader; owner ruling Q2) over the generated dispatch |
+| `charsets.py`, `htmlentities.py` | `charsets.ts` (CPython 3.12.13's codec registry and single-byte tables, written by `runtime-ts/scripts/charsets-table.py`), `htmlentities.ts` (the HTML5 entity table; #316 G8) | 1 — Core (data only) | none: `bantamkit/_codecs312.py` keeps its literal of the same registry (held equal by `--suite charsets`; cheaper to import), and the generated `docread` reaches neither table, because its charset decode and `unescape` are adapter rows to CPython's codecs and `html.unescape` |
+| `repomap.py` | `repomap.ts`: the ranked definition map behind `repo_map` (the walk, the scan, the graph, the rank, the listing; #316 G8) | 1 — Core (deterministic mechanics over files on disk; `mcpserver.py` and `evalrun.py` call it) | `bantamkit/repomap.py` (the dataclasses, the converters, and the Python answers the TypeScript does not give: the NUL and option checks; `docs/porting.md`, *G8 as it stands*) |
+| `docread.py`, `docerror.py`, `doclimits.py` | `docread.ts`: the document reader above its parsers (`sniff`, the xlsx / docx / html / mhtml / text rows and omissions, `extract`, `page`, every ceiling and refusal sentence), and `docerror.ts` (`DocumentReadError`, its own module so the seams can raise it without a cycle; #316 G8, J96-4), and `doclimits.ts`: what one package or one mail may cost (`XmlBudget`, `MIME_LIMITS`; [What one document may cost](porting.md#what-one-document-may-cost)). Its parsers are `docseams.ts`, not compiled: each is an adapter row whose Python half is the hand-written reader's own (`zipfile` / `zlib`, expat, `HTMLParser`, `email`, CPython's codecs) | 1 — Core (Layer 1 extraction; `mcpserver.py`, `evalrun.py` and `docmanifest.py` call it) | `bantamkit/docread.py` (the frozen dataclasses, the public names and ceilings, the parsers the seams reach, and the Python-only arms: `extract_pdf` over `pdfread.py` and `extract_textutil`; `docs/porting.md`, *G8 as it stands*) |
+| `errors.py` | `errors.ts`: `BantamError`, the base of every bantamkit error (#316 J103-U4). Its `[[python_args]]` row keeps CPython's construction (`args`, `str()`, `repr()`, pickling) with JS's `message` / `name` for compiled code | 1 — Core (every module that raises a bantamkit error) | `bantamkit/client.py` re-exports it |
+| `versioncmp.py`, `updatecheck.py` | `versioncmp.ts`: the dotted-version order (`compareVersions`, moved out of `npminstall.ts`, which re-exports it), and `updatecheck.ts`: the update line's reader and five-state decision (`loadRecord`, `decide`, `updateStatus`, `updateLine`; #316 G9, J97-2). Their primitives are `versionseams.ts` and `updateseams.ts`, not compiled: each is an adapter row whose Python half is the hand-written code (`_version_key` and its list order, `Path.read_text('utf-8-sig')`, `stdlib312.json_loads`, `str.strip`, `str.format`, the update command, the `pypi` key) | 1 — Core (the update line of `bantamkit_status` and the session header; `selfupdate.py` imports the comparator) | `bantamkit/updatecheck.py` (the public names, `UpdateStatus`, `record_path` and `_home`, `update_command`, and `_sync`: a caller's rebinding reaches the generated decision; `docs/porting.md`, *G9 as it stands*) |
+| `hostinstall.py` | `hostinstall.ts`: the installer (`--install <host>`, `--install-hooks`, `--remove-hooks`): the hosts, the merge and its refusals, the hook plan, ownership, the consent gate and every report line (#316 G9). Its per-runtime pieces are `hostinstallseams.ts`, not compiled: each is an adapter row whose Python half is the hand-written code (the paths, `_read_config`, `_write_config` and its indent and escapes, the backup, the `claude` spawn, `this_command`, `hook_command`, the conflict texts, truthiness); `installSelf` and the kept install stay Node-only | 5 — Composition (`mcpserver.py`'s install flags; the hook tier of `storage/tiers` asks `has_bantamkit_hooks`) | `bantamkit/hostinstall.py` (every public and private name, the three refusal classes, the hand-written halves the seams read; `docs/porting.md`, *G9 as it stands*) |
+| `selfupdatecore.py` | `selfupdatecore.ts`: the walk of `--update` (`updateWalk` and `runUpdateWalk`: ask, parse, record, compare, route, run the installer through the host, read back, report), `latestAt` and every sentence (#316 G9). Its per-runtime pieces are `selfupdateseams.ts`, not compiled: each is an adapter row whose Python half is the hand-written code (the refusal class, `str.format`, the routes, `stdlib312.json_loads` and pip's version path, `record_update`, `shlex.join`, `str.strip`); the async shell `selfupdate.ts` (Node's edge: the index question, the installer spawn, the read-back, the command builders) is not compiled | 5 — Composition (`mcpserver.py`'s `--update`) | `bantamkit/selfupdate.py` (every public name, `UpdateRefused`, `Origin`, `ROUTES`, `fetch_index`, `run_installer`, `installed_version`, `upgrade_command`; `docs/porting.md`, *G9 as it stands*) |
+| `mcpreport.py` | `mcpreport.ts`: the MCP report analyst over the host's log and the event log (`parseHostLine`, `pairCalls`, the scans, the mutually-unique `join`, `render`, `buildReport`, `resolveEventLogPath`; #316 G9, J97-3). Its primitives are `mcpreportseams.ts`, not compiled: each is an adapter row whose Python half is the hand-written code (`Path.read_text(errors="replace")`, `stdlib312.json_loads`, `parse_timestamp`, the call and error patterns, `sorted`, the lower median and the durations line, the tuple bucket key, the f-string of a number, `sys.platform`) | 5 — Composition (`mcpserver.py`'s `--mcp-report` and the status line call it) | `bantamkit/mcpreport.py` (the six dataclasses, the public names and the patterns, `Path` in and out, and `_sync`: a caller's rebinding reaches the generated report; `docs/porting.md`, *G9 as it stands*) |
+| none: reached through an adapter row | `oserror.ts` (`isOsError`), a Node-only module (#316 G6) | as the row above | — |
+| `_crabpot_adapters.py` | `tools/crabpot-bantamkit/adapters.py` | support, no layer | — |
+
+A generated module stays in the layer its TypeScript source is in; generation moves no
+boundary. Two seams keep it there:
+
+- **The shim.** Every generated module is reached through a hand-written module under the old
+  name, which keeps the public Python API (snake_case names, dataclasses, `Path` arguments,
+  Python exceptions) and converts values at the crossing. A caller imports the shim, never
+  `_generated/`.
+- **The adapters.** An import the compiler does not compile (a hand-written Python module, a
+  Node builtin such as `node:fs`) resolves only through a row in `tools/crabpot-bantamkit/crabpot.toml`,
+  written in `tools/crabpot-bantamkit/adapters.py`; each row names why the Python is the same function
+  and the measurement that pins it. An import with no compiled module and no row is a compile
+  error. JS semantics the subset needs (`===`, UTF-16 strings, `sort`) are in
+  `crabpot_runtime`.
+
+**The compiled build.** 64 of the generated modules (those directly in `_generated/`, without the adapters) can also be compiled with mypyc
+(`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`, `tools/release/build-wheels.sh`); PyPI carries
+the pure wheel only. `_crabpot_adapters.py` stays interpreted. Compiling moves no
+layer and changes no answer: the conformance suites run against both builds
+([Install → The wheel and the compiled build](install.md#the-wheel-and-the-compiled-build)).
+
+To change one of these modules, edit the TypeScript and regenerate
+([Install → Working on a generated module](install.md#working-on-a-generated-module));
+`docs/porting.md` (*Generated modules*) has the full history and every ruling.
 
 ## How the layers interact
 
@@ -84,12 +153,14 @@ moving:
   *contract literals*; `test_import_direction` runs over `contract.py` and
   `profile.py` only. Neither one reads a core module's import list, and there is
   no Node counterpart to either — `runtime-ts` has no layer test at all. So the
-  purity of `workplan.py` / `workplan.ts` is true today by inspection (their
-  imports are `typing.Any` and nothing, respectively) and would stay green if
-  someone added `import json, pathlib` tomorrow. Repo-wide and pre-existing: it
+  purity of `workplan.ts` is true today by inspection (it imports nothing; the
+  generated `workplan.py` imports only `crabpot_runtime` and its shim adds
+  `typing.Any`) and would stay green if someone added `import json, pathlib`
+  tomorrow. Repo-wide and pre-existing: it
   is the property every Layer 1 row here claims.
 - Tool-observation wording is still inline in `filegraph.py` (repeat
-  annotations) and `memory/component.py` (save feedback). It is
+  annotations) and `memory/component.ts` (save feedback; runtime-py runs it
+  compiled, as `_generated/component.py`). It is
   model-facing, but it measured fine cross-model, so it moves in a later
   contract cycle, not this one.
 - The agent↔component protocol is duck-typed and undeclared, so it can

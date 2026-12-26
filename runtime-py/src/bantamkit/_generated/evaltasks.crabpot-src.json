@@ -1,0 +1,10 @@
+{"crabpot_function_sources":1,"source_sha256":"dd6e34a7786ab08adc3ebb96182c3b94a8b2be4864018b2bb974ade5912f39c5","functions":[
+{"qualname":"EvalConfigError","line":47,"text":null},
+{"qualname":"load_tasks","line":54,"text":null,"name":"loadTasks","length":0},
+{"qualname":"_checked_name","line":69,"text":null,"name":"checkedName","length":1},
+{"qualname":"leads_out","line":77,"text":null,"name":"leadsOut","length":2},
+{"qualname":"run_folder","line":92,"text":null,"name":"runFolder","length":4},
+{"qualname":"check_task_names","line":102,"text":null,"name":"checkTaskNames","length":1},
+{"qualname":"contains_term","line":122,"text":null,"name":"containsTerm","length":2},
+{"qualname":"score_output","line":129,"text":null,"name":"scoreOutput","length":3}
+]}

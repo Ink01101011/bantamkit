@@ -117,6 +117,8 @@ const EVIDENCE = {
   result: PLANT,
 };
 
+const LIVE_AUTO_NON_MAPPINGS = [[], 'x', 7, true];
+
 function opList() {
   const ops = [];
   const label = [];
@@ -234,6 +236,22 @@ function opList() {
   };
   add('#301 triggers_step backfills the unedited install only (auto unset)', { op: 'triggers', home: t, now: at(1), doc: trigDoc });
   add('#301 triggers_step the next day: nothing left to fill', { op: 'triggers', home: t, now: at(2), doc: trigDoc });
+
+  // J87-1G: a top-level `__proto__` key in skills-state.json. Python's `state.clear();
+  // state.update(...)` keeps it as a key; each Node step's replace must too, not hand it to
+  // the prototype of `state` (Object.assign's [[Set]]), which drops the key.
+  const q = 'proto';
+  add('J87-1G skills-state.json with a top-level __proto__ key', {
+    op: 'write',
+    home: q,
+    rel: '.bantamkit/skills-state.json',
+    text: '{\n  "__proto__": {\n    "planted": true,\n    "skills": {}\n  },\n  "skills": {},\n  "version": 1\n}\n',
+  });
+  add('J87-1G auto over a __proto__ key: installed, the key stays a key of the state', { op: 'auto', env: 'on', home: q, now: NOW, proposals: { clusters: [record('proto-a')] } });
+  add('J87-1G probation over a __proto__ key: the key stays a key of the state', { op: 'probation', home: q, uses: { 'proto-a': 1 }, now: at(1) });
+  // J94-RF (migration row 63): `live_auto` handed a state that is not a mapping answers no live
+  // skill on both sides (Q4, Q6: Python as Node; v0.40.0's Python raised AttributeError).
+  for (const state of LIVE_AUTO_NON_MAPPINGS) add(`J94-RF live_auto of a non-mapping state ${JSON.stringify(state)}`, { op: 'liveauto', state });
   return { ops, label };
 }
 
@@ -302,9 +320,23 @@ async function runNode(ctx, bed, ops) {
         results.push({ text: si.evidenceMarkdown(op.cluster, op.name, op.level) });
         continue;
       }
+      if (op.op === 'liveauto') {
+        try {
+          results.push(si.liveAuto(op.state));
+        } catch (e) {
+          results.push({ raised: e.constructor.name }); // a raise is an answer here
+        }
+        continue;
+      }
       if (op.op === 'mkdir') {
         fs.mkdirSync(join(home, op.rel), { recursive: true });
         results.push({});
+        continue;
+      }
+      if (op.op === 'write') {
+        fs.mkdirSync(dirname(join(home, op.rel)), { recursive: true });
+        fs.writeFileSync(join(home, op.rel), op.text);
+        results.push({ tree: mask(tree(home, bed), bed) });
         continue;
       }
       if (op.op === 'edit') {
@@ -485,6 +517,26 @@ export async function run(ctx) {
           trigLine(got[iTrigFill].tree, 'edited-t').length === 0,
       },
     });
+    // J87-1G: a differential stays green if both sides lose the key alike, so each side is
+    // held to keeping it: an own `__proto__` key, its value whole, after each step's replace.
+    const protoOf = (i) => {
+      const st = got[i].state;
+      return st && Object.hasOwn(st, '__proto__') ? JSON.stringify(st['__proto__']) : null;
+    };
+    const iProtoAuto = find('J87-1G auto over a __proto__ key: installed, the key stays a key of the state');
+    const iProtoProb = find('J87-1G probation over a __proto__ key: the key stays a key of the state');
+    cases.push({
+      name: `LITERAL: a top-level __proto__ key survives auto_step and probation_step as a key [events, auto, probation] — ${side}`,
+      kind: 'json',
+      expected: [['installed skill proto-a'], '{"planted":true,"skills":{}}', '{"planted":true,"skills":{}}'],
+      actual: [got[iProtoAuto].events ?? got[iProtoAuto], protoOf(iProtoAuto), protoOf(iProtoProb)],
+    });
+    cases.push({
+      name: `LITERAL: J94-RF live_auto of a non-mapping state answers [] — ${side}`,
+      kind: 'json',
+      expected: LIVE_AUTO_NON_MAPPINGS.map(() => []),
+      actual: LIVE_AUTO_NON_MAPPINGS.map((s) => got[find(`J94-RF live_auto of a non-mapping state ${JSON.stringify(s)}`)]),
+    });
     const evU = got[iEvU].text;
     const evP = got[iEvP].text;
     cases.push({
@@ -500,5 +552,9 @@ export async function run(ctx) {
       },
     });
   }
-  return { cases, notes: [] };
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-install');
+  cases.push(...j94.cases);
+  return { cases, notes: [j94.note] };
 }

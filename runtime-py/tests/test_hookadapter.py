@@ -38,6 +38,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -164,10 +165,10 @@ def test_the_help_sentence_is_the_one_the_other_runtime_prints(tmp_path):
 def test_hook_defaults_off_so_a_bare_invocation_still_serves(tmp_path):
     """The production invocation passes no arguments. It must not become a hook."""
     sys.path.insert(0, str(SRC))
-    from bantamkit.mcpserver import _parse_args
+    from bantamkit._generated.servecommand import parse_args
 
-    assert _parse_args([]).hook is False
-    assert _parse_args(["--hook"]).hook is True
+    assert parse_args([])["hook"] is False
+    assert parse_args(["--hook"])["hook"] is True
 
 
 def test_the_event_comes_from_stdin_and_never_from_argv(tmp_path):
@@ -198,7 +199,7 @@ def test_the_host_registered_arms_run_without_the_mcp_extra(tmp_path, flag, stdi
     """job66/#173: a plain `pip install bantamkit` has no `mcp` and no `pydantic`.
 
     `--hook`, `--statusline` and `--mcp-report` build no server, so they must run there; the
-    SDK check used to sit before `_parse_args()` and answered all three `exit 1` with the
+    SDK check used to sit before the parse and answered all three `exit 1` with the
     install hint on every host event. `sys.modules[...] = None` is what an absent package looks
     like to an import. The bare server is the control: it still refuses, with the hint.
     """
@@ -246,6 +247,29 @@ def test_the_adapter_logs_its_decision_under_the_scratch_home(tmp_path):
     assert first["cwd"] == str(cwd)
     assert first["bytes"] > 0
     assert "ms" in first and "ts" in first
+
+
+def test_a_host_that_closed_the_pipe_early_still_gets_exit_zero(tmp_path):
+    """`bantamkit-mcp --hook | true` (#316 J105-PT43). WAS: exit 120, from the interpreter's own
+    flush at shutdown. The failure is a line in the hook log and nothing on stderr."""
+    home, cwd = _bed(tmp_path, "closedpipe")
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "bantamkit.mcpserver", "--hook"],
+            stdout=writer,
+            stderr=subprocess.PIPE,
+            cwd=str(cwd),
+            env=_env(home),
+            input=json.dumps({"hook_event_name": "SessionStart", "cwd": str(cwd)}).encode(),
+            timeout=120,
+        )
+    finally:
+        os.close(writer)
+
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert any(line["event"] == "error" for line in _log_lines(home))
 
 
 def test_a_payload_that_is_not_json_writes_nothing_and_still_exits_zero(tmp_path):
@@ -1227,11 +1251,12 @@ def test_a_save_at_the_band_auto_compacts_and_says_so_on_stdout(tmp_path):
             store,
             "project",
             f"fact-{i:02d}",
-            " ".join(f"word{i:02d}x{j:02d}" for j in range(8)),
+            " ".join(f"word{i:02d}x{j:02d}" for j in range(24)),
             "body",
         )
     assert len(list((store / "facts").glob("*.md"))) == 6, "the bed itself must hold 6"
     budget = _index_bytes(store)
+    assert budget >= 1000, "below it a project's own `.mcp.json` sets 1000"
     _register(cwd, "--index-budget", str(budget))
 
     done = _run_hook(_save_payload(), home=home, cwd=cwd)
@@ -2666,7 +2691,12 @@ def test_a_budget_refusal_is_logged_and_the_store_is_unchanged(tmp_path):
     home, cwd, native, transcript = _native_bed(tmp_path, "mirror-refused")
     store = cwd / ".bantamkit" / "memory"
     _save(store, "project", "seed", "a seed fact so the store exists", "body")
-    _register(cwd, "--index-budget", "64")
+    # The local scope: the least budget a project's own `.mcp.json` sets is 1000.
+    entry = {"command": "bantamkit-mcp", "args": ["--index-budget", "64"]}
+    (home / ".claude.json").write_text(
+        json.dumps({"projects": {str(cwd): {"mcpServers": {"bantamkit": entry}}}}),
+        encoding="utf-8",
+    )
     before = sorted(p.name for p in (store / "facts").iterdir())
     file = native / "lesson-one.md"
     file.write_text(_native_fact(), encoding="utf-8")
@@ -3105,3 +3135,367 @@ def test_ledger_path_names_the_file_as_node_does(tmp_path):
     assert name(True) == "ledger-true.json"
     assert name(5.0) == "ledger-5.json"
     assert name(None) == "ledger-nosession.json"
+
+
+# J95-X (#316 G7, review findings A and B): the adapters a hook reaches with a cwd holding a lone
+# surrogate or inside a symlink loop. The hook-process specs (`--suite hooks`, `f1/*/cwd-holding-a-
+# lone-*-surrogate`, `b/*/cwd-in-a-symlink-loop`) run with retention off, so the retention spawn's
+# argv is pinned here.
+_LONE_HIGH = chr(0xD800)
+
+
+def test_retention_child_spawns_at_a_cwd_holding_a_lone_high_surrogate(tmp_path, monkeypatch):
+    import subprocess
+
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    seen = []
+
+    class _Popen:
+        def __init__(self, argv, **_kwargs):
+            # What CPython's own spawn does first: encode every argv string for the OS.
+            seen.append([__import__("os").fsencode(a) for a in argv])
+
+    monkeypatch.setattr(subprocess, "Popen", _Popen)
+    cwd = str(tmp_path / f"x{_LONE_HIGH}y")
+    assert adapters.spawn_retention_child(cwd, str(tmp_path)) is True
+    # Node's spawn writes the string as UTF-8, the lone surrogate as U+FFFD.
+    assert seen[0][-2] == str(tmp_path / "x\ufffdy").encode("utf-8")
+
+
+def test_py_resolve_keeps_a_lone_high_surrogate_as_node_does(tmp_path):
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    real = os.path.realpath(tmp_path)
+    got = adapters.py_resolve(str(tmp_path / f"x{_LONE_HIGH}y" / "z"))
+    assert got == os.path.join(real, f"x{_LONE_HIGH}y", "z")
+
+
+def test_py_resolve_errors_keep_their_class_and_take_the_generated_catch(tmp_path):
+    import traceback
+
+    from crabpot_runtime import _js_catch
+
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    for path, cls, text in (
+        (str(tmp_path / "loop" / "x"), RuntimeError, "Symlink loop from "),
+        (str(tmp_path / "a\0b"), ValueError, "embedded null"),
+    ):
+        with pytest.raises(cls) as caught:
+            adapters.py_resolve(path)
+        assert text in str(caught.value)
+        assert _js_catch(caught.value) is caught.value
+        line = "".join(traceback.format_exception_only(caught.value))
+        assert line.startswith(f"{cls.__name__}: ")
+
+
+
+def test_a_project_store_linked_to_the_profile_store_is_one_store(tmp_path):
+    """Owner ruling G7-1 (2026-12-10, J98-1): `sameStore` is a realpath compare on both runtimes, so
+    a project store that is a symlink to the profile store exports nothing of the profile into the
+    host's native memory (`--suite hooks` `J95-1 same-store/…` holds Node to the same answer)."""
+    home, cwd, native, transcript = _native_bed(tmp_path, "same-store")
+    profile = home / ".bantamkit" / "memory"
+    _save(profile, "user", "prof-fact", "a profile fact about saving memory", "body text")
+    (cwd / ".bantamkit").mkdir()
+    (cwd / ".bantamkit" / "memory").symlink_to(profile)
+    before = sorted(p.name for p in native.iterdir())
+
+    done = _run_hook(
+        {
+            "hook_event_name": "SessionStart",
+            "source": "startup",
+            "transcript_path": str(transcript),
+        },
+        home=home,
+        cwd=cwd,
+    )
+
+    assert done.returncode == 0, done.stderr
+    record = [x for x in _log_lines(home) if x.get("event") == "SessionStart"][-1]
+    assert record["nativeBranch"] == "transcript"
+    assert "nativeExported" not in record
+    assert record["profileInjected"] == 1
+    assert sorted(p.name for p in native.iterdir()) == before == ["MEMORY.md"]
+
+
+def test_same_store_compares_realpaths(tmp_path):
+    from bantamkit._generated.hooknative import same_store
+
+    real = tmp_path / "store"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    assert same_store(str(tmp_path / "link"), str(real)) is True
+    assert same_store(str(tmp_path / "link" / ".." / "store"), str(real)) is True
+    assert same_store(str(tmp_path / "other"), str(real)) is False
+
+
+# --- J103-B7: a refused grants config is said to the user (owner ruling 2026-12-12) -------
+
+_GRANTS_NOTICE = (
+    "bantamkit refuses this project's memory grants config, so the MCP server cannot start "
+    "with it and prompts get no recalled memory until it is fixed: "
+)
+
+
+def test_a_refused_grants_config_is_a_system_message_once_per_session_and_nothing_else(tmp_path):
+    """SessionStart says it every time and records it; a prompt in that session repeats nothing;
+    a prompt in a session that never opened says it once. Only `systemMessage` (the host's
+    user channel) carries it: no `additionalContext` mentions it, and the prompt arm still
+    recalls nothing (fail-closed). `--suite hooks` `grants-refused/*` compares Node byte for
+    byte over every refusal reason of the reader."""
+    home, cwd = _bed(tmp_path, "grants-refused")
+    cwd = cwd.resolve()
+    store = cwd / ".bantamkit" / "memory"
+    _save(store, "project", "deploy-steps", "how the deploy pipeline runs on release day", "body")
+    config = cwd / ".bantamkit" / "config.yaml"
+    config.write_text("extra_stores: ../grant\n", encoding="utf-8")
+    refusal = f"invalid memory config {config}: extra_stores must be a list of paths"
+    notice = f"{_GRANTS_NOTICE}{refusal}"
+    quiet = {"BANTAMKIT_RETENTION": "off"}
+    prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "how does the deploy pipeline run"}
+
+    first = _run_hook(prompt, home=home, cwd=cwd, session="a", env_extra=quiet)
+    again = _run_hook(prompt, home=home, cwd=cwd, session="a", env_extra=quiet)
+    start = {"hook_event_name": "SessionStart", "source": "startup"}
+    opened = _run_hook(start, home=home, cwd=cwd, session="b", env_extra=quiet)
+    after = _run_hook(prompt, home=home, cwd=cwd, session="b", env_extra=quiet)
+
+    assert [d.returncode for d in (first, again, opened, after)] == [0, 0, 0, 0]
+    assert [d.stderr for d in (first, again, opened, after)] == [b"", b"", b"", b""]
+    assert json.loads(first.stdout) == {"systemMessage": notice}
+    assert again.stdout == b"" and after.stdout == b""
+    session = json.loads(opened.stdout)
+    assert list(session) == ["hookSpecificOutput", "systemMessage"]
+    assert session["systemMessage"] == notice
+    assert "[[deploy-steps]]" in session["hookSpecificOutput"]["additionalContext"]
+    assert "grants config" not in session["hookSpecificOutput"]["additionalContext"]
+    records = _log_lines(home)
+    refused = [r for r in records if r.get("action") == "grants-refused"]
+    assert [(r["refusal"], r["shown"]) for r in refused] == [
+        (refusal, True),
+        (refusal, False),
+        (refusal, False),
+    ]
+    opens = [r for r in records if r.get("event") == "SessionStart" and "bytes" in r]
+    assert [r.get("grantsRefused") for r in opens] == [True]
+    assert not [r for r in records if r.get("event") == "error"]
+
+
+def test_a_valid_grants_config_adds_no_system_message(tmp_path):
+    """The control: the shape of a healthy SessionStart and prompt is unchanged."""
+    home, cwd = _bed(tmp_path, "grants-valid")
+    cwd = cwd.resolve()
+    (tmp_path / "grants-valid" / "grant" / "facts").mkdir(parents=True)
+    store = cwd / ".bantamkit" / "memory"
+    _save(store, "project", "deploy-steps", "how the deploy pipeline runs on release day", "body")
+    config = cwd / ".bantamkit" / "config.yaml"
+    config.write_text("extra_stores:\n  - ../../grant\n", encoding="utf-8")
+    quiet = {"BANTAMKIT_RETENTION": "off"}
+    start = {"hook_event_name": "SessionStart", "source": "startup"}
+    opened = _run_hook(start, home=home, cwd=cwd, env_extra=quiet)
+    asked = _run_hook(
+        {"hook_event_name": "UserPromptSubmit", "prompt": "how does the deploy pipeline run"},
+        home=home,
+        cwd=cwd,
+        session="other",
+        env_extra=quiet,
+    )
+    assert list(json.loads(opened.stdout)) == ["hookSpecificOutput"]
+    assert list(json.loads(asked.stdout)) == ["hookSpecificOutput"]
+    context = json.loads(asked.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "[project] [deploy-steps]" in context
+
+
+def test_the_platform_answers_a_child_that_cannot_start_and_one_past_its_bound():
+    """#316 PT27: what `_PLATFORM` hands the compiled child policy (`hookchildren.ts`)."""
+    from bantamkit import hookadapter
+    from bantamkit._generated import hookchildren
+
+    missing = {**hookadapter._PLATFORM, "compactCommand": ["/nonexistent-program"]}
+    child = hookchildren.compact_child(missing, "store", 100, 1)
+    assert child["status"] is None and "nonexistent-program" in child["out"]
+
+    slow = [sys.executable, "-c", "import time; time.sleep(30)"]
+    answer = hookadapter._PLATFORM["runChild"](slow, 50)
+    assert answer["timedOut"] is True and answer["status"] is None and answer["failure"] == ""
+
+
+# --- #316 PT28: the stale-install line and its detached probe ---------------------------------
+
+#: A `pip` that answers `install --dry-run --report -` from a loopback index at `PIP_INDEX_URL`,
+#: after `BK_TEST_PIP_WAIT` seconds, and leaves its pid and cwd in `BK_TEST_PIP_SEEN`.
+_PIP_STUB = """
+import json, os, sys, time, urllib.request
+with open(os.environ["BK_TEST_PIP_SEEN"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"pid": os.getpid(), "cwd": os.getcwd(), "argv": sys.argv[1:],
+        "sid": os.getsid(0) if hasattr(os, "getsid") else None,
+        "cache": os.environ.get("PIP_NO_CACHE_DIR")}) + chr(10))
+time.sleep(float(os.environ.get("BK_TEST_PIP_WAIT", "0")))
+try:
+    with urllib.request.urlopen(os.environ["PIP_INDEX_URL"], timeout=5) as r:
+        version = r.read().decode("utf-8")
+except Exception as exc:
+    sys.exit(f"ERROR: stub pip: {exc}")
+sys.stdout.write(json.dumps({"install": [{"metadata": {"version": version}}]}))
+"""
+
+
+class _UpdateBed:
+    def __init__(self, tmp_path: Path, url: str):
+        self.home, self.cwd = _bed(tmp_path, "update")
+        (self.home / ".bantamkit").mkdir()
+        self.record = self.home / ".bantamkit" / "update-check.json"
+        self.seen = tmp_path / "pip-seen.jsonl"
+        stub = tmp_path / "stub" / "pip"
+        stub.mkdir(parents=True)
+        (stub / "__init__.py").write_text("", encoding="utf-8")
+        (stub / "__main__.py").write_text(_PIP_STUB, encoding="utf-8")
+        self.env = {
+            "BANTAMKIT_UPDATE_CHECK": "on",
+            "PYTHONPATH": os.pathsep.join([str(stub.parent), str(SRC)]),
+            "PIP_INDEX_URL": url,
+            "BK_TEST_PIP_SEEN": str(self.seen),
+        }
+
+    def start(self, **env: str) -> tuple[str, dict]:
+        event = {"hook_event_name": "SessionStart", "source": "startup"}
+        done = _run_hook(event, home=self.home, cwd=self.cwd, env_extra={**self.env, **env})
+        assert (done.returncode, done.stderr) == (0, b"")
+        last = [x for x in _log_lines(self.home) if x["event"] == "SessionStart"][-1]
+        return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"], last
+
+    def pips(self) -> list[dict]:
+        if not self.seen.exists():
+            return []
+        return [json.loads(x) for x in self.seen.read_text(encoding="utf-8").splitlines()]
+
+    def wait(self, ready) -> None:
+        end = time.monotonic() + 30
+        while not ready():
+            assert time.monotonic() < end, "the detached probe did not get there"
+            time.sleep(0.05)
+
+    def gone(self, count: int) -> None:
+        """`count` probes have run and the last has ended, its parent included."""
+        self.wait(lambda: len(self.pips()) == count)
+        if os.name != "nt":
+            sid = self.pips()[-1]["sid"]
+            self.wait(lambda: not _session_alive(sid))
+
+
+def _session_alive(sid: int) -> bool:
+    try:
+        os.killpg(sid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+@pytest.fixture
+def index():
+    """A loopback index that serves `served["version"]`, or refuses while it is `None`."""
+    import http.server
+    import threading
+
+    served: dict = {"version": "9999.0.0"}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            version = served["version"]
+            self.send_response(200 if version else 503)
+            self.end_headers()
+            self.wfile.write((version or "").encode("utf-8"))
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    served["url"] = f"http://127.0.0.1:{server.server_port}/"
+    yield served
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+def test_a_session_start_asks_pypi_once_and_the_next_one_says_the_install_is_behind(
+    tmp_path, index
+):
+    import bantamkit
+
+    bed = _UpdateBed(tmp_path, index["url"])
+    others = {"npm": {"latest": "0.1.0"}, "extra": 1}
+    bed.record.write_text(json.dumps(others), encoding="utf-8")
+    context, log = bed.start()
+    assert "the package index has" not in context
+    assert (log["updateState"], log["updateProbe"], log["updateBytes"]) == (
+        "unreadable",
+        "spawned",
+        0,
+    )
+    bed.gone(1)
+    asked = bed.pips()[0]
+    assert asked["argv"][:2] == ["install", "--dry-run"] and asked["cache"] == "1"
+    assert Path(asked["cwd"]) != bed.cwd.resolve()
+    record = json.loads(bed.record.read_text(encoding="utf-8"))
+    assert record["pypi"]["latest"] == "9999.0.0" and "checked_at" not in record
+    assert {k: record[k] for k in others} == others
+
+    context, log = bed.start()
+    line = (
+        f"[bantamkit] bantamkit-mcp {bantamkit.__version__} at {SRC / 'bantamkit' / '__init__.py'} "
+        f"is running; the package index has 9999.0.0 — run `\"{sys.executable}\" -P "
+        "-m bantamkit.mcpserver --update`, then reconnect the host."
+    )
+    assert context.endswith("\n\n" + line)
+    assert log["updateProbe"] == "fresh" and log["updateBytes"] == len(line.encode("utf-8"))
+
+    context, log = bed.start(BANTAMKIT_UPDATE_CHECK="off")
+    assert "the package index has" not in context
+    assert (log["updateState"], log["updateProbe"], log["updateBytes"]) == (None, "off", 0)
+    assert len(bed.pips()) == 1
+
+
+@pytest.mark.parametrize("answer", [None, "nightly"])
+def test_a_probe_that_learned_nothing_leaves_the_record_and_is_tried_again(tmp_path, index, answer):
+    index["version"] = answer
+    bed = _UpdateBed(tmp_path, index["url"])
+    before = '{"checked_at": "2026-01-01T00:00:00Z", "pypi": {"latest": "0.0.1"}}'
+    bed.record.write_text(before, encoding="utf-8")
+    for count in (1, 2):
+        _context, log = bed.start()
+        assert (log["updateState"], log["updateProbe"]) == ("ahead", "spawned")
+        bed.gone(count)
+        assert bed.record.read_text(encoding="utf-8") == before
+    assert sorted(p.name for p in bed.record.parent.iterdir() if p.is_file()) == [bed.record.name]
+
+
+def test_the_hook_returns_while_its_probe_still_waits_for_the_index(tmp_path, index):
+    """Not timed: the hook has answered and closed its pipes, and the probe's pip is still there."""
+    bed = _UpdateBed(tmp_path, index["url"])
+    _context, log = bed.start(BK_TEST_PIP_WAIT="600", BANTAMKIT_UPDATE_TIMEOUT_MS="4000")
+    assert log["updateProbe"] == "spawned" and not bed.record.exists()
+    bed.wait(lambda: len(bed.pips()) == 1)
+    if os.name != "nt":
+        assert _session_alive(bed.pips()[0]["sid"]), "the hook waited for its probe"
+    bed.gone(1)  # its own bound ends it: pip is killed at BANTAMKIT_UPDATE_TIMEOUT_MS
+    assert not bed.record.exists()
+
+
+def test_a_probe_that_cannot_start_is_a_log_line_and_a_live_session(tmp_path, monkeypatch):
+    from bantamkit import hookadapter
+    from bantamkit._generated import updatesignal
+
+    monkeypatch.setenv("BANTAMKIT_UPDATE_CHECK", "on")
+    platform = {
+        **hookadapter._PLATFORM["update"],
+        "probeCommand": lambda *_: [str(tmp_path / "no-such-python")],
+    }
+    warned = []
+    said = updatesignal.update_signal(platform, str(tmp_path), lambda text, *_: warned.append(text))
+    assert said == {"line": None, "state": "never", "probe": "failed"}
+    assert len(warned) == 1 and warned[0].startswith("update-probe: ")

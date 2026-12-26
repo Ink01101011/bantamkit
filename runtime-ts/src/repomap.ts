@@ -112,10 +112,10 @@
  * the disclosure of what it dropped is the defect the footer exists to close.
  */
 import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 
-import { pyReadText } from './memory/pyfs.js';
+import { pyJoin } from './memory/pyfs.js';
 import { cmpCodepoint } from './pysem.js';
+import { readRegularText } from './regularfile.js';
 
 // --- pinned constants -------------------------------------------------------------
 // Every one of these is measured in the header above. A port that changes one changes the
@@ -325,7 +325,40 @@ export function languageOf(path: string): string | null {
  * machine. Both runtimes get that wrong identically, which is the requirement.
  */
 export function stripNoncode(text: string, language: string): string[] {
-  const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  if (stripScanning && text === stripLastText && language === stripLastLanguage) {
+    // The second asker of one file in `scanTree` (`referenceNames` after `scanDefinitions`):
+    // the lines the first one stripped, handed over once (J96-X, below).
+    stripLastText = null;
+    return stripLastLines;
+  }
+  const lines = stripLines(text, language);
+  if (stripScanning) {
+    stripLastText = text;
+    stripLastLanguage = language;
+    stripLastLines = lines;
+  }
+  return lines;
+}
+
+/**
+ * The one strip `scanTree` makes per file (J96-X). `scanTree` asks `scanDefinitions` and then
+ * `referenceNames` of each file, as the hand-written `_scan_tree` asked `scan_definitions` and
+ * `reference_names` (so a caller that rebinds one of them, or `strip_noncode`, on the Python shim
+ * reaches the walk as it did), and each of those strips the same text. While a tree is scanned,
+ * the lines of the last text stripped are kept and handed to the next asker of the same text and
+ * language, once: the second strip J96-3 removed stays removed. Nothing outside `scanTree` is
+ * handed a kept array, and the lines are a pure function of the text and the language.
+ */
+let stripScanning = false;
+let stripLastText: string | null = null;
+let stripLastLanguage = '';
+let stripLastLines: string[] = [];
+
+function stripLines(text: string, language: string): string[] {
+  // `String(...)` changes nothing on Node (a string is itself); it proves a `str` to crabpot, whose
+  // `.replace` here is the general dispatch (a compiled class declares `replace`), so the split
+  // and every line after it lower to `str` operations (#316 G8, J96-3).
+  const lines = String(text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')).split('\n');
   const out: string[] = [];
   let delim = '';
   for (const raw of lines) {
@@ -392,6 +425,17 @@ function isNameStart(ch: string): boolean {
   return ch === '_' || ch === '$' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
 
+/**
+ * Every maximal run `isNameStart` then `isNameChar*`, left to right: `referenceNames`' scan.
+ * A search for this pattern fails at a character that cannot start a name and moves on one
+ * unit, and at one that can it takes the longest run, which is the written-out loop it
+ * replaced (`nameAt` from each start, then on past the name), over the same ASCII class.
+ * Spelled as a regex for the generated Python (#316 G8, J96-3): the loop compiled to a helper
+ * call per character and made `repo_map` six times slower than the hand-written Python;
+ * `String.match` with a `g` regex runs in `re`. `nameAt` below stays a loop.
+ */
+const NAME_RUN = /[A-Za-z_$][A-Za-z0-9_$]*/g;
+
 function isNameChar(ch: string): boolean {
   return isNameStart(ch) || (ch >= '0' && ch <= '9');
 }
@@ -401,7 +445,9 @@ function isNameChar(ch: string): boolean {
  *
  * Hand-rolled rather than a regex on purpose. `re` and `RegExp` agree on this character
  * class, but a scan written out cannot pick up a dialect difference later, and the same
- * twenty lines are the same twenty lines on both sides. ASCII only, exactly as `tokens()`
+ * twenty lines are the same twenty lines on both sides. (`referenceNames` no longer calls it
+ * since #316 G8: it reads the same class with `NAME_RUN`, because compiled to Python this
+ * loop was six times slower than the hand-written module; see `NAME_RUN`.) ASCII only, exactly as `tokens()`
  * is: a Python identifier may hold non-ASCII and this scanner will not see it. That is a
  * declared limit and not a defect for one runtime to fix.
  *
@@ -411,15 +457,15 @@ function isNameChar(ch: string): boolean {
  * sorts are a different question and go through `cmpCodepoint` — trap (10).
  */
 function nameAt(line: string, at: number): string {
-  if (at >= line.length || !isNameStart(line.charAt(at))) return '';
+  if (at >= line.length || !isNameStart(line[at]!)) return '';
   let end = at + 1;
-  while (end < line.length && isNameChar(line.charAt(end))) end += 1;
+  while (end < line.length && isNameChar(line[end]!)) end += 1;
   return line.slice(at, end);
 }
 
 function skipBlank(line: string, at: number): number {
   let i = at;
-  while (i < line.length && (line.charAt(i) === ' ' || line.charAt(i) === '\t')) i += 1;
+  while (i < line.length && (line[i]! === ' ' || line[i]! === '\t')) i += 1;
   return i;
 }
 
@@ -450,13 +496,28 @@ function wordThenBlank(line: string, at: number, word: string): number {
  * would invent definitions. Python's `def` keyword makes the same question free.
  */
 export function scanDefinitions(text: string, language: string, path = ''): Definition[] {
+  return definitionsIn(stripNoncode(text, language), language, path);
+}
+
+/**
+ * A line that can hold a definition starts like this; one that does not is skipped before the
+ * written-out scan below, which would find nothing on it (#316 G8, J96-3: a faster spelling for
+ * the generated Python, the same definitions). `python`: the scan's `def` / `class` after
+ * blanks and an optional `async`, or a name at column 0 (the constant form). `ecma`: the scan
+ * reads a prefix or a keyword at column 0 first, each followed by a blank.
+ */
+const PYTHON_HEAD = /^(?:[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]|[A-Za-z_$])/;
+const ECMA_HEAD = /^(?:export|default|async|function|class|interface|type|const|let|var|enum)[ \t]/;
+
+/** `scanDefinitions` over lines `stripNoncode` already answered. */
+function definitionsIn(lines: readonly string[], language: string, path: string): Definition[] {
   const definitions: Definition[] = [];
   const seen = new Set<string>();
-  const lines = stripNoncode(text, language);
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    const number = index + 1;
+  let number = 0;
+  for (const line of lines) {
+    number += 1;
     if (language === 'python') {
+      if (!PYTHON_HEAD.test(line)) continue;
       let at = skipBlank(line, 0);
       const head = at;
       let after = wordThenBlank(line, at, 'async');
@@ -476,21 +537,20 @@ export function scanDefinitions(text: string, language: string, path = ''): Defi
       const name = nameAt(line, 0);
       if (!name) continue;
       at = skipBlank(line, name.length);
-      if (at < line.length && line.charAt(at) === ':') {
+      if (at < line.length && line[at]! === ':') {
         // `NAME: T = ...` — the annotation may hold anything but `=`.
         at += 1;
-        while (at < line.length && line.charAt(at) !== '=') at += 1;
+        while (at < line.length && line[at]! !== '=') at += 1;
       }
-      if (at >= line.length || line.charAt(at) !== '=') continue;
-      if (at + 1 < line.length && line.charAt(at + 1) === '=') continue;
+      if (at >= line.length || line[at]! !== '=') continue;
+      if (at + 1 < line.length && line[at + 1]! === '=') continue;
       const key = `${number}:${name}`;
       if (!seen.has(key)) {
         seen.add(key);
         definitions.push({ path, line: number, kind: 'const', name });
       }
     } else {
-      const first = line.slice(0, 1);
-      if (first === ' ' || first === '\t') continue;
+      if (!ECMA_HEAD.test(line)) continue;
       let at = 0;
       for (const prefix of ['export', 'default', 'async']) {
         const after = wordThenBlank(line, at, prefix);
@@ -521,17 +581,14 @@ export function scanDefinitions(text: string, language: string, path = ''): Defi
  * tuned against and it keeps every weight an exact integer.
  */
 export function referenceNames(text: string, language: string): Set<string> {
+  return namesIn(stripNoncode(text, language));
+}
+
+/** `referenceNames` over lines `stripNoncode` already answered. */
+function namesIn(lines: readonly string[]): Set<string> {
   const names = new Set<string>();
-  for (const line of stripNoncode(text, language)) {
-    let at = 0;
-    const width = line.length;
-    while (at < width) {
-      if (!isNameStart(line.charAt(at))) {
-        at += 1;
-        continue;
-      }
-      const name = nameAt(line, at);
-      at += name.length;
+  for (const line of lines) {
+    for (const name of line.match(NAME_RUN) ?? []) {
       if (name.length >= MIN_REFERENCE_LENGTH) names.add(name);
     }
   }
@@ -569,6 +626,16 @@ export function referenceNames(text: string, language: string): Set<string> {
  *
  * A directory whose listing throws is skipped whole, silently, because that is what
  * `os.walk`'s default `onerror=None` does.
+ *
+ * Every path handed to the file system here and in the scan is joined with `pyJoin`
+ * (`PurePath`), never `path.join`: a `..` is left to the OS (the parent of a link's TARGET, not
+ * of the link) and an absolute `files` entry replaces the root. Owner ruling of 2026-12-10 (#316
+ * G8, the repomap path calls: "Python, OS path semantics"); before it `path.join` collapsed
+ * `link/..` lexically, so a root or a `files` entry through a link and back up named a directory
+ * that is not there. Labels are never the joined path: a walk label is the prefix and the name, a
+ * `files` label the entry as given.
+ * A `files` entry's trailing separator is dropped, as `PurePath` drops it (J103-A4, J102-A U2): `a.py/`
+ * stats `a.py`; until then Node kept it (`ENOTDIR`, size 0).
  */
 export function walkSources(root: string): string[] {
   const found: string[] = [];
@@ -587,7 +654,7 @@ export function walkSources(root: string): string[] {
       const isLink = entry.isSymbolicLink();
       if (isLink) {
         try {
-          isDir = statSync(join(dir, name)).isDirectory();
+          isDir = statSync(pyJoin(dir, name)).isDirectory();
         } catch {
           isDir = false;
         }
@@ -601,7 +668,7 @@ export function walkSources(root: string): string[] {
       files.push(name);
     }
     for (const name of sortedByCodePoint(files)) found.push(prefix + name);
-    for (const name of sortedByCodePoint(dirs)) descend(join(dir, name), `${prefix}${name}/`);
+    for (const name of sortedByCodePoint(dirs)) descend(pyJoin(dir, name), `${prefix}${name}/`);
   };
   descend(root, '');
   return sortedByCodePoint(found);
@@ -628,41 +695,50 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
   let oversize = 0;
   let oversizeBytes = 0;
   let empty = 0;
-  for (const rel of candidates) {
-    const language = languageOf(rel);
-    const full = join(root, rel);
-    let size = 0;
-    try {
-      size = statSync(full).size;
-    } catch {
-      size = 0;
+  stripScanning = true;
+  try {
+    for (const rel of candidates) {
+      const language = languageOf(rel);
+      const full = pyJoin(root, rel);
+      let size = 0;
+      try {
+        size = statSync(full).size;
+      } catch {
+        size = 0;
+      }
+      if (language === null) {
+        unknown += 1;
+        unknownBytes += size;
+        continue;
+      }
+      if (size > MAX_FILE_BYTES) {
+        oversize += 1;
+        oversizeBytes += size;
+        continue;
+      }
+      let text: string;
+      try {
+        // `pyReadText` is `Path.read_text(encoding="utf-8")`: STRICT UTF-8 (node's own
+        // `readFileSync(p, 'utf8')` substitutes U+FFFD and would make an unreadable file
+        // scan clean) plus the universal-newline fold CPython's text mode applies.
+        text = readRegularText(full);
+      } catch {
+        unreadable += 1;
+        unreadableBytes += size;
+        continue;
+      }
+      // `scanDefinitions` then `referenceNames`, as `_scan_tree` asked them (J96-X); the one strip
+      // they share is `stripNoncode`'s to hand over (above).
+      const found = scanDefinitions(text, language, rel);
+      out.paths.push(rel);
+      out.definitions.set(rel, found);
+      out.references.set(rel, referenceNames(text, language));
+      if (found.length === 0) empty += 1;
     }
-    if (language === null) {
-      unknown += 1;
-      unknownBytes += size;
-      continue;
-    }
-    if (size > MAX_FILE_BYTES) {
-      oversize += 1;
-      oversizeBytes += size;
-      continue;
-    }
-    let text: string;
-    try {
-      // `pyReadText` is `Path.read_text(encoding="utf-8")`: STRICT UTF-8 (node's own
-      // `readFileSync(p, 'utf8')` substitutes U+FFFD and would make an unreadable file
-      // scan clean) plus the universal-newline fold CPython's text mode applies.
-      text = pyReadText(full);
-    } catch {
-      unreadable += 1;
-      unreadableBytes += size;
-      continue;
-    }
-    const found = scanDefinitions(text, language, rel);
-    out.paths.push(rel);
-    out.definitions.set(rel, found);
-    out.references.set(rel, referenceNames(text, language));
-    if (found.length === 0) empty += 1;
+  } finally {
+    stripScanning = false;
+    stripLastText = null;
+    stripLastLines = [];
   }
   if (unknown) out.omissions.push(omission(OMIT_UNKNOWN_LANGUAGE, unknown, unknownBytes));
   if (unreadable) out.omissions.push(omission(OMIT_UNREADABLE, unreadable, unreadableBytes));
@@ -825,6 +901,17 @@ export function selectDefinitions(
 }
 
 /**
+ * `count` zeros, written as a loop rather than `new Array(count).fill(0)`: crabpot lowers a
+ * growing list and refuses `new Array(n)` (a sparse array has no Python value), and the value
+ * is the same array (#316 G8, J96-3).
+ */
+function zeros(count: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) out.push(0);
+  return out;
+}
+
+/**
  * Personalised PageRank, bit-identical to `repomap.py` by construction.
  *
  * The port contract, in the order the loop performs it:
@@ -860,7 +947,7 @@ export function pagerank(
   if (count === 0) return [];
   const index = new Map<string, number>();
   for (let i = 0; i < count; i += 1) index.set(nodes[i]!, i);
-  const out = new Array<number>(count).fill(0);
+  const out = zeros(count);
   const adjacency: [number, number][][] = [];
   for (let i = 0; i < count; i += 1) adjacency.push([]);
   for (const path of nodes) {
@@ -877,7 +964,7 @@ export function pagerank(
   }
   const focus: string[] = [];
   for (const p of personal) if (index.has(p)) focus.push(p);
-  const vector = new Array<number>(count).fill(0);
+  const vector = zeros(count);
   if (focus.length) {
     const share = 1.0 / focus.length;
     for (const path of focus) vector[index.get(path)!] = share;
@@ -887,7 +974,7 @@ export function pagerank(
   }
   let score = [...vector];
   for (let round = 0; round < iterations; round += 1) {
-    const nxt = new Array<number>(count).fill(0);
+    const nxt = zeros(count);
     let dangling = 0.0;
     for (let i = 0; i < count; i += 1) {
       if (out[i] === 0) {
@@ -995,6 +1082,14 @@ function render(ranked: readonly RankedFile[], budget: number): Rendered {
  * a subject this module does not know cannot occur here, but a RENDERER that meets one must
  * still print its count.
  */
+/**
+ * `o.count`. Read through a parameter whose declared type names the field as data: crabpot reads
+ * `x.count` as `NativeStore.count()` unless the receiver is declared (#316 G8, J96-3).
+ */
+function countOf(o: Omission): number {
+  return o.count;
+}
+
 function footer(omissions: readonly Omission[]): string {
   const bySubject = new Map<string, Omission>();
   for (const o of omissions) bySubject.set(o.subject, o);
@@ -1002,13 +1097,71 @@ function footer(omissions: readonly Omission[]): string {
   const fields: string[] = [];
   for (const subject of OMISSION_ORDER) {
     const held = bySubject.get(subject);
-    if (held !== undefined && held.count) fields.push(`${subject}=${held.count}`);
+    if (held !== undefined && countOf(held)) fields.push(`${subject}=${countOf(held)}`);
   }
   const extra = omissions
-    .filter((o) => !known.has(o.subject) && o.count)
+    .filter((o) => !known.has(o.subject) && countOf(o))
     .sort((a, b) => cmpCodepoint(a.subject, b.subject));
-  for (const o of extra) fields.push(`${o.subject}=${o.count}`);
+  for (const o of extra) fields.push(`${o.subject}=${countOf(o)}`);
   return fields.length ? '# omitted: ' + fields.join(' ') : '';
+}
+
+/**
+ * The one sentence both runtimes refuse a finite `iterations` or `per_file` that is not an
+ * integer with (owner ruling G8 of 2026-12-10, the repomap non-integer calls: "both refuse, ONE
+ * sentence"), in the words of the `repo_map` tool's refusals (`budget must not be negative; got
+ * -1`). The name is the Python keyword, on both runtimes.
+ */
+export function nonIntegerRefusal(name: string, value: number): string {
+  return `${name} must be an integer; got ${value}`;
+}
+
+/**
+ * A finite number that is not an integer, the class the ruling names (`2.5`, `1.5`, `-2.5`, `0.5`).
+ * NaN and the infinities are not in it and keep their answers (not ruled).
+ */
+function isFraction(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value);
+}
+
+/**
+ * An option value that is not a number at all, refused in one sentence on both runtimes (#316
+ * J103-AY, J103-AR m4): `budget='3'`, `damping=[]`, `iterations={}`. v0.40.0's Python raised
+ * whatever operator first met it (`'>' not supported between instances of 'int' and 'str'`,
+ * `can't multiply sequence by non-int of type 'float'`), an accident of the expression, and Node
+ * coerced it and answered. Raised at the point the Python raised, so a call that never reaches
+ * the value (a tree with no source) answers as before on both.
+ */
+export function notANumberRefusal(name: string, value: unknown): string {
+  return `${name} must be a number; got ${optionLabel(value)}`;
+}
+
+/** A damping that left a rank NaN or infinite (J103-AY, J103-AR m4): the sentence both refuse it with. */
+export function nonFiniteRankRefusal(damping: unknown): string {
+  return `damping must keep every rank finite; got ${damping}`;
+}
+
+/** How a refused option value is named in the sentence: a string quoted, a container by kind. */
+function optionLabel(value: unknown): string {
+  if (typeof value === 'string') return `'${value}'`;
+  if (Array.isArray(value)) return 'a list';
+  if (typeof value === 'object' && value !== null) return 'a mapping';
+  return String(value);
+}
+
+/** A number, or a boolean (an `int` in Python, coerced by Node): every other value is refused. */
+function isNumeric(value: unknown): boolean {
+  return typeof value === 'number' || typeof value === 'boolean';
+}
+
+/**
+ * An integral number as a whole count, so `2.0` runs 2 rounds on both runtimes (#316 J103-AY,
+ * J103-AR m4): JavaScript has no `2.0` apart from `2`, so the Node package cannot refuse it as
+ * v0.40.0's Python did (`'float' object cannot be interpreted as an integer`), and the Python
+ * package reads it as Node must. Anything else is handed on as it was.
+ */
+function wholeCount(value: number): number {
+  return typeof value === 'number' && Number.isInteger(value) ? Math.trunc(value) : value;
 }
 
 /**
@@ -1036,7 +1189,22 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
   const [, references] = nameIndex(scanned.definitions, scanned.references);
   const edges = buildGraph(scanned.definitions, scanned.references);
   const focusPaths = sortedByCodePoint(new Set(focusIn.map((f) => String(f))));
-  const scores = pagerank(nodes, edges, focusPaths, damping, iterations);
+  // Refused where the rounds would run (a tree with no node ranks nothing and answers as before):
+  // there v0.40.0's Python raised `range()`'s TypeError and Node ran `ceil(iterations)` rounds.
+  if (nodes.length > 0 && isFraction(iterations)) {
+    throw new TypeError(nonIntegerRefusal('iterations', iterations));
+  }
+  // J103-AY (J103-AR m4), at the same point: a value that is not a number, and a NaN or an
+  // infinite count of rounds (v0.40.0's Python: `range()`'s TypeError; Node ran 0 rounds).
+  if (nodes.length > 0) {
+    if (!isNumeric(iterations)) throw new TypeError(notANumberRefusal('iterations', iterations));
+    if (typeof iterations === 'number' && !Number.isFinite(iterations)) {
+      throw new TypeError(nonIntegerRefusal('iterations', iterations));
+    }
+    // Only where a round runs, as `damping * dangling` met it there.
+    if (iterations > 0 && !isNumeric(damping)) throw new TypeError(notANumberRefusal('damping', damping));
+  }
+  const scores = pagerank(nodes, edges, focusPaths, damping, wholeCount(iterations));
   const focusSet = new Set(focusPaths);
 
   const ranked: RankedFile[] = [];
@@ -1052,7 +1220,21 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
     }
     const definitions = scanned.definitions.get(path)!;
     if (definitions.length === 0) continue;
-    const shown = selectDefinitions(definitions, references, perFile);
+    // J103-AY (J103-AR m4): a damping that left a rank NaN or infinite (NaN, the infinities,
+    // `1e300`), where v0.40.0's Python raised `cannot convert float NaN to integer` and Node
+    // ranked the file at NaN.
+    if (!Number.isFinite(score)) {
+      throw new TypeError(nonFiniteRankRefusal(damping));
+    }
+    // ... and a per-file cap that is not a number, or NaN, where its Python compared or sliced.
+    if (!isNumeric(perFile)) throw new TypeError(notANumberRefusal('per_file', perFile));
+    if (Number.isNaN(perFile)) throw new TypeError(nonIntegerRefusal('per_file', perFile));
+    // Refused where a file's definitions would be cut (`selectDefinitions`' own test): there
+    // v0.40.0's Python raised the slice's TypeError and Node's `slice` truncated the limit.
+    if (isFraction(perFile) && perFile > 0 && definitions.length > perFile) {
+      throw new TypeError(nonIntegerRefusal('per_file', perFile));
+    }
+    const shown = selectDefinitions(definitions, references, wholeCount(perFile));
     capped += definitions.length - shown.length;
     ranked.push({
       path,
@@ -1071,7 +1253,9 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
     a.rankUnits !== b.rankUnits ? b.rankUnits - a.rankUnits : cmpCodepoint(a.path, b.path),
   );
 
-  const out = render(ranked, budget);
+  // J103-AY (J103-AR m4): a budget that is not a number, where its Python first compared it.
+  if (ranked.length > 0 && !isNumeric(budget)) throw new TypeError(notANumberRefusal('budget', budget));
+  const out: Rendered = render(ranked, budget);
 
   const omissions = [...scanned.omissions];
   if (unreachable) omissions.push(omission(OMIT_UNREACHABLE, unreachable));

@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"27c060eceed4dc1ccf468f34f13e158566eaa05507f0127ef794c2e5df21da1e","functions":[
+{"qualname":"_js_fn0","line":52,"text":null,"name":"writeArchive","length":2},
+{"qualname":"_js_fn0.<locals>._js_fn1","line":55,"text":null,"name":"","length":1},
+{"qualname":"_fsync_dir","line":24,"text":null,"name":"fsyncDir","length":1}
+]}

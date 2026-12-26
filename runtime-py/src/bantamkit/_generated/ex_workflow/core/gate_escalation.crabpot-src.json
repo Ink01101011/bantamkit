@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"003f7f73fa50a30adb9e73f6e71a543140b30acf59b688d2ea3f494a44bf690a","functions":[
+{"qualname":"_add","line":42,"text":null,"name":"add","length":3},
+{"qualname":"widen_gate","line":56,"text":null,"name":"widenGate","length":2},
+{"qualname":"resolved_gate","line":70,"text":null,"name":"resolvedGate","length":4}
+]}

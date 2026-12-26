@@ -1,0 +1,10 @@
+{"crabpot_function_sources":1,"source_sha256":"003877442041f7700af85247c84ca4d8c9e7b921d8aff7f32ff50bddab44df90","functions":[
+{"qualname":"_masked","line":94,"text":null,"name":"masked","length":1},
+{"qualname":"_masked.<locals>._js_fn1","line":95,"text":null,"name":"","length":1},
+{"qualname":"py_relative_scan","line":120,"text":null,"name":"pyRelativeScan","length":1},
+{"qualname":"py_unresolved_terms","line":145,"text":null,"name":"pyUnresolvedTerms","length":1},
+{"qualname":"py_slot_groups","line":156,"text":null,"name":"pySlotGroups","length":1},
+{"qualname":"py_sub_spaces","line":166,"text":null,"name":"pySubSpaces","length":1},
+{"qualname":"py_int_digits","line":173,"text":null,"name":"pyIntDigits","length":1},
+{"qualname":"format_fixed3","line":180,"text":null,"name":"formatFixed3","length":1}
+]}

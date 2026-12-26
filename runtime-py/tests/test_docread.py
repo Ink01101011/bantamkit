@@ -8,7 +8,10 @@ value — an index instead of a word, a swapped sheet, a shifted column — rath
 
 from __future__ import annotations
 
+import errno
+import os
 import subprocess
+import sys
 import zipfile
 
 import pytest
@@ -552,7 +555,7 @@ def test_a_suffix_this_reader_has_no_expectation_for_is_not_a_lie(tmp_path):
 # `sniff` reads a bounded head and asks whether it is text. The head's last bytes can be half
 # of a character, and that half is a fact about how much this reader read -- never a fact about
 # the file. The two bars below pin the PROPERTY (the verdict does not move with the boundary),
-# not the symptom (one file at one head size): raising `_HEAD_BYTES` would satisfy a symptom
+# not the symptom (one file at one head size): raising `HEAD_BYTES` would satisfy a symptom
 # bar and leave the defect standing behind a longer fuse.
 
 # A three-byte character. Splitting it one byte in and two bytes in are different truncations,
@@ -562,7 +565,7 @@ ARROW = "\u2192"
 
 def _straddling(inside: int) -> bytes:
     """Text whose 3-byte character has exactly `inside` of its bytes below the head boundary."""
-    lead = b"a" * (docread._HEAD_BYTES - inside)
+    lead = b"a" * (docread._g.HEAD_BYTES - inside)
     return lead + ARROW.encode("utf-8") + b"b" * 64
 
 
@@ -570,7 +573,7 @@ def _straddling(inside: int) -> bytes:
 def test_a_character_the_head_boundary_cuts_in_half_is_still_text(tmp_path, inside):
     path = tmp_path / f"cut{inside}.md"
     path.write_bytes(_straddling(inside))
-    head = path.open("rb").read(docread._HEAD_BYTES)
+    head = path.open("rb").read(docread._g.HEAD_BYTES)
     # The fixture earns its name: the head really does end mid-character.
     with pytest.raises(UnicodeDecodeError):
         head.decode("utf-8")
@@ -591,7 +594,7 @@ def test_the_verdict_does_not_move_when_the_head_size_does(tmp_path, monkeypatch
 
     verdicts = {}
     for head_bytes in range(1, size + 32):
-        monkeypatch.setattr(docread, "_HEAD_BYTES", head_bytes)
+        monkeypatch.setattr(docread._g, "HEAD_BYTES", head_bytes)
         verdicts.setdefault(sniff(path).kind, []).append(head_bytes)
 
     assert set(verdicts) == {"text"}, {k: (len(v), v[:5]) for k, v in verdicts.items()}
@@ -608,7 +611,7 @@ def test_a_short_file_ending_mid_character_is_damage_not_a_boundary(tmp_path):
     """Read whole, below the cap: there is no boundary to blame, so the dangling half refuses."""
     path = tmp_path / "damaged.txt"
     path.write_bytes(b"short and sweet" + ARROW.encode("utf-8")[:2])
-    assert path.stat().st_size < docread._HEAD_BYTES
+    assert path.stat().st_size < docread._g.HEAD_BYTES
     assert sniff(path).kind == "unknown"
 
 
@@ -711,6 +714,68 @@ def test_script_and_style_bodies_are_not_document_text(tmp_path):
     assert "leaked" not in joined and "color:red" not in joined
 
 
+# G8 DH1 (owner ruling of 2026-12-10, landed in J98-2): the reader follows CPython 3.12.13's
+# `HTMLParser` on every Python. Each literal is 3.12.13's answer and the Node port's; CPython
+# 3.13.18 and 3.14.10's own parser answered the value after `#` before J98-2 (measured).
+HTML_312 = [
+    ("<p>a</p><!--><p>b</p><!---><p>c</p>", ("a", "c")),  # 3.13+: ("a", "b", "c")
+    ("<!--->x<!--x--!-->", ()),  # 3.13+: ("x",)
+    ("</a b><!--->x<!--->x<![endif]>", ("x",)),  # 3.13+: ("x x",)
+    ("</p><!--><<<!-- x -->>", (">",)),  # 3.13+: ("< < >",)
+]
+
+
+@pytest.mark.parametrize(("markup", "rows"), HTML_312)
+def test_html_is_read_as_cpython_3_12_reads_it_on_every_python(markup, rows):
+    assert docread.html_rows(markup) == rows
+
+
+def test_the_html_parser_is_cpython_3_12_13s_verbatim():
+    import sys
+    from pathlib import Path
+
+    from bantamkit import _htmlparser312
+
+    source = Path(_htmlparser312.__file__).read_text(encoding="utf-8")
+    body = source.split("\n\n", 1)[1]
+    assert body.startswith('"""A parser for HTML and XHTML."""')
+    if sys.version_info[:3] == (3, 12, 13):
+        import html.parser
+
+        assert body == Path(html.parser.__file__).read_text(encoding="utf-8")
+    assert issubclass(docread._HtmlText, _htmlparser312.HTMLParser)
+
+
+# Every path the reader's parser takes: text with a reference, a comment, a table, an attribute
+# with a reference, a processing instruction, a declaration, script content, an end tag with junk.
+_EVERY_PATH = (
+    '<!DOCTYPE html><p>a &amp; b</p><!-- c --><table><tr><td>1</td><td x="&lt;">2</td></tr>'
+    "</table><?pi?><script>s</script></p junk><![CDATA[d]]><br/>e"
+)
+
+
+def test_the_reader_never_parses_with_the_interpreters_own_html_parser(monkeypatch):
+    """G8 DH1 held by BEHAVIOUR on every Python, the 3.11 and 3.12 CI runs included: there the
+    interpreter's own `HTMLParser` answers as 3.12.13's (3.11.15 and 3.12.13 differ only in how
+    `__init__` / `reset` reach the base class), so `HTML_312` cannot tell a reader that went back
+    to it from the vendored one. Every method the interpreter's `html.parser.HTMLParser` defines
+    is made to raise, and the reader still reads (J98-X; J98-R's P-DH1 revert goes red here)."""
+    import html.parser
+
+    def reached(*_args, **_kwargs):
+        raise AssertionError("the interpreter's own html.parser.HTMLParser was reached")
+
+    stdlib = html.parser.HTMLParser
+    names = [n for n, v in vars(stdlib).items() if callable(v) and not n.startswith("__")]
+    assert len(names) > 10, names
+    expected = ("a & b", "1\t2", "e")
+    assert docread.html_rows(_EVERY_PATH) == expected
+    for name in names:
+        monkeypatch.setattr(stdlib, name, reached)
+    assert docread.html_rows(_EVERY_PATH) == expected
+    assert docread.html_rows(HTML_312[0][0]) == HTML_312[0][1]
+
+
 def test_a_plain_html_file_is_read(tmp_path):
     path = tmp_path / "page.html"
     path.write_bytes(b"<html><body><h1>Title &amp; more</h1><p>Body</p></body></html>")
@@ -799,6 +864,33 @@ def test_a_legacy_doc_refuses_by_name_when_textutil_is_absent(tmp_path, monkeypa
     message = str(excinfo.value)
     assert "an OLE2 compound file" in message
     assert "is not on this host" in message
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-ins are /bin/sh scripts")
+@pytest.mark.parametrize(
+    ("body", "tail"),
+    [
+        ("#!/bin/sh\nkill -9 $$\n", "refused it: exit status -9"),
+        (
+            "#!/bin/sh\nexec sleep 5\n",
+            "failed to run: Command '['{exe}', '-info', '{doc}']' timed out after 1 seconds",
+        ),
+        ("#!/nonexistent/x\n", "failed to run: [Errno 2] No such file or directory: '{exe}'"),
+    ],
+    ids=["signal", "timeout", "missing-interpreter"],
+)
+def test_a_textutil_that_does_not_run_is_reported(tmp_path, monkeypatch, body, tail):
+    """The spawn is the one per-runtime part; `docread.test.mjs` pins the same words."""
+    exe = tmp_path / "textutil"
+    exe.write_text(body, encoding="utf-8")
+    exe.chmod(0o755)
+    doc = tmp_path / "a.rtf"
+    doc.write_bytes(b"{\\rtf1 hello}")
+    monkeypatch.setattr(docread, "TEXTUTIL", str(exe))
+    monkeypatch.setattr(docread, "TEXTUTIL_TIMEOUT", 1)
+    with pytest.raises(DocumentReadError) as refused:
+        docread.extract(doc)
+    assert str(refused.value) == f"cannot read a.rtf: {exe} " + tail.format(exe=exe, doc=doc)
 
 
 @needs_textutil
@@ -1377,9 +1469,9 @@ def test_a_text_file_whose_every_line_is_blank_refuses(tmp_path):
 
 
 def head_then(tail: bytes) -> bytes:
-    """A body longer than `_HEAD_BYTES`, so `tail` is provably past what `sniff` looked at."""
+    """A body longer than `HEAD_BYTES`, so `tail` is provably past what `sniff` looked at."""
     body = b"".join(b"row %04d %s\n" % (i, b"a" * 40) for i in range(200))
-    assert len(body) > docread._HEAD_BYTES
+    assert len(body) > docread._g.HEAD_BYTES
     return body + tail
 
 
@@ -1400,7 +1492,7 @@ def test_a_nul_past_the_head_is_counted_not_decoded(tmp_path):
     # The offset named is the byte the NUL actually sits at, and it is past the sniffed head.
     stop = len(head_then(b""))
     assert "0x00" in omission.what and str(stop) in omission.what
-    assert stop > docread._HEAD_BYTES
+    assert stop > docread._g.HEAD_BYTES
 
 
 def test_an_invalid_utf8_sequence_past_the_head_is_counted_not_replaced(tmp_path):
@@ -1437,12 +1529,10 @@ def test_a_text_head_over_a_body_with_no_whole_row_refuses(tmp_path):
 
 
 def test_the_whole_file_scan_agrees_with_the_head_rule_on_every_c0_code():
-    """`_BINARY_CONTROL` is derived from `_TEXT_CONTROLS`; this is what stops them drifting."""
+    """Every C0 code but tab, the newline family and ESC is binary framing, as the head's rule."""
     for code in list(range(0x21)) + [0x7F, 0xA0, 0x2028]:
-        char = chr(code)
-        assert bool(docread._BINARY_CONTROL.match(char)) == docread._is_binary_control(char), (
-            f"disagreement at 0x{code:02x}"
-        )
+        framing = code < 0x20 and code not in (0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1B)
+        assert (docread._g.binary_control(chr(code)) is not None) == framing, f"at 0x{code:02x}"
 
 
 # ------------------------------------------------------------------- the stated size ceiling
@@ -1455,7 +1545,7 @@ def test_a_file_over_the_cap_reports_the_shortfall_rather_than_truncating_silent
     path = tmp_path / "huge.log"
     body = b"".join(b"line %04d %s\n" % (i, b"-" * 30) for i in range(1000))
     path.write_bytes(body)
-    monkeypatch.setattr(docread, "TEXT_MAX_BYTES", 5000)
+    monkeypatch.setattr(docread._g, "TEXT_MAX_BYTES", 5000)
     doc = extract(path)
     (omission,) = only(doc, docread.OMIT_SIZE_CAP)
     assert omission.count == omission.size
@@ -1476,7 +1566,7 @@ def test_the_cap_cuts_at_a_line_break_so_no_half_row_is_handed_back(tmp_path, mo
     path = tmp_path / "huge.log"
     path.write_bytes(b"".join(b"line %04d %s\n" % (i, b"-" * 30) for i in range(1000)))
     for cap in range(5000, 5000 + width + 2):
-        monkeypatch.setattr(docread, "TEXT_MAX_BYTES", cap)
+        monkeypatch.setattr(docread._g, "TEXT_MAX_BYTES", cap)
         doc = extract(path)
         assert all(len(row) == width for row in doc.parts[0].rows), f"cap {cap}"
         kept = sum(len(row.encode()) + 1 for row in doc.parts[0].rows)
@@ -1488,7 +1578,7 @@ def test_the_cap_never_cuts_a_character_in_half(tmp_path, monkeypatch):
     path = tmp_path / "thai.txt"
     path.write_bytes(("\u0e01" * 10 + "\n").encode() * 100)  # 3 bytes per character
     for cap in range(90, 130):  # every offset across a line and through several characters
-        monkeypatch.setattr(docread, "TEXT_MAX_BYTES", cap)
+        monkeypatch.setattr(docread._g, "TEXT_MAX_BYTES", cap)
         doc = extract(path)
         assert "\ufffd" not in "\n".join(doc.parts[0].rows), f"cap {cap}"
         assert all(row == "\u0e01" * 10 for row in doc.parts[0].rows), f"cap {cap}"
@@ -1780,6 +1870,40 @@ def test_a_damaged_member_is_refused_in_the_readers_words_with_the_librarys_phra
     )
 
 
+@pytest.mark.parametrize(
+    ("method", "why"),
+    [(zipfile.ZIP_BZIP2, "Invalid data stream"), (zipfile.ZIP_LZMA, "Corrupt input data")],
+)
+def test_a_damaged_bzip2_or_lzma_member_is_the_same_refusal(tmp_path, method, why):
+    for member in ("word/document.xml", "mimetype"):
+        path = tmp_path / "bad.docx"
+        with zipfile.ZipFile(path, "w", method) as z:
+            z.writestr(member, bytes(range(256)))
+        data = bytearray(path.read_bytes())
+        start = 30 + len(member) + 14
+        data[start : start + 16] = b"\xff" * 16
+        path.write_bytes(bytes(data))
+        with pytest.raises(DocumentReadError) as info:
+            extract(path)
+        assert str(info.value) == (
+            f"bad.docx is a zip but its {member} is damaged ({why}), so this reader cannot read it"
+        )
+
+
+def test_a_disk_that_fails_is_not_a_damaged_member(tmp_path, monkeypatch):
+    path = tmp_path / "a.docx"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_BZIP2) as z:
+        z.writestr("word/document.xml", "<a/>")
+
+    def fails(*args, **named):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", fails)
+    with pytest.raises(OSError, match="Input/output error") as info:
+        extract(path)
+    assert info.value.errno == errno.EIO
+
+
 def test_a_damaged_optional_member_costs_what_a_missing_one_costs(tmp_path):
     """The tolerant reads (`styles.xml`, `.rels`) swallow a lying CRC the way they swallow an
     encrypted flag: no date disclosure, no relationship graph, never an exception."""
@@ -1925,7 +2049,7 @@ CHARSETS_THAT_RAISE_PAST_LOOKUPERROR = ("undefined", "idna", "punycode")
 def _mhtml_with_charset(path, charset, payload=b"\x80h\xc3\xa9llo\xff"):
     """One `text/plain` part with 8-bit bytes and a declared `charset`, verbatim on disk.
 
-    No transfer encoding, so `get_payload(decode=True)` hands `_decoded_body` exactly these
+    No transfer encoding, so `get_payload(decode=True)` hands `_decoded_payload` exactly these
     bytes and the only thing under test is what the label does to `bytes.decode`.
     """
     head = (
@@ -1948,7 +2072,7 @@ def _mhtml_with_charset(path, charset, payload=b"\x80h\xc3\xa9llo\xff"):
 def test_a_charset_whose_codec_raises_falls_back_the_way_an_unknown_label_does(
     tmp_path, charset
 ):
-    """MEASURED before the fix: `_decoded_body` caught `LookupError` only, so a label naming a
+    """MEASURED before the fix: `_decoded_payload` caught `LookupError` only, so a label naming a
     codec that EXISTS but refuses these bytes left `extract` as an uncaught `UnicodeError` and
     crossed the MCP wire as `isError`, while the Node port read the file. `undefined` and
     `idna` raise `ValueError`/`UnicodeError`, `punycode` raises `UnicodeDecodeError` — and
@@ -1971,7 +2095,7 @@ def test_a_charset_whose_codec_raises_falls_back_the_way_an_unknown_label_does(
 
 def test_no_registered_codec_name_can_leave_the_body_decoder():
     """The sweep behind the parametrize above, run rather than quoted: every alias the codec
-    registry knows is handed to `_decoded_body` and none of them escapes it."""
+    registry knows is handed to `_decoded_payload` and none of them escapes it."""
     import email
     import encodings.aliases
 
@@ -1982,7 +2106,8 @@ def test_no_registered_codec_name_can_leave_the_body_decoder():
         part = email.message_from_bytes(
             f"Content-Type: text/plain; charset={name}\n\n".encode() + b"\x80\xff"
         )
-        docread._decoded_body(part)  # must not raise, whatever the label names
+        # must not raise, whatever the label names
+        docread._decoded_payload(part.get_payload(decode=True), part.get_content_charset() or "")
 
 
 # ---- M2 / M5: a cell this reader cannot place costs that cell's COLUMN, nothing more ----
@@ -2114,3 +2239,26 @@ def test_an_unplaced_cell_renders_through_the_contract_layers_unknown_subject_li
         "  NOT in those rows: 1 unplaced-cell (the column of a cell whose reference is not "
         "letters then digits)"
     )
+
+
+def test_the_pdf_reader_loads_with_the_first_pdf(tmp_path):
+    """J105-PT71: the arm is compiled (`docpdf.ts`) and loaded on the first PDF."""
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        b"3 0 obj\n<< /Type /Page >>\nendobj\n"
+    )
+    script = (
+        "import sys\n"
+        "from bantamkit import docread\n"
+        "print(any('pdf' in name for name in sys.modules))\n"
+        "try:\n    docread.extract(sys.argv[1])\n"
+        "except docread.DocumentReadError as error:\n    print(error)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(path)], capture_output=True, encoding="utf-8", check=True
+    )
+    loaded, sentence = done.stdout.splitlines()
+    assert loaded == "False"
+    assert "its 1 page(s) carry no text-showing operator at all and draw 0 image(s)" in sentence

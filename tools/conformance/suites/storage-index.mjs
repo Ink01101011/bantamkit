@@ -48,6 +48,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { j90, j90Cases } from '../lib/storage_j90.mjs';
 
 export const name = 'storage-index';
 export const summary = 'HotIndex: index bytes, docs/postings/df/avgdl, the refresh script, native read-only';
@@ -741,13 +742,8 @@ const YAML_REFUSED = [
   ['y1.md', '---\nname: y1\ndescription: b: c\ntype: project\n---\n\nb\n'],
   ['y2.md', '---\nname: y2\ndescription: [1\ntype: project\n---\n\nb\n'],
 ];
-const YAML_REASONS_PY = [
-  'malformed fact file y1.md: mapping values are not allowed here\n  in "<unicode string>", line 2, column 15:\n' +
-    '    description: b: c\n                  ^',
-  'malformed fact file y2.md: while parsing a flow sequence\n  in "<unicode string>", line 2, column 14:\n' +
-    '    description: [1\n                 ^\nexpected \',\' or \']\', but got \':\'\n  in "<unicode string>", ' +
-    'line 3, column 5:\n    type: project\n        ^',
-];
+// The codec's reasons, on both runtimes since J103-B1 (until then Python printed PyYAML's pure
+// SafeLoader text with marks).
 const YAML_REASONS_NODE = [
   'malformed fact file y1.md: a plain scalar containing ": " is not readable YAML — PyYAML rejects it too: "b: c"',
   'malformed fact file y2.md: a flow sequence that continues past its line is outside this codec\'s language: "[1"',
@@ -858,20 +854,19 @@ async function runIn(ctx) {
     expected: pyYaml.map((r) => r.file),
     actual: ndYaml.map((r) => r.file),
   });
+  // J103-B1 (owner ruling R5, 2026-12-11): runtime-py dropped the PyYAML fallback, so the reason
+  // is the codec's on both sides. Was a `ruling:` (PyYAML's pure-SafeLoader text on Python) and a
+  // Python literal of PyYAML's words; now compared unruled, and both sides pinned to the codec's.
   cases.push({
-    name: 'ruling: the YAML refusal sentence is PyYAML\'s on one side and the codec\'s on the other',
+    name: 'J103-B1 the YAML refusal sentence is the codec\'s on both sides',
     kind: 'json',
     expected: pyYaml,
     actual: ndYaml,
-    ruling:
-      'store.mjs already rules this text (Node does not port PyYAML\'s scanner diagnostics); ' +
-      'it is re-pinned here because libyaml words every one of these differently, and the ' +
-      'python literal below is what proves the pure loader still writes them',
   });
   cases.push({
-    name: "LITERAL: the YAML refusal sentence is the pure SafeLoader's, never libyaml's — python",
+    name: "LITERAL: J103-B1 the YAML refusal sentence is the codec's — python",
     kind: 'json',
-    expected: YAML_REASONS_PY,
+    expected: YAML_REASONS_NODE,
     actual: pyYaml.map((r) => r.reason),
   });
   cases.push({
@@ -1155,5 +1150,8 @@ async function runIn(ctx) {
     });
   }
 
+  // J90-1 (#316 G4 prep): coverage this suite lacked, and the inputs the hand-written runtimes
+  // disagreed on, settled by J90-1F to agree or ruled (lib/storage_j90.mjs).
+  cases.push(...j90Cases('index', await j90(ctx, 'index')));
   return { cases, notes };
 }

@@ -1,14 +1,11 @@
 """Reference side of the work-plan conformance suite.
 
-Same stance as the other refs: this IMPORTS `bantamkit.workplan` and `bantamkit.shiftwork`
+Same stance as the other refs: this IMPORTS `bantamkit.workplan`
 and lets the real code answer, rather than restating what it does. The drift alarm is the
 differential itself.
 
     {"op": "plan", "cases": [{"name": str, "nodes": [node, ...]}]}
         -> {"results": [answer_dict]}
-
-    {"op": "plan_batches", "cases": [{"name": str, "checkpoint": str}]}
-        -> {"results": [b64_of_json_dumps(answer)]}
 
     {"op": "session", "session": {"name": str, "argv": [str], "env": {str: str|null},
                                   "cwd": str|null, "lines": [b64_request_line]}}
@@ -44,12 +41,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
-from bantamkit import shiftwork, workplan
+from bantamkit import workplan
 
 # Defined BELOW the late import, and inlined in the `sys.path` call above, so that nothing
-# but imports precedes it — the shape `shiftwork_ref.py` already uses. Assigning these two
-# first made the import E402 under the rule set J55-2 pinned for `tools/` (2026-09-19),
-# where the older defaults had not enforced it.
+# but imports precedes it: assigning first made the import E402 under the rule set for `tools/`.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TIMEOUT_SECONDS = 60
 
@@ -64,16 +59,6 @@ def _unb64(text: str) -> str:
 
 def run_plan(request: dict) -> dict:
     return {"results": [workplan.plan(case["nodes"]) for case in request["cases"]]}
-
-
-def run_plan_batches(request: dict) -> dict:
-    # `json.dumps` TEXT, not the object: the port's answer is compared as the bytes
-    # `dumpJson` produces, so key order and `width`'s integer spelling are under test too.
-    return {
-        "results": [
-            _b64(json.dumps(shiftwork.plan_batches(case["checkpoint"]))) for case in request["cases"]
-        ]
-    }
 
 
 def run_session(spec: dict) -> dict:
@@ -198,8 +183,6 @@ def main() -> None:
     op = request["op"]
     if op == "plan":
         out = run_plan(request)
-    elif op == "plan_batches":
-        out = run_plan_batches(request)
     elif op == "session":
         out = run_session(request["session"])
     else:

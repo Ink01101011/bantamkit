@@ -17,11 +17,15 @@ Every string that must survive byte-exactly travels as base64.
     {"op": "resolve",     "starts": [b64]}  -> {"bindings": [{...} | {"error": ...}]}
     {"op": "discover",    "starts": [b64]}  -> {"paths": [b64 | {"error": ...}]}
     {"op": "grants",      "stores": [b64]}  -> {"grants": [[b64] | {"error": ...}]}
+    {"op": "grants_condition", "starts": [b64], "configs": [b64]}
+      -> {"conditions": [{"key": b64, "sentence": b64} | None | {"error": ...}]}
+         (J103-BX: a layered memory bound at each start, its config then replaced, and the
+         `bantamkit_status` condition asked, as `mcpserver._grants_condition` asks it)
     {"op": "normalize",   "names": [b64|null]} -> {"names": [b64|null]}
     {"op": "labels",      "roots": [b64]}   -> {"labels": [b64]}
     {"op": "profile"}                       -> {"profile": b64}
     {"op": "is_profile",  "roots": [b64]}   -> {"is_profile": [bool]}
-    {"op": "expanduser",  "raws": [b64]}    -> {"expanded": [b64 | {"error": ...}]}
+    {"op": "expanduser",  "raws": [b64]}    -> {"expanded": [b64 | {"error": ...}]}  (the pin's)
     {"op": "resolve_path","raws": [b64]}    -> {"resolved": [b64 | {"error": ...}]}
     {"op": "parents",     "raws": [b64]}    -> {"parents": [[b64]]}
 
@@ -38,6 +42,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
+from bantamkit import stdlib312
+from bantamkit._generated._crabpot_adapters import py_expanduser
 from bantamkit.memory.component import (
     Memory,
     _layer_label,
@@ -51,6 +57,11 @@ from bantamkit.memory.layers import (
     resolve_project_store,
 )
 
+
+def _resolve(raw: str) -> Path:
+    """`Path(raw).resolve()`; from CPython 3.13, 3.12's (`stdlib312.path_resolve`), which the
+    product asks: 3.13 stopped raising `RuntimeError("Symlink loop from %r")` (J90-P8F)."""
+    return stdlib312.path_resolve(raw) if sys.version_info >= (3, 13) else Path(raw).resolve()
 
 def b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8", "surrogatepass")).decode("ascii")
@@ -139,6 +150,20 @@ def main() -> None:
     op = request["op"]
     if op == "memory":
         out = run_memory(request)
+    elif op == "native_candidates":
+        # J89-5: the native layer's own file read (`candidates`), a malformed file and a second
+        # file claiming a name among the files: both go to `skipped`, with the index's sentences.
+        from bantamkit.memory.native import NativeStore
+
+        root = unb64(request["dir"])
+        skipped: list[dict[str, str]] = []
+        facts = NativeStore(root).candidates(skipped, shadow={unb64(x) for x in request["shadow"]})
+        out = {
+            "facts": [[b64(f.name), b64(f.type), b64(f.description), b64(f.body)] for f in facts],
+            "skipped": [
+                [b64(s["file"]), b64(s["reason"].replace(root, "<DIR>"))] for s in skipped
+            ],
+        }
     elif op == "native_pool":
         # #199 J68-11: the native layer's pool with the `shadow` names dropped before scoring.
         from bantamkit.memory.native import NativeStore
@@ -185,6 +210,21 @@ def main() -> None:
                 for r in request["stores"]
             ]
         }
+    elif op == "grants_condition":
+        from bantamkit.mcpserver import _grants_condition
+
+        def condition(start: str, config: str):
+            memory = Memory.layered(start)
+            (Path(start) / ".bantamkit" / "config.yaml").write_text(config, encoding="utf-8")
+            found = _grants_condition(memory)
+            return None if found is None else {"key": b64(found.key), "sentence": b64(found.sentence)}
+
+        out = {
+            "conditions": [
+                guard(lambda s=s, c=c: condition(unb64(s), unb64(c)))
+                for s, c in zip(request["starts"], request["configs"], strict=True)
+            ]
+        }
     elif op == "normalize":
         out = {
             "names": [
@@ -199,15 +239,16 @@ def main() -> None:
     elif op == "is_profile":
         out = {"is_profile": [Memory._is_profile_store(Path(unb64(r))) for r in request["roots"]]}
     elif op == "expanduser":
+        # J103-B2: the expansion the pin runs (`_pinned_store` -> the generated layers module's
+        # `py_expanduser`), not CPython's `Path.expanduser()`: since F19 it refuses
+        # `~<another user>` as Node does, where CPython asks passwd.
         out = {
-            "expanded": [
-                guard(lambda r=r: b64(str(Path(unb64(r)).expanduser()))) for r in request["raws"]
-            ]
+            "expanded": [guard(lambda r=r: b64(py_expanduser(unb64(r)))) for r in request["raws"]]
         }
     elif op == "resolve_path":
         out = {
             "resolved": [
-                guard(lambda r=r: b64(str(Path(unb64(r)).resolve()))) for r in request["raws"]
+                guard(lambda r=r: b64(str(_resolve(unb64(r))))) for r in request["raws"]
             ]
         }
     elif op == "parents":

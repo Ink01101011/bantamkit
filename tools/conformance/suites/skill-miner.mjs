@@ -825,7 +825,7 @@ export async function run(ctx) {
         ['bravo', 3, true, false, 'new'],
         ['charlie', 4, true, false, 'pending'],
         ['delta', 5, true, false, 'pending'],
-        ['echo', 6, true, true, 'pending'],
+        ['echo', 6, true, false, 'pending'], // twice the bar, but only sessions are eligible without a person
       ],
       actual: verdicts(ans.mines[0]),
     });
@@ -1075,6 +1075,7 @@ async function sessionCases(ctx, base) {
   const retention = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retention.js')).href);
   const host = { selectAdapter: skillhost.selectAdapter, parseNow: retention.parseNow };
   const fx = await sessionFixture(ctx, base);
+  doneHere(sm, fx.home, fx.work);
   const env = { HOME: fx.home, USERPROFILE: fx.home };
   const cachePath = (side, label) => join(base, `sess-cache-${side}-${label}.json`);
   const both = (payloadOf) => {
@@ -1222,6 +1223,7 @@ const py0 = (x) => x.py;
  */
 const DNOW = '2026-10-27T00:00:00.000Z';
 const DNAME = 'fixing-lexer-crashes';
+const DSID = 'a1b2c3d4-0000';
 const DFILL = ['amber', 'birch', 'cedar', 'delta', 'ember', 'fjord', 'grove'];
 // platform-checked: the stub's SIGTERM handler only exits; on Windows `kill()` is TerminateProcess,
 // the handler does not run, and the process still ends. Every request is logged before it is answered.
@@ -1234,6 +1236,9 @@ const server = createServer((req, res) => {
   req.on('end', () => {
     const [, side, scenario] = req.url.split('/');
     appendFileSync(log, JSON.stringify({ side, scenario }) + '\\n');
+    if (scenario === 'raises') return res.writeHead(500).end('boom');
+    if (scenario === 'notjson') return res.end('<html>');
+    if (scenario === 'list') return res.end('[]');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: answer }, finish_reason: 'stop' }] }));
   });
@@ -1244,8 +1249,8 @@ process.on('SIGTERM', () => process.exit(0));
 
 const dGood = () =>
   `---\nname: ${DNAME}\ndescription: Fixes lexer crashes. Use when the lexer crashes.\n---\n\n` +
-  '## When to use\n\nThe lexer crashes on input.\n\n## Steps\n\n1. Read the crash [j/U1].\n' +
-  '2. Fix the token table [j/U2].\n\n## Pitfalls\n\nNone.\n\n## Example\n\nx\n';
+  '## When to use\n\nThe lexer crashes on input.\n\n## Steps\n\n1. Read the crash [sa1b2c3d4#1].\n' +
+  '2. Fix the token table [sa1b2c3d4#2].\n\n## Pitfalls\n\nNone.\n\n## Example\n\nx\n';
 const dDraft = (name) =>
   `---\nname: ${name}\ndescription: Does ${name}. Use when ${name} is asked.\n---\n\n` +
   '## When to use\n\nWhen asked.\n\n## Steps\n\n1. Do it [job1/U1].\n\n## Pitfalls\n\nNone.\n\n## Example\n\nx\n';
@@ -1284,9 +1289,19 @@ function dRecord(name, okDraft) {
   return rec;
 }
 
+/** Writes down in `home` that the units under `root` ended on this machine, as `workflow_complete` does. */
+function doneHere(sm, home, root) {
+  const lines = sm.shiftworkPieces(root).map((p) => {
+    const [work, title] = sm.workMarks(p);
+    return `${JSON.stringify({ ts: p.ts, work, title })}\n`;
+  });
+  write(join(home, '.bantamkit', sm.WORK_LOG), lines.join(''));
+}
+
 /** One bed: `home/` with `.bantamkit/`, `proj/` a repo whose job `j` holds six done units of one
- * kind (twice the shiftwork bar) and seven unrelated ones, and the retention trap. */
-function dailyBed(dir, si, opts = {}) {
+ * kind (twice the shiftwork bar) and seven unrelated ones, all done here, a transcript with ten
+ * turns of that kind (twice the session bar) and 21 unrelated ones, and the retention trap. */
+function dailyBed(dir, sm, si, opts = {}) {
   rmSync(dir, { recursive: true, force: true });
   const home = join(dir, 'home');
   const proj = join(dir, 'proj');
@@ -1302,6 +1317,14 @@ function dailyBed(dir, si, opts = {}) {
     const t = Date.parse(DNOW) / 1000 - days * 86_400;
     utimesSync(p, t, t);
   };
+  doneHere(sm, home, proj);
+  const words = [...DFILL, ...Array.from({ length: 14 }, (_, i) => `extra${i}`)];
+  const turns = new Transcript(DSID, proj);
+  for (const [i, said] of [...Array(10).fill('fix the lexer crash'), ...words.map((w) => `${w} ${w}notes`)].entries()) {
+    const ts = (s) => `2026-10-10T00:${String(i).padStart(2, '0')}:0${s}.000Z`;
+    turns.prompt(ts(0), said).call(ts(1), 'Bash', { command: 'git commit -m "fix: it"' }, `t${i}`).result(ts(2), `t${i}`, false);
+  }
+  aged(join(home, '.claude', 'projects', '-p', `${DSID}.jsonl`), turns.text(), 1);
   aged(join(home, '.bantamkit', 'hooks', 'ledger-old.json'), '{"seen":{}}', 8);
   aged(join(home, '.bantamkit', 'usage', 'idle.jsonl'), '{"ts":"2026-09-10T00:00:00Z","fact":"g","kind":"seed"}\n', 31);
   if (opts.oldSkill) si.install(dRecord('old-skill', false), dDraft('old-skill'), null, home, '2026-09-26T00:00:00.000Z', true);
@@ -1368,6 +1391,8 @@ const readOrNull = (p) => {
   }
 };
 
+const CANDIDATE_NON_MAPPINGS = [[], 'x', 7, true];
+
 async function runNodeDaily(sm, RT, ops) {
   const out = [];
   for (const o of ops) {
@@ -1383,6 +1408,12 @@ async function runNodeDaily(sm, RT, ops) {
       out.push(await withEnvAsync(o.env, () => sm.statusLine(o.home, o.sampling)));
     } else if (o.op === 'read') {
       out.push(o.paths.map(readOrNull));
+    } else if (o.op === 'candidate') {
+      try {
+        out.push(sm.draftCandidate(o.doc));
+      } catch (e) {
+        out.push({ raised: e.constructor.name }); // a raise is an answer here
+      }
     } else throw new Error(o.op);
   }
   return out;
@@ -1395,7 +1426,11 @@ const maskAll = (v) => (Array.isArray(v) ? v.map(maskAll) : v !== null && typeof
 async function dailyCases(ctx, base) {
   const sm = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'skillmine.js')).href);
   const si = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'skillinstall.js')).href);
-  const RT = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retention.js')).href);
+  // J90-3: `childMain` lives in `retentionmain.js` (the async half retention.ts cannot hold, #316 G4).
+  const RT = {
+    ...(await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retention.js')).href)),
+    ...(await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retentionmain.js')).href)),
+  };
   const root = join(base, 'daily');
   const stub = await startDailyStub(ctx.scratch);
   const B = (name) => join(root, name);
@@ -1406,17 +1441,23 @@ async function dailyCases(ctx, base) {
   const mined = JSON.stringify({ version: 1, ts: DNOW, miner: { error: null, ms: 42, pieces: { session: 0, shiftwork: 5 } }, clusters: ['pending', 'pending', 'new', 'rejected', 'pending'].map((status) => ({ status })) });
   const state = JSON.stringify({ version: 1, skills: { a: { auto: true }, b: { auto: true, promoted: { mode: 'symlink' } }, c: { auto: false, promoted: { mode: 'copy' } }, d: { auto: false, promoted: null } } });
   const build = () => {
-    dailyBed(B('full'), si, { oldSkill: true });
-    dailyBed(B('autooff'), si);
-    dailyBed(B('error'), si, { proposals: JSON.stringify({ version: 1, clusters: [ready], ts: 't' }), cacheDir: true });
-    dailyBed(B('refused'), si, { proposals: '{not json' });
-    dailyBed(B('audoff'), si);
-    dailyBed(B('st-never'), si);
-    dailyBed(B('st-mined'), si, { proposals: mined, state });
-    dailyBed(B('st-failed'), si, { proposals: JSON.stringify({ version: 1, ts: DNOW, clusters: [], miner: { error: 'OSError', ms: 3, pieces: {} } }) });
-    dailyBed(B('st-badstate'), si, { proposals: mined, state: '[]' });
-    dailyBed(B('st-wrongver'), si, { proposals: '{"version": 2, "clusters": []}' });
-    dailyBed(B('st-corrupt'), si, { proposals: '﻿{"version": 1, "clusters": []}' });
+    dailyBed(B('full'), sm, si, { oldSkill: true });
+    dailyBed(B('autooff'), sm, si);
+    dailyBed(B('error'), sm, si, { proposals: JSON.stringify({ version: 1, clusters: [ready], ts: 't' }), cacheDir: true });
+    dailyBed(B('refused'), sm, si, { proposals: '{not json' });
+    dailyBed(B('audoff'), sm, si);
+    // J105-PT12: the compiled run's later steps: a drafter that raises, a state file that is
+    // refused after the miner wrote, a drafts log that cannot be written.
+    for (const n of ['raises', 'notjson', 'list']) dailyBed(B(n), sm, si, { oldSkill: true });
+    dailyBed(B('stateref'), sm, si, { state: '[]' });
+    dailyBed(B('logdir'), sm, si, { oldSkill: true });
+    mkdirSync(join(B('logdir'), 'home', '.bantamkit', 'skill-drafts.jsonl'), { recursive: true });
+    dailyBed(B('st-never'), sm, si);
+    dailyBed(B('st-mined'), sm, si, { proposals: mined, state });
+    dailyBed(B('st-failed'), sm, si, { proposals: JSON.stringify({ version: 1, ts: DNOW, clusters: [], miner: { error: 'OSError', ms: 3, pieces: {} } }) });
+    dailyBed(B('st-badstate'), sm, si, { proposals: mined, state: '[]' });
+    dailyBed(B('st-wrongver'), sm, si, { proposals: '{"version": 2, "clusters": []}' });
+    dailyBed(B('st-corrupt'), sm, si, { proposals: '﻿{"version": 1, "clusters": []}' });
   };
   const opsFor = (side) => {
     const env = (name, extra = {}) => ({
@@ -1449,6 +1490,10 @@ async function dailyCases(ctx, base) {
       { op: 'daily', ...at('audoff'), env: env('audoff', { BANTAMKIT_SKILL_AUDIT: 'off' }), tag: 'audoff daily' },
       read('audoff', [bk('audoff', 'skill-proposals.json'), bk('audoff', 'skill-miner-cache.json')], 'files after daily'),
       { op: 'child', ...at('audoff'), env: env('audoff', { BANTAMKIT_SKILL_AUDIT: 'off', BANTAMKIT_RETENTION: null }), tag: 'audoff child' },
+      ...['raises', 'notjson', 'list', 'stateref', 'logdir'].flatMap((n) => [
+        { op: 'daily', ...at(n), env: env(n, { BANTAMKIT_SKILL_AUTO: 'on', ...endpoint(n) }), tag: `${n} daily` },
+        read(n, [bk(n, 'skill-proposals.json'), bk(n, 'skills-state.json'), bk(n, 'skill-drafts.jsonl')], 'files'),
+      ]),
       status('st-never'),
       status('st-never', { BANTAMKIT_SKILL_AUDIT: 'OFF' }),
       status('st-never', { BANTAMKIT_LLM_URL: 'http://127.0.0.1:9', BANTAMKIT_LLM_MODEL: 'qwen' }),
@@ -1460,6 +1505,9 @@ async function dailyCases(ctx, base) {
       status('st-corrupt'),
       status('st-never', { BANTAMKIT_SKILL_AUTO: null }),
       status('st-never', { BANTAMKIT_SKILL_AUTO: ' On ' }),
+      // J94-RF (migration row 63): a proposals doc that is not a mapping drafts nothing on both
+      // sides (Q4, Q6: Python as Node; v0.40.0's Python raised AttributeError).
+      ...CANDIDATE_NON_MAPPINGS.map((doc) => ({ op: 'candidate', doc, tag: `draft_candidate of ${JSON.stringify(doc)}` })),
     ];
   };
   let py;
@@ -1516,6 +1564,12 @@ async function dailyCases(ctx, base) {
     ['python', py, 'py'],
     ['node', nd, 'node'],
   ]) {
+    cases.push({
+      name: `LITERAL: J94-RF draft_candidate of a non-mapping doc answers null — ${side}`,
+      kind: 'json',
+      expected: CANDIDATE_NON_MAPPINGS.map(() => null),
+      actual: CANDIDATE_NON_MAPPINGS.map((d) => T(ans, `draft_candidate of ${JSON.stringify(d)}`)),
+    });
     const full = T(ans, 'full child').changed;
     const backups = full.filter((p) => p.startsWith('home/.bantamkit/skill-backups/'));
     cases.push({
@@ -1533,16 +1587,17 @@ async function dailyCases(ctx, base) {
       expected: {
         asked: 1,
         drafts: [{ drafter: 'endpoint m', ok: true }],
-        status: 'installed',
+        // the cluster of job units waits for a person
+        status: [['session', 10, 'installed'], ['shiftwork', 6, 'pending']],
         skills: [DNAME],
         events: [`installed skill ${DNAME}`, 'removed unused skill old-skill'],
         stamped: true,
-        line: `skills: mined ${DNOW} in <ms> ms; 0 pending, 1 of 5 auto-installed live, 0 promoted; drafter endpoint m; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)`,
+        line: `skills: mined ${DNOW} in <ms> ms; 1 pending, 1 of 5 auto-installed live, 0 promoted; drafter endpoint m; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)`,
       },
       actual: {
         asked: asked.filter((r) => r.side === tagSide && r.scenario === 'full').length,
         drafts: drafts === null ? null : drafts.split('\n').filter(Boolean).map((l) => ((r) => ({ drafter: r.drafter, ok: r.ok }))(JSON.parse(l))),
-        status: fullDoc?.clusters.find((c) => c.successes === 6)?.status ?? null,
+        status: fullDoc?.clusters.map((c) => [c.source, c.successes, c.status]).sort() ?? null,
         skills: fullState === null ? null : Object.keys(fullState.skills),
         events: fullState?.events?.map((e) => e.event) ?? null,
         stamped: skillMd !== null && skillMd.includes('bantamkit-sha256:'),
@@ -1553,10 +1608,10 @@ async function dailyCases(ctx, base) {
     cases.push({
       name: `LITERAL: the auto switch off — mined, pending, never drafted, nothing installed — ${side}`,
       kind: 'json',
-      expected: { asked: 0, status: 'pending', drafts: null, state: null },
+      expected: { asked: 0, status: [['session', 10, 'pending'], ['shiftwork', 6, 'pending']], drafts: null, state: null },
       actual: {
         asked: asked.filter((r) => r.side === tagSide && r.scenario === 'autooff').length,
-        status: aProp === null ? null : JSON.parse(aProp).clusters.find((c) => c.successes === 6)?.status ?? null,
+        status: aProp === null ? null : JSON.parse(aProp).clusters.map((c) => [c.source, c.successes, c.status]).sort() ?? null,
         drafts: aDrafts,
         state: aState,
       },
@@ -1588,5 +1643,9 @@ async function dailyCases(ctx, base) {
       actual: sides.tags.filter((t) => t.startsWith('st-')).map((t) => T(ans, t)),
     });
   }
-  return { cases, note: `${sides.tags.length} daily ops per side; the stub answered ${asked.length} requests` };
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-miner');
+  cases.push(...j94.cases);
+  return { cases, note: `${j94.note}; ${sides.tags.length} daily ops per side; the stub answered ${asked.length} requests` };
 }

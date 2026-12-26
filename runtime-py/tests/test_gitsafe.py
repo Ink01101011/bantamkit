@@ -1,14 +1,16 @@
-"""How a git starts in a folder this package did not make (`bantamkit/gitsafe.py`), over real
-repositories. `runtime-ts/test/gitsafe.test.mjs` mirrors these.
+"""The environment a program and a git start with (`runtime-ts/src/gitsafe.ts`, generated), over
+real repositories. `runtime-ts/test/gitsafe.test.mjs` mirrors these.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 
 import pytest
 
-from bantamkit import criticreplay, gitsafe
+from bantamkit._generated import _crabpot_adapters as adapters
+from bantamkit._generated import criticvariants, gitsafe
 from bantamkit.touch import repo as touch
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a marker program is a sh script")
@@ -52,6 +54,10 @@ def bed(tmp_path):
     return b
 
 
+def status(repo):
+    return touch._generated.work_status(touch._plain(repo))
+
+
 def ask(folder):
     """Every question the hooks put to git, the files' times moved so that contents are read."""
     for name in ("b.txt", "c.txt"):
@@ -59,7 +65,7 @@ def ask(folder):
             os.utime(folder / name, (1, 1))
     repo = touch.find_repo(str(folder))
     last = touch.git(repo, ["log", "-1", "--format=%s"])
-    return touch.ls_files(repo), touch.renames(repo), touch.work_status(repo), last
+    return touch.ls_files(repo), touch.renames(repo), status(repo), last
 
 
 def _included(b):
@@ -96,6 +102,10 @@ SETTINGS = {
         b, ["filter.f.clean", str(b.program)], ["filter.f.required", "true"]
     ),
     "process": lambda b: _filter(b, ["filter.f.process", str(b.program)]),
+    "named with =": lambda b: (
+        b.attributes("* filter=x=y\n"),
+        g(b.repo, "config", "filter.x=y.clean", str(b.program)),
+    ),
     "included": _included,
     "work tree": lambda b: _filter(
         b,
@@ -113,18 +123,72 @@ def test_a_setting_of_a_repository_starts_nothing_and_changes_no_answer(bed, nam
     assert not bed.mark.exists()
 
 
+@pytest.fixture
+def old_git(bed, monkeypatch):
+    """A `git` first on PATH that reads no configuration from the environment, as before 2.31."""
+    # platform-checked: the module's skipif leaves Windows out.
+    real = shutil.which("git")
+    script = bed.folder / "old" / "git"
+    script.parent.mkdir()
+    script.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1\" = --version ]; then echo 'git version 2.30.9'; exit 0; fi\n"
+        f"unset GIT_CONFIG_COUNT\nexec '{real}' \"$@\"\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{script.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(bed.repo)
+
+
+@pytest.mark.parametrize("name", ["fsmonitor", "signature"])
+def test_a_git_before_2_31_starts_nothing_for_a_setting_of_a_repository(bed, old_git, name):
+    SETTINGS[name](bed)
+    assert ask(bed.repo) == PLAIN
+    assert "\n+60\n" in criticvariants.cv_git_show("HEAD")[0]
+    failure = criticvariants.cv_git_show("none")[1]
+    said = "Command '['git', 'show', '--end-of-options', 'none']' returned non-zero"
+    assert failure.startswith(said)
+    assert adapters.wf_changed_files(str(bed.repo), True) == []
+    assert adapters.wf_tree_of(str(bed.repo))["clean"] is True
+    assert not bed.mark.exists()
+    tree = bed.folder / "tree"
+    g(bed.repo, "worktree", "add", "-q", "--detach", str(tree))
+    bed.mark.unlink(missing_ok=True)
+    assert adapters.wf_remove_worktree(str(bed.repo), str(tree)) == ""
+    assert not bed.mark.exists()
+
+
+@pytest.mark.parametrize("name", ["clean", "process", "named with =", "included"])
+def test_a_git_before_2_31_gives_no_answer_beside_a_filter(bed, old_git, name):
+    SETTINGS[name](bed)
+    assert ask(bed.repo) == (None, None, None, None)
+    assert criticvariants.cv_git_show("HEAD")[0] is None
+    assert adapters.wf_changed_files(str(bed.repo), True) is None
+    assert adapters.wf_tree_of(str(bed.repo)) is None
+    assert not bed.mark.exists()
+
+
+def test_a_repository_with_thousands_of_filters_gets_its_answer(bed):
+    bed.attributes("* filter=f=2999\n")
+    with (bed.repo / ".git" / "config").open("a", encoding="utf-8") as config:
+        for i in range(3000):
+            config.write(f'[filter "f={i}"]\n\tclean = {bed.program}\n')
+    assert ask(bed.repo) == PLAIN
+    assert not bed.mark.exists()
+
+
 def test_a_diff_is_made_by_git_whatever_the_repository_names_for_it(bed, monkeypatch):
     bed.attributes("* diff=d\n")
     g(bed.repo, "config", "diff.d.textconv", str(bed.program))
     monkeypatch.chdir(bed.repo)
-    assert criticreplay._git_show("HEAD", "b.txt") == "x\n"
-    before, env = gitsafe.git_start(str(bed.repo))
-    show = subprocess.run(["git", *before, "show", "HEAD"], env=env, capture_output=True)
-    assert b"\n+60\n" in show.stdout
+    text, failure = criticvariants.cv_git_show("HEAD")
+    assert failure is None and "\n+60\n" in text
     g(bed.repo, "config", "diff.external", str(bed.program))
     g(bed.repo, "config", "diff.d.command", str(bed.program))
-    before, env = gitsafe.git_start(str(bed.repo))
-    subprocess.run(["git", *before, "diff", "HEAD~1"], env=env, capture_output=True)
+    start = gitsafe.git_start(str(bed.repo))
+    diff = ["git", *start["args"], "diff", "HEAD~1"]
+    subprocess.run(diff, env=start["env"], capture_output=True)
     assert not bed.mark.exists()
 
 
@@ -148,22 +212,77 @@ def test_a_folder_whose_configuration_is_elsewhere_starts_nothing(bed, made):
     g(folder, "config", "core.attributesFile", str(bed.folder / "attributes"))
     g(folder, "config", "core.fsmonitor", str(bed.program))
     g(folder, "config", "filter.f.clean", str(bed.program))
+    bed.mark.unlink(missing_ok=True)
     assert ask(folder) == PLAIN
     assert not bed.mark.exists()
 
 
 def test_a_hook_of_a_repository_does_not_start(bed):
-    """platform-checked: this file is skipped on win32; the mode makes the hook a program."""
+    # platform-checked: the module's skipif leaves Windows out.
     hooks = bed.repo / ".git" / "hooks"
     hooks.mkdir(exist_ok=True)
-    (hooks / "reference-transaction").write_bytes(bed.program.read_bytes())
-    (hooks / "reference-transaction").chmod(0o755)
+    shutil.copy(bed.program, hooks / "reference-transaction")
     g(bed.repo, "config", "hook.h.event", "reference-transaction")
     g(bed.repo, "config", "hook.h.command", str(bed.program))
-    before, env = gitsafe.git_start(str(bed.repo))
-    update = ["git", *before, "update-ref", "refs/heads/other", "HEAD~1"]
-    assert subprocess.run(update, cwd=bed.repo, env=env, capture_output=True).returncode == 0
+    bed.mark.unlink(missing_ok=True)
+    start = gitsafe.git_start(str(bed.repo))
+    update = ["git", *start["args"], "update-ref", "refs/heads/other", "HEAD~1"]
+    subprocess.run(update, cwd=bed.repo, env=start["env"], check=True, capture_output=True)
     assert not bed.mark.exists()
+
+
+def test_the_users_value_of_a_filter_stands_where_the_folder_has_another(bed, monkeypatch):
+    own = bed.folder / "global"
+    own.write_text('[filter "f"]\n\tclean = cat\n', encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
+    g(bed.repo, "config", "filter.f.clean", str(bed.program))
+    start = gitsafe.git_start(str(bed.repo))
+    show = ["git", *start["args"], "config", "--get", "filter.f.clean"]
+    got = subprocess.run(show, cwd=bed.repo, env=start["env"], capture_output=True)
+    assert got.stdout == b"cat\n"
+
+
+def test_git_gets_no_other_repository_no_network_no_pager_and_no_terminal(bed):
+    start = gitsafe.git_start(str(bed.repo))
+    args = list(start["args"])
+    fixed = ("core.pager=cat", "core.sshCommand=false", "credential.helper=")
+    for entry in (*fixed, "safe.bareRepository=explicit"):
+        assert args[args.index(entry) - 1] == "-c"
+    want = {
+        "GIT_ALLOW_PROTOCOL": "",
+        "GIT_CEILING_DIRECTORIES": str(bed.repo.parent),
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_PAGER": "cat",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    assert {name: start["env"].get(name) for name in want} == want
+
+
+def test_of_the_git_variables_only_those_that_name_the_configuration_stay(bed, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", "/x")
+    monkeypatch.setenv("GIT_SSH_COMMAND", "x")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(bed.folder / "none"))
+    env = gitsafe.git_start(str(bed.repo))["env"]
+    assert "GIT_DIR" not in env and "GIT_SSH_COMMAND" not in env
+    assert env["GIT_CONFIG_GLOBAL"] == str(bed.folder / "none")
+    assert gitsafe.git_start("a\0b") is None
+
+
+def test_git_answers_for_the_git_folder_beside_it_or_not_at_all(bed):
+    _filter(bed, ["core.fsmonitor", str(bed.program)], ["filter.f.clean", str(bed.program)])
+    inside = bed.repo / "in"
+    (inside / ".git").mkdir(parents=True)
+    (inside / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+    assert ask(inside) == (None, None, None, None)
+    assert not bed.mark.exists()
+
+
+def test_a_filter_name_outside_printable_ascii_gets_no_answer(bed):
+    with (bed.repo / ".git" / "config").open("ab") as config:
+        config.write(b'[filter "\xff"]\n\tclean = ' + str(bed.program).encode() + b"\n")
+    assert gitsafe.git_start(str(bed.repo)) is None
+    assert status(touch.find_repo(str(bed.repo))) is None
 
 
 def test_a_submodule_is_listed_by_its_commit(bed):
@@ -172,10 +291,10 @@ def test_a_submodule_is_listed_by_its_commit(bed):
     g(bed.repo, "config", "submodule.s.ignore", "none")
     (bed.repo / "s" / "b.txt").write_text("changed\n", encoding="utf-8")
     repo = touch.find_repo(str(bed.repo))
-    assert touch.work_status(repo) == ""
+    assert status(repo) == ""
     assert not bed.mark.exists()
     g(bed.repo / "s", "commit", "-qam", "three")
-    assert touch.work_status(repo) == " M s\0"
+    assert status(repo) == " M s\0"
 
 
 def test_a_clone_without_file_contents_answers_the_renames_of_equal_files(bed):
@@ -205,145 +324,96 @@ def test_a_filter_of_the_users_own_keeps_working(bed, monkeypatch):
     g(bed.repo, "config", "lfs.extension.e.clean", "other")
     assert ask(bed.repo) == PLAIN
     assert not bed.mark.exists()
-
-
-def test_the_users_values_stand_where_the_folder_has_others(bed, monkeypatch):
-    own = bed.folder / "global"
-    own.write_text('[filter "f"]\n\tclean = cat\n', encoding="utf-8")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
-    _filter(bed, ["filter.f.clean", str(bed.program)])
-    before, env = gitsafe.git_start(str(bed.repo))
-    show = ["git", *before, "config", "--get", "filter.f.clean"]
-    assert subprocess.run(show, cwd=bed.repo, env=env, capture_output=True).stdout == b"cat\n"
-
-
-def test_git_answers_for_the_git_folder_beside_it_or_not_at_all(bed):
-    _filter(bed, ["core.fsmonitor", str(bed.program)], ["filter.f.clean", str(bed.program)])
-    inside = bed.repo / "in"
-    (inside / ".git").mkdir(parents=True)
-    (inside / ".git" / "config").write_text("[core]\n", encoding="utf-8")
-    assert ask(inside) == (None, None, None, None)
+    g(bed.repo, "config", "--unset", "lfs.extension.e.clean")
+    g(bed.repo, "config", "lfs.https://x.standalonetransferagent", "other")
+    assert ask(bed.repo) == PLAIN
     assert not bed.mark.exists()
 
 
-def test_a_filter_name_outside_printable_ascii_gets_no_answer(bed):
-    with (bed.repo / ".git" / "config").open("ab") as f:
-        f.write(b'[filter "\xff"]\n\tclean = ' + str(bed.program).encode() + b"\n")
-    assert gitsafe.git_start(str(bed.repo)) is None
-    assert touch.work_status(touch.find_repo(str(bed.repo))) is None
-
-
-def test_of_the_git_variables_only_those_that_name_the_users_configuration_stay(bed, monkeypatch):
-    monkeypatch.setenv("GIT_DIR", "/x")
-    monkeypatch.setenv("GIT_SSH_COMMAND", "x")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(bed.folder / "none"))
-    _, env = gitsafe.git_start(str(bed.repo))
-    assert "GIT_DIR" not in env and "GIT_SSH_COMMAND" not in env
-    assert env["GIT_CONFIG_GLOBAL"] == str(bed.folder / "none")
-    assert gitsafe.git_start("a\0b") is None
-
-
-def test_the_fixed_settings_are_arguments_which_every_git_reads(bed):
-    before, _ = gitsafe.git_start(str(bed.repo))
-    assert before[::2] == ["-c"] * 10
-    assert before[1::2] == [
-        "core.fsmonitor=false",
-        "core.hooksPath=/dev/null",
-        "core.pager=cat",
-        "core.sshCommand=false",
-        "credential.helper=",
-        "gpg.program=false",
-        "gpg.ssh.program=false",
-        "gpg.x509.program=false",
-        "log.showSignature=false",
-        "safe.bareRepository=explicit",
-    ]
-
-
-def test_git_reaches_no_other_repository_and_no_terminal(bed):
-    _, env = gitsafe.git_start(str(bed.repo))
-    want = {
-        "GIT_ALLOW_PROTOCOL": "",
-        "GIT_CEILING_DIRECTORIES": str(bed.repo.parent),
-        "GIT_NO_LAZY_FETCH": "1",
-        "GIT_OPTIONAL_LOCKS": "0",
-        "GIT_PAGER": "cat",
-        "GIT_TERMINAL_PROMPT": "0",
-    }
-    assert {k: env.get(k) for k in want} == want
+def test_a_path_entry_that_names_a_place_in_the_working_folder_is_not_looked_at(bed, monkeypatch):
+    # platform-checked: the module's skipif leaves Windows out.
+    other = bed.repo / "git"
+    other.write_text(f"#!/bin/sh\necho x >> '{bed.mark}'\n", encoding="utf-8")
+    other.chmod(0o755)
+    monkeypatch.chdir(bed.repo)
+    path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", f".::{path}")
+    touch._forget_probes()
+    assert touch.git_on_path()
+    last = touch.git(touch.find_repo(str(bed.repo)), ["log", "-1", "--format=%s"])
+    assert last == "two\n"
+    assert not bed.mark.exists()
+    assert gitsafe.program_env()["PATH"] == gitsafe.search_path(path)
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("given", "kept"),
     [
-        '[filter "f"]\n\tx = y\n',
-        "[include]\n\tpath = none\n",
-        "[lfs]\n\tx = y\n",
-        '[diff "d"]\n\ttextconv = y\n',
-        "[diff]\n\texternal = y\n",
-        '[hook "h"]\n\tcommand = y\n',
-        '[FILTER "f"]\n\tx = y\n',
+        (":/a", "/a"),
+        ("/a:", "/a"),
+        ("/a::b:./c:/d", "/a:/d"),
+        (".", None),
+        ("", None),
+        ("/a", "/a"),
     ],
 )
-def test_git_is_asked_when_the_text_of_the_configuration_is_not_plain(bed, text):
-    _, env = gitsafe.git_start(str(bed.repo))
-    assert "GIT_CONFIG_COUNT" not in env
-    with (bed.repo / ".git" / "config").open("a", encoding="utf-8") as f:
-        f.write(text)
-    _, env = gitsafe.git_start(str(bed.repo))
-    assert "GIT_CONFIG_COUNT" in env
+def test_a_program_is_given_the_absolute_entries_of_pythonpath(monkeypatch, given, kept):
+    # platform-checked: the module's skipif leaves Windows out.
+    monkeypatch.setenv("PYTHONPATH", given)
+    assert gitsafe.program_env().get("PYTHONPATH") == kept
 
 
-def test_git_is_asked_when_the_folder_could_be_taken_for_another_repository(bed):
+def asked(folder):
+    """Whether git had to be asked for the folder's configuration (a plain one is read here)."""
+    start = gitsafe.git_start(str(folder))
+    return start is None or "GIT_CONFIG_COUNT" in start["env"]
+
+
+def test_git_is_asked_where_the_folder_could_be_taken_for_another_repository(bed):
+    assert not asked(bed.repo)
     (bed.repo / "HEAD").write_text("", encoding="utf-8")
-    assert "GIT_CONFIG_COUNT" in gitsafe.git_start(str(bed.repo))[1]
+    assert asked(bed.repo)
     (bed.repo / "HEAD").unlink()
-    bed.repo.rename(bed.folder / "a:b")
-    assert "GIT_CONFIG_COUNT" in gitsafe.git_start(str(bed.folder / "a:b"))[1]
+    bed.repo.rename(bed.folder / "a:b")  # no single ceiling directory
+    assert asked(bed.folder / "a:b")
 
 
-def test_a_git_that_does_not_read_the_settings_it_is_given_is_not_used(bed, monkeypatch):
-    """platform-checked: this file is skipped on win32; the mode makes `git` a program."""
-    _filter(bed, ["filter.f.clean", str(bed.program)])
-    old = bed.folder / "bin" / "git"
-    old.parent.mkdir()
-    old.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    old.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{old.parent}:/usr/bin:/bin")
-    assert gitsafe.git_start(str(bed.repo)) is None
+@pytest.mark.parametrize(
+    ("named", "plain"), [(b"moved", True), (b"g\xff", False), ("g\ufffd".encode(), False)]
+)
+def test_a_name_git_reads_as_bytes_is_not_taken_for_the_text_it_decodes_to(bed, named, plain):
+    folder = bed.folder / "moved"
+    text = named.decode("utf-8", "replace")
+    (bed.repo / ".git").rename(folder)
+    if text != "moved":
+        (bed.folder / text).symlink_to(folder)
+    (bed.repo / ".git").write_bytes(b"gitdir: ../" + named + b"\n")
+    assert asked(bed.repo) is not plain
+
+    shutil.copytree(folder, bed.folder / "own")
+    (bed.folder / "own" / "commondir").write_bytes(b"../" + named + b"\n")
+    (bed.repo / ".git").write_bytes(b"gitdir: ../own\n")
+    assert asked(bed.repo) is not plain
 
 
-@pytest.mark.parametrize("name", ["gitdir", "commondir"])
-@pytest.mark.parametrize("raw", [b"g\xff", "g\ufffd".encode()])
-def test_a_repository_named_in_bytes_that_are_no_text_is_not_taken_as_plain(bed, name, raw):
-    """Git reads the bytes; the folder they would be read as here is another one."""
-    (bed.repo / ".git").rename(bed.repo / "g\ufffd")
-    if name == "gitdir":
-        (bed.repo / ".git").write_bytes(b"gitdir: " + raw + b"\n")
-    else:
-        (bed.repo / ".git").mkdir()
-        (bed.repo / ".git" / "commondir").write_bytes(b"../" + raw + b"\n")
-    assert gitsafe._plain_config(str(bed.repo)) is False
+def test_one_hook_event_asks_for_a_configuration_once_and_nothing_else_keeps_an_answer(bed):
+    g(bed.repo, "config", "lfs.repositoryformatversion", "0")
 
+    def count():
+        return int(gitsafe.git_start(str(bed.repo))["env"]["GIT_CONFIG_COUNT"])
 
-def test_one_event_asks_once_per_folder_and_the_next_question_after_it_asks_again(
-    bed, monkeypatch
-):
-    asked = []
-    real = gitsafe._folders_own
-    monkeypatch.setattr(
-        gitsafe, "_folders_own", lambda f, env: asked.append(f) or real(f, env)
-    )
-    g(bed.repo, "config", "lfs.x", "y")
-    with gitsafe.one_event():
-        first = [gitsafe.git_start(str(bed.repo)) for _ in range(3)]
-        gitsafe.git_start(str(bed.folder))
-    assert first[0] == first[1] == first[2]
-    assert asked == [str(bed.repo), str(bed.folder)]
-    # what a server does: no event, and a setting made since is seen
-    g(bed.repo, "config", "filter.f.clean", str(bed.program))
-    _, env = gitsafe.git_start(str(bed.repo))
-    assert "filter.f.clean" in env.values()
-    with gitsafe.one_event():
-        assert "filter.f.clean" in gitsafe.git_start(str(bed.repo))[1].values()
-    assert gitsafe._answers is None
+    def more(name):
+        g(bed.repo, "config", f"filter.{name}.clean", str(bed.program))
+
+    first = count()
+    more("a")
+    second = count()
+    assert second > first
+    gitsafe.keep_git_answers()
+    try:
+        assert count() == second
+        more("b")
+        assert count() == second
+    finally:
+        gitsafe.drop_git_answers()
+    assert count() > second

@@ -6,6 +6,7 @@ compares the two runtimes. Every path is under `tmp_path`: nothing here reads a 
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -503,3 +504,38 @@ def test_a_layer_skill_is_never_called_never_invoked(tmp_path):
     rec = skillreport.build_record(g, NOW, [("bantamkit-user", str(own))])
     never = [f["skills"] for f in rec["findings"] if f["kind"] == "never-invoked"]
     assert ["gen-a"] not in never and ["alpha:a1"] in never
+
+
+EDGES = (
+    Path(__file__).resolve().parents[2]
+    / "tools"
+    / "conformance"
+    / "fixtures"
+    / "skillreport-edges.json"
+)
+
+
+def test_the_j94_9p_respellings_answer_as_before_on_their_edges(tmp_path):
+    # Edge records and what Node answered for them before the respelling (6a773656): mixed and
+    # non-string skills, generated and layer of every shape, a lone surrogate, missing fields.
+    d = json.loads(EDGES.read_text(encoding="utf-8"))
+    assert [skillreport.render_report(r) for r in d["records"]] == d["answers"]["render"]
+    assert [skillreport.surfaceable(r) for r in d["surfaceable"]] == d["answers"]["surfaceable"]
+    assert [skillreport.surface_key(f) for f in d["keys"]] == d["answers"]["keys"]
+    home = tmp_path / "home"
+    (home / ".bantamkit").mkdir(parents=True)
+    states, status = [], []
+    for s in d["states"]:
+        text = json.dumps(s, ensure_ascii=False, separators=(",", ":")) + "\n"
+        (home / ".bantamkit" / "skill-audit.json").write_text(
+            text, encoding="utf-8", errors="surrogatepass"
+        )
+        states.append(skillreport.read_state(home) is not None)
+        # Without the prefix `off; ` (the audit on or off is this host's setting).
+        status.append(skillreport.status_line(home).replace("skill audit: off; ", "skill audit: "))
+    assert [states, status] == [d["answers"]["states"], d["answers"]["status"]]
+    # Where Node throws a TypeError, Python raises one.
+    for fn, rec, _message in d["throws"]:
+        call = skillreport.render_report if fn == "render" else skillreport.surfaceable
+        with pytest.raises(TypeError):
+            call(rec)

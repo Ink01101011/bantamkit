@@ -15,15 +15,17 @@
  * layer holds is dropped before scoring (`pool(..., shadow)`), so the copies bantamkit's own
  * native export writes here never answer twice.
  */
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import { homedir } from 'node:os';
 
 import { BantamError } from '../errors.js';
-import { DUPLICATE, HotIndex, INDEX_DIR_ENV, parseNative } from '../storage/hotindex.js';
+import { DUPLICATE, HotIndex, INDEX_DIR_ENV } from '../storage/hotindex.js';
+import { parseNative } from '../storage/nativefact.js';
 import { cmpCodepoint } from '../pysem.js';
 import type { Fact } from './factfile.js';
 import { asPyOSError, pyJoin, PyOSError } from './pyfs.js';
-import { MemoryStore, oneLine, poolOf, poolWithout, type Pool, type SkippedFact } from './store.js';
+import { MemoryStore, poolOf, poolWithout, type Pool, type SkippedFact } from './store.js';
+import { oneLine } from '../textutil.js';
 
 /** The label the layer's hits carry: `[native] [name] (type) description`. */
 export const NATIVE_LAYER = 'native';
@@ -121,13 +123,13 @@ export class NativeStore {
         fact = this.read(p);
       } catch (e) {
         if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
-        skipped?.push({ file, reason: e.message });
+        if (skipped != null) skipped.push({ file, reason: e.message });
         continue;
       }
       const name = fact.name as string;
       const first = held.get(name);
       if (first !== undefined) {
-        skipped?.push({ file, reason: `${DUPLICATE} '${name}': ${first} holds it` });
+        if (skipped != null) skipped.push({ file, reason: `${DUPLICATE} '${name}': ${first} holds it` });
         continue;
       }
       held.set(name, file);

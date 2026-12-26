@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,8 @@ from bantamkit import docread
 from bantamkit.docread import TEXT_MAX_BYTES, extract
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+# The constants and the reasons for them are written there, once for both runtimes.
+READER = SRC.parents[1] / "runtime-ts" / "src" / "docread.ts"
 
 
 class monkeyed:
@@ -112,7 +115,7 @@ def test_the_workbook_budget_is_the_documents_and_not_one_sheets(tmp_path):
             ("Second", "worksheets/sheet2.xml", wide),
         ],
     )
-    with monkeyed(docread, "XLSX_MAX_TEXT_BYTES", 10):
+    with monkeyed(docread._g, "XLSX_MAX_TEXT_BYTES", 10):
         doc = extract(path)
     assert [(p.name, p.rows) for p in doc.parts] == [
         ("First", ("abcde", "abcde")),
@@ -146,7 +149,7 @@ def test_the_workbook_budget_has_its_own_name_and_can_move_alone():
     things (bytes read off a disk, bytes rendered out of a container), and a bar that varies
     one must not silently be varying the other."""
     assert docread.XLSX_MAX_TEXT_BYTES == 16 * 1024 * 1024
-    source = (SRC / "bantamkit" / "docread.py").read_text(encoding="utf-8")
+    source = READER.read_text(encoding="utf-8")
     assert "XLSX_MAX_TEXT_BYTES = 16 * 1024 * 1024" in source
     assert "XLSX_MAX_TEXT_BYTES = TEXT_MAX_BYTES" not in source
 
@@ -161,7 +164,7 @@ def test_an_html_file_is_read_to_the_ceiling_and_says_how_much_it_left(tmp_path)
     path = tmp_path / "big.html"
     path.write_bytes(("<html><body><p>first</p>" + "<p>row</p>\n" * 12).encode())
     size = path.stat().st_size
-    with monkeyed(docread, "TEXT_MAX_BYTES", size - 40):
+    with monkeyed(docread._g, "TEXT_MAX_BYTES", size - 40):
         doc = extract(path)
     assert doc.kind == "html"
     assert doc.parts[0].rows[0] == "first"
@@ -176,7 +179,7 @@ def test_an_mhtml_archive_is_read_to_the_ceiling_and_says_how_much_it_left(tmp_p
     unbounded too, in its own spelling — the whole file goes into the MIME parser."""
     path = write_mhtml(tmp_path / "big.mht")
     size = path.stat().st_size
-    with monkeyed(docread, "TEXT_MAX_BYTES", size - 100):
+    with monkeyed(docread._g, "TEXT_MAX_BYTES", size - 100):
         doc = extract(path)
     assert doc.kind == "mhtml"
     assert [(o.subject, o.count, o.size, o.what) for o in doc.omissions][0] == (
@@ -192,7 +195,7 @@ def test_the_cap_is_stated_before_what_was_seen_underneath_it(tmp_path):
     tally counts what the reader met *within* the cap, so a caller who reads that tally without
     the cap above it has read a number that is quietly a lower bound."""
     path = write_mhtml(tmp_path / "big.mht")
-    with monkeyed(docread, "TEXT_MAX_BYTES", path.stat().st_size - 1):
+    with monkeyed(docread._g, "TEXT_MAX_BYTES", path.stat().st_size - 1):
         doc = extract(path)
     assert [o.subject for o in doc.omissions] == [docread.OMIT_SIZE_CAP, docread.OMIT_MEDIA]
 
@@ -245,7 +248,7 @@ def test_a_method_this_reader_cannot_rebind_is_contained_not_an_import_error(mon
 
         return goahead
 
-    monkeypatch.setattr(docread.html.parser.HTMLParser, "goahead", closed_over())
+    monkeypatch.setattr(docread._htmlparser312.HTMLParser, "goahead", closed_over())
     assert docread._with_bounded_unescape("goahead") is None
 
 
@@ -267,11 +270,20 @@ def test_the_fallback_to_the_whole_markup_cap_is_observable():
 
 def test_the_package_still_imports_when_the_method_is_gone(tmp_path):
     """The claim is "the package imports", so it is proved by IMPORTING it — in a fresh
-    interpreter with `HTMLParser.goahead` deleted before `bantamkit.docread` is loaded.
+    interpreter with `HTMLParser.goahead` deleted before `bantamkit.docread` is loaded (the
+    vendored 3.12.13 parser's, `_htmlparser312`, which the reader subclasses since G8 DH1).
     In-process this would prove nothing: this module is already imported."""
     script = (
-        "import html.parser\n"
-        "del html.parser.HTMLParser.goahead\n"
+        # The vendored module is loaded under its own name WITHOUT importing the package first
+        # (`bantamkit/__init__` reaches `docread`), and the method deleted before the reader is.
+        "import importlib.util, os, sys\n"
+        "where = importlib.util.find_spec('bantamkit').submodule_search_locations[0]\n"
+        "spec = importlib.util.spec_from_file_location('bantamkit._htmlparser312', "
+        "os.path.join(where, '_htmlparser312.py'))\n"
+        "parser = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = parser\n"
+        "spec.loader.exec_module(parser)\n"
+        "del parser.HTMLParser.goahead\n"
         "import bantamkit.docread as d\n"
         "print(d.HTML_UNESCAPE_BOUNDED)\n"
     )
@@ -411,7 +423,7 @@ def test_the_shared_string_table_is_the_same_door_one_call_earlier(tmp_path):
     member this reader cannot do without: the two here, `workbook.xml`, its rels, and
     `word/document.xml`."""
     path = tmp_path / "shared.xlsx"
-    with monkeyed(docread, "ZIP_MEMBER_MAX_BYTES", 512):
+    with monkeyed(docread._g, "ZIP_MEMBER_MAX_BYTES", 512):
         write_xlsx(
             path,
             [("S", "worksheets/sheet1.xml", row(cell("A1", "0", kind="s")))],
@@ -438,7 +450,7 @@ def test_a_word_document_part_is_bounded_by_the_same_member_ceiling(tmp_path):
     memory is spent, and because the rendering of an OOXML part can never exceed the bytes of
     the part: 40 MB of text needs 40 MB of `<w:t>` to come out of."""
     path = tmp_path / "big.docx"
-    with monkeyed(docread, "ZIP_MEMBER_MAX_BYTES", 256):
+    with monkeyed(docread._g, "ZIP_MEMBER_MAX_BYTES", 256):
         write_docx(path, "<w:p><w:r><w:t>%s</w:t></w:r></w:p>" % ("y" * 400))
         with zipfile.ZipFile(path) as z:
             declared = z.getinfo("word/document.xml").file_size
@@ -472,7 +484,7 @@ def test_a_member_that_declares_less_than_it_holds_cannot_slip_past_the_gate(tmp
     path.write_bytes(bytes(raw))
     with zipfile.ZipFile(path) as z:
         assert z.getinfo("xl/worksheets/sheet1.xml").file_size == 10
-    with monkeyed(docread, "ZIP_MEMBER_MAX_BYTES", 512):
+    with monkeyed(docread._g, "ZIP_MEMBER_MAX_BYTES", 512):
         with pytest.raises(docread.DocumentReadError) as caught:
             extract(path)
     assert str(caught.value).startswith(
@@ -486,7 +498,7 @@ def test_the_member_ceiling_has_its_own_name_and_the_workbook_budget_no_longer_o
     was already bounded is gone. That sentence was false for the whole life of the (v) closure
     and it is the reason the parse was never looked at."""
     assert docread.ZIP_MEMBER_MAX_BYTES == 16 * 1024 * 1024
-    source = (SRC / "bantamkit" / "docread.py").read_text(encoding="utf-8")
+    source = READER.read_text(encoding="utf-8")
     assert "ZIP_MEMBER_MAX_BYTES = 16 * 1024 * 1024" in source
     # The false clause is gone as a CLAIM. It survives only inside the correction that names
     # it false, which is the record of why (v) shipped half-closed and is worth keeping.
@@ -533,7 +545,7 @@ def test_an_html_refusal_reached_under_the_cap_says_the_reader_stopped_early(tmp
     markup = b"<html><script>/*" + b"a" * 4000 + b"*/</script><p>the only sentence</p></html>"
     path.write_bytes(markup)
     size = path.stat().st_size
-    with monkeyed(docread, "TEXT_MAX_BYTES", size - 40):
+    with monkeyed(docread._g, "TEXT_MAX_BYTES", size - 40):
         with pytest.raises(docread.DocumentReadError) as caught:
             extract(path)
     assert str(caught.value) == (
@@ -577,7 +589,7 @@ def test_an_mhtml_refusal_under_the_cap_keeps_the_media_tally_too(tmp_path):
     I can read" and "this file holds one embedded object and I stopped before the text"."""
     path = write_mhtml(tmp_path / "big.mht")
     size = path.stat().st_size
-    with monkeyed(docread, "TEXT_MAX_BYTES", 200):
+    with monkeyed(docread._g, "TEXT_MAX_BYTES", 200):
         with pytest.raises(docread.DocumentReadError) as caught:
             extract(path)
     assert str(caught.value) == (
@@ -671,8 +683,210 @@ def test_the_one_number_principle_names_every_container_it_now_covers():
     """The principle is a comment in shipped source and it was overclaiming — it listed the
     containers that cap and left out the ones that did not. Held as a source assertion because
     a false comment is what let (v) and (k) both ship half-closed."""
-    source = (SRC / "bantamkit" / "docread.py").read_text(encoding="utf-8")
-    principle = source[source.index("OMIT_SIZE_CAP = ") - 1400 : source.index("OMIT_SIZE_CAP = ")]
+    source = READER.read_text(encoding="utf-8")
+    end = source.index("OMIT_SIZE_CAP = ")
+    principle = source[end - 1900 : end]
     assert "one number and not one per container" in principle
     for named in ("`.doc`", "`.rtf`", "textutil", "ZIP_MEMBER_MAX_BYTES"):
         assert named in principle, named
+
+
+# ------------------------------------------------ J105-PT106: the reader review's findings
+
+
+def _package(path: Path, members: dict) -> Path:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return path
+
+
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def _wdoc(body: str) -> str:
+    return f'<w:document xmlns:w="{_W}"><w:body>{body}</w:body></w:document>'
+
+
+def test_an_optional_member_past_the_ceiling_is_not_opened(tmp_path):
+    pad = " " * docread.ZIP_MEMBER_MAX_BYTES
+    rels = f'<Relationships><Relationship Target="media/a.png"/>{pad}</Relationships>'
+    doc = extract(_package(tmp_path / "big-rels.docx", {
+        "word/document.xml": _wdoc("<w:p><w:r><w:t>one</w:t></w:r></w:p>"),
+        "word/_rels/document.xml.rels": rels,
+        "word/media/a.png": "x",
+    }))
+    assert doc.parts[0].omissions == ()
+    assert [o.subject for o in doc.omissions] == [docread.OMIT_MEDIA]
+    workbook = tmp_path / "big-styles.xlsx"
+    styles = (
+        f'<styleSheet xmlns="{_S}"><cellXfs><xf numFmtId="14"/></cellXfs>{pad}</styleSheet>'
+    )
+    styled = row(cell("A1", 7).replace("<c ", '<c s="0" '))
+    write_xlsx(workbook, [("S", "worksheets/a.xml", styled)], extra={"xl/styles.xml": styles})
+    assert extract(workbook).parts[0].omissions == ()
+
+
+def _nested(tmp_path, name: str, depth: int, inner: str) -> Path:
+    body = "<w:p>" * depth + inner + "</w:p>" * depth
+    return _package(tmp_path / name, {"word/document.xml": _wdoc(body)})
+
+
+def test_nested_paragraphs_cannot_copy_one_text_without_bound(tmp_path):
+    doc = extract(_nested(tmp_path, "nested.docx", 256, f"<w:r><w:t>{'X' * 70000}</w:t></w:r>"))
+    assert doc.text_bytes <= 16 * 1024 * 1024 + 70256
+    (omission,) = doc.omissions
+    assert (omission.subject, omission.count) == (docread.OMIT_SIZE_CAP, 16)
+    assert omission.what.startswith("256 paragraphs in this document;")
+
+
+def test_nested_empty_paragraphs_are_not_walked_in_quadratic_time(tmp_path):
+    doc = extract(_nested(tmp_path, "deep.docx", 20000, "<w:r><w:t>x</w:t></w:r>"))
+    (omission,) = doc.omissions
+    assert 0 < doc.parts[0].row_count < 20000
+    assert omission.count == 20000 - doc.parts[0].row_count
+
+
+def test_a_text_box_keeps_the_rows_word_structure_gives(tmp_path):
+    box = "<w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent>"
+    anchor = f"<w:p><w:r><w:t>anchor </w:t></w:r><w:r><w:pict>{box}</w:pict></w:r></w:p>"
+    path = _package(tmp_path / "box.docx", {"word/document.xml": _wdoc(anchor)})
+    doc = extract(path)
+    assert doc.parts[0].rows == ("anchor box", "box")
+    assert doc.omissions == ()
+
+
+def test_a_long_row_number_and_many_runs_are_not_concatenated_piece_by_piece(tmp_path, monkeypatch):
+    """A 16,000-digit `r` was joined onto a column name for every cell, and a string of many
+    runs was built a run at a time: both cost the square of the file."""
+    from bantamkit._generated import docread as generated
+
+    built: list[int] = []
+    real = getattr(generated, "_js_cat", None)
+
+    def counted(a, b):
+        out = real(a, b)
+        built.append(len(out))
+        return out
+
+    monkeypatch.setattr(generated, "_js_cat", counted, raising=False)
+    number = "2" * 16000
+    runs = "<r><t>abcdef</t></r>" * 2000
+    cells = cell("A1", 7) * 50
+    path = tmp_path / "long.xlsx"
+    inline = row(f'<c t="inlineStr"><is>{runs}</is></c>')
+    write_xlsx(path, [("S", "worksheets/a.xml", row(cells, index=number) + inline)])
+    doc = extract(path)
+    assert doc.parts[0].rows == ("7", "abcdef" * 2000)
+    assert sum(built) < 1_000_000
+
+
+def test_the_last_column_holds_for_cells_without_a_reference(tmp_path):
+    path = tmp_path / "wide-fallback.xlsx"
+    write_xlsx(path, [("S", "worksheets/a.xml", row("<c/>" * 16384 + "<c><v>7</v></c>"))])
+    part = extract(path).parts[0]
+    assert part.rows[0].endswith("\t7")
+    said = [(o.subject, o.count, o.where) for o in part.omissions]
+    assert said == [(docread.OMIT_UNPLACED_CELL, 1, ("XFE",))]
+
+
+_ONE = _wdoc("<w:p><w:r><w:t>one</w:t></w:r></w:p>")
+
+
+def _said(path: Path) -> str:
+    try:
+        return "\n".join(extract(path).parts[0].rows)
+    except docread.DocumentReadError as error:
+        return str(error)
+
+
+def _declaring(path: Path, text: str, method: int, past: int) -> Path:
+    """`word/document.xml` holding `text` and `past` spaces, declaring `text` and no more."""
+    with zipfile.ZipFile(path, "w", method) as zf:
+        zf.writestr("word/document.xml", text + " " * past)
+    out = bytearray(path.read_bytes())
+    central = out.index(b"PK\x01\x02")
+    for crc in (14, central + 16):
+        struct.pack_into("<I", out, crc, zlib.crc32(text.encode()))
+        struct.pack_into("<I", out, crc + 8, len(text.encode()))
+    path.write_bytes(out)
+    return path
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_a_member_that_unpacks_far_past_what_it_declares_is_refused_by_that_name(tmp_path, method):
+    long = _declaring(tmp_path / "short.docx", _ONE, method, docread.ZIP_MEMBER_MAX_BYTES)
+    assert _said(long) == (
+        "short.docx is a zip but its word/document.xml is damaged (File 'word/document.xml' "
+        f"declares {len(_ONE)} bytes and unpacks to more than 16777216), so this reader cannot "
+        "read it"
+    )
+    assert _said(_declaring(tmp_path / "near.docx", _ONE, method, 1000)) == "one"
+
+
+@pytest.mark.parametrize(
+    "flag, feature",
+    [(0x20, "compressed patched data (flag bit 5)"), (0x41, "strong encryption (flag bit 6)")],
+)
+def test_patched_data_and_strong_encryption_are_named(tmp_path, flag, feature):
+    path = _package(tmp_path / "flag.docx", {"word/document.xml": _ONE})
+    out = bytearray(path.read_bytes())
+    out[out.index(b"PK\x01\x02") + 8] |= flag
+    out[6] |= flag
+    path.write_bytes(out)
+    assert _said(path) == (
+        f"flag.docx is a zip but its word/document.xml uses {feature}, "
+        "which this reader cannot decompress"
+    )
+
+
+def test_an_lzma_member_with_broken_options_is_the_readers_refusal(tmp_path):
+    path = tmp_path / "options.docx"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_LZMA) as zf:
+        zf.writestr("word/document.xml", _ONE)
+    out = bytearray(path.read_bytes())
+    out[30 + len("word/document.xml") + 4] = 0xFF
+    path.write_bytes(out)
+    assert _said(path) == (
+        "options.docx is a zip but its word/document.xml is damaged "
+        "(Invalid or unsupported options), so this reader cannot read it"
+    )
+
+
+@pytest.mark.parametrize(
+    "kind, head", [("rtf", b"{\\rtf1 abcdef}"), ("doc", bytes.fromhex("d0cf11e0a1b11ae1"))]
+)
+def test_the_read_handler_reads_a_doc_and_an_rtf(tmp_path, monkeypatch, kind, head):
+    """The dormant handler (`bantamkit_read`) reached `extract_textutil`, whose `Document` the
+    generated reader could not read."""
+    from crabpot_runtime import _JsMap
+
+    from bantamkit._generated import docread as generated
+    from bantamkit._generated import statetools
+
+    def converted(exe, args, *_):
+        out = b"Type: RTF" if "-info" in args else b"abcdef\n"
+        return {"status": 0, "stdout": out, "stderr": b"", "failed": ""}
+
+    path = tmp_path / f"a.{kind}"
+    path.write_bytes(head)
+    monkeypatch.setattr(generated, "doc_run_textutil", converted)
+    monkeypatch.setattr(docread, "TEXTUTIL", sys.executable)
+    for part in (None, "document"):
+        args = {
+            "text": lambda *_: str(path),
+            "optionalText": lambda *_, part=part: part,
+            "integer": lambda *_: None,
+        }
+        answer = statetools._bantamkit_read(args, {"state": _JsMap()})
+        assert answer["outcome"] in ("manifest", "page")
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_the_overrun_ceiling_is_exact(tmp_path, method):
+    room = docread.ZIP_MEMBER_MAX_BYTES - len(_ONE.encode())
+    assert _said(_declaring(tmp_path / "at.docx", _ONE, method, room)) == "one"
+    for past in range(1, 4):
+        said = _said(_declaring(tmp_path / f"past{past}.docx", _ONE, method, room + past))
+        assert "unpacks to more than 16777216" in said, (past, said)

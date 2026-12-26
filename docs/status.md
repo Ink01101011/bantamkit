@@ -30,17 +30,17 @@ declares `claude/channel`.
 |---|---|---|
 | `bantamkit_status` (tool) | the model | the report below, as the tool result |
 | `bantamkit_status` (prompt) | **a person** — a slash command in the host's own menu | the report, plus one instruction line, as a `user` message |
-| `skill_audit` (prompt, #205) | **a person** — `/mcp__bantamkit__skill_audit` in Claude Code | the skill audit report and a proposed `settings.json` diff, as a `user` message — never applied ([skill-audit.md](skill-audit.md#as-a-command-and-on-a-schedule)) |
+| `skill_audit` (prompt, #205) | **a person** — `/mcp__bantamkit__skill_audit` in Claude Code | the skill audit report and a proposed `settings.json` diff, as a `user` message — never applied ([skill-audit.md](skill-audit.md#as-a-command-and-on-a-schedule-205-job73)) |
 | `skill_propose` (prompt, #206) | **a person** — `/mcp__bantamkit__skill_propose [action] [target] [level]` in Claude Code | the skill proposals, the skills waiting on the person and the installed skills, or the answer to one action (approve, reject, undo, promote, demote), as a `user` message ([skills.md](skills.md#the-command-skill_propose)) |
 | the degraded footer | nobody — it rides on other tools' results | one line, **only when something is wrong** |
 
 A tool is what the model can call; a prompt is what a person can invoke. `prompts/list` was
 empty on both runtimes while both advertised `hasPrompts: true`, so the prompt is a new
-surface rather than an addition to an existing list. Since #205 (job73) `prompts/list` holds two
+surface rather than an addition to an existing list. Since #205 `prompts/list` holds two
 prompts, `bantamkit_status` then `skill_audit`, in that order on both runtimes; an unknown name is
 still refused with `Unknown prompt: <name>` and `-32602`. The table keeps its title: the
 `skill_audit` prompt is not a status surface, it is listed here because it shares the prompt list.
-**Amendment, 2026-10-28 (#206, job73 C14):** `prompts/list` now holds three prompts,
+**Amendment, 2026-10-28 (#206):** `prompts/list` now holds three prompts,
 `bantamkit_status`, `skill_audit`, then `skill_propose`, in that order on both runtimes
 (`SERVED_PROMPTS = 3`). `skill_propose` is not a status surface either.
 
@@ -57,7 +57,7 @@ both runtimes, over stdio, `tools/call bantamkit_status`, in a scratch `HOME` wi
 `BANTAMKIT_INDEX_DIR=<scratch>/index`, against a two-fact project store
 (`BANTAMKIT_RETENTION=off BANTAMKIT_SKILL_AUDIT=off TMPDIR=<scratch> node
 .shiftwork/notes-job67/J67-7-probe.mjs <node|py> status`). Previously captured at `f780012`
-(J69-8) and `1928ae0`. The two captures are byte-identical except the `build` digest on
+ and `1928ae0`. The two captures are byte-identical except the `build` digest on
 line 2, which [porting.md](porting.md) already rules divergent, the version spelling on line 2
 (`0.37.0-beta.2` on the port, the PEP 440 `0.37.0b2` on the reference), and the store id in
 the `usage ledger` path, which hashes the scratch directory; the scratch directory is shown as
@@ -73,7 +73,7 @@ record last held — a scratch `HOME` has no record, so it says `update: never c
 ```
 bantamkit Active 🟢
 version 0.37.0-beta.2, build sha256:7d76bc782599961f1e8037ec9a8c59850098e93d1b9c8d7e6855090d9510c896
-serving 16 tools, 3 prompts, 2 resource templates
+serving 22 tools, 3 prompts, 2 resource templates
 memory: 2 facts in the project store, index 87 of 24000 bytes; bound to <project>/.bantamkit/memory
 event log: off
 update: never checked.
@@ -87,9 +87,11 @@ usage ledger: <home>/.bantamkit/usage/c79e5e6f461683a2.jsonl (0 lines, 0 skipped
 queries: 0 of 2 facts
 skill audit: off; never ran; usage adapter none
 skills: off; miner never ran; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)
+reply-native: off
 ```
 
-(The Node capture. With `BANTAMKIT_RETENTION` unset the retention line reads
+(The Node capture; the `reply-native:` line is newer than it and was added from a run of the
+Python server. With `BANTAMKIT_RETENTION` unset the retention line reads
 `retention: last ran never; refused 0`, and with `BANTAMKIT_SKILL_AUDIT` unset the `skill audit`
 line reads `skill audit: never ran; usage adapter none` — this scratch `HOME` has no `~/.claude`, so the
 Null adapter answers — and the last line drops its `off; ` too:
@@ -102,7 +104,7 @@ When something is wrong, line 1 changes and a block is appended:
 ```
 bantamkit Degraded 🟠
 version 0.37.0-beta.2, build sha256:7d76bc782599961f1e8037ec9a8c59850098e93d1b9c8d7e6855090d9510c896
-serving 16 tools, 3 prompts, 2 resource templates
+serving 22 tools, 3 prompts, 2 resource templates
 memory: 2 facts in the project store, index 87 of 70 bytes; bound to <project>/.bantamkit/memory
 event log: off
 update: never checked.
@@ -116,13 +118,14 @@ usage ledger: <home>/.bantamkit/usage/5d0bab52f9bbee88.jsonl (0 lines, 0 skipped
 queries: 0 of 2 facts
 skill audit: off; never ran; usage adapter none
 skills: off; miner never ran; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)
+reply-native: off
 1 problem:
 - the memory index is 87 bytes of a 70-byte budget, so it is full and every save is refused until it is compacted — archive or shorten facts with `bantamkit-memory compact`.
 ```
 
-(It is the same 2026-10-27 capture with `--index-budget 70`; the Node spelling of the remedy is shown, the
-reference names `python -m bantamkit.memory compact` — the `index-budget-low` row of
-[porting.md](porting.md).)
+(It is the same 2026-10-27 capture with `--index-budget 70`. Both runtimes name
+`bantamkit-memory compact` since J103-A1; the reference named `python -m bantamkit.memory compact`
+before — the `index-budget-low` row of [porting.md](porting.md).)
 
 Field by field:
 
@@ -135,21 +138,21 @@ Field by field:
 | 4 `facts` | `facts/*.md` in the **writable project store only** | `the project store could not be read` when it cannot be listed — never `0 facts` |
 | 4 `index` | `stat(<store>/index.md).st_size` | `0` when the file is absent, the literal `unreadable` on any other `OSError` |
 | 4 `budget` | `store.index_budget` | |
-| 4 `bound to` | `store.root` of the writable project layer | the absolute path of the store the line counts (job65, #142) — an ancestor's store or `~/.bantamkit/memory` picked up by the walk is named, not passed off as the project's own |
+| 4 `bound to` | `store.root` of the writable project layer | the absolute path of the store the line counts (#142) — an ancestor's store or `~/.bantamkit/memory` picked up by the walk is named, not passed off as the project's own |
 | 5 | `log.enabled` | `on` / `off` |
 | 6 | `updatecheck.update_line(version)` | one of **five** sentences, read off `<homedir>/.bantamkit/update-check.json`. Never absent — there is no silent state. See below. |
-| 7 `storage` | `storage.tiers.tiers(home, cwd)` | `storage: core on; hooks on\|off; host data on\|off` (#204, S2; job69 J69-7) — see the amendment below |
+| 7 `storage` | `storage.tiers.tiers(home, cwd)` | `storage: core on; hooks on\|off; host data on\|off` (#204, S2) — see the amendment below |
 | `index` | one per memory layer whose `facts/` is a directory | `index facts <layer kind>: <n> doc(s), <bytes> bytes, persisted\|in-memory` |
-| `logs` | `~/.bantamkit/hooks/hook-log.jsonl`, `~/.bantamkit/usage/*.jsonl`, `~/.bantamkit/touch/*.jsonl` | `logs: hook-log <bytes> (<n> rotated, <n> skipped)`, then one `logs: usage/* <n> file(s) <bytes> (<r> rotated, <s> skipped)` and one `logs: touch/* …` line per family that has a log (job78); with `detail: true`, `logs: <name> <bytes> (<n> rotated, <n> skipped)` per log instead; `logs: none` when there is no log |
+| `logs` | `~/.bantamkit/hooks/hook-log.jsonl`, `~/.bantamkit/usage/*.jsonl`, `~/.bantamkit/touch/*.jsonl` | `logs: hook-log <bytes> (<n> rotated, <n> skipped)`, then one `logs: usage/* <n> file(s) <bytes> (<r> rotated, <s> skipped)` and one `logs: touch/* …` line per family that has a log; with `detail: true`, `logs: <name> <bytes> (<n> rotated, <n> skipped)` per log instead; `logs: none` when there is no log |
 | `retention` | `~/.bantamkit/retention.json`, `BANTAMKIT_RETENTION` | `retention: [off; ]last ran <iso>\|never; refused <n>` |
 | `skill audit` | `~/.bantamkit/skill-audit.json`, `BANTAMKIT_SKILL_AUDIT` (#205, job73 A4; the LAST line, after `queries`) | `skill audit: [off; ]never ran; usage adapter <claude-code\|none>`, `…the last record is unreadable; the next run recomputes it`, `…last ran <ts>; no report — <error>`, or `…last ran <ts> on <host>; <n> skill(s)[ (<k> in bantamkit's [skill] layer only, not in the bytes)], <b> catalogue bytes; findings <h> high, <m> medium, <l> low; <usage clause>`. The `<usage clause>` is one of `usage: none — <host> has no usage adapter, so nothing is called never-invoked`, `usage over <d> days (a proposed change needs 30)` or `usage over 30 days; <n> change(s) proposed`. The `off; ` prefix reads the AUDIT switch, not retention's. Never a condition |
 | `skills` | `~/.bantamkit/skill-proposals.json`, `~/.bantamkit/skills-state.json`, `BANTAMKIT_SKILL_AUDIT`, `BANTAMKIT_SKILL_AUTO`, `BANTAMKIT_LLM_URL`/`BANTAMKIT_LLM_MODEL`, the client's `sampling` capability (#206, job73 C9/C13b; the LAST line, after `skill audit`) | `skills: [off; ]<miner>; drafter <d>; <auto>`. `<miner>` is `miner never ran`, `miner refused: <sentence>` (the proposals file exists but is not a version-1 proposals file; it is never overwritten), `miner failed at <ts>: <error>` (`OSError` for any filesystem error, else the error's class name), or `mined <ts> in <ms> ms; <n> pending, <a> of 5 auto-installed live, <q> promoted` (`?` for `a` and `q` when the state file is unreadable). `<d>` is `sampling` (the client declared it), `endpoint <model>` (`BANTAMKIT_LLM_URL` and `BANTAMKIT_LLM_MODEL` both set) or `host agent`. `<auto>` is `auto on` or `auto off (BANTAMKIT_SKILL_AUTO=on to opt in)`, off by default in 0.37.0 ([skills.md](skills.md#the-switches)). The `off; ` prefix reads the MINER's switch, which is `BANTAMKIT_SKILL_AUDIT`. Never a condition |
 | `reply-native` | `~/.bantamkit/hooks/reply-native.json`, which the reply-native hook writes (#292; the LAST line, after `skills`) | `reply-native: off` (no state file); `reply-native: the last record is unreadable`; `reply-native: <mode>[ <lang>]; last <event> at <ts>: injected <parts> (<n> bytes)` (`<mode>` is `latest` or `fixed`, `<lang>` shown for `fixed` only, `<parts>` joined with `+`, e.g. `core+th`); `reply-native: <mode>[ <lang>]; last <event> at <ts>: nothing injected (<reason>)` with reason `english`, `asset-missing`, `over-budget`, `invalid-lang` (a repeat prompt under an invalid `BANTAMKIT_REPLY_LANG`, whose parts are already in the window), or `nothing to inject`; any form ends `; BANTAMKIT_REPLY_LANG=<raw> invalid, fell back to latest` when the hook saw an invalid language. Read from `~/.bantamkit/hooks/reply-native.json`, which the hook writes, never from the server's own environment. Never a condition: it cannot flip line 1. See `docs/hooks.md`, *Reply-native (#292)*. |
 | `read-repaired` | `Memory.repaired` (#199 Task 6) | `read-repaired: <n> this process` |
-| `usage ledger` | the first layer's `~/.bantamkit/usage/<store id>.jsonl`, and the process's missed-append count for that path (J68-10) | `usage ledger: <path> (<lines> lines, <skipped> skipped)`; `, <missed> missed writes` is added before the `)` only when an append could not be written — see `docs/memory.md`, *Recall by meaning* |
+| `usage ledger` | the first layer's `~/.bantamkit/usage/<store id>.jsonl`, and the process's missed-append count for that path | `usage ledger: <path> (<lines> lines, <skipped> skipped)`; `, <missed> missed writes` is added before the `)` only when an append could not be written — see `docs/memory.md`, *Recall by meaning* |
 | problems | one `- ` line per condition, worst first | |
 
-**Amendment, 2026-10-16 (#204, job69 J69-7): the storage block.** "Exactly six lines when
+**Amendment, 2026-10-16 (#204): the storage block.** "Exactly six lines when
 healthy" is now six plus the storage block, which follows line 6 so that no earlier line moved,
 and precedes the problem block, which is still appended last. On an MCP-only host (no hook, no
 native directory, no log, no retention record) and a store with facts it is four lines:
@@ -173,7 +176,7 @@ None of this is a condition: it never flips line 1, never enters `degraded_condi
 never rides the footer. Both runtimes print the same bytes; `tools/conformance/suites/storage-tiers.mjs`
 compares them on four host profiles, and the `wire` status sessions compare the block too.
 
-**Amendment, 2026-11-05 (job78): one `logs:` line per family, and `detail`.** A long-lived home
+**Amendment, 2026-11-05: one `logs:` line per family, and `detail`.** A long-lived home
 holds one usage ledger per store and one touch log per repo, and the block printed a line for
 each — thousands on a busy machine. By default every `usage/<id>` ledger now folds into one line
 and every `touch/<id>` log into another, after `hook-log`, which keeps its own line:
@@ -201,7 +204,7 @@ One of exactly five sentences, byte-identical across the runtimes, named constan
 | state | the sentence |
 |---|---|
 | `never` | `update: never checked.` |
-| `available` | ``update: {program} {installed} is running; the package index has {latest} — run `{command}`, then reconnect the host.`` — `{command}` is the running interpreter, absolute and quoted (job66, #171; it was the bare `{program} --update`, on nobody's PATH under a GUI host): `"<sys.executable>" -m bantamkit.mcpserver --update` on the reference, `"<process.execPath>" "<dist/cli.js>" --update` on the port (`docs/porting.md`) |
+| `available` | ``update: {program} {installed} is running; the package index has {latest} — run `{command}`, then reconnect the host.`` — `{command}` is the running interpreter, absolute and quoted (job66, #171; it was the bare `{program} --update`, on nobody's PATH under a GUI host): `"<sys.executable>" -E -P -m bantamkit.mcpserver --update` on the reference (without `-E` where `PYTHONPATH` is what finds the package), `"<process.execPath>" "<dist/cli.js>" --update` on the port (`docs/porting.md`) |
 | `current` | `update: {program} {installed} is current as of {date}.` |
 | `ahead` | `update: {program} {installed} is ahead of the package index, which has {latest}.` |
 | `unreadable` | `update: the update record could not be read.` |
@@ -212,7 +215,7 @@ either could not be identical on both sides. `{date}` is the `YYYY-MM-DD` **pref
 `checked_at`, sliced rather than rendered, so a machine set to another locale does not make
 the two runtimes disagree.
 
-**AMENDED 2026-09-21 (job62, J62-13): *which* `checked_at`.** The record carries two kinds —
+**AMENDED 2026-09-21: *which* `checked_at`.** The record carries two kinds —
 an entry's own, meaning "when THAT registry answered", and the record's, meaning "when a
 writer refreshed the record as a whole". This line takes the entry's when the entry it reads
 carries one, and the record's otherwise. It used to take the record's always, so a writer
@@ -223,16 +226,16 @@ whatever was selected: a per-key stamp that is present and unparseable makes the
 table: [hooks.md](hooks.md), *Two stamps, and which one dates which number*.
 
 **Nothing on this path reaches the network, and nothing here has a TTL.** The line is
-decided from one file, opened once, inside `status_report`. A writer outside both runtimes
-puts the number there — the SessionStart hook's detached probe ([hooks.md](hooks.md)) and
-`--update` out of the answer it already fetched. The comparison is between the version that
+decided from one file, opened once, inside `status_report`. Two writers
+put the number there: the SessionStart hook's detached probe ([hooks.md](hooks.md)) and
+`--update`, out of the answer it already fetched. The comparison is between the version that
 is *running* and the version the record last saw, so an old record cannot manufacture a
 false "you are stale": if the operator updated since, running ≥ recorded and the line goes
 quiet by itself.
 
 **A read creates nothing** — not the file, not the `.bantamkit` directory around it — and
 the path resolves against the home directory and never a cwd, because a cwd-relative
-`.bantamkit` is a memory store (J54-3). Both halves are pinned by the conformance suite,
+`.bantamkit` is a memory store. Both halves are pinned by the conformance suite,
 per side.
 
 **Which registry the record is read from is the one deliberate difference**, and it costs a
@@ -289,7 +292,8 @@ One shape always, including for a single condition. It reaches the two kinds of 
 differently, because a JSON result has no margin to write in:
 
 * **prose replies** (`memory_save`, `memory_recall`): `reply + "\n\n" + notice`.
-* **structured replies** (`validate_json`, the four `shiftwork_*`, `work_plan`,
+* **structured replies** (`validate_json`, the six `workflow_*` and the five old `shiftwork_*`
+  names, `work_plan`,
   `build_identity`): a
   `"bantamkit_degraded"` key carrying the same string, **last** in key order and present
   only when non-empty. All seven advertise `additionalProperties: true`, so a key that comes
@@ -318,7 +322,7 @@ spells out the first one.
 | 4 | `event-log-unwritable` | the log is on and `record` has already swallowed an `OSError` | `BANTAMKIT_EVENT_LOG` pointed under a regular file |
 | 5 | `install-source-missing` | this install records an origin path on this machine (`install_shape` is `local-file`, `linked` or `ephemeral`) and that path is **gone** — not merely unreadable | building a real `.dist-info` with a `direct_url.json` naming an archive that was never created, or a real `node_modules/.package-lock.json` with a `file:` `resolved` pointing at one |
 
-Row 3 has two sentences (job65, #186). In the 90 % band, below the budget: `the memory index is
+Row 3 has two sentences (#186). In the 90 % band, below the budget: `the memory index is
 <size> bytes of a <budget>-byte budget, so the next save is close to being refused — archive or
 shorten facts with <command>.` At or over the budget, where no save that adds a byte can land:
 `…, so it is full and every save is refused until it is compacted — …`. Measured with
@@ -398,7 +402,7 @@ answers differ between the runtimes by ecosystem and each difference costs a row
 
 ### Amendment, 2026-09-19 — the update line is NOT a sixth condition (J57-3)
 
-**There are still five conditions.** A newer version existing on a package index is not a
+**A newer version is no condition.** A newer version existing on a package index is not a
 fault: the server is serving correctly, and what is true is only that a newer one exists.
 So line 6 never flips line 1, never enters `degraded_conditions()`, never appears in the
 problem list, and **never rides the footer on another tool's result** — the footer rule at
@@ -430,13 +434,54 @@ nearly spent**, not the budget check: `MemoryStore._check_index_budget` still re
 save and still measures the parse. The two cannot disagree about a store only bantamkit has
 written.
 
+### Amendment, 2026-12-12 — a refused grants config, reported on demand only (J103-B7)
+
+Owner ruling 2026-12-12: a refused grants config is said out loud. A server cannot start on one
+(`bantamkit-mcp: invalid memory config <path>: <reason>`, exit 1), so what `bantamkit_status` can
+see is a config refused **since** the server started: the next start will refuse, and the prompt
+hook recalls nothing meanwhile (`docs/hooks.md`, *A refused grants config is said to the user*).
+`reportConditions` (Node) / `_report_conditions` (Python) append these after the five, on demand only:
+
+| # | `key` | True when | Constructed in a test by |
+|---|---|---|---|
+| 6 | `memory-grants-refused` | the memory is layered (`Memory.layered`, not `--store`) and `loadGrants` over its binding refuses NOW | starting on `extra_stores: []`, then writing `extra_stores: ../grant` |
+| 7 | `memory-grants-held` | the config is read, and it lists a store outside the project that the user's own `~/.bantamkit/config.yaml` does not list (`docs/memory.md`, *Grants*); never beside `memory-grants-refused` | `extra_stores: [../inside, ../../other]` in the project only |
+| 8 | `hooks-older` | `~/.claude/settings.json` holds a hook command `<python> -m bantamkit.mcpserver --hook`, the form before 1.0.0 | writing one there |
+
+Row 8 is `olderHooksCondition` (`updatesignal.ts`, generated for Python), on demand only for the same
+cost, and its sentence names the file, the count and the command that replaces them. The sixth's
+sentence is the hooks' one, `grantsRefusedNotice` (generated) over the reader's own refusal:
+`bantamkit refuses this project's memory grants config, so the MCP server cannot start with it and
+prompts get no recalled memory until it is fixed: invalid memory config <path>: <reason>`.
+
+Three departures from the rules above, said rather than slipped in:
+
+* **On demand only.** It is in the tool's and the prompt's report (line 1 turns `Degraded`, and it
+  is listed last under `problems`), and **never** in `degraded_conditions` or the per-call footer:
+  reading the config opens and parses a file and resolves every grant, which the footer's cost
+  ("no fact file is opened") excludes.
+* **It names paths: a second exception to the path rule** that the J46-13 amendment said it was not
+  licence for. The reason is that amendment's own: the config path is the same string on both
+  runtimes for the same project and is the whole actionable content; and the sentence is the
+  reader's, which the ruling's brief says to reuse rather than reword. For the two grant reasons
+  (`granted store does not exist|is not a directory: <grant> (from <path>)`) it names the grant's
+  path, which the "no grant name" rule kept off this surface. **Raised with the owner** (J103-B7
+  report). The footer stays path-free.
+* A memory bound with `--store` reads no grants, so nothing is reported for a config beside it.
+
+Pinned: `test_status_surface.py`
+`test_a_grants_config_refused_after_startup_is_reported_in_the_hooks_sentence` and
+`test_a_memory_bound_with_store_reads_no_grants_config`; `runtime-ts/test/server.test.mjs`
+`a grants config refused after startup is a report condition and never a footer one` (the same
+literal).
+
 ## What is deliberately not here
 
 * **No event-log record for `bantamkit_status`.** Every other handler records the decision
   its component made; this one makes no decision, it observes. A record would be a second,
   worse copy of a state the log's own reader can see, and its `outcome` would move with the
-  filesystem rather than with anything the call did. `_record_raise` still wraps the body,
-  so a handler that *falls over* is still written down.
+  filesystem rather than with anything the call did. A handler
+  that *falls over* is still written down.
 * **No degraded field in any event-log record.** The footer is a rendering decision about
   somebody else's answer; the record is the decision the component made. Folding one into
   the other would move a byte-compared line when nothing the tool did moved.

@@ -1,0 +1,137 @@
+/**
+ * What `--hook` and a server that starts load. Module loading is most of the time of a hook, which runs on
+ * every tool call, so each test here lists the modules one process loaded and names those it may not.
+ */
+import './_sandbox.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+const CLI = join(packageRoot, 'dist', 'cli.js');
+const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-hookload-')));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const MARK = 'loaded: ';
+const hooks = join(scratch, 'hooks.mjs');
+writeFileSync(
+  hooks,
+  `import { writeSync } from 'node:fs';
+export async function load(url, context, next) {
+  writeSync(2, ${JSON.stringify(MARK)} + url + '\\n');
+  return next(url, context);
+}
+`,
+);
+const register = join(scratch, 'register.mjs');
+writeFileSync(register, `import { register } from 'node:module';\nregister(${JSON.stringify(pathToFileURL(hooks).href)});\n`);
+
+let n = 0;
+function newHome(records = {}) {
+  const home = join(scratch, `home-${n++}`);
+  mkdirSync(join(home, '.bantamkit'), { recursive: true });
+  for (const [name, text] of Object.entries(records)) writeFileSync(join(home, '.bantamkit', name), text);
+  return home;
+}
+
+/** The bare names of the modules of this package, and of the packages it uses, that one run loaded. */
+function loadedBy(args, input, home) {
+  const run = spawnSync(process.execPath, ['--import', pathToFileURL(register).href, CLI, ...args], {
+    cwd: home,
+    input,
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home, USERPROFILE: home, NODE_NO_WARNINGS: '1' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const urls = run.stderr.split('\n').filter((line) => line.startsWith(MARK)).map((line) => line.slice(MARK.length));
+  return { stdout: run.stdout, names: new Set(urls.map((url) => /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(url)?.[1] ?? url.split('/').pop())) };
+}
+
+const hook = (event, home, more = {}) =>
+  loadedBy(['--hook'], JSON.stringify({ hook_event_name: event, session_id: 's', cwd: home, ...more }), home);
+const none = (names, unwanted) => assert.deepEqual(unwanted.filter((name) => names.has(name)), []);
+
+const NOT_FOR_A_HOOK = [
+  'servecommand.js', 'pyargparse.js', 'pyjsonschema.js', 'schemacheck.js', 'server.js', 'client.js', 'clientroutes.js',
+  'docread.js', 'zod', 'ajv', '@modelcontextprotocol/sdk', 'ex-workflow',
+];
+
+for (const [event, more] of [
+  ['PostToolUse', { tool_name: 'Bash', tool_input: {}, tool_response: {} }],
+  ['UserPromptSubmit', { prompt: 'where is the list of tools made' }],
+  ['Stop', {}],
+  ['SessionStart', { source: 'startup' }],
+]) {
+  test(`${event} loads no parser, no schema engine, no client and no server`, () => {
+    const { names } = hook(event, newHome(), more);
+    assert.ok(names.has('hookadapter.js'));
+    none(names, [...NOT_FOR_A_HOOK, 'skillreport.js', 'skillpropose.js']);
+  });
+}
+
+test('SessionStart loads the module of a skill line where its record is', () => {
+  const audit = hook('SessionStart', newHome({ 'skill-audit.json': '{}' }), { source: 'startup' }).names;
+  assert.deepEqual([audit.has('skillreport.js'), audit.has('skillpropose.js')], [true, false]);
+  for (const name of ['skills-state.json', 'skill-proposals.json']) {
+    const { names } = hook('SessionStart', newHome({ [name]: '{}' }), { source: 'startup' });
+    assert.ok(names.has('skillpropose.js'), name);
+  }
+});
+
+test('the names of the records are those of the modules that write them', async () => {
+  const load = (name) => import(`../dist/${name}.js`);
+  const { LINE_FILES } = await load('hookshell');
+  assert.deepEqual(LINE_FILES.audit, [(await load('skillreport')).STATE_NAME]);
+  assert.deepEqual(LINE_FILES.propose, [(await load('skillfile')).STATE_NAME, (await load('skillminecore')).PROPOSALS_NAME]);
+});
+
+const frame = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params });
+const HELLO = [
+  frame(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } }),
+  frame(null, 'notifications/initialized', {}),
+];
+
+test('a server lists its tools without the workflow engine, and loads it for a workflow tool', () => {
+  const serve = (...lines) => {
+    const home = newHome();
+    return loadedBy(['--store', join(home, 'store')], `${[...HELLO, ...lines].join('\n')}\n`, home);
+  };
+  const listed = serve(frame(2, 'tools/list', {}));
+  assert.ok(listed.stdout.includes('workflow_status'));
+  none(listed.names, ['workflowtools.js', 'ex-workflow']);
+  const called = serve(frame(2, 'tools/call', { name: 'workflow_status', arguments: {} }));
+  assert.ok(called.names.has('ex-workflow'));
+});
+
+test('calls written behind the first workflow call are answered after it, in order', () => {
+  const home = newHome();
+  const call = (id, name, args) => frame(id, 'tools/call', { name, arguments: args });
+  const { stdout } = loadedBy(
+    ['--store', join(home, 'store')],
+    `${[
+      ...HELLO,
+      call(2, 'memory_recall', { query: 'anything' }),
+      call(3, 'workflow_status', { path: join(home, 'none.json') }),
+      call(4, 'memory_recall', { query: 'anything' }),
+      call(5, 'workflow_status', { path: join(home, 'none.json') }),
+      call(6, 'build_identity', {}),
+    ].join('\n')}\n`,
+    home,
+  );
+  const ids = stdout.trim().split('\n').map((line) => JSON.parse(line).id);
+  assert.deepEqual(ids, [1, 2, 3, 4, 5, 6]);
+});
+
+test('the HTTP modules of Node are loaded for the first route, not with the client', () => {
+  const at = JSON.stringify(pathToFileURL(join(packageRoot, 'dist', 'clientroutes.js')).href);
+  const code = `const { Routes } = await import(${at});
+const has = () => process.moduleLoadList.includes('NativeModule http');
+const before = has(); const routes = new Routes(1000, {}); const made = has();
+routes.to(new URL('http://127.0.0.1:1/')); console.log(JSON.stringify([before, made, has()])); routes.close();`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' });
+  assert.equal(run.stdout.trim(), '[false,false,true]', run.stderr);
+});

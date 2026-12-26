@@ -1,0 +1,11 @@
+{"crabpot_function_sources":1,"source_sha256":"1ec46c66bf8c6422b635b6b988d79e0b2ecf7654eaabec9d990c465c80955019","functions":[
+{"qualname":"_empty","line":147,"text":null,"name":"empty","length":1},
+{"qualname":"_integer","line":155,"text":null,"name":"integer","length":1},
+{"qualname":"_read_integer","line":169,"text":null,"name":"readInteger","length":1},
+{"qualname":"_to_integer","line":177,"text":null,"name":"toInteger","length":1},
+{"qualname":"_py_text","line":189,"text":null,"name":"pyText","length":1},
+{"qualname":"_inner","line":218,"text":null,"name":"inner","length":1},
+{"qualname":"_is_name","line":224,"text":null,"name":"isName","length":2},
+{"qualname":"_either","line":228,"text":null,"name":"either","length":3},
+{"qualname":"pdf_version","line":232,"text":null,"name":"pdfVersion","length":1}
+]}

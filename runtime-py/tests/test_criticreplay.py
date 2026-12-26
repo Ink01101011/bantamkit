@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import errno
 import importlib
+import io
 import json
 import os
 import re
@@ -537,17 +538,17 @@ def test_unified_diff_marks_a_missing_trailing_newline():
 
 def test_criticreplay_is_the_only_reader_of_the_perturbation_assets():
     for path in sorted(SRC.rglob("*.py")):
-        if path.name == "criticreplay.py":
+        if path.name in ("criticreplay.py", "criticpoints.py"):
             continue
         assert "perturbations" not in path.read_text(encoding="utf-8"), (
             f"{path.name} reads the perturbation manifest — it is Measurement input, "
-            "not a Contract asset, and criticreplay.py is its only reader"
+            "not a Contract asset, and criticreplay.py (with its generated half) is its only reader"
         )
 
 
 def test_no_product_module_imports_criticreplay():
     for path in sorted(SRC.rglob("*.py")):
-        if path.name == "criticreplay.py":
+        if path.name in ("criticreplay.py", "criticpoints.py"):
             continue
         assert "criticreplay" not in path.read_text(encoding="utf-8"), path.name
 
@@ -2456,9 +2457,10 @@ def _consumer_steps(monkeypatch) -> list[str]:
 
     Every public function in `__all__`, plus `Rubric.__init__` (the object the unguarded
     route has to build) and `GuardedReplay.replay` (the guarded route's second step), is
-    wrapped; a call is recorded only when its caller frame is outside `criticreplay.py`,
-    so the module's own internal calls — `guarded_family` building a `Rubric`,
-    `unit.replay` calling `replay_verdicts` — do not inflate anyone's count.
+    wrapped; a call is recorded only when its caller frame is outside `criticreplay.py`
+    and its compiled half (`_generated/`, J105-PT66), so the module's own internal calls
+    — `guarded_family` building a `Rubric`, `unit.replay` calling `replay_verdicts` — do not
+    inflate anyone's count.
 
     Classes are patched on `__init__` rather than replaced, because replacing the module
     global would break the module's own `isinstance` checks and measure a different
@@ -2466,10 +2468,12 @@ def _consumer_steps(monkeypatch) -> list[str]:
     """
     steps: list[str] = []
     module_file = criticreplay.__file__
+    compiled = os.path.join(os.path.dirname(module_file), "_generated", "")
 
     def wrap(name, target):
         def counted(*args, **kwargs):
-            if sys._getframe(1).f_code.co_filename != module_file:
+            caller = sys._getframe(1).f_code.co_filename
+            if caller != module_file and not caller.startswith(compiled):
                 steps.append(name)
             return target(*args, **kwargs)
 
@@ -4727,7 +4731,12 @@ def _wide_guard_rig(asset_tree, tmp_path, cells: int) -> dict:
 
 
 _RBP31_SMALL_CELLS = 1
-_RBP31_LARGE_CELLS = 40
+# 40 cells is ~12.8 KB of table, above an 8192-unit crossover. J90-P8F: CPython 3.14 raised
+# `io.DEFAULT_BUFFER_SIZE` from 8 KiB to 128 KiB, so the crossover above moved with it and 40
+# cells stayed inside the process there — the straddle guard below went red, which is what it
+# is for. The large rig scales with the interpreter's buffer instead, one cell (~320 bytes) per
+# 256 bytes of it: 40 on 3.11-3.13 (unchanged) and 512 (~164 KB) on 3.14, above either crossover.
+_RBP31_LARGE_CELLS = max(40, io.DEFAULT_BUFFER_SIZE // 256)
 
 
 def _readonly_stdout_status(argv, tmp_path, label: str) -> tuple[int, str]:
@@ -5586,59 +5595,65 @@ def _returned_strings(function: ast.FunctionDef) -> list[str]:
     return out
 
 
+def _functions_of(name: str) -> dict[str, ast.FunctionDef]:
+    tree = ast.parse((SRC / "_generated" / f"{name}.py").read_text(encoding="utf-8"))
+    return {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+
 def _shape_rule_flags_from_the_code() -> tuple[set[str], int]:
-    """The flags this module's own shape rules name, read off the AST. Also the site count.
+    """The flags this command's own shape rules name, read off the AST. Also the site count.
 
-    "Reachable above `main`'s `try`" is taken literally: the statements of `main` up to
-    the `try`, which is the structural fact RB-P32 rests on — a rule up there has resolved
-    no path and opened no file, so it is entitled to say "this argv can never work". A
-    `parser.error` handed a name is followed one hop to the function that supplied it, so
-    the rubric rules (whose messages are built in `rubric_arg_shape_problem` and
-    `rubric_label_collision_problem`) count as much as the inline one.
+    J105-PT66: the parser and the order of `main` are compiled (`criticcommand.ts`), so the
+    code read here is the compiled Python that runs. The structural fact RB-P32 rests on is
+    the same: every shape rule is in `_critic_args`, which never touches `host` (it resolves
+    no path and opens no file, so it is entitled to say "this argv can never work") and is
+    called before the host is asked to measure. A rule raises `ArgvError(spec, message)`; a
+    message handed as a name is followed one hop to the function that supplied it, so the
+    rubric rules (`criticvariants.py`) count as much as the inline one.
     """
-    tree = ast.parse((SRC / "criticreplay.py").read_text(encoding="utf-8"))
-    functions = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-    above: list[ast.stmt] = []
-    for statement in functions["main"].body:
-        if isinstance(statement, ast.Try):
-            break
-        above.append(statement)
-    else:  # pragma: no cover - a `main` with no `try` is a different module
-        raise AssertionError("main() no longer has a `try`, so 'above it' means nothing")
+    command = _functions_of("criticcommand")
+    rules = command["_critic_args__typed"]
+    assert not any(isinstance(n, ast.Name) and n.id == "host" for n in ast.walk(rules))
+    called = [
+        n.func.id
+        for n in sorted(
+            (n for n in ast.walk(command["_run_critic_command__typed"]) if isinstance(n, ast.Call)),
+            key=lambda n: (n.lineno, n.col_offset),
+        )
+        if isinstance(n.func, ast.Name)
+    ]
+    assert called.index("_critic_args__typed") < called.index("_measure")
 
-    supplier: dict[str, str] = {}
-    for statement in above:
-        for node in ast.walk(statement):
-            if (
-                isinstance(node, ast.Assign)
-                and isinstance(node.value, ast.Call)
-                and isinstance(node.value.func, ast.Name)
-            ):
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        supplier[target.id] = node.value.func.id
+    supplier = {
+        target.id: node.value.func.id
+        for node in ast.walk(rules)
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    functions = _functions_of("criticvariants")
 
     messages: list[str] = []
     sites = 0
-    for statement in above:
-        for node in ast.walk(statement):
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "error"
-                and node.args
-            ):
-                continue
-            sites += 1
-            argument = node.args[0]
-            if isinstance(argument, ast.Name) and argument.id in supplier:
-                messages += _returned_strings(functions[supplier[argument.id]])
-            else:
-                messages += [
-                    sub.value
-                    for sub in ast.walk(argument)
-                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
-                ]
+    for node in ast.walk(rules):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "ArgvError"
+        ):
+            continue
+        sites += 1
+        argument = node.args[1]
+        if isinstance(argument, ast.Name) and argument.id in supplier:
+            messages += _returned_strings(functions[supplier[argument.id].removesuffix("__typed")])
+        else:
+            messages += [
+                sub.value
+                for sub in ast.walk(argument)
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+            ]
     return {flag for message in messages for flag in _FLAG.findall(message)}, sites
 
 
@@ -7142,22 +7157,19 @@ def test_OUTSIDE_pytest_a_fresh_run_reproduces_both_frozen_payload_recipes(tmp_p
 # requires them all FALSE here and all TRUE on Windows -- so the marker cannot go inert in
 # either direction -- and it pins the POPULATION, so a later unit cannot quietly add a
 # fourth skip without the roster below being edited in the same commit. It lives in this
-# file because this file is where the class was found; it covers `test_shiftwork.py` and
+# file because this file is where the class was found; it covers
 # `test_mcp_endpoint.py` too, which is why the module list is explicit rather than
 # "whatever happens to be imported".
 
-_WINDOWS_SKIP_MODULES = ("test_criticreplay", "test_mcp_endpoint", "test_shiftwork")
+_WINDOWS_SKIP_MODULES = ("test_criticreplay", "test_mcp_endpoint")
 
 _WINDOWS_ONLY_SKIPS = {
     "test_criticreplay::test_a_closed_stdout_does_not_turn_a_measured_run_into_a_refusal",
     "test_criticreplay::test_fd_one_on_a_directory_never_reaches_this_module",
     "test_mcp_endpoint::"
     "test_the_endpoint_as_configured_serves_and_names_this_checkout_as_its_source",
-    "test_shiftwork::test_clock_out_read_only_dir_is_a_structured_refusal",
-    # job50/F6: clock_in's brief line under a genuinely read-only store (same POSIX rig)
-    "test_shiftwork::test_clock_in_read_only_store_costs_only_the_record",
 }
-"""Every node in the suite that a Windows runner does not execute. FIVE, and priced.
+"""Every node in the suite that a Windows runner does not execute. THREE, and priced.
 
 Each one is a scenario Windows cannot be put INTO -- the harness raises before the code
 under test is reached -- and each mark names the measurement that established that.
@@ -7166,7 +7178,7 @@ deliberately NOT here: skipping one of those would throw away the reading the ma
 exists to take (RB-P51, and the reason W2's 16-node and W4's 5-node hand-off lists are
 not reproduced here -- see the W9 report).
 
-THE FOURTH ENTRY IS THE ONE WITH AN EXPIRY, and it is the only condition in this roster
+THE LAST ENTRY IS THE ONE WITH AN EXPIRY, and it is the only condition in this roster
 that is not literally `ON_WINDOWS`. `test_mcp_endpoint` spawns the string `.mcp.json`
 carries, and that string names a `#!/bin/sh` script; its condition therefore reads "on
 Windows AND no Windows-executable form of that command exists". Ship
@@ -7202,11 +7214,11 @@ def test_the_windows_only_skips_do_not_fire_on_this_platform():
     Two mutations this catches, and they are the two that matter. Change any condition to
     something true here -- `True`, `sys.platform != "nothing"`, an inverted comparison --
     and the third assertion goes red on macOS and on `ubuntu-latest`, where a green suite
-    would otherwise have been the only report. Add a fifth Windows-only skip anywhere in
+    would otherwise have been the only report. Add a fourth Windows-only skip anywhere in
     the suite without editing `_WINDOWS_ONLY_SKIPS` and the first goes red, so the ledger
     W11 files cannot silently fall behind the code -- provided the module carrying it is
     listed in `_WINDOWS_SKIP_MODULES`, which is the one hole this instrument has and the
-    reason the fourth entry's module was added there in the commit that added the skip.
+    reason the last entry's module was added there in the commit that added the skip.
 
     The Windows branch is not decoration either: a condition that went FALSE everywhere
     would leave the marker inert in the other direction, i.e. a skip that never skips and
@@ -7214,7 +7226,7 @@ def test_the_windows_only_skips_do_not_fire_on_this_platform():
     """
     conditions = _windows_only_skip_conditions()
     assert set(conditions) == _WINDOWS_ONLY_SKIPS
-    assert len(conditions) == 5
+    assert len(conditions) == 3
     if sys.platform == "win32":
         assert all(conditions.values()), conditions
     else:

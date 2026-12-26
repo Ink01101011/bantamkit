@@ -24,7 +24,12 @@ vacuous":
 
 import asyncio
 import json
+import os
 import shutil
+import subprocess
+import sys
+import sysconfig
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -168,7 +173,7 @@ def test_the_status_tool_is_served_and_answers_active_on_a_healthy_server(tmp_pa
     assert lines[1].startswith("version ") and ", build sha256:" in lines[1]
     # AMENDED job73 A6 (#205 Task 6): 1 prompt -> 2, `skill_audit` joined `bantamkit_status`.
     # AMENDED job73 C12 (#206 Task 11): 2 prompts -> 3, `skill_propose` listed third.
-    assert lines[2] == "serving 16 tools, 3 prompts, 2 resource templates"
+    assert lines[2] == "serving 22 tools, 3 prompts, 2 resource templates"
     # AMENDED job65/#142: line 4 names the store it counts, by path. WAS: no path, so a store
     # the walk bound ABOVE the project was invisible on the one surface that reports binding.
     assert lines[3] == (
@@ -335,7 +340,7 @@ def test_the_prompt_is_the_person_facing_half_and_carries_the_report_itself(tmp_
     # AMENDED job73 C12 (#206 Task 11): `skill_propose` is the third, listed after the audit.
     assert [p.name for p in listed] == [
         STATUS_NAME,
-        skillreport.SKILL_AUDIT_NAME,
+        "skill_audit",
         skillpropose.SKILL_PROPOSE_NAME,
     ]
     assert len(listed) == SERVED_PROMPTS
@@ -361,7 +366,7 @@ def test_the_skill_audit_prompt_on_a_home_with_no_claude_is_the_could_not_run_re
 
     async def scenario():
         async with Client(server) as c:
-            got = await c.get_prompt(skillreport.SKILL_AUDIT_NAME, {})
+            got = await c.get_prompt("skill_audit", {})
             try:
                 await c.get_prompt("nope", {})
                 refused = None
@@ -599,7 +604,9 @@ def test_an_unreadable_memory_layer_is_observed_and_named_by_kind_not_by_name(tm
     assert report.split("\n")[3].endswith(f"; bound to {memory.store.root}")
 
 
-def test_a_granted_layer_is_reported_by_its_kind_and_never_by_its_grant_name(tmp_path):
+def test_a_granted_layer_is_reported_by_its_kind_and_never_by_its_grant_name(
+    tmp_path, monkeypatch
+):
     """The sharp case for the metadata rule: `extra:<name>` carries the operator's words."""
     grant = tmp_path / "teamdocs" / ".bantamkit" / "memory"
     # Built here rather than by `Memory(store=grant)` for the reason `make_memory` gives:
@@ -612,11 +619,53 @@ def test_a_granted_layer_is_reported_by_its_kind_and_never_by_its_grant_name(tmp
     (project_root / ".bantamkit" / "config.yaml").write_text(
         f"extra_stores:\n  - {grant}\n", encoding="utf-8"
     )
+    home = tmp_path / "home"
+    (home / ".bantamkit").mkdir(parents=True)
+    (home / ".bantamkit" / "config.yaml").write_text(
+        f"extra_stores:\n  - {grant}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     memory = Memory.layered(start=project_root)
     conditions = degraded_conditions(memory, EventLog(None))
     assert [c.key for c in conditions] == ["memory-layer-unreadable"]
     assert "kind: extra" in conditions[0].sentence
     assert "teamdocs" not in conditions[0].sentence
+
+
+def test_a_grants_config_refused_after_startup_is_reported_in_the_hooks_sentence(tmp_path):
+    """J103-B7 (owner ruling 2026-12-12): `bantamkit_status` reports a grants config that is
+    refused NOW (a server cannot start on one, so it broke since). The sentence is the one the
+    hooks show (`grants_refused_notice` over the reader's own refusal, which names the file),
+    and it is ON DEMAND ONLY: the per-call footer never reads the config."""
+    project_root = (tmp_path / "proj").resolve()
+    (project_root / ".bantamkit" / "memory" / "facts").mkdir(parents=True)
+    (project_root / ".bantamkit" / "memory" / "archive").mkdir(parents=True)
+    config = project_root / ".bantamkit" / "config.yaml"
+    config.write_text("extra_stores: []\n", encoding="utf-8")
+    memory = Memory.layered(start=project_root)
+    server = build_server(memory)
+    assert status_of(server).startswith(HEALTHY_LINE)
+
+    config.write_text("extra_stores: ../grant\n", encoding="utf-8")
+    report = status_of(server)
+    assert report.startswith(DEGRADED_LINE)
+    assert report.split("\n")[-2:] == [
+        "1 problem:",
+        "- bantamkit refuses this project's memory grants config, so the MCP server cannot "
+        "start with it and prompts get no recalled memory until it is fixed: invalid memory "
+        f"config {config}: extra_stores must be a list of paths",
+    ]
+    assert degraded_conditions(memory, EventLog(None)) == []
+    assert "bantamkit_degraded" not in validate_reply(server)
+
+
+def test_a_memory_bound_with_store_reads_no_grants_config(tmp_path):
+    """`--store` binds one store and reads no grants, so a refused config beside it is not
+    reported: the server it serves would start on it."""
+    memory = make_memory(tmp_path)
+    (tmp_path / "config.yaml").write_text("extra_stores: ../grant\n", encoding="utf-8")
+    assert status_of(build_server(memory)).startswith(HEALTHY_LINE)
 
 
 def test_an_index_that_nearly_fills_its_budget_is_observed(tmp_path):
@@ -678,21 +727,22 @@ def test_the_helper_compaction_aims_at_is_the_same_line_the_report_warns_at(tmp_
 
 
 def test_the_index_remedy_names_the_command_this_install_actually_provides(tmp_path):
-    """The remedy is a command the person reading the report can run, spelled THEIR way.
+    """The remedy is a command the person reading the report can run.
 
-    Two spellings of one command already exist inside `runtime-py`: `_PROG` in
+    Two spellings of one command exist inside `runtime-py`: `_PROG` in
     `bantamkit/memory/__main__.py`, whose comment calls itself "the one place this CLI's
     own name is spelled", and a literal in `mcpserver.py`'s `index-budget-low` sentence,
-    which that comment does not cover. They agree today. Nothing made them agree, so this
-    is the thing that does — and it does it WITHOUT the server importing the CLI: a
-    production import would pull argparse into the server's graph, reach through a private
-    name across a layer boundary, and load `__main__` a second time under a second name.
-    The link belongs in a test because the risk is drift, not coupling.
+    which that comment does not cover. Nothing made them agree, so this is the thing that
+    does — and it does it WITHOUT the server importing the CLI: a production import would
+    pull argparse into the server's graph, reach through a private name across a layer
+    boundary, and load `__main__` a second time under a second name. The link belongs in a
+    test because the risk is drift, not coupling.
 
-    `bantamkit-memory` is asserted ABSENT on purpose. That is `runtime-ts`'s spelling (its
-    second `bin`), and `runtime-py` ships no console script by that name — `pyproject.toml`
-    declares only `bantamkit-mcp`. Pasting the Node remedy into the Python report would
-    hand a Python operator a command that is not on their PATH, and this is what notices.
+    Since J103-A1 that command is `bantamkit-memory` on both runtimes, and the old
+    `python -m bantamkit.memory` spelling is asserted ABSENT so a half-reverted report (one
+    copy moved, one not) fails here. The command must also EXIST: the next test holds the
+    console script `pyproject.toml` declares, as `runtime-ts/test/server.test.mjs` holds the
+    npm `bin`.
     """
     memory = make_memory(tmp_path)
     server = build_server(memory)
@@ -700,8 +750,47 @@ def test_the_index_remedy_names_the_command_this_install_actually_provides(tmp_p
 
     report = status_of(server)
     assert report.startswith(DEGRADED_LINE)
+    assert _PROG == "bantamkit-memory"
     assert f"`{_PROG} compact`" in report
-    assert "bantamkit-memory" not in report
+    assert "python -m bantamkit.memory" not in report
+
+
+def test_the_command_the_remedy_names_is_a_console_script_this_package_declares():
+    """`bantamkit-memory` is declared in `[project.scripts]`, and in this venv it runs.
+
+    The mirror of `runtime-ts/test/server.test.mjs`'s check that `package.json` ships a
+    `bantamkit-memory` bin. Read from `pyproject.toml` rather than spelled, so a renamed or
+    dropped console script fails here instead of shipping a report that names a command
+    pip no longer installs. The entry point must be `main`, which returns the exit code and
+    takes `argv=None`, so the generated wrapper's `sys.exit(main())` is the CLI's contract.
+
+    The installed half runs where the test interpreter has the script beside it (an
+    editable or wheel install into a venv); a bare `PYTHONPATH` checkout has none, and that
+    half is skipped there rather than passed.
+    """
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
+    assert scripts.get("bantamkit-memory") == "bantamkit.memory.__main__:main", scripts
+    assert scripts.get("bantamkit-mcp") == "bantamkit.mcpserver:main", scripts
+
+    exe = "bantamkit-memory.exe" if os.name == "nt" else "bantamkit-memory"
+    script = Path(sysconfig.get_path("scripts")) / exe
+    if not script.exists():
+        pytest.skip(f"no installed console script at {script}")
+    env = {k: v for k, v in os.environ.items() if k not in ("COLUMNS", "LINES")}
+    done = subprocess.run(
+        [str(script), "--help"], capture_output=True, env=env, timeout=60, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith(b"usage: bantamkit-memory [-h]"), done.stdout[:200]
+    module = subprocess.run(
+        [sys.executable, "-m", "bantamkit.memory", "--help"],
+        capture_output=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    assert module.stdout == done.stdout, "the -m form and the console script must print one help"
 
 
 def _put_the_index_inside_the_old_no_op_band(memory: Memory) -> tuple[int, int, int]:
@@ -810,15 +899,15 @@ def test_an_install_whose_origin_path_is_gone_is_observed_and_named(tmp_path, mo
     count moves to 2 — which is the behaviour that would break first if the order were
     changed by hand.
     """
-    from bantamkit import mcpserver
+    from bantamkit import _mcp_identity
 
     archive = tmp_path / "scratchpad" / "bantamkit-mcp-0.25.0.tgz"
     archive.parent.mkdir()
     archive.write_bytes(b"a tarball that will not be here for long")
     monkeypatch.setattr(
-        mcpserver,
+        _mcp_identity,
         "_install_once",
-        lambda: (mcpserver.Install("local-file", str(archive)), None),
+        lambda: (_mcp_identity.Install("local-file", str(archive)), None),
     )
     memory = make_memory(tmp_path)
     server = build_server(memory)
@@ -848,7 +937,7 @@ def test_an_install_whose_origin_path_is_gone_is_observed_and_named(tmp_path, mo
 def test_a_disabled_event_log_is_never_a_degraded_condition(tmp_path):
     """OFF is the default, so a default deployment must not wear a warning.
 
-    RED FIRST, by mutation: dropping `log.enabled` from `_event_log_condition`'s guard
+    RED FIRST, by mutation: dropping `enabled` from `eventLogFound`'s guard
     fails here. That mutation is not hypothetical — it is what the first draft of that
     function shipped, and this node is what found it.
     """
@@ -1002,3 +1091,37 @@ def test_the_report_counts_read_repairs_and_names_the_usage_ledger(tmp_path):
     assert lines[11] == "read-repaired: 1 this process"
     # save, recall_hit, seed, and the corrupt line.
     assert lines[12] == f"usage ledger: {ledger} (4 lines, 1 skipped)"
+
+
+def test_a_budget_past_the_doubles_is_printed_as_the_integer_it_is(tmp_path):
+    """`--index-budget` is an `int` of any size; the compiled report prints what it is handed,
+    so this side hands it the digits."""
+    memory = make_memory(tmp_path, index_budget=10**22)
+    report = status_of(build_server(memory))
+    assert f"index 0 of {10**22} bytes; bound to " in report
+
+
+def test_the_report_names_hooks_an_older_version_wrote_and_the_footer_does_not(
+    tmp_path, record_home
+):
+    from bantamkit.mcpserver import _report_conditions, degraded_conditions
+
+    (record_home / ".claude").mkdir()
+    entry = {"type": "command", "command": "/p/python -m bantamkit.mcpserver --hook"}
+    (record_home / ".claude" / "settings.json").write_text(
+        json.dumps({"hooks": {"Stop": [{"hooks": [entry]}]}}), encoding="utf-8"
+    )
+    memory, log = make_memory(tmp_path), EventLog(None)
+    footer = [condition.key for condition in degraded_conditions(memory, log)]
+    assert "hooks-older" not in footer
+    assert [c.key for c in _report_conditions(memory, log)] == [*footer, "hooks-older"]
+
+
+def test_an_index_that_is_absent_is_empty_and_one_that_cannot_be_read_is_unknown(tmp_path):
+    from bantamkit._generated.statusread import index_size
+
+    assert index_size(str(tmp_path)) == 0
+    (tmp_path / "index.md").write_text("four", encoding="utf-8")
+    assert index_size(str(tmp_path)) == 4
+    # The store is a file, so asking for anything inside it is refused.
+    assert index_size(str(tmp_path / "index.md")) is None

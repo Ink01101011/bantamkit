@@ -34,7 +34,7 @@ holds here and for the same reason. These pages MUST be able to say
 
   - "No Python, `pip`, `uv`, `pipx` or venv" (the npm page's selling point, line 6),
   - "`bantamkit-mcp`'s help is byte-compared with `python -m bantamkit.mcpserver -h`",
-  - "the operator CLI is `python -m bantamkit.memory` here and `bantamkit-memory` there",
+  - "the npm page spells `npx -p bantamkit-mcp bantamkit-memory`" (a mention, not a step),
 
 and link to the sibling package. All three are claims *about* the other runtime, and the
 repo's whole divergence discipline depends on them staying readable from either side.
@@ -114,7 +114,8 @@ PYTHON_PACKAGE_COMMANDS: tuple[tuple[str, str], ...] = (
 NODE_PACKAGE_COMMANDS: tuple[tuple[str, str], ...] = (
     (r"\bnpx\b", "npx"),
     (r"\bnpm\s+(i|install|ci|exec)\b", "npm install/ci/exec"),
-    (r"\bbantamkit-memory\b", "the Node operator CLI bantamkit-memory"),
+    # `bantamkit-memory` WAS here as the Node operator CLI. Since J103-A1 the Python package
+    # installs the same console script, so it is a command of BOTH pages and forbids neither.
     (r"\bdist/cli\.js\b", "dist/cli.js"),
 )
 

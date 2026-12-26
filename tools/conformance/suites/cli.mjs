@@ -36,6 +36,7 @@
  * when it is set and non-empty — verified by running it, not by reading the stdlib — so
  * without the scrub a developer's terminal size would be an input to a conformance result.
  */
+import { eitherForm } from '../lib/recorded.mjs';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -54,6 +55,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pep440ToSemver } from './version.mjs';
+import { copyPythonPackage } from '../lib/pypackage.mjs';
 
 export const name = 'cli';
 export const summary = 'the `bantamkit-mcp` command line as a process: stdout, stderr, exit code';
@@ -346,8 +348,8 @@ function assetsRootCases(label, py, node, ruling) {
  *
  * The two runtimes register DIFFERENT commands on purpose — each records ITSELF by absolute
  * path: this side `<absolute node> <absolute dist/cli.js>` (since J51-4; it was
- * `npx -y bantamkit-mcp` before, which hangs silently offline), the reference its own console
- * script or `<python> -m bantamkit.mcpserver` — so the `  command: ` line
+ * `npx -y bantamkit-mcp` before, which hangs silently offline), the reference its own
+ * interpreter, `<python> -E -P -m bantamkit.mcpserver` — so the `  command: ` line
  * is ruled and every other line is compared like anything else. That split is the same one
  * `assetsRootCases` makes and for the same reason: a whole-stdout ruling would swallow the
  * file, the key, the backup line and the exit code along with the command.
@@ -357,7 +359,7 @@ function assetsRootCases(label, py, node, ruling) {
  */
 function installCases(label, py, node, home, ruling, stderrRuling = null) {
   const mask = (buf) =>
-    dec(buf).split(home.py).join('<HOME>').split(home.node).join('<HOME>');
+    eitherForm(dec(buf)).split(home.py).join('<HOME>').split(home.node).join('<HOME>');
   const split = (text) => {
     const commandLine = text.split('\n').find((l) => l.startsWith('  command: ')) ?? '';
     const rest = text
@@ -453,7 +455,7 @@ function installCases(label, py, node, home, ruling, stderrRuling = null) {
 const INSTALL_RULING =
   'the two runtimes register DIFFERENT commands, by construction: each records ITSELF by ' +
   'absolute path — this side `<absolute node> <absolute dist/cli.js>` and the reference its ' +
-  'own console script (or `<python> -m bantamkit.mcpserver`) — because the thing installed ' +
+  'own interpreter (`<python> -E -P -m bantamkit.mcpserver`) — because the thing installed ' +
   "must be the thing that answers and neither side may send a host looking for the other's " +
   'runtime. Only the `  command: ` line differs; the companion case beside this one compares ' +
   'every other byte of the report.';
@@ -478,12 +480,19 @@ const NEWER_KEPT_INSTALL_RULING =
   'line differs: every other byte, stderr and the exit code are compared unruled beside this.';
 
 const UNDETERMINED_INSTALL_RULING =
-  'RULED DIFFERENT, and carried in `docs/porting.md` (J51-4). A port whose install shape cannot ' +
-  'be derived — here a `git+https` origin in the lockfile — REFUSES `--install`: which copy a ' +
-  'host should launch depends on the shape (an `npx` cache means the kept install), and ' +
-  'recording one anyway would be a guess. The reference does not consult the shape to register ' +
-  'itself — it records the console script it is running as — so it writes the entry. This is a ' +
-  'refusal on ONE side, so the refusal bit and the written file are pinned PER SIDE, unruled, ' +
+  'FORCED (platform: only npm records an ephemeral environment), decided by #316 J103-A5 and ' +
+  'carried in `docs/porting.md` (J51-4, AS-7a D1). The port here runs from an `npx` cache, which ' +
+  'npm marks with an `_npx` record, and its origin is a `git+https` URL it cannot derive a shape ' +
+  'from: which copy a host should launch depends on that (an `npx` cache means the kept install, ' +
+  '`npm install --prefix` of THIS version from the registry, not the git build that is running), ' +
+  'so it REFUSES `--install` rather than guess. `pipx run` and `uvx` leave no such record, so the ' +
+  'reference can never know it is in a throwaway environment and records the interpreter it runs ' +
+  'as, which is all it has (measured by #316 J103-AY: a venv laid out as `pipx run`\'s cache ' +
+  'with a git `direct_url.json` answers `_Undetermined` with the same sentence, and `--install ' +
+  'cursor` exits 0 recording `<venv>/bin/python -E -P -m bantamkit.mcpserver`; `pipx run` itself cannot ' +
+  'run offline). The evidence the port refuses on cannot exist on the reference. Outside an `npx` ' +
+  'cache the port writes the entry as the reference does (J103-AY, a separate arm). This ' +
+  'is a refusal on ONE side, so the refusal bit and the written file are pinned PER SIDE, unruled, ' +
   'beside this: a ruling only proves the two still differ, never that the port still refuses.';
 
 // `PARSE_ERROR_RULING` RETIRED (J65-18, #118). It ruled the reason after the colon of
@@ -558,12 +567,12 @@ const UPDATE_ARMS = [
   // `0.30` and `0.30.0` are one release, and both runtimes pad the shorter with zeros.
   { id: 'up-to-date-padded', installed: '0.30', shape: 'registry', source: '/s', latest: '0.30.0' },
   { id: 'ahead', installed: '0.31.0', shape: 'registry', source: '/s', latest: '0.30.0' },
-  // THE PRERELEASE, AND IT IS PINNED WRONG ON PURPOSE. `0.31.0 < 0.31.0rc1` by the rule both
-  // runtimes implement and NOT by PEP 440 or semver. A case over `0.30.0` vs `0.31.0` alone
-  // would prove nothing about it, exactly as J46-6's ceiling sweep proved that a
-  // round-budget-only corpus hides a missing `-1`. What matters is that both sides are wrong
-  // in the same direction; a correct comparison on ONE side would be a divergence.
-  { id: 'ahead-prerelease', installed: '0.31.0rc1', shape: 'registry', source: '/s', latest: '0.31.0' },
+  // THE PRERELEASE. A final release is above its pre-releases (#316 J103-A5, PEP 440 and
+  // semver), so a `0.31.0` with `0.31.0rc1` on the index is AHEAD and runs no installer. A case
+  // over `0.30.0` vs `0.31.0` alone would prove nothing about it, exactly as J46-6's ceiling sweep
+  // proved that a round-budget-only corpus hides a missing `-1`. Until J103-A5 this arm was
+  // `0.31.0rc1` against `0.31.0`, pinned "ahead": wrong by PEP 440, the same wrong on both.
+  { id: 'ahead-prerelease', installed: '0.31.0', shape: 'registry', source: '/s', latest: '0.31.0rc1' },
   // --- behind, and the shape HAS a route through this flag: the installer runs.
   {
     id: 'behind-prefix-tree',
@@ -681,6 +690,14 @@ const UPDATE_COMPARE_PAIRS = [
   ['0.31.0', '0.31.0rc1'],
   ['0.31.0rc1', '0.31.0'],
   ['1.0.0', '1.0'],
+  // #316 J103-A5: the pre-release phases in order, both registries' spellings, and rc10 > rc9.
+  ['1.0.0a1', '1.0.0b1'],
+  ['1.0.0b1', '1.0.0rc1'],
+  ['1.0.0rc9', '1.0.0rc10'],
+  ['1.0.0-rc.1', '1.0.0'],
+  ['1.0.0-alpha.1', '1.0.0-beta.1'],
+  ['1.0.0rc1', '1.0.0-rc.1'],
+  ['1.0', '1.0.0rc1'],
 ];
 
 const UPDATE_COMMAND_RULING =
@@ -929,7 +946,7 @@ function splitOnCommand(text, command) {
 /**
  * The reference's upgrade command with its interpreter masked.
  *
- * `sys.executable -m pip` and never a bare `pip` is the reference's own deliberate choice —
+ * `sys.executable -P -m pip` and never a bare `pip` is the reference's own deliberate choice —
  * the server may run from a venv whose `pip` is not first on `PATH`, and upgrading the wrong
  * environment is a failure that reports success — so the absolute path is a fact about the
  * machine running the suite and the rest of the line is the record. Masking the first word
@@ -945,7 +962,7 @@ function pipCommandOf(rendered) {
  * The interpreter masked INSIDE a sentence, one line at a time: `pipCommandOf` masks a whole
  * rendered command, and a report line carries the command after a prefix (`updating from the
  * package index: …`, `the update command exited 0 but did not install 0.31.0: …`) that must
- * survive. The token before ` -m pip ` is `shlex.join`'s rendering of `sys.executable` —
+ * survive. The token before ` -P -m pip ` is `shlex.join`'s rendering of `sys.executable` —
  * bare, or single-quoted when the path has a space in it — and nothing else on the line is.
  */
 const pipLinesOf = (text) =>
@@ -1001,9 +1018,10 @@ const PORT_VERSION = JSON.parse(readFileSync(join(repoRoot, 'runtime-ts', 'packa
 /**
  * A version NEWER than this build that a STRING comparison ranks OLDER — `0.100.0` against
  * `0.33.0` — so an equality check and a string order both run npm over it, and only a numeric
- * order leaves it alone (J51-9a). Searched, not pasted, so the next release keeps the property;
- * a version for which no such minor exists fails loudly here rather than seeding one that
- * cannot tell the three rules apart.
+ * order leaves it alone (J51-9a). Searched, not pasted, so the next release keeps the property.
+ * Nothing newer than an `X.0.0` sorts below it, so there the next minor is seeded: it still tells
+ * an order from an equality check, and `runtime-ts/test/hostinstall.test.mjs` holds the numeric
+ * order against the string one (`0.10.0` kept, `0.9.0` running).
  */
 function newerKeptVersionThatSortsOlderAsAString(version) {
   const [major, minor] = version.split('.').map(Number);
@@ -1011,7 +1029,8 @@ function newerKeptVersionThatSortsOlderAsAString(version) {
     const candidate = `${major}.${n}.0`;
     if (candidate < version) return candidate;
   }
-  throw new Error(`no minor above ${version} sorts below it as a string; choose another seed`);
+  if (minor !== 0) throw new Error(`no minor above ${version} sorts below it as a string; choose another seed`);
+  return `${major}.1.0`;
 }
 const NEWER_KEPT_VERSION = newerKeptVersionThatSortsOlderAsAString(PORT_VERSION);
 
@@ -1146,7 +1165,7 @@ function npmStub(scratch, version) {
   };
 }
 
-function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION) {
+function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION, npx = true) {
   const root = join(scratch, `install-${name}`);
   rmSync(root, { recursive: true, force: true });
   const project = join(root, 'npx-project');
@@ -1157,7 +1176,13 @@ function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION) {
   symlinkSync(join(repoRoot, 'runtime-ts', 'node_modules'), join(pkg, 'node_modules'), 'junction');
   writeFileSync(
     join(project, 'package.json'),
-    `${JSON.stringify({ dependencies: { 'bantamkit-mcp': PORT_VERSION }, _npx: { packages: [`bantamkit-mcp@${PORT_VERSION}`] } })}\n`,
+    // `npx: false` (#316 J103-AY, J103-AR (3e)): an ordinary project that asked npm for this
+    // origin, with no `_npx` record.
+    `${JSON.stringify(
+      npx
+        ? { dependencies: { 'bantamkit-mcp': PORT_VERSION }, _npx: { packages: [`bantamkit-mcp@${PORT_VERSION}`] } }
+        : { name: 'proj', version: '1.0.0', dependencies: { 'bantamkit-mcp': resolved } },
+    )}\n`,
   );
   writeFileSync(
     join(project, 'node_modules', '.package-lock.json'),
@@ -1219,7 +1244,7 @@ const STUB_INSTALLED_LINE = 'installed by the stub';
  * else: the port spawns a bare `npm` off PATH, so the stub is a shell script named `npm` first
  * on the port's PATH (the `npmStub` idiom, self-probed the same way — a platform where a bare
  * `npm` does not resolve to a shell script gets a note and no cases); the reference spawns
- * `sys.executable -m pip`, so the stub is a `pip` package first on the reference's PYTHONPATH,
+ * `sys.executable -P -m pip`, so the stub is a `pip` package first on the reference's PYTHONPATH,
  * which shadows the venv's own pip for that interpreter. Neither side's environment is
  * touched for the other.
  */
@@ -1348,7 +1373,9 @@ function updateRegistryBed(scratch, name, stubs, { lies = false } = {}) {
   );
   // --- the reference
   const site = join(root, 'py', 'site');
-  cpSync(join(repoRoot, 'runtime-py', 'src', 'bantamkit'), join(site, 'bantamkit'), { recursive: true });
+  // The package and mypyc's group library beside it, where a wheel puts both (J90-RF2,
+  // `lib/pypackage.mjs`): a compiled checkout's copy of `bantamkit/` alone cannot import.
+  copyPythonPackage(repoRoot, site);
   const distInfo = join(site, `bantamkit-${REFERENCE_VERSION}.dist-info`);
   mkdirSync(distInfo, { recursive: true });
   writeFileSync(join(distInfo, 'METADATA'), `Metadata-Version: 2.1\nName: bantamkit\nVersion: ${REFERENCE_VERSION}\n`);
@@ -1410,7 +1437,7 @@ let UPDATE_STUBS = null;
 function updateStreamOf(text, bed, side) {
   const installed = side === 'python' ? REFERENCE_VERSION : PORT_VERSION;
   const masked = text.split(bed.project).join('<ROOT>').split(installed).join('<INSTALLED>');
-  const names = (line) => / -m pip install --upgrade | npm install /.test(line);
+  const names = (line) => / -P -m pip install --upgrade | npm install /.test(line);
   const lines = masked.split('\n');
   return { command: lines.filter(names).join('\n'), rest: lines.filter((l) => !names(l)).join('\n') };
 }
@@ -1526,11 +1553,16 @@ function updateRegistryCases(spec, py, node) {
 
 /**
  * The `  command: ` line with the three machine facts in it named: this node, this python as
- * `sys.executable` spells it, and the side's HOME. Everything else is the record.
+ * `this_command` spells it, and the side's HOME. Everything else is the record. `python` is the
+ * interpreter's path as the harness launches it and as `Path(sys.executable).resolve()` spells it:
+ * from a virtual environment `this_command` names the first since J97-L (the owner: the base
+ * interpreter it resolved to cannot import bantamkit), outside one the second.
  */
 function maskedCommandLine(buf, home, python) {
   const line = dec(buf).split('\n').find((l) => l.startsWith('  command: ')) ?? '';
-  return line.split(process.execPath).join('<NODE>').split(python).join('<PYTHON>').split(home).join('<HOME>');
+  let out = eitherForm(line).split(process.execPath).join('<NODE>');
+  for (const spelled of [python].flat()) out = out.split(spelled).join('<PYTHON>');
+  return out.split(home).join('<HOME>');
 }
 
 /** The port's refusal when it cannot derive its own install shape (J51-4, `hostinstall.thisCommand`). */
@@ -1570,7 +1602,7 @@ function undeterminedInstallCases(spec, py, node, python, origin) {
       name: `${spec.label}/PINNED PER SIDE: what each process printed, against this file`,
       kind: 'json',
       expected: {
-        python: { exit: 0, stderr: '', command: '  command: <PYTHON> -E -P -m bantamkit.mcpserver' },
+        python: { exit: 0, stderr: '', command: '  command: <PYTHON> -P -m bantamkit.mcpserver' },
         node: { exit: 1, stdout: '', sentence: true, namesTheOrigin: true, oneLine: true },
       },
       actual: {
@@ -1834,6 +1866,15 @@ function matrix(scratch) {
       origin: UNDETERMINED_ORIGIN,
       ...npxCacheSandbox(scratch, 'npx-git', UNDETERMINED_ORIGIN),
     },
+    // (3e), #316 J103-AY on J103-AR: the same git origin in an ordinary project, outside any
+    // `npx` cache. The port's command is its own `cli.js` for every shape but `ephemeral`, so it
+    // needs no origin and writes the entry, as the reference does from a git install.
+    {
+      label: 'install-cursor-from-a-git-install-outside-an-npx-cache',
+      argv: ['--install', 'cursor'],
+      shape: 'install',
+      ...npxCacheSandbox(scratch, 'git-project', UNDETERMINED_ORIGIN, null, false),
+    },
     // A config that does not parse. Both runtimes refuse and neither writes, and since J65-18
     // (#118) the REASON after the colon is the same sentence on both — the port parses with its
     // CPython-decoder port — so stderr is compared as bytes; see `PARSE_ERROR_RULING` (retired).
@@ -2051,7 +2092,7 @@ const STRADDLE = { wraps: 259, fits: 260 };
  */
 function measureWrapBoundary(ctx) {
   const wide = runPy(ctx, { argv: ['-h'], env: { COLUMNS: '400' } });
-  const line = dec(wide.stdout).split('\n')[0] ?? '';
+  const line = dec(wide.stdout).split(/\r?\n/)[0] ?? '';
   return { line, length: line.length, boundary: line.length + 2 };
 }
 
@@ -2105,10 +2146,11 @@ export async function run(ctx) {
 
   const vendoring = vendorThePack();
 
-  // How the reference spells its own interpreter in `  command: `: `sys.executable`, and
-  // `cli_ref.py` launches the child with the harness's python. Named here so a literal can say
-  // `<PYTHON>` without pinning this laptop's interpreter path into the file.
-  const pythonNamed = String(ctx.python);
+  // How the reference spells its own interpreter in `  command: `: `Path(sys.executable).resolve()`,
+  // and `cli_ref.py` launches the child with the harness's python. Resolved here so a literal
+  // can name `<PYTHON>` without pinning this laptop's interpreter path into the file.
+  // The longer first: outside a virtual environment one begins with the other (`python3.12`).
+  const pythonResolved = [ctx.python, realpathSync(ctx.python)].sort((a, b) => b.length - a.length);
 
   const specs = matrix(ctx.scratch);
 
@@ -2151,6 +2193,24 @@ export async function run(ctx) {
     } else if (spec.shape === 'assets') cases.push(...assetsRootCases(spec.label, py, node, ASSETS_ROOT_RULING));
     else if (spec.shape === 'install') {
       cases.push(...installCases(spec.label, py, node, spec.homes, INSTALL_RULING, spec.stderrRuling ?? null));
+      if (spec.label === 'install-cursor-from-a-git-install-outside-an-npx-cache') {
+        // The behaviour, per side against this file: both write, and the port records the
+        // `cli.js` it runs from (J103-AY). It refused here with `could not tell how this install
+        // was made` until J103-AY.
+        const wrote = (home) => existsSync(join(home, '.cursor', 'mcp.json'));
+        cases.push({
+          name: `${spec.label}/PINNED PER SIDE: both write the entry, each naming its own process`,
+          kind: 'json',
+          expected: {
+            python: { exit: 0, wroteConfig: true, command: '  command: <PYTHON> -P -m bantamkit.mcpserver' },
+            node: { exit: 0, wroteConfig: true, command: `  command: <NODE> ${spec.cli}` },
+          },
+          actual: {
+            python: { exit: py.exit, wroteConfig: wrote(spec.homes.py), command: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved) },
+            node: { exit: node.exit, wroteConfig: wrote(spec.homes.node), command: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved) },
+          },
+        });
+      }
       if (spec.label === 'install-cursor') {
         // THE RULING ABOVE ONLY PROVES THE TWO LINES DIFFER. This is what each line IS, against
         // text in this file: a port that went back to `npx -y bantamkit-mcp` would still differ
@@ -2159,12 +2219,12 @@ export async function run(ctx) {
           name: 'install-cursor/PINNED PER SIDE: each runtime records itself by absolute path, against this file',
           kind: 'json',
           expected: {
-            python: '  command: <PYTHON> -E -P -m bantamkit.mcpserver',
+            python: '  command: <PYTHON> -P -m bantamkit.mcpserver',
             node: `  command: <NODE> ${CLI}`,
           },
           actual: {
-            python: maskedCommandLine(py.stdout, spec.homes.py, pythonNamed),
-            node: maskedCommandLine(node.stdout, spec.homes.node, pythonNamed),
+            python: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved),
+            node: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved),
           },
         });
       }
@@ -2177,10 +2237,10 @@ export async function run(ctx) {
         const manifestVersion = (home) =>
           JSON.parse(readFileSync(join(dirname(dirname(keptCliUnder(home))), 'package.json'), 'utf8')).version;
         cases.push({
-          name: `${spec.label}/PINNED PER SIDE: the kept install is newer by number, older as a string, and still at that version`,
+          name: `${spec.label}/PINNED PER SIDE: the kept install is newer by number, older as a string unless this is an X.0, and still at that version`,
           kind: 'json',
           expected: {
-            seed: { newerByNumber: true, olderAsAString: true },
+            seed: { newerByNumber: true, olderAsAString: PORT_VERSION.split('.')[1] !== '0' },
             python: spec.keptVersion,
             node: spec.keptVersion,
           },
@@ -2198,12 +2258,12 @@ export async function run(ctx) {
         name: `${spec.label}/PINNED PER SIDE: the port records the KEPT install, the reference itself, against this file`,
         kind: 'json',
         expected: {
-          python: '  command: <PYTHON> -E -P -m bantamkit.mcpserver',
+          python: '  command: <PYTHON> -P -m bantamkit.mcpserver',
           node: `  command: <NODE> ${join('<HOME>', '.bantamkit', 'mcp', 'node_modules', 'bantamkit-mcp', 'dist', 'cli.js')}`,
         },
         actual: {
-          python: maskedCommandLine(py.stdout, spec.homes.py, pythonNamed),
-          node: maskedCommandLine(node.stdout, spec.homes.node, pythonNamed),
+          python: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved),
+          node: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved),
         },
       });
       // npm did not run: the kept `cli.js` still carries the harness's marker on both sides, and
@@ -2262,7 +2322,7 @@ export async function run(ctx) {
         ),
       });
     } else if (spec.shape === 'install-undetermined') {
-      cases.push(...undeterminedInstallCases(spec, py, node, pythonNamed, spec.origin));
+      cases.push(...undeterminedInstallCases(spec, py, node, pythonResolved, spec.origin));
     } else if (spec.shape === 'update-registry') {
       cases.push(...updateRegistryCases(spec, py, node));
     } else cases.push(...streamCases(spec.label, py, node));
@@ -2420,7 +2480,8 @@ export async function run(ctx) {
    * the diff, and the report would be lying about where its own text came from.
    */
   const pinned = 'usage: bantamkit-mcp [-h] [--assets-root] [--k K] [--index-budget BYTES]';
-  if (firstLine(helpPy) !== pinned) {
+  // The line without its terminator: Windows ends it `\r\n`, which the case above measures.
+  if (firstLine(helpPy).replace(/\r$/, '') !== pinned) {
     throw new Error(
       `cli: the reference usage line moved.\n  pinned in cli.mjs : ${JSON.stringify(pinned)}\n` +
         `  argparse printed  : ${JSON.stringify(firstLine(helpPy))}\n` +
@@ -3488,16 +3549,23 @@ export async function run(ctx) {
     actual: updateNode.compare,
   });
 
-  // ---- the prerelease, PINNED PER SIDE AND PINNED WRONG. `0.31.0 < 0.31.0rc1` is wrong by
-  // PEP 440 and by semver, and it is kept because bantamkit has never published a prerelease
-  // to either registry and implementing PEP 440 would be a second, larger thing to keep
-  // byte-identical. A CORRECT comparison on one side would be a divergence, not an
-  // improvement — and the differential above cannot say so, because a fix on BOTH sides
-  // moves both answers together. This is the case that notices either way.
-  const PRERELEASE = { 'release vs rc': -1, 'rc vs release': 1 };
-  const prereleaseOf = (compare) => ({ 'release vs rc': compare[8], 'rc vs release': compare[9] });
+  // ---- the prerelease order, against this file on BOTH sides (#316 J103-A5). A final release is
+  // above its pre-releases (`aN` < `bN` < `rcN` < final, PEP 440; `-alpha.N` < `-beta.N` < `-rc.N`
+  // < final, semver), and one pre-release in the two spellings is one version. The differential
+  // above cannot see a change that moves both sides together, so the order is held to literals.
+  // Until J103-A5 this case pinned `0.31.0` BELOW `0.31.0rc1` on both: wrong by PEP 440 and kept
+  // because no pre-release had been published; #318 builds a release candidate.
+  const PRERELEASE = {
+    'release vs rc': 1, 'rc vs release': -1, 'a vs b': -1, 'b vs rc': -1, 'rc9 vs rc10': -1,
+    'semver rc vs release': -1, 'semver alpha vs beta': -1, 'rc1 vs -rc.1': 0, '1.0 vs 1.0.0rc1': 1,
+  };
+  const prereleaseOf = (compare) => ({
+    'release vs rc': compare[8], 'rc vs release': compare[9], 'a vs b': compare[11], 'b vs rc': compare[12],
+    'rc9 vs rc10': compare[13], 'semver rc vs release': compare[14], 'semver alpha vs beta': compare[15],
+    'rc1 vs -rc.1': compare[16], '1.0 vs 1.0.0rc1': compare[17],
+  });
   cases.push({
-    name: 'update/PINNED PER SIDE: 0.31.0 sorts BELOW 0.31.0rc1 — wrong by PEP 440, and the same wrong on both',
+    name: 'update/a final release orders above its pre-releases, on both sides, against this file',
     kind: 'json',
     expected: { python: PRERELEASE, node: PRERELEASE },
     actual: { python: prereleaseOf(updatePy.compare), node: prereleaseOf(updateNode.compare) },
@@ -3666,7 +3734,7 @@ export async function run(ctx) {
   // THE WRAP BOUNDARY, MEASURED RATHER THAN PASTED — and the pasted one kept beside it, so
   // the note reports a number this tree produced and still says what the record claimed.
   const measured = measureWrapBoundary(ctx);
-  const wrapsAt = (columns) => (dec(runPy(ctx, { argv: ['-h'], env: { COLUMNS: String(columns) } }).stdout).split('\n')[0] ?? '').length !== measured.length;
+  const wrapsAt = (columns) => (dec(runPy(ctx, { argv: ['-h'], env: { COLUMNS: String(columns) } }).stdout).split(/\r?\n/)[0] ?? '').length !== measured.length;
   cases.push({
     name: `help-columns/the matrix's newest pair really does straddle the measured boundary (${STRADDLE.wraps}/${STRADDLE.fits})`,
     kind: 'json',

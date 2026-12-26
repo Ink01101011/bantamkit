@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"f8ffb74fb18ad378df96affa85f781db25116dad619246dda48e6203734a227f","functions":[
+{"qualname":"_is_i_pv4","line":69,"text":null,"name":"isIPv4","length":1},
+{"qualname":"_is_i_pv6","line":111,"text":null,"name":"isIPv6","length":1},
+{"qualname":"_is_name","line":156,"text":null,"name":"isName","length":1},
+{"qualname":"usable_address","line":191,"text":null,"name":"usableAddress","length":1}
+]}

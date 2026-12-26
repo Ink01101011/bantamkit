@@ -1,6 +1,6 @@
 /**
- * #266 — a unit's subagent, the same literals as `runtime-py/tests/test_unit_agent_id.py`:
- * clockOut records `agent_id`, the hook stamps use rows with it, and the X10 signals attribute
+ * #266 — a unit's subagent, the same literals as `runtime-py/tests/test_unit_agent_id.py`: the
+ * hook stamps use rows with it, and the X10 signals attribute
  * those uses to the unit. The conformance suites compare the two runtimes' bytes.
  */
 import './_sandbox.mjs';
@@ -13,8 +13,6 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const dist = new URL('../dist/', import.meta.url);
-const ops = await import(new URL('shiftwork.js', dist));
-const { toJs } = await import(new URL('pyjson.js', dist));
 const { TouchLog, agentOf } = await import(new URL('touch/log.js', dist));
 const sm = await import(new URL('skillmine.js', dist));
 const sf = await import(new URL('skillfile.js', dist));
@@ -26,81 +24,6 @@ const NOW = '2026-10-27T12:00:00.000Z';
 const LATER = '2026-10-28T12:00:00.000Z';
 const AFTER = '2026-10-27T13:00:00.000Z';
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
-
-const write = () => {
-  const path = join(tmp('t266-'), 'checkpoint.json');
-  writeFileSync(
-    path,
-    JSON.stringify({
-      version: 1,
-      job: { id: 't266', goal: 'g', done_definition: 'd', constraints: ['c'] },
-      plan: {
-        cursor: 'A',
-        units: ['A', 'B'].map((id) => ({ id, title: id, brief_path: `b/${id}.md`, status: 'todo', role: 'implementer', depends_on: [], verify: 'true' })),
-      },
-      state: { repo: { branch: 'b', head_sha: '0', dirty: false }, artifacts: [], external: [] },
-      history: [],
-      retro: [],
-      handoff: { next_action: 'go', open_questions: [], do_not: [], notes: '' },
-    }),
-  );
-  return path;
-};
-const out = (path, agentId, accounting = null) =>
-  toJs(ops.clockOut(path, 'A', 'done', {}, { unit: 'A', outcome: 'done' }, accounting, { agentId }));
-const ledger = (path) => {
-  const log = `${path}.log.jsonl`;
-  if (!existsSync(log)) return [];
-  return readFileSync(log, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x));
-};
-
-// ------------------------------------------------------------------ D1/D2: clockOut
-
-test('the agent_id goes on the accounting line and nowhere else', () => {
-  const path = write();
-  assert.equal(out(path, AGENT, { tokens: 5, duration_ms: 9 }).result, 'ok');
-  const [line] = ledger(path);
-  assert.equal(line.agent_id, AGENT);
-  assert.equal(line.tokens, 5);
-  assert.ok(!readFileSync(path, 'utf8').includes(AGENT));
-});
-
-test('an accounting null line carries it too', () => {
-  const path = write();
-  assert.equal(out(path, AGENT).result, 'ok');
-  assert.equal(ledger(path)[0].agent_id, AGENT);
-});
-
-test('without one the line is today\'s', () => {
-  const path = write();
-  assert.equal(out(path, null).result, 'ok');
-  assert.ok(!('agent_id' in ledger(path)[0]));
-});
-
-for (const bad of ['', 'a'.repeat(65), 'a b', 'a/b', 'ä', 'a\n', 7, ['a']]) {
-  test(`a bad agent_id ${JSON.stringify(bad)} is refused and nothing is written`, () => {
-    const path = write();
-    const before = readFileSync(path);
-    assert.deepEqual(out(path, bad), { result: 'error', reason: ops.AGENT_ID_REFUSAL });
-    assert.equal(ops.AGENT_ID_REFUSAL, 'agent_id must be 1 to 64 characters, each a letter, a digit, - or _');
-    assert.deepEqual(readFileSync(path), before);
-    assert.deepEqual(ledger(path), []);
-  });
-}
-
-test('sixty-four characters pass', () => {
-  assert.equal(out(write(), 'A-_9'.repeat(16)).result, 'ok');
-});
-
-test('a self-reported agent_id is a reserved key', () => {
-  const path = write();
-  const before = readFileSync(path);
-  const r = out(path, null, { tokens: 1, duration_ms: 1, agent_id: AGENT });
-  assert.equal(r.reason, "unit A in role implementer reported an accounting line that sets the runtime's own keys: agent_id");
-  assert.deepEqual(ops.RESERVED_LEDGER_KEYS, ['unit', 'role', 'status', 'ts', 'event', 'agent_id']);
-  assert.deepEqual(readFileSync(path), before);
-  assert.deepEqual(ledger(path), []);
-});
 
 // -------------------------------------------------------------------- D3: the use row
 
@@ -226,11 +149,12 @@ const improve = async (h, sources, doc = null) => {
   return [await si.improveStep(state, sources, doc, h, null, LATER, []), state];
 };
 
-test('a use inside a blocked unit is a pitfall citing the unit', async () => {
+test('a use inside a blocked unit is a proposed pitfall citing the unit', async () => {
   const h = installed();
-  const [events] = await improve(h, { units: [unit('job9/U1', false, AGENT, 'blocked on the lexer\nmore')], uses: [use()] });
-  assert.deepEqual(events, ['improved skill sk-one to v2', 'proposed a change to sk-one']);
-  const doc = sf.parseSkill(readFileSync(join(sf.skillsRoot(h), 'sk-one', 'SKILL.md'), 'utf8'));
+  const [events, state] = await improve(h, { units: [unit('job9/U1', false, AGENT, 'blocked on the lexer\nmore')], uses: [use()] });
+  assert.deepEqual(events, ['proposed a change to sk-one']);
+  assert.ok(!readFileSync(join(sf.skillsRoot(h), 'sk-one', 'SKILL.md'), 'utf8').includes('lexer'));
+  const doc = sf.parseSkill(state.skills['sk-one'].proposal.text);
   assert.ok(doc.body.includes('## Pitfalls\n\n- [job9/U1] blocked on the lexer\n\n## Example'));
   assert.equal(doc.metadata['bantamkit-evidence'], 'job1/U1,job9/U1');
 });

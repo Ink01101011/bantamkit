@@ -610,5 +610,11 @@ export async function run(ctx) {
     ...literalCases(views.py[2].status, views.node[2].status, 'LITERAL: status after one forced miss', ['touch: 1 missed write (hook log)']),
   );
   notes.push(`${HOOK_BEDS.length} hook beds; hook script ${hookScript('/R', '/O').length} PostToolUse calls`);
+  // J95-1B (#316 G7 prep): direct calls of the pure functions no case asked one by one, and the
+  // sweep's divergences, pinned UNRULED until the owner ruled them; each is a compared case now
+  // (lib/g7_j95b.mjs). `--j95b-record=<file>` re-pins them.
+  const j95b = await (await import('../lib/g7_j95b.mjs')).j95bSuite(ctx, 'touch-log');
+  cases.push(...j95b.cases);
+  notes.push(...j95b.notes);
   return { cases, notes };
 }

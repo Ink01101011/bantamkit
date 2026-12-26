@@ -91,12 +91,11 @@ Every `git` call: an argv list and no shell; `GIT_OPTIONAL_LOCKS=0` (so `git sta
 `-c core.quotepath=off`, `-z` where git offers it, a 2,000 ms timeout, and "no answer" on any
 failure.
 
-**A repository's own configuration starts no program** (0.40.2, `gitsafe`, both runtimes). Every
-`git` starts with file watching, hooks, signature programs, the pager, ssh and credential helpers
-off, and a filter, diff, hook or LFS command that the repository's configuration names is replaced
-by the one your own configuration has, or by none. Where that cannot be made sure (a filter name
-that is not printable, a folder git does not call its own), there is no answer. A submodule is
-listed by its commit: changes inside its work tree are not looked at.
+git starts no program that a folder names: it answers from your own configuration and its own code,
+reaches no network and runs no pager. A submodule is listed when its commit moved, not for changed
+files inside it. A folder whose `.git` git cannot read has no answer. With a git
+before 2.31, neither has a repository whose configuration may name a program under a name of its own
+(a filter, a diff or merge driver, a hook) or includes another file.
 
 ## References: strong edges
 

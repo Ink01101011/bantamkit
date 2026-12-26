@@ -9,7 +9,7 @@
   `POST {base_url}/chat/completions` works: Ollama, vLLM, LM Studio,
   llama.cpp's server, OpenRouter.
 
-Runtime dependencies (`httpx`, `jsonschema`, `pyyaml`) are installed for you.
+Runtime dependencies (`httpx`, `jsonschema`, `pyyaml`, `crabpot-runtime`) are installed for you.
 
 ## Editable install from a clone
 
@@ -23,11 +23,30 @@ python -m venv .venv
 .venv/bin/pip install -e runtime-py
 ```
 
-For the test suite and linter, add the `dev` extra:
+For the test suite and linter, add the `dev` and `mcp` extras (without `mcp` the MCP server's
+tests skip):
 
 ```bash
-.venv/bin/pip install -e "runtime-py[dev]"
-.venv/bin/python -m pytest runtime-py
+.venv/bin/pip install -e "runtime-py[dev,mcp]"
+.venv/bin/python -m pytest runtime-py/tests -q
+.venv/bin/ruff check runtime-py tools
+```
+
+The conformance suite (`node tools/conformance/run.mjs --all`) compares the Python answers with
+the Node build's, so build that first: `cd runtime-ts && npm ci && npm run build`.
+
+**Every supported CPython is a gate, not only the repo venv's 3.12** (#316 G4). Python
+must give Node's answer on 3.11, 3.12, 3.13 and 3.14, and 3.13/3.14 changed some of the answers
+3.12 gave (`docs/porting.md`, *CPython 3.13 and 3.14 answer 3.12's answers*). Make a venv per
+interpreter the same way (`<python3.X> -m venv <dir> && <dir>/bin/pip install -e
+"runtime-py[dev,mcp]"`) and run the suites and pytest against each:
+
+```bash
+node tools/conformance/run.mjs --all --python <venv-3.11>/bin/python
+node tools/conformance/run.mjs --all                                  # the repo venv, 3.12
+node tools/conformance/run.mjs --all --python <venv-3.13>/bin/python
+node tools/conformance/run.mjs --all --python <venv-3.14>/bin/python
+<venv-3.14>/bin/python -m pytest runtime-py/tests -q
 ```
 
 Check the install:
@@ -36,19 +55,141 @@ Check the install:
 .venv/bin/python -c "import bantamkit; print(bantamkit.Agent)"
 ```
 
+### Working on a generated module
+
+Part of the Python package is compiled from the TypeScript in `runtime-ts/src` by crabpot,
+a Rust compiler in its own repository: everything in `runtime-py/src/bantamkit/_generated/` (the memory store, recall,
+layers, dream and component, the fact-file codec, the event log, the token ledger, pricing, the
+log segment, the storage lock, the hot and cold indexes, retention, the capability
+tiers, the work planner, the workflow tools and, since #316 G6, the skill catalogue: the
+`SKILL.md` file, the `[skill]` recall layer, the catalogue audit and its host facts, the audit
+report, the miner's label tokenizer, and the synchronous halves of the drafter, the installer, the
+miner, promotion and `skill_propose`, and, since #316 G7, the `--statusline` line, the touch log,
+context, references, summaries, repository facts, turn snapshot and graph, `memory_recall({file})`,
+reply-native, the host's native memory resolver and the hook's dispatch). The agent
+library, the model client, the drafters and the MCP server's handlers are compiled the same way. What
+stays hand-written is the public module over each of them and what only Python can do (starting a
+process, the HTTP connection, stdin and stdout). The generated files are committed, so
+installing, testing and building the wheel need no Rust. You need `cargo` only to regenerate.
+
+To change one of these modules, edit the TypeScript, never `_generated/`, and regenerate from the
+repository root:
+
+```bash
+python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
+```
+
+It needs Python 3.11 or later and cargo (`~/.cargo/bin/cargo` when cargo is not on PATH), or a
+built compiler named by `CRABPOT_BIN`. Three places drive it:
+
+- `tools/crabpot/`: the pin (`pin.json`: the compiler and the runtime that goes with it), the one
+  list of TypeScript sources and compile calls (`modules.json`) and `regen.py`.
+- `tools/crabpot-bantamkit/`: bantamkit's host file (#337; `crabpot.toml`, every adapter row and
+  its reason), the adapter module (`adapters.py`, the source of `_crabpot_adapters.py`), the census
+  (`census.mjs`) and the tests that compile bantamkit's own modules
+  (`cargo test --manifest-path tools/crabpot-bantamkit/Cargo.toml`). crabpot holds no bantamkit
+  name; without the host file every import of a module outside the call is refused.
+- the crabpot repository, at the pinned commit: the compiler, its own tests and the runtime
+  package `crabpot_runtime`, which the generated modules import.
+
+`regen.py` also reads the TypeScript sources of the three packages `pin.json` names (ex-workflow,
+ex-flow, exsorted). `tools/crabpot/provision.sh --source <a local crabpot clone>` puts the pinned
+compiler and the runtime wheel where the build finds them, and
+`--source <package>=<local clone>` (or `=fetch`, which needs the network) does the same for each
+package's sources; see [Porting → Generated modules](porting.md). The Node package takes
+`ex-workflow` 1.5.1 from npm.
+
+The output is deterministic: on an unchanged tree `regen.py` rewrites the same bytes. Two
+gates refuse a stale or hand-edited file: `runtime-py/tests/test_crabpot_fresh.py` and
+`node tools/conformance/run.mjs --suite crabpot`. Both recompile everything and byte-compare it with
+the committed files, so a hand-edited body is refused even when its header still matches. The
+pytest file also checks each module's `source-sha256` header against its TypeScript, which needs no
+Rust; on a machine without cargo it runs only that check and skips the byte compare, saying so. Each Python module keeps its public API through a hand-written shim
+beside it; see [Architecture → Generated modules](architecture.md#generated-modules-where-they-sit)
+and [Porting → Generated modules](porting.md).
+
+## The wheel and the compiled build
+
+`pip install bantamkit` takes one wheel on every system, `py3-none-any`: pure Python, for CPython
+3.11 or later. It requires `crabpot-runtime` at exactly the version `tools/crabpot/pin.json` names,
+and needs no Rust and no C compiler. Windows gets the same wheel; no Windows machine ran it (#336).
+
+The package can also be built compiled, for one interpreter and platform. PyPI does not carry that
+build: it answers the same, and it is no faster, because the runtime it calls is pure Python. The
+rest of this section is for maintainers and for people who build it themselves.
+
+A compiled wheel carries the same `.py` files as the pure one and, beside each module compiled
+from the TypeScript, an extension module built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`),
+plus the group library below. `_crabpot_adapters` and the workflow tools (`_generated/workflow/` and the packages
+they run on) stay interpreted. Python imports the extension when one matches the interpreter and the `.py` file
+otherwise, so there is no switch to set. Both builds answer the same; the conformance suites run
+against each.
+
+**Where the compiled wheel puts its extensions.** Beside each of those `.py` files, and one more
+at the top of site-packages: mypyc's shared library for the whole group,
+`<hash>__mypyc.cpython-3XX-<platform>.so`, which every compiled module imports by that top-level
+name. It is in the wheel's `RECORD`, so pip installs, upgrades and removes it with the package. A
+copy of the `bantamkit/` directory alone, without that library, cannot import its compiled modules.
+
+**Which one am I running?** `build_identity` (an MCP tool) answers `compiled`:
+`none (0 compiled, <n> interpreted)` for the wheel from PyPI or a checkout,
+`mypyc (<n> compiled, 1 interpreted)` for a compiled build; the workflow tools are not counted. The Node server answers the same field
+`not applicable (the Node runtime runs JavaScript; it has no compiled build)`. `build_id` is the
+same for both Python builds of one release, because they are the same source; this field is
+what tells them apart. From a shell:
+
+```bash
+<env>/bin/python -c "import bantamkit.mcpserver as m; print(m.build_identity()['compiled'])"
+```
+
+### Building a compiled wheel locally
+
+`tools/release/publish.sh` builds these only with `--platform-wheels`. By hand, from a clean
+checkout on an Apple-silicon Mac with **Docker running** and `uv` available:
+
+```bash
+.venv/bin/python -m build --sdist --no-isolation --outdir out runtime-py
+tools/release/build-wheels.sh --sdist out/bantamkit-<version>.tar.gz --out out             # both
+tools/release/build-wheels.sh --sdist out/bantamkit-<version>.tar.gz --out out --only macos
+tools/release/smoke-wheel.sh out/bantamkit-<version>-cp312-cp312-macosx_11_0_arm64.whl     # install + run one
+```
+
+The build and smoke scripts take the pinned `crabpot-runtime` wheel from the wheelhouse
+(`BANTAMKIT_WHEELHOUSE`, default `~/.cache/bantamkit-offline/wheelhouse`; `provision.sh` fills
+it), offline and hash-checked (`tools/release/stage-runtime.sh`). The smoke test of a compiled wheel
+also checks that every class has the bases its `.py` names, and that `bantamkit-mcp --hook`
+answers real events.
+
+- **macOS** wheels build on this Mac with python-build-standalone interpreters that `uv`
+  downloads into `.release/cache/pythons` (set `UV=/path/to/uv` if `uv` on PATH is a shim
+  with no version). cibuildwheel is not used here: outside CI it refuses to install the
+  python.org builds it needs.
+- **Linux** wheels build in cibuildwheel 4.3.5's `manylinux_2_28` images under local Docker:
+  aarch64 natively on Apple silicon, x86_64 under emulation, which is most of the time.
+  GitHub Actions is not used.
+- Every wheel is built **from the sdist** with `BANTAMKIT_MYPYC=1`, which turns on the compile
+  in `runtime-py/hatch_build.py` (isolated builds fetch `mypy==2.4.1` and `setuptools`). Without
+  that variable the build is the pure wheel, byte for byte what it was before the hook existed;
+  `pip install -e` never compiles.
+
+Prior art: black ships the same shape (mypyc platform wheels plus a pure wheel), built with
+hatch-mypyc and cibuildwheel; this repository uses its own hook instead because hatch-mypyc
+compiles in the source tree and moves `pyproject.toml` aside while it runs.
+
 ## Pinned install from a tag
 
 To use the library without a clone, install straight from a release tag. The
 repo is public, so HTTPS needs no GitHub auth:
 
 ```bash
-pip install "bantamkit @ git+https://github.com/Ink01101011/bantamkit.git@v0.34.0#subdirectory=runtime-py"
+pip install "bantamkit @ git+https://github.com/Ink01101011/bantamkit.git@v1.0.0#subdirectory=runtime-py"
 ```
 
 or SSH, if your git already has a GitHub key:
 
 ```bash
-pip install "bantamkit @ git+ssh://git@github.com/Ink01101011/bantamkit.git@v0.34.0#subdirectory=runtime-py"
+pip install "bantamkit @ git+ssh://git@github.com/Ink01101011/bantamkit.git@v1.0.0#subdirectory=runtime-py"
 ```
 
 The wheel bundles the asset pack, so no checkout and no `BANTAMKIT_ASSETS` are
@@ -67,6 +208,9 @@ clean its output directory, `twine check` reports `PASSED` on a stale wheel, and
 carries three sibling `runtime-py/dist*/` directories whose artifacts are all older releases,
 so a glob uploads the wrong version under a green check. The script builds into a clean
 directory named for the version for exactly that reason.
+
+A release goes out in this order: crabpot and `crabpot-runtime`, then ex-workflow, then bantamkit
+([Releasing to npm](release-npm.md#the-order-of-a-release)).
 
 The hand-run form, which is what the script automates. One version, both runtimes, one release
 commit:
@@ -120,8 +264,8 @@ commit:
 ## The MCP server without Python: `npx bantamkit-mcp`
 
 Everything above installs the **library**, and it needs Python. The **MCP server** does
-not, any more. `runtime-ts/` is a pure-Node port of it — the same sixteen tools, the same
-prompt, the same two resource templates, the same memory store on disk — packaged so a
+not, any more. `runtime-ts/` is a pure-Node port of it — the same 22 tools, the same
+three prompts, the same two resource templates, the same memory store on disk — packaged so a
 teammate can add one line to `.mcp.json` and be done:
 
 ```json
@@ -132,30 +276,26 @@ Full install documentation, with every number measured rather than estimated, is
 [`runtime-ts/README.md`](../runtime-ts/README.md); the annotated config with all four
 forms is `runtime-ts/mcp.json.example`.
 
-> **AMENDED 2026-09-15 (job51) — that one line needs the registry on every launch, not only
-> on the first one, and it is no longer the recommended form.** A registry spec
-> (`bantamkit-mcp`, `@latest`, `@<version>`) asks npm to resolve the package at each start.
-> With the network cut, a warm cache does not avoid that: each of the three hung silently for
-> the whole 45 s bound with 0 bytes on stdout (`node tools/conformance/npx-cold-start.mjs
-> --offline`, 2026-09-15, node v25.2.1, npm 11.6.2, macOS). From **bantamkit-mcp 0.34.0**,
-> `npx -y bantamkit-mcp@latest --install <host>` makes a kept install under
-> `~/.bantamkit/mcp` and records an absolute command that starts with no network. 0.34.0 was
-> not yet on npm when this was written. Until it is, that command installs 0.33.0, which still
-> records `npx -y bantamkit-mcp`. See
+> **That one line needs the registry on every launch, not only on the first one, and it is not
+> the recommended form.** A registry spec (`bantamkit-mcp`, `@latest`, `@<version>`) asks npm to
+> resolve the package at each start. With the network cut, a warm cache does not avoid that: each
+> of the three hung silently for the whole 45 s bound with 0 bytes on stdout
+> (`node tools/conformance/npx-cold-start.mjs --offline`, 2026-09-15, node v25.2.1, npm 11.6.2,
+> macOS). `npx -y bantamkit-mcp@latest --install <host>` makes a kept install under
+> `~/.bantamkit/mcp` and records an absolute command that starts with no network. See
 > [`runtime-ts/README.md` → Install once, run offline](../runtime-ts/README.md#install-once-run-offline).
-> `runtime-ts/mcp.json.example` now carries five forms, and the kept install is the first.
+> `runtime-ts/mcp.json.example` carries five forms, and the kept install is the first.
 
 **The package declares two bins.** `bantamkit-mcp` is the server the config line above
 launches. `bantamkit-memory` is the operator CLI for memory lifecycle — `status`,
-`lint`, `compact`, `archived`, `restore` — and it is this install's spelling of the
-Python distribution's `python -m bantamkit.memory`, which the Python distribution has
-no console script for. Both spellings are documented together in
-[memory.md](memory.md#the-operator-cli) and the divergence is ruled in
-[porting.md](porting.md#where-the-two-runtimes-deliberately-differ). It is deliberately
+`lint`, `compact`, `archived`, `restore` — and the Python distribution declares the same
+console script (since J103-A1; `python -m bantamkit.memory` runs it too). It is documented in
+[memory.md](memory.md#the-operator-cli), and the two runtimes print the same bytes
+(`tools/conformance/suites/memorycli.mjs`). It is deliberately
 not an MCP surface: lifecycle prints reports, and this server's stdout is the wire.
 
 **Typing the server's name is now a way to check an install.** Added 2026-09-11
-(J46-26/J46-27) on both runtimes at once: `bantamkit-mcp` with nothing after it, typed
+ on both runtimes at once: `bantamkit-mcp` with nothing after it, typed
 at a terminal, prints its help on stdout and exits 0 instead of opening a stdio server
 and blocking with no output — which is what it used to do and what is indistinguishable
 from a hang. Same for `python -m bantamkit.mcpserver`, byte for byte. **Nothing about a
@@ -196,7 +336,7 @@ Three things change, and all three are measured, not predicted:
    `assets_digest` is computed identically in both and must match across machines,
    `build_id` differing on the same version string *is* the float.
 
-> **AMENDED 2026-09-15 (job51) — "A warm cache is unaffected", the last sentence of item 2,
+> **AMENDED 2026-09-15 — "A warm cache is unaffected", the last sentence of item 2,
 > is false for the config line this page gives.** It holds only for a spec npx can resolve
 > without the registry. `node tools/conformance/npx-cold-start.mjs --offline` warms a cache
 > online and then cuts the network by pointing `npm_config_proxy` and
@@ -233,19 +373,9 @@ Whether npm and PyPI should float independently is an open decision, not a settl
 
 ## MCP server: measured install detail
 
-The [README](../README.md#install-the-mcp-server) gives the short form of each install route.
-This section keeps the measurements behind it, moved here from the README in job52 so the front
-page could stay short. Nothing in it was re-measured by that move.
-
-### Status of 0.34.0
-
-The README's job51 notes were written before 0.34.0 reached npm, and said that until it did,
-`npx -y bantamkit-mcp@latest --install <host>` installed 0.33.0, which records
-`npx -y bantamkit-mcp`, the online route (measured: a 0.33.0 `--install cursor` wrote
-`"command": "npx", "args": ["-y", "bantamkit-mcp"]`). It has since been published:
-`npm view bantamkit-mcp@0.34.0 version dist.shasum` answered `0.34.0` /
-`dd1a40bd8ec721dffb84c255207e90a9561f9d80`, dist-tag `latest`
-(`.shiftwork/notes-job51/J51-11-published.md`, 2026-09-15).
+The [README](../README.md#-install-the-mcp-server) gives the short form of each install route.
+This section keeps the measurements behind it, so the front page can stay short. Versions and
+dates are those of the original measurement.
 
 ### Install once, run offline — what `--install` does
 
@@ -262,7 +392,7 @@ absolute paths. No later launch needs npx, the registry, or your shell's PATH.
   the published `0.33.0`, which predates J51-9a.
 - **It never downgrades an existing kept install.** It skips `npm install` when the kept
   install already reports this version or a newer one (an unparseable kept version sorts as
-  newer and is left alone too, J51-9a). Measured: a kept install's manifest hand-edited to
+  newer and is left alone too). Measured: a kept install's manifest hand-edited to
   `0.100.0` was `--install`ed again from the `0.33.0` tarball with the network cut — exit 0 in
   0.355 s, npm never ran, and the kept manifest still read `0.100.0` afterward.
 - **A `~/.bantamkit` this brings into existence gets bantamkit's own self-ignoring
@@ -313,7 +443,32 @@ replace it`. Measured on Cursor: exit 1, then exit 0 with a `.backup-<date>` bes
 npx -y bantamkit-mcp@latest --install cursor --force
 ```
 
-**What the writer promises about YOUR file (job65: #118, #129, #136, #138).** Each is gated in
+**An entry recorded from a virtual environment before 1.0.0 is replaced on its own.** `python -m
+bantamkit.mcpserver --install <host>` run from a venv now records that venv's interpreter
+(`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to (which cannot
+import bantamkit). When the host file holds exactly the entry the older install wrote from this venv
+(that base interpreter, `-m bantamkit.mcpserver`) AND that base interpreter cannot import bantamkit,
+a plain re-run replaces it and says so in one line, `  upgrade: replaced the entry an older
+bantamkit wrote here, which ran <base interpreter> -m bantamkit.mcpserver`; the old file is kept as a `.backup-<date>`
+beside it. `--force` over that entry replaces it the same way and prints the same `upgrade:` line:
+the flag only lifts a refusal, and the line reports what was replaced. Whether the base interpreter
+can import bantamkit is one bounded run of it (`-E`, so `PYTHONPATH` is not read, which a host does
+not pass either; 5 s; no answer counts as "can"), made only when the host file holds a different
+entry. When it can (a `pip install --user bantamkit` run outside the venv writes exactly that entry,
+and it works), the entry is not stale and refuses like any other existing entry: `already has a
+bantamkit entry with different settings … re-run with --force` (#316 J103-A5). The npm package
+records what it recorded, so its entries need nothing; hook entries were always replaced.
+
+**What the Python package records.** 1.0.0 records `<python> -E -P -m bantamkit.mcpserver`, by the
+interpreter's absolute path: modules come from the install, wherever the host starts the server and
+whatever `PYTHONPATH` holds. `--install` tries that form once. Where the interpreter finds bantamkit
+through `PYTHONPATH` only, it records the command without `-E` (or the `bantamkit-mcp` script that
+runs) and says so in one `note   :` line. An entry of this install in an earlier form is replaced
+without `--force`: `<python> -m bantamkit.mcpserver`, the same with `-P`, or the `bantamkit-mcp`
+script beside the interpreter. For Claude Code, whose CLI has no replace, `--install
+claude` then runs `claude mcp remove bantamkit -s user` and `claude mcp add` again, and prints both.
+
+**What the writer promises about YOUR file (#118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,
 `install-broken-json`, `install-symlink` and `install-twice-same-day` cases) and in both
 runtimes' own suites (`runtime-py/tests/test_hostinstall.py`, `runtime-ts/test/hostinstall.test.mjs`):
@@ -374,7 +529,7 @@ npx -y bantamkit-mcp@latest --remove-hooks      # asks, then takes them back out
 ```
 
 Both flags exist on both runtimes with the same sentences; on a pip install the same two are
-`python -m bantamkit.mcpserver --install-hooks` and `--remove-hooks`. What they write is the
+`python -E -P -m bantamkit.mcpserver --install-hooks` and `--remove-hooks`. What they write is the
 interpreter and entry point of the install that should run, by absolute path, which is the
 same divergence `--install`'s recorded command has and for the same reason (`docs/porting.md`).
 
@@ -451,6 +606,17 @@ local-tarball spec started from a warm cache in 1.35 s with the network cut.
 
 ### Updating: `--update`
 
+**Python, from 0.40.1 or earlier:** after the update, record the server and the hooks again. `<python>` is the
+interpreter of the environment that holds bantamkit:
+
+```bash
+<python> -E -P -m bantamkit.mcpserver --install <host>     # each host you use
+<python> -E -P -m bantamkit.mcpserver --install-hooks      # if you use the hooks; asks, so run it in a terminal
+```
+
+Then restart the host. The entries of 0.40.2 keep working. What else changed, and npm:
+[the release notes](release-notes-1.0.0.md#updating), [the migration note](python-1.0.0-migration.md).
+
 `--update` exists on both CLIs — quoted verbatim from `--help` (`node runtime-ts/dist/cli.js
 --help` and `.venv/bin/bantamkit-mcp --help` print the same line): `--update  check the package
 index and update this install if it differs, then exit`. Measured on a kept install in a scratch
@@ -459,10 +625,10 @@ From the published 0.34.0, a kept 0.33.0 became 0.34.0 the same way.
 
 History, kept short: the README's update paragraph used to open "There is no `--update` flag,"
 and was amended twice (2026-09-11 when the flag shipped; 2026-09-15 for job51's kept-install
-route) before a review (J51-9b, F4) had it rewritten. From 0.34.0 the kept-install route runs
+route) before a review (F4) had it rewritten. From 0.34.0 the kept-install route runs
 `npm install --prefix ~/.bantamkit/mcp bantamkit-mcp@latest` instead of refusing.
 
-Since job65 (J65-19, 2026-10-14; issues #128, #135, #177) the flag does three things it did not
+Since job65 (2026-10-14; issues #128, #135, #177) the flag does three things it did not
 do in 0.35.7, on both runtimes:
 
 - **It asks the package manager, not a URL.** The version check is `npm view --prefix <root>
@@ -487,14 +653,14 @@ The transcript below predates this: its command line reads `bantamkit-mcp@latest
 today prints `bantamkit-mcp@0.33.0`.
 
 The per-install update table is in
-[the npm package's README](../runtime-ts/README.md#updating); the measured failure it exists for
+[the npm package's README](../runtime-ts/README.md#-updating); the measured failure it exists for
 is under [The failure the update table exists for](#the-failure-the-update-table-exists-for) below.
 
 ### npm package: measured detail
 
 The [npm package's README](../runtime-ts/README.md) gives the short form. This section keeps the
 measurements, dated amendments and transcripts behind it, moved here from that README in job52
-(J52-2) so the npm page could stay short. Nothing in it was re-measured by that move; dates and
+ so the npm page could stay short. Nothing in it was re-measured by that move; dates and
 versions are those of the original measurement.
 
 #### Why `-y`
@@ -534,7 +700,7 @@ The online forms 0.33.0 and earlier wrote, per host:
 
 Provenance as first written: the Claude Code and Claude Desktop forms were taken from `claude mcp
 add --help` and an existing config file; the VS Code and Cursor forms from those projects' own
-documentation, not from a host installed here. job52 (J52-1) later measured all four `--install`
+documentation, not from a host installed here. job52 later measured all four `--install`
 entries against scratch `HOME`s.
 
 Measured end to end from `npm pack` of the tree (version string still 0.33.0), in a scratch `HOME`
@@ -610,7 +776,7 @@ hosts do not surface.
 The README used to continue: "A warm cache does not have this problem — `npx` runs the cached
 install without contacting the registry — so this bites a new machine, a cleared cache, or a CI
 runner", and advised `npm i -g bantamkit-mcp` or `tools/bantamkit-mcp` for offline use.
-**Amended 2026-09-15 (job51):** "a warm cache does not have this problem" is false on npm 11.6.2
+**Amended 2026-09-15:** "a warm cache does not have this problem" is false on npm 11.6.2
 for every spec a host config actually types, as the next table measures, and "point the config at
 the installed binary" has a trap of its own under a GUI host (the `.bin` row).
 
@@ -662,7 +828,9 @@ restart the server: a running bantamkit-mcp keeps serving the code it loaded at 
 ```
 
 That run exited 0 in 1.58 s; a second run printed `up to date.` and exited 0. Nothing checks for
-updates at server startup, and startup never touches the network.
+updates at server startup, and startup never touches the network. With the hooks installed, a session
+start may check in the background ([Hooks](hooks.md#the-stale-install-signal-j57-4-2026-09-19));
+`BANTAMKIT_UPDATE_CHECK=off` stops that.
 
 The update paragraph's history, as the J51-9b note put it (2026-09-15): the section used to open
 "There is no `bantamkit-mcp --update`, deliberately," amended rather than rewritten on 2026-09-11
@@ -718,7 +886,7 @@ The two ways out first documented, both in `runtime-ts/mcp.json.example`:
 { "command": "/usr/local/bin/bantamkit-mcp", "args": [] }
 ```
 
-**Amended 2026-09-15 (job51):** the second form has the same problem one level down.
+**Amended 2026-09-15:** the second form has the same problem one level down.
 `bantamkit-mcp` runs `dist/cli.js`, whose first line is `#!/usr/bin/env node`; under this PATH the
 kept install's `.bin` shim exited 127 (`env: node: No such file or directory`). A global link runs
 the same file, though it was not launched separately. Name node by absolute path instead.
@@ -770,8 +938,8 @@ bantamkit-mcp    -> ../bantamkit-mcp/dist/cli.js
 bantamkit-memory -> ../bantamkit-mcp/dist/memory/cli.js
 ```
 
-The README first said the server is "not a thing you run by hand". **Amendment, 2026-09-11
-(J46-26/J46-27):** typing `bantamkit-mcp` at a prompt with nothing after it no longer opens a mute
+The README first said the server is "not a thing you run by hand". **Amendment, 2026-09-11:**
+typing `bantamkit-mcp` at a prompt with nothing after it no longer opens a mute
 server and blocks — it prints the help on stdout, exit 0, the same bytes `-h` prints. The
 discrimination is whether **stdin is a terminal** and nothing else, so every host launch is
 unchanged: `"args": []` down a pipe still starts the server and still answers `initialize`. An
@@ -825,35 +993,39 @@ headroom: 24000
 archived: 0
 ```
 
-**The Python install does not provide this command**, measured against the distribution in this
+**The Python install provides the same command** since J103-A1 (it did not before: the
+distribution declared only `bantamkit-mcp`), measured against the distribution in this
 repository's venv:
 
 ```console
 $ .venv/bin/python -c "from importlib.metadata import distribution; d=distribution('bantamkit'); print(sorted(e.name for e in d.entry_points if e.group=='console_scripts'))"
-['bantamkit-mcp']
+['bantamkit-mcp', 'bantamkit-memory']
 $ env PATH="$PWD/.venv/bin:/usr/bin:/bin" sh -c 'command -v bantamkit-memory'
-$ echo $?
-1
+$PWD/.venv/bin/bantamkit-memory
+$ bantamkit-memory status --store pystore
+store: pystore
+facts: 0
+index: 0 bytes
+budget: 24000
+headroom: 24000
+archived: 0
 ```
 
-One console script, and it is the server, so the Python operator types
-`python -m bantamkit.memory`. The two CLIs are identical bytes after substituting one for the
-other — except the wrap, because argparse's hanging indent is `len(prefix) + len(prog) + 1`. Why
-there is no third spelling lives in the `prog` row of
-[porting.md's divergence table](porting.md#where-the-two-runtimes-deliberately-differ);
+`python -m bantamkit.memory` runs the same CLI and prints the same `bantamkit-memory` name. The
+two runtimes' CLIs print identical bytes, the wrap included, with nothing substituted;
 `tools/conformance/suites/memorycli.mjs` is the gate that compares the two.
 
 ### Python package: measured detail
 
 The [Python package's README](../runtime-py/README.md) (the PyPI page) gives the short form. This
-section keeps the measurements behind it, moved here from that README in job52 (J52-3) so the
+section keeps the measurements behind it, moved here from that README in job52 so the
 PyPI page could stay short. Nothing moved here was re-measured by that move; dates and versions
 are those of the original measurement. The `--install` transcript at the end is new, measured by
 J52-3.
 
 #### `pipx run` launches online, and is offline only while pipx's cache lasts
 
-Amended 2026-09-15 (job51). `pipx run --spec "bantamkit[mcp]" bantamkit-mcp` is fine for trying
+Amended 2026-09-15. `pipx run --spec "bantamkit[mcp]" bantamkit-mcp` is fine for trying
 the server. As the command a host runs on every launch, it has a cost. Measured with pipx 1.11.1
 and `bantamkit 0.33.0`, with the network cut by pointing the proxy variables at a closed port:
 
@@ -980,10 +1152,21 @@ client = OpenAICompatible(
     base_url="http://localhost:11434/v1",   # Ollama
     model="qwen2.5:7b-instruct",
     api_key="none",       # sent as a Bearer token; local servers ignore it
-    timeout=60.0,         # per-request, seconds
+    timeout=60.0,         # each step of a request (connect, each read), seconds
     max_retries=3,        # 429/5xx/network errors, exponential backoff
 )
 ```
+
+What one answer may cost is limited. Past a limit `chat` raises `TransportError` at once,
+naming the limit; it is not retried, and the connection is closed.
+
+| Python | Node | default | what it limits |
+| --- | --- | --- | --- |
+| `max_answer_bytes` | `maxAnswerBytes` | 16777216 (16 MiB) | the answer with its headers as it comes, and its body again after each `Content-Encoding` is undone |
+| `max_header_bytes` | `maxHeaderBytes` | 102400 (100 KiB), which is also the most | the status line and headers |
+| `deadline` (seconds) | `deadlineMs` | 30 minutes, or twice the timeout where that is longer | one request, from its first byte to the last byte of its answer |
+
+An answer of more than 1,000,000 JSON values, or of more than five content codings, is refused too.
 
 To use Ollama specifically, pull the model first:
 
@@ -1014,7 +1197,7 @@ Skills, critique rubrics, tool schemas and eval tasks ship as data under
 
 1. `$BANTAMKIT_ASSETS` — if set, that directory is used, full stop. It is not checked for
    existence: `--assets-root` at a missing path prints that path and `0 files` at exit 0 on
-   both runtimes (job66, #140; the Node CLI used to die with an ENOENT stack).
+   both runtimes (#140; the Node CLI used to die with an ENOENT stack).
 2. The packaged copy inside the installed package (`bantamkit/assets/`).
 3. The repo checkout, `<repo-root>/assets/` — what an editable install uses.
 

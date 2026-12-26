@@ -206,6 +206,22 @@ console.log('injection-precision.mjs — fixture agreement\n');
   const j = run({ log: live, rotated: [seg1, seg2], sessions: { s1: { main: [recallCall(50_000, 'fact-a')] } } });
   check('records in rotated segments are counted with the live ones', j.joined, 4);
   check('and their uses are joined like any other', j.counts.recallSignal, 3);
+  check('and no segment is skipped', j.skippedSegments, 0);
+}
+
+// ---- 8. a segment is unpacked up to 16,000,000 bytes, as the shipped readers do -------------
+{
+  const sessions = { s1: { main: [recallCall(50_000, 'fact-a')] } };
+  const one = inject('s1', 1000, ['fact-a']);
+  // One JSON line and its line end: exactly the limit, then one byte more.
+  const sized = (bytes) => ({ ...one, pad: 'x'.repeat(bytes - 1 - JSON.stringify({ ...one, pad: '' }).length) });
+  const live = [inject('s1', 3000, ['fact-a'])];
+  const full = run({ log: live, rotated: [[sized(16_000_000)]], sessions });
+  check('a segment of exactly the limit is read', [full.joined, full.skippedSegments], [2, 0]);
+  const over = { log: live, rotated: [[sized(16_000_001)], [one]], sessions };
+  const j = run(over);
+  check('a segment over the limit is skipped, the next one is read', [j.joined, j.skippedSegments], [2, 1]);
+  check('and the text says so', run({ ...over, text: true }).includes('1 rotated segment(s): unreadable, or more than 16,000,000 bytes'), true);
 }
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }

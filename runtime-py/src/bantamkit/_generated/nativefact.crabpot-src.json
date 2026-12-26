@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"041fedd6840015e429a76a1a105b2b6a5e3c709aa567350a7cf55a9ca78a37bf","functions":[
+{"qualname":"_outdent_sequences","line":80,"text":null,"name":"outdentSequences","length":1},
+{"qualname":"_parse_native_front","line":141,"text":null,"name":"parseNativeFront","length":1},
+{"qualname":"parse_native","line":226,"text":null,"name":"parseNative","length":1}
+]}

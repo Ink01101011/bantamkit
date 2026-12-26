@@ -1,18 +1,22 @@
 /**
  * bantamkit's own learned skills as a read-only recall layer, tagged `[skill]` (#206, X8).
- * Port of `runtime-py/src/bantamkit/memory/skills.py`; the reference's docstring is the
- * contract (roots, what is left out silently and what is named, read-only, no hot index).
- * `tools/conformance/suites/skill-layer.mjs` compares the two.
+ * Port of the hand-written `runtime-py/src/bantamkit/memory/skills.py`, whose docstring is the
+ * contract (roots, what is left out silently and what is named, read-only, no hot index). Since
+ * #316 G6 (J94-6) the Python is generated from this file (`_generated/skills.py`, the shim
+ * `memory/skills.py`); `tools/conformance/suites/skill-layer.mjs` compares the two.
  */
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 
 import { BantamError } from '../errors.js';
 import { cmpCodepoint, pyStrip } from '../pysem.js';
+import { frame } from '../replynative.js';
+import { tokenizeLabel } from '../skilllabel.js';
 import { parseSkill, readState, SKILL_FILE, SkillFileError, skillsRoot, validate } from '../skillfile.js';
 import { DUPLICATE } from '../storage/hotindex.js';
 import type { Fact } from './factfile.js';
-import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent } from './pyfs.js';
-import { oneLine, poolOf, type Pool, type SkippedFact } from './store.js';
+import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent, pyRealpath } from './pyfs.js';
+import { poolOf, type Pool, type SkippedFact } from './store.js';
+import { oneLine } from '../textutil.js';
 
 /** The label the layer's hits carry: `[skill] [name] (skill) description`. */
 export const SKILL_LAYER = 'skill';
@@ -33,8 +37,20 @@ export const TRIGGERS_TOP = 5;
 export const TRIGGERS_DEFAULT = false;
 const ON: ReadonlySet<string> = new Set(['on', '1', 'true', 'yes']);
 
-// What `skillfile`'s temp naming calls a directory it is building or has set aside.
-const NOT_A_SKILL_DIR = /^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/;
+// What `skillfile`'s temp naming calls a directory it is building or has set aside: `<name>.tmp-<pid>-<n>`
+// or `<name>.old-<pid>-<n>`, `<name>` any one or more characters (line terminators included).
+// Spelled as tests on the last two `-` parts, not as `/^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/` (#316
+// G6, J94-6: crabpot refuses `[\s\S]`, as J90-3's three were spelled): a digit run holds no `-`, so
+// the two runs are the parts after the last two `-`, and what is before them ends `.tmp` or `.old`
+// after at least one character. The same answer on Node over 300,000 seeded names.
+const DIGITS = /^[0-9]+$/;
+function notASkillDir(n: string): boolean {
+  const parts = n.split('-');
+  const k = parts.length;
+  if (k < 3 || !DIGITS.test(parts[k - 1]!) || !DIGITS.test(parts[k - 2]!)) return false;
+  const head = parts.slice(0, k - 2).join('-');
+  return head.length > 4 && (head.endsWith('.tmp') || head.endsWith('.old'));
+}
 const EMPTY: ReadonlySet<string> = new Set();
 
 /** One pool walk's offered skills, in listing order, and each one's trigger phrases (#302). */
@@ -50,19 +66,9 @@ export function skillRoots(projectStore: string, home: string): string[] {
   return roots;
 }
 
+/** `os.path.realpath(a) == os.path.realpath(b)`: `pyRealpath`, the reference's own (J89-1F). */
 function same(a: string, b: string): boolean {
-  return realpath(a) === realpath(b);
-}
-
-/** `os.path.realpath`: the resolved path, or the longest existing prefix resolved. */
-function realpath(p: string): string {
-  try {
-    return fs.realpathSync.native(p);
-  } catch {
-    const parent = pyParent(p);
-    if (parent === p) return p;
-    return pyJoin(realpath(parent), pyName(p));
-  }
+  return pyRealpath(a) === pyRealpath(b);
 }
 
 /**
@@ -80,7 +86,7 @@ export function promotedNames(home: string): ReadonlySet<string> {
   const out = new Set<string>();
   for (const [name, entry] of Object.entries(skills)) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    if (!Object.prototype.hasOwnProperty.call(entry, 'promoted')) continue;
+    if (!Object.hasOwn(entry, 'promoted')) continue;
     const value = (entry as Record<string, unknown>).promoted;
     if (value !== null && value !== undefined && value !== false) out.add(name);
   }
@@ -162,7 +168,7 @@ export class SkillStore {
         throw asPyOSError(e, root);
       }
       const dirs = names
-        .filter((n) => !n.startsWith('.') && !NOT_A_SKILL_DIR.test(n) && isDir(pyJoin(root, n)))
+        .filter((n) => !n.startsWith('.') && !notASkillDir(n) && isDir(pyJoin(root, n)))
         .sort(cmpCodepoint);
       for (const n of dirs) {
         const p = pyJoin(root, n, SKILL_FILE);
@@ -178,23 +184,23 @@ export class SkillStore {
     try {
       raw = fs.readFileSync(p);
     } catch {
-      throw new BantamError(`malformed skill ${p}: SKILL.md could not be read`);
+      throw new BantamError(oneLine(`malformed skill ${p}: SKILL.md could not be read`));
     }
     let text: string;
     try {
       text = pyDecodeUtf8(raw);
     } catch {
-      throw new BantamError(`malformed skill ${p}: SKILL.md is not UTF-8`);
+      throw new BantamError(oneLine(`malformed skill ${p}: SKILL.md is not UTF-8`));
     }
     let doc;
     try {
       doc = parseSkill(text);
     } catch (e) {
-      if (e instanceof SkillFileError) throw new BantamError(`malformed skill ${p}: ${e.message}`);
+      if (e instanceof SkillFileError) throw new BantamError(oneLine(`malformed skill ${p}: ${e.message}`));
       throw e;
     }
     const broken = validate(doc, pyName(pyParent(p)));
-    if (broken.length > 0) throw new BantamError(`malformed skill ${p}: ${broken.join('; ')}`);
+    if (broken.length > 0) throw new BantamError(oneLine(`malformed skill ${p}: ${broken.join('; ')}`));
     this.lastTriggers = triggersOf(doc.metadata[TRIGGERS_KEY]);
     return {
       name: doc.name,
@@ -225,13 +231,13 @@ export class SkillStore {
         fact = this.read(p);
       } catch (e) {
         if (!(e instanceof BantamError)) throw e;
-        skipped?.push({ file, reason: e.message });
+        if (skipped != null) skipped.push({ file, reason: e.message });
         continue;
       }
       const name = fact.name as string;
       const first = held.get(name);
       if (first !== undefined) {
-        skipped?.push({ file, reason: `${DUPLICATE} '${name}': ${first} holds it` });
+        if (skipped != null) skipped.push({ file, reason: `${DUPLICATE} '${name}': ${first} holds it` });
         continue;
       }
       held.set(name, p);
@@ -262,16 +268,15 @@ export class SkillStore {
   static fire(tokens: readonly string[], shown: ReadonlySet<string>, offer: Offer): Fact | null {
     let best: { k: number; name: string; fact: Fact } | null = null;
     const [offered, triggers] = offer;
+    const starts = startsOf(tokens);
     for (const fact of offered) {
       const name = fact.name as string;
       if (shown.has(name)) continue;
       for (const ph of triggers.get(name) ?? []) {
         const k = ph.length;
-        let hit = false;
-        for (let i = 0; i + k <= tokens.length && !hit; i++) hit = ph.every((t, j) => tokens[i + j] === t);
-        if (hit && (best === null || k > best.k || (k === best.k && cmpCodepoint(name, best.name) < 0))) {
-          best = { k, name, fact };
-        }
+        // A phrase that could not displace `best` is not looked for: every test here is pure.
+        if (best !== null && (k < best.k || (k === best.k && cmpCodepoint(name, best.name) >= 0))) continue;
+        if (occurs(ph, tokens, starts)) best = { k, name, fact };
       }
     }
     return best === null ? null : best.fact;
@@ -301,6 +306,61 @@ export class SkillStore {
   archivedRecall(_query: string, _k: number, _exclude: Iterable<string> = []): Fact[] {
     return [];
   }
+}
+
+/**
+ * Whether a layer is the skill layer: `component.ts`'s `instanceof SkillStore`, named here
+ * (#316 G3 U4, J89-6) so the compiled component reached it through one adapter row; compiled
+ * itself since J94-6, it is `isinstance` of the generated class.
+ */
+export function isSkillStore(store: unknown): store is SkillStore {
+  return store instanceof SkillStore;
+}
+
+/**
+ * #301: the one skill a trigger phrase in `query` fires against `offer`, or `null` —
+ * `SkillStore.fire(tokenizeLabel(frame(query)), shown, offer)`, the three calls `Memory.fire`
+ * made, moved here unchanged (#316 G3 U4, J89-6) so the compiled component reached them through
+ * one adapter row; compiled itself since J94-6, with `frame` the one adapter row.
+ */
+export function fireOn(query: string, shown: ReadonlySet<string>, offer: Offer): Fact | null {
+  return SkillStore.fire(tokenizeLabel(frame(query)), shown, offer);
+}
+
+/**
+ * Where each token stands in `tokens`, ascending, by the token (#316 G6, J94-6P). A `Map` groups
+ * keys by SameValueZero, which every `===`-equal pair is, so a phrase whose first token is at `i`
+ * finds `i` under that token; `occurs` still tests every token of the run with `===`.
+ */
+function startsOf(tokens: readonly string[]): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    const at = out.get(t);
+    if (at === undefined) out.set(t, [i]);
+    else at.push(i);
+  }
+  return out;
+}
+
+/**
+ * Whether `ph` occurs as a contiguous run of `tokens` (`starts` is `startsOf(tokens)`): the answer
+ * of `for (i = 0; i + k <= tokens.length; i++) if (ph.every((t, j) => tokens[i + j] === t))`, the
+ * loop `fire` ran before J94-6P, without trying a window that does not start with `ph[0]`. An
+ * empty phrase occurs (at 0, as `every` of nothing is true); the starts ascend, so the first one
+ * whose run would pass the end ends the search.
+ */
+function occurs(ph: readonly string[], tokens: readonly string[], starts: ReadonlyMap<string, number[]>): boolean {
+  const k = ph.length;
+  if (k === 0) return true;
+  const n = tokens.length;
+  for (const i of starts.get(ph[0]!) ?? []) {
+    if (i + k > n) return false;
+    let j = 0;
+    while (j < k && tokens[i + j] === ph[j]) j += 1;
+    if (j === k) return true;
+  }
+  return false;
 }
 
 function isDir(p: string): boolean {

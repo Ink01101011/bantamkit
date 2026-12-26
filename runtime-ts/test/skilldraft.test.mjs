@@ -234,6 +234,24 @@ function sampling({ answer = GOOD, fail = false } = {}) {
 const logRows = (h) =>
   readFileSync(join(h, '.bantamkit', sd.DRAFTS_LOG), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
+test('the endpoint drafter closes its client after an answer and after a failure', async () => {
+  let closed = 0;
+  let content = GOOD;
+  class Stub extends sd.EndpointDrafter {
+    connect() {
+      return { chat: async () => ({ message: { content } }), close: () => (closed += 1) };
+    }
+  }
+  const d = new Stub('http://stub', 'm1');
+  assert.equal(await d.ask('s', 'u'), GOOD);
+  assert.equal(closed, 1);
+  content = null;
+  await assert.rejects(d.ask('s', 'u'), { message: 'the endpoint gave no text' });
+  assert.equal(closed, 2);
+  await assert.rejects(new Stub('', 'm1').ask('s', 'u'), { message: 'no endpoint is configured' });
+  assert.equal(closed, 2);
+});
+
 test('sampling answers and the endpoint is never hit', async () => {
   const h = home();
   const s = sampling();
@@ -380,5 +398,46 @@ test('the prompt bytes literal', () => {
     sd.bundleJson(empty),
     '{\n  "cluster": "",\n  "evidence": [],\n  "keywords": [],\n  "level": "",\n  "pitfalls": [],\n  "steps": []\n}',
   );
-  assert.equal(sd.promptSha256(empty), '419d0266e51ae598d30536559562cd4843bd3293a71358323f8a1ebb4b52467f');
+  assert.equal(sd.promptSha256(empty), 'e2a57ec160c57f377bb4bf6f7e5faaeb4e40e3b2457218809e65a7a20062ba03');
+});
+
+// J94-7P: the cut, `wellFormed`, the code-point key order and `unfence` as the generated Python
+// answers them (`pyCut`, the `wellFormed` row, `dumpJsonJs`, `strip` for the edge pattern).
+test('the bundle and unfence answer as before on the J94-7P edges', () => {
+  const b = sd.bundle({
+    id: 'c',
+    evidence: [
+      { id: 'e1', prompt: 'a'.repeat(499) + '\ud800' + 'b' },
+      { id: 'e2', prompt: 'a'.repeat(499) + '\u{1F600}' + 'b' },
+      { id: 'e3', prompt: 'x'.repeat(498) + '\udc80\ud800' + 'y' },
+      { id: 'e4', prompt: 'z'.repeat(500), signals: { '\u{1F600}': true, '\uff5a': true, a: false, b: 1, '\udc80': true } },
+    ],
+  });
+  assert.deepEqual(
+    b.evidence.map((e) => e.prompt),
+    ['a'.repeat(499) + '\ufffd', 'a'.repeat(499) + '\u{1F600}', 'x'.repeat(498) + '\ufffd\ufffd', 'z'.repeat(500)],
+  );
+  assert.deepEqual(Object.entries(b.evidence[3].signals), [['a', false], ['\ufffd', true], ['\uff5a', true], ['\u{1F600}', true]]);
+  // `sortKeys` orders the cleaned keys: U+FFFD after U+FF5A.
+  assert.ok(sd.bundleJson(b).includes('"signals": {\n        "a": false,\n        "\uff5a": true,\n        "\ufffd": true,\n        "\u{1F600}": true\n      }'));
+  const lists = sd.bundle({
+    keywords: ['k\ud800'],
+    steps: ['\udfffs'],
+    evidence: [{ id: 'e', tools: ['t\udc80'], paths: ['p\ud83d'] }],
+    pitfalls: [{ id: 'p', failure: 'f\udc80' }],
+  });
+  assert.deepEqual(
+    [lists.keywords, lists.steps, lists.evidence[0].tools, lists.evidence[0].paths, lists.pitfalls[0].failure],
+    [['k\ufffd'], ['\ufffds'], ['t\ufffd'], ['p\ufffd'], 'f\ufffd'],
+  );
+  for (const [answer, want] of [
+    ['\r\n```md\r\n body \r\n```\r\n', 'body'],
+    ['```\n```js\nx\n```\n```', '```js\nx\n```'],
+    ['\u2028```\nx\n```', '\u2028```\nx\n```'],
+    ['\u000b a \t', '\u000b a'],
+    ['```\n```', ''],
+    [' \ud800 ', '\ufffd'],
+  ]) {
+    assert.equal(sd.unfence(answer), want, JSON.stringify(answer));
+  }
 });

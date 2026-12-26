@@ -4,9 +4,11 @@
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -212,7 +214,7 @@ def test_reducer_of_a_fold_is_the_same_fold():
 # --- T200-10: git on PATH by stats, the log bounded on append ----------------------------
 
 
-def test_git_on_path_is_a_stat_walk(tmp_path):
+def test_git_on_path_is_a_stat_walk(tmp_path, monkeypatch):
     exe, plain, win = tmp_path / "exe", tmp_path / "plain", tmp_path / "win"
     for d in (exe, plain, win):
         d.mkdir()
@@ -220,27 +222,85 @@ def test_git_on_path_is_a_stat_walk(tmp_path):
     (exe / "git").chmod(0o755)
     (plain / "git").write_text("x", encoding="utf-8")
     (plain / "git").chmod(0o644)
-    (win / "git.exe").write_text("x", encoding="utf-8")
-    assert git_on_path(str(exe), "", False) is True
-    assert git_on_path(str(plain), "", False) is False  # no execute bit
-    assert git_on_path(f"::{plain}:{exe}", "", False) is True
-    assert git_on_path("", "", False) is False
+    (win / "git.EXE").write_text("x", encoding="utf-8")
+    # Mock the native probe so the stat walk can use a plain .EXE even on Windows.
+    probe = Mock(return_value=subprocess.CompletedProcess(["git"], 0))
+    monkeypatch.setattr(subprocess, "run", probe)
+    if os.name != "nt":  # only POSIX has an execute bit and a drive-free colon list
+        assert git_on_path(str(exe), "", False) is True
+        assert git_on_path(str(plain), "", False) is False
+        assert git_on_path(f"::{plain}:{exe}", "", False) is True
+    assert git_on_path("", "", os.name == "nt") is False
     assert git_on_path(str(win), "", True) is True  # PATHEXT unset: .COM;.EXE;.BAT;.CMD
     assert git_on_path(str(win), ".COM;.BAT", True) is False
     assert git_on_path(str(exe), "", True) is False  # Windows wants an extension
 
 
-def test_git_on_path_never_counts_a_batch_file(tmp_path):
+def test_git_on_path_never_counts_a_batch_file(tmp_path, monkeypatch):
     """#208 item 6: a no-shell spawn cannot run `git.cmd` / `git.bat` (platform injected)."""
     cmd, both = tmp_path / "cmd", tmp_path / "both"
     for d in (cmd, both):
         d.mkdir()
     (cmd / "git.cmd").write_text("x", encoding="utf-8")
     (cmd / "git.BAT").write_text("x", encoding="utf-8")
-    (both / "git.exe").write_text("x", encoding="utf-8")
+    (both / "git.EXE").write_text("x", encoding="utf-8")
+    probe = Mock(return_value=subprocess.CompletedProcess(["git"], 0))
+    monkeypatch.setattr(subprocess, "run", probe)
     assert git_on_path(str(cmd), "", True) is False
     assert git_on_path(str(cmd), ".CMD;.BAT", True) is False
     assert git_on_path(f"{cmd};{both}", "", True) is True  # the .exe further on is found
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        subprocess.TimeoutExpired("git", 2),
+        OSError("temporarily unavailable"),
+        subprocess.CompletedProcess(["git"], -15),
+    ],
+    ids=["timeout", "spawn-error", "signal"],
+)
+def test_git_on_path_retries_incomplete_probes(tmp_path, monkeypatch, first):
+    """#347: a spawn error or a signal is never kept; a timeout is kept `GIT_PROBE_TIMEOUT_TTL_S`
+    (owner ruling 2026-12-04 Q13 (a)), in memory and on disk, then retried.
+
+    platform-checked: no process is started; `subprocess.run` (the generated module's spawn
+    adapter's call) is replaced, and the candidate is a plain file the stat walk finds
+    using the native PATH and executable spelling.
+    """
+    from bantamkit.touch import repo
+
+    windows = os.name == "nt"
+    candidate = tmp_path / ("git.EXE" if windows else "git")
+    candidate.write_text("x", encoding="utf-8")
+    candidate.chmod(0o755)
+    state = tmp_path / "state"
+    repo._forget_probes()
+    run = Mock(side_effect=[first, subprocess.CompletedProcess(["git"], 0)])
+    monkeypatch.setattr(subprocess, "run", run)
+    timeout = isinstance(first, subprocess.TimeoutExpired)
+
+    assert git_on_path(str(tmp_path), "", windows, str(state)) is False
+    f = state / GIT_PROBE_FILE
+    if timeout:
+        kept = json.loads(f.read_text(encoding="utf-8"))
+        assert kept["timeout"] is True and "ok" not in kept and len(kept["key"]) == 16
+        assert git_on_path(str(tmp_path), "", windows, str(state)) is False  # kept in memory
+        repo._forget_probes()
+        assert git_on_path(str(tmp_path), "", windows, str(state)) is False  # kept on disk
+        assert run.call_count == 1
+        old = f.stat().st_mtime - repo.GIT_PROBE_TIMEOUT_TTL_S - 5
+        os.utime(f, (old, old))
+        repo._forget_probes()  # the in-memory entry is as old as the file
+    else:
+        assert not f.exists()
+    assert git_on_path(str(tmp_path), "", windows, str(state)) is True
+    assert json.loads(f.read_text(encoding="utf-8"))["ok"] is True
+    assert git_on_path(str(tmp_path), "", windows, str(state)) is True
+    repo._forget_probes()
+    assert git_on_path(str(tmp_path), "", windows, str(state)) is True
+    assert run.call_count == 2  # completed results still use both caches
+    repo._forget_probes()
 
 
 def _fake_git(d: Path, code: int) -> Path:
@@ -272,8 +332,6 @@ def test_git_on_path_runs_the_git_it_finds(tmp_path):
 )
 def test_git_on_path_keeps_its_answer_on_disk(tmp_path):
     """A probe answer under `GIT_PROBE_TTL_S` old is used without a spawn; an older one is not."""
-    import os
-
     bad, state = _fake_git(tmp_path / "bad", 1), tmp_path / "st"
     assert git_on_path(str(bad), "", False, str(state)) is False
     f = state / GIT_PROBE_FILE
@@ -295,8 +353,6 @@ def test_git_on_path_keeps_its_answer_on_disk(tmp_path):
 def test_git_probe_keys_the_path_entry_as_written(tmp_path):
     """#208 N1: `/usr//bin`, `./bin`, `a/../bin` are never normalized, so Node keys them alike."""
     import hashlib
-    import os
-
     bad = _fake_git(tmp_path / "bad", 1)
     st = (bad / "git").stat()
     entries = [f"{tmp_path}//bad", f"{tmp_path}/./bad", f"{bad}/../bad", f"{bad}/", f"{bad}//"]
@@ -312,31 +368,52 @@ def test_git_probe_keys_the_path_entry_as_written(tmp_path):
     assert git_on_path(rel, "", False, str(tmp_path / "strel")) is False
 
 
-def test_git_spawns_hide_the_console_window_on_windows(monkeypatch):
+def test_git_spawns_hide_the_console_window_on_windows(monkeypatch, tmp_path):
     """#208 N3: both git spawns pass `CREATE_NO_WINDOW` on win32 (`windowsHide`), none on POSIX.
 
-    platform-checked: no process is started; `subprocess.run` is replaced and only its kwargs
+    platform-checked: no process is started; `subprocess.run` (the probe) and `subprocess.Popen`
+    (`git`), which the generated module's spawn adapter calls, are replaced and only their kwargs
     are read, with `sys.platform` set to each value in turn.
     """
-    import bantamkit.touch.repo as repo_mod
-    from bantamkit import gitsafe
+    import io
 
-    monkeypatch.setattr(repo_mod, "git_start", lambda folder: ([], {}))
+    from bantamkit._generated import _crabpot_adapters as adapters
+    from bantamkit.touch import repo as repo_mod
+
     seen: list[dict] = []
 
     def fake_run(argv, **kw):
         seen.append(kw)
         return subprocess.CompletedProcess(argv, 0, b"", b"")
 
-    monkeypatch.setattr(repo_mod.subprocess, "run", fake_run)
-    r = repo_mod.Repo("/nowhere", "/nowhere/.git", "0" * 16)
-    monkeypatch.setattr(gitsafe.sys, "platform", "win32")
-    assert repo_mod._git_runs("/x/git") is True
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            seen.append(kw)
+            self.stdout, self.stderr, self.returncode = io.BytesIO(), io.BytesIO(), 0
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", FakePopen)
+    dot = tmp_path / ".git"
+    dot.mkdir()
+    (dot / "config").write_text("[core]\n", encoding="utf-8")
+    r = repo_mod.Repo(str(tmp_path), str(dot), "0" * 16)
+    probe = {"env": {}, "timeout": 2000, "windowsHide": True, "stdio": "ignore"}
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert adapters.spawn_sync("/x/git", ["--version"], probe)["status"] == 0
     assert repo_mod.git(r, ["status"]) == ""
     assert [k.get("creationflags") for k in seen] == [0x08000000, 0x08000000]
     seen.clear()
-    monkeypatch.setattr(gitsafe.sys, "platform", "darwin")
-    repo_mod._git_runs("/x/git")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    adapters.spawn_sync("/x/git", ["--version"], probe)
     repo_mod.git(r, ["status"])
     assert ["creationflags" in k for k in seen] == [False, False]
 
@@ -478,7 +555,6 @@ def test_parallel_appenders_on_a_stuck_log_lose_nothing(tmp_path):
 def test_bound_carries_an_inflight_unlocked_line_read_to_eof(tmp_path):
     # 208 items 2-3: an expired-wait appender that opened the log before the bound's rename and
     # writes after it (two writes, the second past 64 KiB) loses nothing; the growth is read to EOF.
-    import os
     import threading
     import time
 

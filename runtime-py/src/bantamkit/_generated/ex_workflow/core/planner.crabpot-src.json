@@ -1,0 +1,17 @@
+{"crabpot_function_sources":1,"source_sha256":"74326e9e4f250e486fbb50ff22a6d77b233af37d08cc9cdbac9a5509cd4144a7","functions":[
+{"qualname":"open_iteration","line":81,"text":null,"name":"openIteration","length":1},
+{"qualname":"assign_role","line":85,"text":null,"name":"assignRole","length":3},
+{"qualname":"_pick_role","line":91,"text":null,"name":"pickRole","length":3},
+{"qualname":"resource_caps_for","line":110,"text":null,"name":"resourceCapsFor","length":1},
+{"qualname":"to_ex_nodes","line":135,"text":null,"name":"toExNodes","length":4},
+{"qualname":"_to_ex_nodes__typed.<locals>._js_fn0","line":120,"text":null,"name":"","length":1},
+{"qualname":"to_ex_nodes.<locals>._js_fn1","line":139,"text":null,"name":"","length":1},
+{"qualname":"plan","line":154,"text":null,"name":"plan","length":2},
+{"qualname":"plan.<locals>.wanted","line":160,"text":null,"name":"wanted","length":1},
+{"qualname":"plan.<locals>.is_ready","line":162,"text":null,"name":"isReady","length":1},
+{"qualname":"plan.<locals>._js_fn2","line":186,"text":null,"name":"","length":2},
+{"qualname":"plan.<locals>.take","line":193,"text":null,"name":"take","length":1},
+{"qualname":"plan.<locals>.skip","line":216,"text":null,"name":"skip","length":3},
+{"qualname":"plan.<locals>._js_fn3","line":218,"text":null,"name":"","length":0},
+{"qualname":"plan.<locals>._js_fn5","line":268,"text":null,"name":"","length":1}
+]}

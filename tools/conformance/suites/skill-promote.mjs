@@ -87,6 +87,13 @@ function opList() {
   add('promote p-one: a foreign symlink is never replaced', { op: 'promote', home: h, name: 'p-one', now: NOW, budget: 8192 });
   add('h1: a second, user-made link to p-two', { op: 'symlink', home: h, rel: '.claude/skills/p-two-x', target: join('..', '..', '.bantamkit', 'skills', 'p-two') });
   add('demote p-two: unchanged link removed', { op: 'demote', home: h, name: 'p-two' });
+  // #316 J105-PT88: a promotion killed before the state was written
+  const unlisted = { op: 'symlink', home: h, rel: '.claude/skills/p-two', target: join('..', '..', '.bantamkit', 'skills', 'p-two') };
+  add('h1: the link a killed promotion left at p-two', unlisted);
+  add('promote p-two: the link that was not listed is listed', { op: 'promote', home: h, name: 'p-two', now: NOW, budget: 8192 });
+  add('demote p-two: and so it can be removed', { op: 'demote', home: h, name: 'p-two' });
+  add('h1: such a link again', unlisted);
+  add('undo p-two: the skill goes, and that link with it', { op: 'undo', home: h, name: 'p-two' });
 
   // h2: the copy path
   const c = 'h2';
@@ -172,6 +179,20 @@ function opList() {
   });
   add('approve c-a-one over a file at .claude/skills: installed, not promoted, refusal recorded', {
     op: 'approve', home: f, cwd: 'h8cwd', target: 'c-a-one', now: NOW,
+  });
+
+  // h9: a top-level `__proto__` key in skills-state.json (J87-1G). Python's `state.clear();
+  // state.update(fresh)` keeps it as a key; Node's step must too, not hand it to the prototype
+  // of `state` (Object.assign's [[Set]]), which drops the key and lets `state` read through it.
+  const q = 'h9';
+  add('h9: ~/.claude exists', { op: 'mkdir', home: q, rel: '.claude' });
+  add('h9: skills-state.json with a top-level __proto__ key', {
+    op: 'write', home: q, rel: '.bantamkit/skills-state.json',
+    text: '{\n  "__proto__": {\n    "planted": true,\n    "skills": {}\n  },\n  "skills": {},\n  "version": 1\n}\n',
+  });
+  add('h9: install q-one beside the __proto__ key', { op: 'install', home: q, name: 'q-one', level: 'user', now: NOW });
+  add('promote_step over a __proto__ key: the key stays a key of the returned state', {
+    op: 'promote_step', auto: 'on', home: q, uses: { 'q-one': 3 }, now: NOW, budget: 8192,
   });
   return { ops, label };
 }
@@ -566,6 +587,20 @@ export async function run(ctx) {
       expected: [['promoted skill s-three'], [], ['promoted skill s-zbig']],
       actual: [iFirstStep, iSame, iNext].map((i) => got[i].events ?? got[i]),
     });
+    // J87-1G: a differential stays green if both sides lose the key alike, so each side is
+    // held to keeping it: an own `__proto__` key, its value whole, after the step's replace.
+    const iProto = find('promote_step over a __proto__ key: the key stays a key of the returned state');
+    const st = got[iProto].returned_state;
+    cases.push({
+      name: `LITERAL: a top-level __proto__ key survives promote_step as a key [events, value] — ${side}`,
+      kind: 'json',
+      expected: [['promoted skill q-one'], '{"planted":true,"skills":{}}'],
+      actual: [got[iProto].events ?? got[iProto], st && Object.hasOwn(st, '__proto__') ? JSON.stringify(st['__proto__']) : null],
+    });
   }
-  return { cases, notes: [] };
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-promote');
+  cases.push(...j94.cases);
+  return { cases, notes: [j94.note] };
 }

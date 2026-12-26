@@ -1,0 +1,35 @@
+{
+  "_comment": "Source of bantamkit-hero.svg and .png. Rebuild: build.py of the infographic-diagram skill (python build.py bantamkit-hero.json bantamkit-hero.svg --strict), then rsvg-convert -z 2 bantamkit-hero.svg -o bantamkit-hero.png",
+  "width": 900,
+  "height": 822,
+  "title": "Tell your agent once. It remembers.",
+  "panels": [
+    {"id": "s1", "x": 20, "y": 112, "w": 410, "h": 160, "theme": "orange", "icon": "message",
+     "title": "Session 1", "flow": true, "items": [
+       {"id": "you", "label": "You say\n“use pnpm”", "icon": "user"},
+       {"id": "agent", "label": "Agent\nsaves it", "icon": "brain"}]},
+    {"id": "s2", "x": 470, "y": 112, "w": 410, "h": 160, "theme": "green", "icon": "message",
+     "title": "Session 2", "flow": true, "items": [
+       {"id": "agent", "label": "Agent\nrecalls it", "icon": "brain"},
+       {"id": "done", "label": "Uses pnpm\nwithout asking", "icon": "check"}]},
+    {"id": "mcp", "x": 20, "y": 336, "w": 860, "h": 72, "theme": "blue", "style": "solid",
+     "title": "bantamkit MCP server", "subtitle": "npm or PyPI, starts offline after one install", "icon": "server"},
+    {"id": "store", "x": 20, "y": 452, "w": 860, "h": 166, "theme": "purple", "icon": "layers", "style": "columns",
+     "title": "Plain Markdown facts, in three layers", "items": [
+       {"id": "project", "label": "Project", "sublabel": ".bantamkit/memory", "icon": "folder"},
+       {"id": "granted", "label": "Granted", "sublabel": "other stores, read-only", "icon": "key"},
+       {"id": "profile", "label": "Profile", "sublabel": "~/.bantamkit/memory", "icon": "user"}]},
+    {"id": "hosts", "x": 20, "y": 652, "w": 860, "h": 146, "theme": "slate", "icon": "plug", "style": "columns",
+     "title": "Works in", "items": [
+       {"id": "cc", "label": "Claude Code", "icon": "terminal"},
+       {"id": "cd", "label": "Claude Desktop", "icon": "monitor"},
+       {"id": "cu", "label": "Cursor", "icon": "code"},
+       {"id": "vs", "label": "VS Code Copilot", "icon": "sparkle"},
+       {"id": "any", "label": "Any stdio client", "icon": "share"}]}
+  ],
+  "edges": [
+    {"from": "s1", "to": "mcp", "label": "memory_save"},
+    {"from": "mcp", "to": "s2", "fromSide": "top", "toSide": "bottom", "label": "memory_recall"},
+    {"from": "mcp", "to": "store", "both": true}
+  ]
+}

@@ -54,6 +54,8 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { j97Suite } from '../lib/g9_j97.mjs';
+import { eitherForm } from '../lib/recorded.mjs';
 
 export const name = 'updatecheck';
 export const summary = 'the stale-install signal: one record, five states, two registry keys';
@@ -133,6 +135,7 @@ const RECORDS = {
   'both-0.10.0': both('0.10.0'),
   'both-0.36': both('0.36'),
   'both-prerelease': both('0.36.0rc1'),
+  'both-prerelease-semver': both('0.36.0-rc.1'),
   'both-padded': text({ checked_at: STAMPED, ...entries('  0.36.0  ') }),
   'offset-date': both('0.36.0', '2026-09-19T21:04:11+00:00'),
   'date-only': both('0.36.0', '2026-09-19'),
@@ -240,9 +243,13 @@ const ARMS = [
   // `0.9.0 < 0.10.0` — the pair a string compare gets wrong, and the reason
   // `selfupdate.compare_versions` exists. There is no second comparator in this codebase.
   { id: 'available/nine-against-ten', record: 'both-0.10.0', installed: '0.9.0' },
-  // WRONG BY PEP 440 AND RIGHT BY `_version_key`'s documented contract: `0.36.0 < 0.36.0rc1`.
-  // Both runtimes are wrong in the SAME direction, which is the part a gate can hold.
-  { id: 'available/prerelease-ahead', record: 'both-prerelease', installed: '0.36.0' },
+  // A pre-release is BELOW its release (#316 J103-A5; PEP 440 and semver): an installed `0.36.0rc1`
+  // has `0.36.0` available, in either registry's spelling. Until then both runtimes read `rc1` as a
+  // text part above every number, the same wrong on both, and these four arms said the opposite.
+  { id: 'available/prerelease-installed', record: 'both-0.36.0', installed: '0.36.0rc1' },
+  { id: 'available/prerelease-installed-semver', record: 'both-0.36.0', installed: '0.36.0-rc.1' },
+  // One pre-release in the two spellings (`publish.sh` maps PEP 440 to semver): the same version.
+  { id: 'current/prerelease-two-spellings', record: 'both-prerelease-semver', installed: '0.36.0rc1' },
 
   { id: 'current/exactly', record: 'both-0.36.0', installed: '0.36.0' },
   { id: 'current/zero-padded', record: 'both-0.36', installed: '0.36.0' },
@@ -252,7 +259,9 @@ const ARMS = [
 
   { id: 'ahead/one-minor', record: 'both-0.36.0', installed: '0.37.0' },
   { id: 'ahead/ten-against-nine', record: 'both-0.10.0', installed: '0.11.0' },
-  { id: 'ahead/prerelease-installed', record: 'both-0.36.0', installed: '0.36.0rc1' },
+  // A 1.0.0 user is never told to "update" to 1.0.0rc1 (#318 builds a release candidate).
+  { id: 'ahead/release-over-its-prerelease', record: 'both-prerelease', installed: '0.36.0' },
+  { id: 'ahead/release-over-its-prerelease-semver', record: 'both-prerelease-semver', installed: '0.36.0' },
 
   // The three arms where the two registries do not say the same thing. Every one of them is
   // answered under BOTH keys by BOTH runtimes below; their DEFAULT-key answers are the ruling.
@@ -317,7 +326,9 @@ const COMMON_STATES = {
   'unreadable/denied': 'unreadable',
   'available/one-minor-behind': 'available',
   'available/nine-against-ten': 'available',
-  'available/prerelease-ahead': 'available',
+  'available/prerelease-installed': 'available',
+  'available/prerelease-installed-semver': 'available',
+  'current/prerelease-two-spellings': 'current',
   'current/exactly': 'current',
   'current/zero-padded': 'current',
   'current/padded-latest': 'current',
@@ -325,7 +336,8 @@ const COMMON_STATES = {
   'current/date-only': 'current',
   'ahead/one-minor': 'ahead',
   'ahead/ten-against-nine': 'ahead',
-  'ahead/prerelease-installed': 'ahead',
+  'ahead/release-over-its-prerelease': 'ahead',
+  'ahead/release-over-its-prerelease-semver': 'ahead',
   // The two stamps (J62-13). The STATE is the same under both keys on all of these — what
   // differs under `stamped-npm-only` is the DATE in the sentence, pinned separately.
   'current/entry-stamp': 'current',
@@ -674,7 +686,7 @@ export async function run(ctx) {
       name: 'updatecheck: the update command against a literal — the reference (#171)',
       kind: 'string',
       expected: `"${py.constants.EXECUTABLE}" -P -m bantamkit.mcpserver --update`,
-      actual: commands.py,
+      actual: eitherForm(commands.py),
     },
     {
       name: 'updatecheck: the update command against a literal — the port (#171)',
@@ -695,7 +707,7 @@ export async function run(ctx) {
       actual: commands.node,
       ruling:
         'RULED DIFFERENT BY DESIGN — `docs/porting.md`, *the update command names each ' +
-        "runtime's own interpreter* (job66/#171). The reference prints `\"<sys.executable>\" -P -m " +
+        "runtime's own interpreter* (job66/#171). The reference prints `\"<sys.executable>\" -m " +
         'bantamkit.mcpserver --update` and the port `"<process.execPath>" "<dist/cli.js>" ' +
         '--update`: the command must run the install that answered, and that install is a ' +
         'different program on each side. The sentence around it is byte-identical and is ' +
@@ -1160,5 +1172,11 @@ export async function run(ctx) {
   notes.push(`the available sentence (the port): ${JSON.stringify(node.answers.pypi['available/one-minor-behind'].line)}`);
   notes.push(`a fresh record (the reference): ${JSON.stringify(py.writes['write/fresh'].body)}`);
 
+  // J97-1 (#316 G9 prep): the user paths no case above compared, and the pinned divergences.
+  {
+    const j97 = await j97Suite(ctx, 'updatecheck');
+    cases.push(...j97.cases);
+    notes.push(...j97.notes);
+  }
   return { cases, notes };
 }

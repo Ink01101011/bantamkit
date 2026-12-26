@@ -1,0 +1,121 @@
+{
+  "name": "workflow_change",
+  "title": "Change a job",
+  "description": "Every other change to a job, one `op` per call; `args` holds its fields. add {units}. update {job?, budget?, units?: {id: fields}}; job takes goal, done, constraints, notes, do_not, models, checks, close_checks, done_rows, workspace_root, branch. agree {text?, replaces?, retire?}. drop {unit, reason, waiting: release|drop|keep}: `waiting` is required when others depend on it. release {unit, reason}: the agent is gone, the unit is free again. assign {unit, agent_id?, model?, note?}. usage {run, model?, basis?, tokens? | tokens_in?+tokens_out?, duration_ms?, waited_ms?, tool_uses?, agent_id?, cumulative?, note?}: correct a run. check {check, passed, mutants?, unit?}: a result for the current tree, that of the unit's worktree when `unit` is given. measure {row, n, value?, closes?}: `row` is R1, R2 and so on, in the order of job.done_rows, and `closes` the unit that closes the row. answer {question, text, by}: only for an answer a person gave. feedback {unit, lessons?, nothing?}. lessons {adopt?, dismiss?, nothing?: [{id, answer, because, unit?}]}. review {}: open a review of what merged. block {unit, reason}. unblock {unit}. depends {unit, on}: `on` is the whole new list, [] for none; not for a unit that runs or ended. cleanup {unit?, paths?}: delete now; what cannot go is recorded as kept, which only another cleanup judges again. `paths`: kept paths without a record on this machine; only for those a person said may go. stop {question}. resume {text, by}. close {cancel?, reason?}: refused while units, checks or lessons are open. cancel: true with a reason ends the job anyway once no unit runs: it cleans up first and `kept` names what stays. Returns {result: changed|error, op, changed, ready, removed, kept, notes?, reason}.",
+  "surfaces": [
+    "mcp"
+  ],
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "description": "Path of the job file, .workflow/jobs/<job>.json. Relative: from the working directory."
+      },
+      "op": {
+        "type": "string",
+        "enum": [
+          "add",
+          "update",
+          "agree",
+          "drop",
+          "release",
+          "assign",
+          "usage",
+          "check",
+          "measure",
+          "answer",
+          "feedback",
+          "lessons",
+          "review",
+          "block",
+          "unblock",
+          "depends",
+          "cleanup",
+          "stop",
+          "resume",
+          "close"
+        ],
+        "description": "Which change; see the tool text."
+      },
+      "args": {
+        "type": "object",
+        "description": "The fields of the op, as listed above."
+      }
+    },
+    "required": [
+      "state",
+      "op"
+    ],
+    "additionalProperties": false,
+    "title": "workflow_changeArguments"
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "changed",
+          "error"
+        ],
+        "description": "How the call ended."
+      },
+      "op": {
+        "type": "string",
+        "description": "The op made."
+      },
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units changed."
+      },
+      "ready": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units that could start."
+      },
+      "removed": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Deleted: {unit, path, bytes}."
+      },
+      "kept": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Not deleted: {unit, path, reason}."
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "What you should know."
+      },
+      "reason": {
+        "type": "string",
+        "description": "With error: what is wrong and what to do."
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false
+  }
+}

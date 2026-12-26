@@ -1,0 +1,9 @@
+{"crabpot_function_sources":1,"source_sha256":"a7229a351dadec48f01e75f7557776a23bfb47d3a00de41e20ce732a8e0015a0","functions":[
+{"qualname":"put_item","line":44,"text":null,"name":"putItem","length":2},
+{"qualname":"patch_item","line":52,"text":null,"name":"patchItem","length":3},
+{"qualname":"get_item","line":65,"text":null,"name":"getItem","length":2},
+{"qualname":"_assert_known_items","line":81,"text":null,"name":"assertKnownItems","length":3},
+{"qualname":"_assert_weight","line":96,"text":null,"name":"assertWeight","length":2},
+{"qualname":"add_item","line":104,"text":null,"name":"addItem","length":4},
+{"qualname":"edit_item","line":153,"text":null,"name":"editItem","length":5}
+]}

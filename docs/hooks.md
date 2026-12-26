@@ -3,7 +3,7 @@
 `tools/hooks/bantamkit-hook.mjs` is a Claude Code hook adapter: one Node file, every event,
 dispatched on `hook_event_name`. Register it once, user scope:
 
-    node tools/hooks/install.mjs          # writes six entries into ~/.claude/settings.json
+    node tools/hooks/install.mjs          # writes seven entries into ~/.claude/settings.json
     node tools/hooks/install.mjs --remove
 
 **AMENDED 2026-09-20 (job61, J61-2): the sentence above is no longer where the code is, and
@@ -21,10 +21,10 @@ spelling of that command is now
 which reads one JSON object on stdin, dispatches on `hook_event_name`, writes at most one
 JSON object on stdout, and exits 0 always. Two consequences for readers of this file: the
 line-number citations into `bantamkit-hook.mjs` below (e.g. `:430-432`) point at the shim and
-no longer resolve — read `runtime-ts/src/hookadapter.ts` instead; and the detached
-`update-probe.mjs` writer is the one arm that is still checkout-only, because
-`tools/hooks/update-probe.mjs` does not ship either, so an npx install logs
-`updateProbe: "missing"` and the SessionStart block is otherwise unchanged.
+no longer resolve — read `runtime-ts/src/hookadapter.ts` instead; and on Node the detached
+`update-probe.mjs` writer is still checkout-only, because `tools/hooks/update-probe.mjs` does not
+ship, so an npm install logs `updateProbe: "missing"` and learns the latest version from `--update`
+alone. A Python install carries its own probe (*The stale-install signal*, below).
 
 **AMENDED 2026-09-20 (job62, J62-9), three corrections and one addition to the block above.**
 
@@ -40,9 +40,9 @@ no longer resolve — read `runtime-ts/src/hookadapter.ts` instead; and the deta
    same way. The same wrong id is in `tools/hooks/bantamkit-hook.mjs`'s own header comment,
    which this unit did not touch (it is source, and this unit is docs). Corrected here rather
    than rewritten there, per `docs/record-vs-pointer.md`.
-2. **The shim is 33 lines, of which four are code.** `wc -l tools/hooks/bantamkit-hook.mjs`
-   → `33`. "Four-line shim" is the code; the other 29 lines are the comment that says why the
-   file still exists. **It exists deliberately and is not scheduled for deletion**: it is the
+2. **The shim is mostly comment.** `wc -l tools/hooks/bantamkit-hook.mjs` → `36`: a few lines of
+   code that import the built adapter and run it, under the comment that says why the file still
+   exists. **It exists deliberately and is not scheduled for deletion**: it is the
    command already written into every `~/.claude/settings.json` that registered bantamkit's
    hooks before this change, and it is what `tools/hooks/install.mjs`,
    `tools/hooks/update-signal.test.mjs`, `tools/conformance/suites/instructions.mjs` and
@@ -58,8 +58,8 @@ no longer resolve — read `runtime-ts/src/hookadapter.ts` instead; and the deta
    `tools/`. So the shipped spellings are **two**, and each is the one for the install you
    have:
 
-       npx bantamkit-mcp --hook                     # the npm install
-       python -m bantamkit.mcpserver --hook         # the pip install
+       npx bantamkit-mcp --hook                        # the npm install
+       python -E -P -m bantamkit.mcpserver --hook      # the pip install
 
    The pip spelling needs no `[mcp]` extra (job66, #173): `--hook`, `--statusline` and
    `--mcp-report` build no server and import nothing from the MCP SDK, so a plain
@@ -68,9 +68,8 @@ no longer resolve — read `runtime-ts/src/hookadapter.ts` instead; and the deta
    on every event. Gated by `--suite hooks`, `no-mcp-extra: …`, which runs the reference with
    `mcp` and `pydantic` made unimportable and keeps a bare server refusing as its control.
 
-   Everything the rest of this page describes is true of both, except the stale-install line
-   (see *The stale-install signal*), which is Node-only for the reason recorded in
-   `docs/porting.md`'s divergence table.
+   Everything the rest of this page describes is true of both. *The stale-install signal* says where
+   the two compare a different install.
 4. **You no longer write the registration by hand.** `--install-hooks` writes the seven
    entries after asking, and `--remove-hooks` takes them back out — after asking too, since
    2026-09-20; see *Registering the hooks* below. The `node tools/hooks/install.mjs` lines at the top of this page still work in a
@@ -135,17 +134,18 @@ before anything is written; see `install.md`, *Connect to a host*.) The command 
 interpreter and entry point of the install
 that should run, by absolute path, so it differs per runtime and is meant to:
 `<absolute node> <absolute dist/cli.js> --hook` on the port,
-`<absolute python> -E -P -m bantamkit.mcpserver --hook` on the reference. That is a ruled divergence
+`<absolute python> -E -P -m bantamkit.mcpserver --hook` on the reference (`-E -P`: modules come from the
+install, wherever the host starts the hook and whatever `PYTHONPATH` holds). That is a ruled divergence
 with a case: `docs/porting.md`, *`--install`'s recorded command*, and
 `install-hooks: the recorded command — each runtime registers ITSELF, by absolute path` in
 `tools/conformance/suites/hooks.mjs`.
 
-On the reference (0.40.2) the options say where modules come from: `-P` leaves out the folder the
-host starts the hook in, `-E` leaves out `PYTHONPATH`. The installer tries that command first. Where
-this Python finds bantamkit only through its environment, it records the `bantamkit-mcp` script, or
-`<absolute python> -P -m bantamkit.mcpserver`, and a `note   :` line of the report says so; keep only
-absolute paths in `PYTHONPATH` then. The Python processes a hook starts get `PYTHONPATH` with its
-absolute entries only.
+**Updating a Python install from 0.40.1 or earlier: run `--install-hooks` again**, in a terminal,
+after the update. Releases since 0.40.2 record its commands in the form above, and `--install-hooks` replaces the ones
+already there, as it replaces every entry of ours. An entry of the form `<path>/bantamkit-mcp --hook` keeps working
+until then. For one of the form `<python> -m bantamkit.mcpserver --hook`, which looks for modules in the
+current folder, one sentence names the file, how many there are and the command to run; both runtimes say it, at `SessionStart`, in `bantamkit_status` (the
+condition `hooks-older`, `docs/status.md`) and after the report of `--update`.
 
 ### `--remove-hooks` asks too (2026-09-20, job62 / J62-19, J62-20, J62-21)
 
@@ -275,7 +275,7 @@ unchanged at 9031 bytes throughout:
 `python -m bantamkit.mcpserver --remove-hooks --yes` gave the **same refusal** over that same
 file, so this was never "the two runtimes disagree": both runtimes shared one blind spot in one
 file they both write. The reference could not reach the *duplication* half — `this_command()`
-returns `<python> -E -P -m bantamkit.mcpserver`, so its own
+returns a `bantamkit-mcp*` console script or `<python> -m bantamkit.mcpserver`, so its own
 command names the product wherever it is installed — but it could not remove what the port had
 written, into the settings file the two share. It reaches an npm install under another name, a
 Docker image that copies `dist/` to `/app/dist/`, and any vendored build.
@@ -410,7 +410,7 @@ once per session:** measured end to end on this machine, `bantamkit-mcp --hook` 
 **~38 ms wall p50** (15 cold runs, 2026-10-15; see *What one hook call costs* below), and the corpus this feed measures carries
 ~42k tool calls a month. The `tool-metrics` plugin's Python hook this replaces was already
 matcher-less and paid the same tax. **Bounded since 2026-09-05:** above 4 MB the arm drops every line whose session still has a transcript — redundant by construction, since the reader consults this log ONLY for sessions whose transcript is gone. Measured on a synthetic 4,760,378 B / 40,003-line log: 505 B / 4 lines afterwards, the 3 recoverable rows kept. `statSync` is paid per call; the walk and rewrite only above the cap, and a walk that finds NO transcripts refuses to prune rather than emptying the log. **AMENDED 2026-10-15 (job67, J67-5, #172):** the cost sentence above used to read "`node bantamkit-hook.mjs` ... is 30–40 ms wall, five runs". That was the `tools/hooks/bantamkit-hook.mjs` shim, which imports only the adapter (~33 ms today); the command `--install-hooks` registers is `bantamkit-mcp --hook`, which until job67 also loaded the MCP server and SDK and cost **~90 ms** per call. | **~38 ms per tool call** p50 (was "30–40 ms", the shim's figure) |
-| `PreCompact` | — | Hands the summariser the list of files **this transcript** already read (from the ledger, ≤40 paths, and the whole block bounded at `PRECOMPACT_STDOUT_MAX` = 4000 B) and the open shiftwork cursor, plus "preserve numbers, decisions, pending operator steps". Roadmap #9. **Emits PLAIN TEXT on stdout, not a `hookSpecificOutput` envelope — see "PreCompact steers through stdout" below.** | **bounded ≤4000 B**; **~39 ms end to end p50, 4 ms in the arm** on an empty ledger with no checkpoints (see *What one hook call costs* below; job67, #172); was "median 26.6 ms end to end (n=10, 23-file ledger, 6 checkpoints on disk), of which the arm itself is 3 ms", taken through the shim and not re-measured on that bed. **AMENDED 2026-09-04 (review round 4, M9/M11).** The old cell read *"median 2 ms, 3006 B (n=10, ledger of 40 files, 5 checkpoints on disk)"*. Both halves were wrong in the same way — they were SAMPLES presented in the column that holds the other arms' real caps. There was no byte budget at all: measured worst cases were 12,305 B from 40 real absolute paths and **35,315 B from one malformed unit title**, all of it echoed back to the user on every compaction. And the 2 ms was measured on a small `.shiftwork`: on this repository's real one the whole arm took 29 ms. `0951974` added the budget; the timing is re-measured here as end-to-end process cost rather than arm cost, and both figures are given so the two are not confused again |
+| `PreCompact` | — | Hands the summariser the list of files **this transcript** already read (from the ledger, ≤40 paths, and the whole block bounded at `PRECOMPACT_STDOUT_MAX` = 4000 B) and the open workflow job with its open units (and the open Shiftwork cursor, where a `.shiftwork/` checkpoint is still open), plus "preserve numbers, decisions, pending operator steps". Roadmap #9. **Emits PLAIN TEXT on stdout, not a `hookSpecificOutput` envelope — see "PreCompact steers through stdout" below.** | **bounded ≤4000 B**; **~39 ms end to end p50, 4 ms in the arm** on an empty ledger with no checkpoints (see *What one hook call costs* below; job67, #172); was "median 26.6 ms end to end (n=10, 23-file ledger, 6 checkpoints on disk), of which the arm itself is 3 ms", taken through the shim and not re-measured on that bed. **AMENDED 2026-09-04 (review round 4, M9/M11).** The old cell read *"median 2 ms, 3006 B (n=10, ledger of 40 files, 5 checkpoints on disk)"*. Both halves were wrong in the same way — they were SAMPLES presented in the column that holds the other arms' real caps. There was no byte budget at all: measured worst cases were 12,305 B from 40 real absolute paths and **35,315 B from one malformed unit title**, all of it echoed back to the user on every compaction. And the 2 ms was measured on a small `.shiftwork`: on this repository's real one the whole arm took 29 ms. `0951974` added the budget; the timing is re-measured here as end-to-end process cost rather than arm cost, and both figures are given so the two are not confused again |
 | `PostCompact` | — | Resets the read ledger: the context was rebuilt, earlier reads are gone. | **3 ms in the arm, ~38 ms end to end** (see *What one hook call costs* below; job67, #172) — was "1 ms" |
 | `Stop` | — | Once per session, when the transcript holds ≥ 20 tool calls and no `memory_save` ~~(and no native memory write)~~ happened: returns `decision: block` with one instruction — save at most 3 durable, non-derivable lessons, or say in one line that nothing qualifies. **And, on every Stop, the cross-layer dream PREVIEW** (J46-14, roadmap row 5): when a `facts/*.md` in either the project or the profile layer has appeared, vanished or changed since the last look (a sha256 over each fact's name and its bytes with the `last_recalled:` frontmatter line left out, against `~/.bantamkit/hooks/dream-state.json` — **AMENDED 2026-09-25 (job64, J64-3):** it was name + size + mtime, so every `memory_recall`, which rewrites only that line and the mtime, re-armed the preview; measured over a week, 103 of 236 previews reported the identical `wouldMerge 14 / wouldConsume 14`. A recall, a touch, or a re-dating of `last_recalled` now leaves the fingerprint alone; a save, an edit to any other field or the body, a rename, an archive or a delete still moves it), a bounded child runs `Memory.layered(cwd).dreamOutcome(true)` — a **dry run** — and the hook log gets one `action: "dream-preview"` line carrying `dryRun: true`, `status`, `wouldMerge`, `wouldConsume` and `storeMoved`. Nothing is emitted to the host and **nothing is written to any store.** **AMENDED 2026-09-12 (J50-2A, user ruling):** from J46-14 until this fix the child ran with `dry_run=false`, so a session ending inside a project whose store shared a name with the machine-wide profile store silently archived the profile copy — measured 14 of 20 profile facts in `~/.bantamkit/memory/archive/`, and a restore of 4 consumed at the next Stop. The automatic trigger now never writes; a real merge is the `memory_dream` MCP tool called with `dry_run=false`, and nothing else. The accepted cost: duplicates across the two layers accumulate until somebody asks, and the log's `wouldMerge` count is how they are seen. The marker advances after a dry run too — it answers "has the store changed since the last look", not "is the store consolidated" — so a quiet turn stays a 6 ms skip, and the deliberate merge re-arms it by moving a file. **AMENDED 2026-10-15 (job65, J65-8, #169):** "a native memory write" means a `tool_use` of `Write`, `Edit` or `MultiEdit` whose `file_path` is a `.md` under a `memory/` directory, read off the parsed transcript line. It used to be any `"file_path"` under `memory/` anywhere in the text, so a `Read` of `docs/memory/notes.md` silenced the nudge. A `memory_save` call is recognised by its tool name, as before. | nudge: 2 ms + one model turn per qualifying session; preview: ~6 ms on a quiet turn (**AMENDED 2026-09-26, job64 J64-3:** the fingerprint now reads and hashes every fact file instead of stat-ing it — +~1.1 ms per 80 facts of ~1.6 KB, measured in-process on both runtimes (0.23 → 1.33 ms py, 0.21 → 1.34 ms node), inside the whole-hook run-to-run noise), one child process (≤ 8000 ms, `BANTAMKIT_DREAM_TIMEOUT_MS`) when a layer changed. **AMENDED 2026-10-15 (see *What one hook call costs* below; job67, #172):** on the 20-fact bed a quiet `Stop` (`dream-skip unchanged`) is **5 ms in the arm, ~40 ms end to end**; one that runs the preview child is ~43 ms in the arm and ~85 ms end to end (the p95 of 15 runs, of which the first previews); the nudge was not re-measured. **AMENDED 2026-10-22 (job74, #228):** the native-write clause is struck. A `Write`, `Edit` or `MultiEdit` under `memory/` no longer counts as a save by appearing in the transcript. PostToolUse mirrors it into the store, and only a mirror that reached the store (`mirrored` or `mirror-duplicate`) bumps the ledger's `saved`, which silences the nudge; a native write that is skipped or refused is nudged. The measurement that motivated it (one VS Code project, 2026-10-01 to 2026-10-21, as recorded in the spec's *Measured* line): 21 sessions, 14 `memory_save` (all succeeded), 10 native writes, 0 nudges fired in the sessions that wrote native memory. |
 
@@ -484,16 +484,12 @@ resolve hook that refuses any `@modelcontextprotocol/sdk` specifier: the serving
 (the control) and the three host-registered flags must exit 0 without touching it; with the static
 imports restored, the test goes red.
 
-**What is left.** ~17 ms above `node -e 0`. The `tools/hooks/bantamkit-hook.mjs` shim, which
-imports only the adapter, is ~33 ms, so ~5 ms is the rest of `cli.ts`'s imports and argument
-parsing (lazy-loading them measured at ≤ 3 ms of module time and was not done); the remaining
-~12 ms is the adapter's own module graph and the arm.
-
-**The Python hook is ten times the Node one**, ~410 ms against a 10 ms interpreter floor, and
-this job did not cut it: `bantamkit.mcpserver` imports the `mcp` SDK and `pydantic` at module
-level (`python -X importtime -c "import bantamkit.mcpserver"` puts `mcp` at ~70 % of the import),
-and the console script enters there. No Python figure was documented before, so no Python
-contract changed; the number is stated here so nobody quotes the Node one for it.
+**What a hook loads.** `--hook` with nothing beside it, the line a host is given, loads the adapter and its
+graph, and neither the argument parser nor the installer. On Node, `SessionStart` loads `skillreport.js` and
+`skillpropose.js` only where `~/.bantamkit` holds a record they read. On Python, `import bantamkit` loads a
+module when one of its names is asked for, and `mcp`, `pydantic`, `httpx`, `asyncio` and `jsonschema` are
+loaded by the server or the client that uses them, never by a hook. `runtime-ts/test/hookload.test.mjs` and
+`runtime-py/tests/test_start_imports.py` list the modules a run loaded and hold these lines.
 
 ## The session header counts what arrived — and did not, until J50-2E
 
@@ -633,6 +629,12 @@ hook still exits 0 and still emits accepted output. Probe it on this repo:
     printf '%s' '{"hook_event_name":"PreCompact","trigger":"manual","session_id":"p","cwd":"'"$PWD"'"}' \
       | node tools/hooks/bantamkit-hook.mjs
 
+**Workflow jobs.** The same scan runs over `<cwd>/.workflow/jobs/*.json` under the same
+limits (4 MB a file, 1 MB or 64 files in all). The newest job that is not closed gives one line,
+`Open workflow job: <file>, job <id>, open units: <id> (<status>) — <title>; …`, running units
+first, and the log record gains `job`, `jobScanned`, `jobSkipped` and `jobBytes` (only where that
+folder exists). The Shiftwork line above stays for checkpoints that were not converted.
+
 The cost of the only channel that works is that the host **echoes the same text back to the
 user** as `PreCompact [<command>] completed successfully: <output>`. There is no quieter
 variant — the steering and the display are one string in `fK` — which is why the arm caps the
@@ -659,7 +661,12 @@ The adapter has both halves: `runtime-ts/src/hookadapter.ts` (`bantamkit-mcp --h
 `tools/hooks/bantamkit-hook.mjs` is a four-line shim onto it, kept because existing
 registrations name it) and `runtime-py/src/bantamkit/hookadapter.py` (`python -m
 bantamkit.mcpserver --hook`, since job62). `node tools/conformance/run.mjs --suite hooks`
-compares them as real processes.
+compares them as real processes. **AMENDED 2026-12-05 (#316 G7, J95-7B):** the Python dispatch is
+no longer written by hand: `bantamkit/_generated/hookadapter.py` is compiled from
+`runtime-ts/src/hookadapter.ts` (the sync core, every arm), and `bantamkit/hookadapter.py` is the
+module over it that reads stdin and hands in what only Python can do, the twin of
+`runtime-ts/src/hookshell.ts` and `hookio.ts`. What is done with the child processes and the update
+record is compiled too (`hookchildren.ts`, `updatesignal.ts`). Where the two still answer apart is `docs/porting.md`, *G7 as it stands*.
 
 Every decision appends one line to `~/.bantamkit/hooks/hook-log.jsonl` — `event`, `action`,
 `bytes`, `ms` — so "it fires and it is cheap" is a number you can rerun:
@@ -892,8 +899,24 @@ line is compared by the conformance `skill-propose` suite (rendering, the 200-by
 
 ## The stale-install signal (J57-4, 2026-09-19)
 
-One line at `SessionStart`, and **only in one of the five states** (wrapped here; it is one
-line):
+One line at `SessionStart` when the package index serves a newer version than the install the hook
+sees. Both runtimes say it:
+
+| | Python | Node |
+|---|---|---|
+| the install compared | the package that runs the hook | the kept install in `~/.bantamkit/mcp`; none, no line |
+| what learns the latest version | a background `pip install --dry-run`, which installs nothing | `tools/hooks/update-probe.mjs`, in a checkout only |
+| what it asks | pip's own index and proxy settings | npm, and pip where the checkout has a `.venv` |
+
+The background check runs when the answer is older than 24 hours. Two variables, set in the host's
+environment:
+
+| variable | default | meaning |
+|---|---|---|
+| `BANTAMKIT_UPDATE_CHECK` | on | `off`, `0`, `false` or `no` (any case): no line and no check |
+| `BANTAMKIT_UPDATE_TIMEOUT_MS` | 10000 | how long one check may take |
+
+The line, **only in one of the five states** (Node's, wrapped here; it is one line):
 
     [bantamkit] bantamkit-mcp 0.35.1 at /Users/…/.bantamkit/mcp/node_modules/bantamkit-mcp/package.json
     is running; the package index has 0.36.0 — run
@@ -923,7 +946,7 @@ PATH=/usr/bin:/bin (#171)`). In PowerShell a quoted first word is a string, so i
 front; sh, bash, zsh and cmd run it as printed. The line's cap went from 500 to 1024 bytes,
 because it now carries three absolute paths and a cut line is a cut command.
 `bantamkit_status`'s update line is fixed the same way, in both runtimes: its `{command}` is
-`"<sys.executable>" -P -m bantamkit.mcpserver --update` on the reference and
+`"<sys.executable>" -E -P -m bantamkit.mcpserver --update` on the reference and
 `"<process.execPath>" "<dist/cli.js>" --update` on the port (`docs/porting.md`, *the update
 command `bantamkit_status` prints*).
 
@@ -950,8 +973,8 @@ exit while the child runs. Take any one away and SessionStart waits on a registr
 lands for the *next* session; the probe is silent always, creates no directory, and on any
 failure leaves the previous record exactly as it found it.
 
-**The 24 h TTL lives in the hook and nowhere else.** It is decided from the record's own
-`checked_at` — the record the hook has *already* loaded for its own line, one read, one
+**The 24 h TTL lives in the hook and nowhere else.** It is decided from the stamps of the answers the
+probe would ask for — the record the hook has *already* loaded for its own line, one read, one
 decision — and a record that cannot say when it was written is treated as **due**, not as
 fresh. Neither runtime's reader has a TTL, deliberately ([status.md](status.md)): the
 comparison is between the version that is running and the version the record last saw, so an
@@ -1027,22 +1050,59 @@ rather than a sentence:
 
 | field | meaning |
 |---|---|
-| `updateState` | one of `never` / `available` / `current` / `ahead` / `unreadable`, or `null` when there is no kept install to compare |
-| `updateProbe` | `spawned` / `fresh` / `unbuilt` / `missing` / `failed` / `error` |
+| `updateState` | one of `never` / `available` / `current` / `ahead` / `unreadable`, or `null` when there is no install to compare or the check is off |
+| `updateProbe` | `spawned` / `fresh` / `missing` (this install carries no probe) / `failed` / `off` |
 | `updateBytes` | bytes of line that reached the block — `0` in the four quiet states |
 
-**AMENDED 2026-09-20 (job62, J62-9): this whole section is the ONE part of the hook that is
-Node-only.** `--hook` is on both runtimes now, but the line is decided through `updatecheck`'s
-reading of the kept npm install `npminstall.ts` makes, and there is no Python counterpart to
-that under the pure-node-install ruling; `tools/hooks/update-probe.mjs` ships in neither
-artifact. Measured 2026-09-20 in a throwaway `HOME` seeded with a kept install at 0.35.1 and
-an `~/.bantamkit/update-check.json` naming 0.36.0: the port emits the toolbox line **plus**
-the stale-install line and logs `{"updateState":"available","updateProbe":"fresh",
-"updateBytes":262}`; the reference emits the toolbox line alone and logs
-`{"updateState":null,"updateProbe":"node-only","updateBytes":0}`. It is a difference the model
-can see, so under CLAUDE.md it owes a `ruling:` case and a refusal-bit companion. **Neither
-exists yet** — the row in `docs/porting.md` says so in those words, and the numbers above are
-a hand probe rather than a gate.
+The decision is written once, in `runtime-ts/src/updatesignal.ts`, and compiled into the Python; each
+side hands in the install it compares, the command that updates it and its probe. The probe asks for a
+key only where it can answer: Python's fills `pypi`, Node's fills both.
+
+## A refused grants config is said to the user (J103-B7, owner ruling 2026-12-12)
+
+`.bantamkit/config.yaml` beside the project store grants extra read-only stores (`docs/memory.md`).
+A config the reader refuses (`extra_stores` not a list of paths, a grant that does not exist or is
+not a directory, YAML outside the reader, unreadable bytes, ...) stops the MCP server at start
+(`bantamkit-mcp: invalid memory config <path>: <reason>` on stderr, exit 1, unchanged). Until
+J103-B7 the hooks said nothing: `SessionStart` injected its index and logged the refusal as a
+`queries:` warning, `UserPromptSubmit` injected nothing and logged an `error` record, and the user
+saw no word of it (measured at 35235543, both runtimes).
+
+Now one sentence, written once (`layers.ts` `grantsRefusedNotice`, generated for Python) over the
+reader's own refusal sentence, which names the file and the reason:
+
+    bantamkit refuses this project's memory grants config, so the MCP server cannot start with it
+    and prompts get no recalled memory until it is fixed: invalid memory config <path>: <reason>
+
+(or `...: granted store does not exist|is not a directory: <grant> (from <path>)`).
+
+- **The channel is `systemMessage`**, a top-level field of the hook's JSON output that Claude Code's
+  hook schema describes as "Warning message shown to the user" and renders as `<hook> says: <text>`
+  (read off the 2.1.337 binary). It is never put into `additionalContext`, which is model context
+  and would read as a memory. The hooks run under Claude Code only (`--install-hooks` writes
+  `~/.claude/settings.json`), so no other host's channel is involved.
+- **Once per session.** `SessionStart` (every source) carries it and records it in the session
+  ledger (`ledger-<session>.json`, key `grantsNotice`); a `UserPromptSubmit` carries it only when
+  the ledger does not already hold that sentence, so a session that did not open through the hook
+  is told at its first prompt and never again. A compaction or `/clear` resets the ledger, and the
+  `SessionStart` that follows says it again. A short prompt (under 12 characters, or a `/` command)
+  binds no memory and says nothing.
+- **Fail-closed, kept.** `loadGrants` raises at construction by design ("a grant you wrote that is
+  wrong is a mistake to surface at construction, not silently drop"; the server refuses to start),
+  so a refused config is never read as "no grants": the prompt arm still injects nothing, and the
+  sentence says so. `SessionStart`'s index injection never read the grants config and is unchanged.
+- **The log.** `UserPromptSubmit` logs `{"action": "grants-refused", "refusal": <the reader's
+  sentence>, "shown": true|false}` where it logged an `error` record; the `SessionStart` record
+  gains `"grantsRefused": true`, present only then. A refusal that is not the grants config's (a
+  refused `BANTAMKIT_MEMORY_DIR` pin) is handled as before.
+- `bantamkit_status` reports a config refused since the server started in the same sentence
+  (`docs/status.md`, *Amendment J103-B7*). The memory CLI binds the project store only and reads no
+  grants; `--statusline` reads no config; neither changed.
+
+Pinned by `--suite hooks` `grants-refused: <reason>` (17 reasons and a valid control: the four
+calls' stdout bytes side to side, and a literal per side), `test_hookadapter.py`
+`test_a_refused_grants_config_is_a_system_message_once_per_session_and_nothing_else`, and the
+status tests named in `docs/status.md`.
 
 ## The three properties (same as `docs/statusline.md`)
 
@@ -1238,10 +1298,10 @@ refused is nudged, which is the point of the change. A `memory_save` call still 
 sees no change: nothing is written to its directory, nothing is injected, and its store is not
 touched by this arm. The mirror is only a hook feature.
 
-## Two defects this hook carries on stdout, measured rather than suspected (job62, J62-8)
+## Two defects this hook carried on stdout, measured rather than suspected (job62, J62-8)
 
-Both are in `docs/porting.md`'s divergence table, written there **as defects rather than as
-designs**: each is one line per runtime to repair, the repair lands in both runtimes or in
+The first is still in `docs/porting.md`'s divergence table (the second was repaired in J95-7,
+below); both were written there **as defects rather than as designs**: each is one line per runtime to repair, the repair lands in both runtimes or in
 neither, and when it lands the conformance rulings that record them go STALE and redden. That
 is the design — a case beats a sentence precisely because it expires.
 
@@ -1252,11 +1312,13 @@ is the design — a case beats a sentence precisely because it expires.
    a project directory holding eight emoji with `--index-budget 300`: `additionalContext` is
    **667 code points on the reference and 659 on the port** — the port's text is a strict
    prefix of the reference's, and eight code points of the model's context are dropped.
-2. **Two open checkpoints written in the same millisecond break their tie differently.** The
-   port sorts filenames with `localeCompare` (ICU collation), the reference by code point.
-   MEASURED: the reference steers the summariser at `checkpoint-Banana.json` and the port at
+2. **Two open checkpoints written in the same millisecond broke their tie differently.** The
+   port sorted filenames with `localeCompare` (ICU collation), the reference by code point.
+   MEASURED: the reference steered the summariser at `checkpoint-Banana.json` and the port at
    `checkpoint-apple.json` — on stdout, in `PreCompact`'s `Open shiftwork checkpoint:` line,
-   and in the log's `checkpoint`. Two runtimes, one summariser, two different jobs.
+   and in the log's `checkpoint`. REPAIRED in both runtimes by the owner's ruling of 2026-12-04
+   (Q12, #316 G7 J95-7): the tie is broken by code point (`cmpCodepoint`) on both, so both
+   steer at `checkpoint-Banana.json`, and the row has left the divergence table.
 
 ## Seeding the profile layer
 

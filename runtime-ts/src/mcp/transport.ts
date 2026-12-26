@@ -37,17 +37,20 @@
  *    id exactly, so this is the port catching up, not a choice. A `notifications/cancelled`
  *    naming a client id is pointed at the newest token carrying it.
  *
- * 4. A FRAME THE SDK WOULD DROP IS ANSWERED (#148). A line that is not JSON is answered
- *    `-32700 Parse error`, and JSON that is not a JSON-RPC message (a batch array, a bare
- *    number, a message with no `jsonrpc`) `-32600 Invalid Request`, both with `id: null`
- *    as JSON-RPC 2.0 section 5.1 requires, and both in the bytes `mcpstdio.py` writes. Before,
- *    both went to `onerror` and the client waited forever. A blank line is still skipped.
+ * 4. A FRAME THE SDK WOULD DROP IS ANSWERED (#148). What a line is worth is decided in
+ *    `frames.ts`, which `mcpstdio.py` runs too: pass it on, answer it, drop it. This file cuts
+ *    the bytes into lines and carries the decision out.
  *
  * 5. A HOST THAT CLOSED ITS READ END ENDS THE SESSION QUIETLY (#181). `process.stdout` had no
  *    `error` listener, so an EPIPE mid-answer was an unhandled `error` event: exit 1 and a
- *    stack. It is now what stdin EOF already was, the host going away: the transport closes,
- *    stdin is released, and the process exits 0 with nothing on stderr. Any OTHER write error
- *    is rethrown and still crashes, because it is not that.
+ *    stack. It is now what stdin EOF already was, the host going away: the lines the client had
+ *    already written are taken, the transport closes, stdin is released, and the process exits 0
+ *    with nothing on stderr. Any OTHER write error is rethrown and still crashes, because it is not
+ *    that.
+ *
+ * 6. WHAT WAS READ IS CARRIED OUT AND ANSWERED (#316). `finish` closes the session after the end of
+ *    stdin, once the client is owed nothing. A last line without its line end counts as a line. The
+ *    rules and both limits are `mcpstdio.py`'s (`_Taken`) too.
  *
  * NOTHING IN THIS FILE WRITES TO STDOUT EXCEPT `send`. That is the invariant the whole
  * package is under, and it is checked by `test/server.test.mjs`, which asserts that every
@@ -57,48 +60,32 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { PY_LINESEP } from '../memory/pyfs.js';
-import { parseJson } from '../pyjson.js';
+import { decideFrame, END_WAIT_MS, LAST_LINES_MS, type PassedFrame, POLL_MS } from './frames.js';
+import { takesTask } from './lineage.js';
+import { MCP_TOOLS } from './server.js';
 
 type Readable = NodeJS.ReadableStream;
 type Writable = NodeJS.WritableStream;
 
-/**
- * The two frames JSON-RPC 2.0 section 5.1 prescribes for a message no id can be read from,
- * byte for byte what `mcpstdio.py` writes (`JSONRPCError(id=None, ...)` dumped by the SDK).
- */
-export const PARSE_ERROR_FRAME = '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}';
-export const INVALID_REQUEST_FRAME = '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}';
+export { INVALID_REQUEST_FRAME, PARSE_ERROR_FRAME } from './frames.js';
+
+const SERVED: ReadonlySet<string> = new Set<string>(MCP_TOOLS);
+const serves = (name: string): boolean => SERVED.has(name);
 
 /** The write errors that mean the reader of stdout is gone, on POSIX and on Windows (libuv EOF). */
 const HOST_GONE = new Set(['EPIPE', 'ECONNRESET', 'EOF', 'ERR_STREAM_DESTROYED']);
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One request in flight: the client's id as it arrived, its line, and its exact result. */
 interface InFlight {
   readonly idText: string;
   readonly line: string;
   exact?: string;
-  /** #147: the reference's per-method model refuses this request's `_meta` (see `consume`). */
-  paramsRefused?: boolean;
-}
-
-/**
- * The client's id as the exact JSON text to echo, or `undefined` when it is not one a
- * JSON-RPC id may be. A string is re-serialised (`JSON.stringify` is pydantic-core's string
- * spelling); a number is read again LOSSLESSLY, because `JSON.parse` has already rounded an
- * integer past 2^53 and cannot tell `1.0` from `1`. The reference's `RequestId` is a STRICT
- * int or a str, so a float literal is no id at all there either.
- */
-function clientIdText(line: string, id: unknown): string | undefined {
-  if (typeof id === 'string') return JSON.stringify(id);
-  if (typeof id !== 'number') return undefined;
-  try {
-    const frame = parseJson(line);
-    const value = frame.t === 'dict' ? frame.v.get('id') : undefined;
-    return value?.t === 'int' ? value.v.toString() : undefined;
-  } catch {
-    return Number.isSafeInteger(id) ? String(id) : undefined;
-  }
+  /** The client cancelled it: the SDK sends no answer. */
+  cancelled?: boolean;
+  /** #147: this request's `_meta` or `task` is refused; the SDK does not get to see it. */
+  readonly paramsRefused: boolean;
 }
 
 /** The JSON text of an id named INSIDE a message (a cancellation's `requestId`). */
@@ -110,8 +97,12 @@ export class RawStdioTransport implements Transport {
   onerror?: (error: Error) => void;
   onmessage?: (message: JSONRPCMessage) => void;
   sessionId?: string;
+  /** The session is closed, and requests that did not finish in time still hold the process. */
+  onunfinished?: () => void;
 
-  private buffer: Buffer = Buffer.alloc(0);
+  /** The bytes of a line whose end has not come yet. */
+  private held: Buffer[] = [];
+  private closed = false;
   private started = false;
   private outputGone = false;
   private sequence = 0;
@@ -119,21 +110,28 @@ export class RawStdioTransport implements Transport {
   private readonly inFlight = new Map<string, InFlight>();
   /** Client id text -> the newest token carrying it, for `notifications/cancelled`. */
   private readonly newest = new Map<string, string>();
-  private readonly ondata = (chunk: Buffer): void => this.consume(chunk);
+  /** The questions put to the client (`sampling/createMessage`) that it has not answered. */
+  private readonly asked = new Set<unknown>();
+  /** The writers that wait for the output to drain. */
+  private waiting: (() => void)[] = [];
+  private lastRead = 0;
+  private readonly ondata = (chunk: Buffer): void => {
+    this.lastRead = performance.now();
+    this.consume(chunk);
+  };
   private readonly onstreamerror = (error: Error): void => this.onerror?.(error);
   private readonly onoutputerror = (error: NodeJS.ErrnoException): void => {
     if (!HOST_GONE.has(error.code ?? '')) throw error;
     if (this.outputGone) return;
     this.outputGone = true;
-    // The host is gone, so nothing will ever read another answer: stop reading too, or a
-    // stdin the host left open would keep the process alive with nowhere to write.
-    (this.input as { destroy?: () => void }).destroy?.();
-    void this.close();
+    this.drained();
+    void this.leave();
   };
 
   constructor(
     private readonly input: Readable = process.stdin,
     private readonly output: Writable = process.stdout,
+    private readonly endWaitMs = END_WAIT_MS,
   ) {}
 
   /** The verbatim request line this message token stands for, or `undefined` if it is gone. */
@@ -142,8 +140,8 @@ export class RawStdioTransport implements Transport {
   }
 
   /**
-   * #147: whether the reference would refuse this request's params on its `_meta` alone, a
-   * member the TS SDK checks in its ENVELOPE schema and the reference only per method.
+   * #147: whether this request is refused on its `_meta` or its `task` alone, two members the TS
+   * SDK checks before any handler and the reference only per method.
    */
   paramsRefused(id: unknown): boolean {
     return typeof id === 'string' && this.inFlight.get(id)?.paramsRefused === true;
@@ -167,14 +165,70 @@ export class RawStdioTransport implements Transport {
     this.input.off('data', this.ondata);
     this.input.off('error', this.onstreamerror);
     if (this.input.listenerCount('data') === 0) this.input.pause();
-    this.buffer = Buffer.alloc(0);
+    this.held = [];
+    this.closed = true;
     this.inFlight.clear();
     this.newest.clear();
+    this.asked.clear();
     this.onclose?.();
   }
 
+  /**
+   * The client ended its input. What was read is carried out and answered first, but for a request
+   * that waits for the client's own answer, which cannot come any more. When nothing was finished
+   * for `endWaitMs`, what is still in hand is given up.
+   */
+  async finish(): Promise<void> {
+    if (this.closed) return;
+    if (this.held.length > 0) {
+      const last = Buffer.concat(this.held).toString('utf8');
+      this.held = [];
+      this.take(last);
+    }
+    let owed = this.owed();
+    let since = performance.now();
+    while (owed !== '' && performance.now() - since <= this.endWaitMs) {
+      await sleep(POLL_MS);
+      const now = this.owed();
+      if (now !== owed) since = performance.now();
+      owed = now;
+    }
+    if (this.closed) return;
+    await this.close();
+    if (owed !== '') this.onunfinished?.();
+  }
+
+  /** What the client is still owed, as a text that changes when some of it is finished; '' is nothing. */
+  private owed(): string {
+    let requests = -this.asked.size;
+    for (const entry of this.inFlight.values()) if (entry.cancelled !== true) requests += 1;
+    const bytes = this.outputGone ? 0 : ((this.output as { writableLength?: number }).writableLength ?? 0);
+    return requests > 0 || bytes > 0 ? `${requests} ${bytes}` : '';
+  }
+
+  /**
+   * The host is gone, so nothing will ever read another answer. The lines it had written before are
+   * taken, and then the reading stops, or a stdin the host left open would keep the process alive.
+   */
+  private async leave(): Promise<void> {
+    const until = performance.now() + END_WAIT_MS;
+    this.lastRead = performance.now();
+    while (!this.closed && performance.now() - this.lastRead < LAST_LINES_MS && performance.now() < until) {
+      await sleep(POLL_MS);
+    }
+    (this.input as { destroy?: () => void }).destroy?.();
+    await this.finish();
+  }
+
+  private drained(): void {
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const resolve of waiting) resolve();
+  }
+
+  /** After `close` nothing is written: the client's ids are gone, and a frame would carry a token. */
   send(message: JSONRPCMessage): Promise<void> {
-    return this.write(this.frame(message));
+    return this.closed ? Promise.resolve() : this.write(this.frame(message));
   }
 
   private write(text: string): Promise<void> {
@@ -183,20 +237,16 @@ export class RawStdioTransport implements Transport {
         resolve();
         return;
       }
-      // `os.linesep`, because the reference's stdout is a TEXT stream. The Python SDK writes
-      // its frames through `TextIOWrapper(sys.stdout.buffer)` with the default
-      // `newline=None`, so on Windows every frame CPython emits ends `\r\n`. MEASURED, run
-      // 32646521489: all nine `wire/*: raw frame bytes` cases differed by exactly one byte
-      // per frame and by nothing else. A client is free to strip it; a port that claims to
-      // be byte-compatible on the wire does not get to decide it is decoration.
-      if (this.output.write(`${text}${PY_LINESEP}`)) resolve();
-      else this.output.once('drain', () => resolve());
+      // LF on every platform: MCP's stdio transport delimits messages by newlines, and
+      // `mcpstdio.py` writes the same (owner's ruling, 2026-12-12).
+      if (this.output.write(`${text}\n`)) {
+        resolve();
+        return;
+      }
+      // One listener for all of them: Node warns on stderr about the eleventh.
+      if (this.waiting.length === 0) this.output.once('drain', () => this.drained());
+      this.waiting.push(resolve);
     });
-  }
-
-  /** Answer a line no id could be read from, in order with every other frame. */
-  private refuse(frame: string): void {
-    void this.write(frame);
   }
 
   /**
@@ -209,7 +259,13 @@ export class RawStdioTransport implements Transport {
    */
   private frame(message: JSONRPCMessage): string {
     const framed = message as { id?: unknown; result?: unknown; error?: unknown; method?: unknown };
-    if (framed.id === undefined || 'method' in framed) return JSON.stringify(message);
+    if ('method' in framed) {
+      const { params } = message as { params?: { requestId?: unknown } };
+      if (framed.id !== undefined) this.asked.add(framed.id);
+      else if (framed.method === 'notifications/cancelled') this.asked.delete(params?.requestId);
+      return JSON.stringify(message);
+    }
+    if (framed.id === undefined) return JSON.stringify(message);
     const entry = typeof framed.id === 'string' ? this.inFlight.get(framed.id) : undefined;
     if (entry !== undefined) {
       this.inFlight.delete(framed.id as string);
@@ -223,82 +279,77 @@ export class RawStdioTransport implements Transport {
     return JSON.stringify(message);
   }
 
+  /**
+   * A line ends at LF or at CR, as the reference's text stream reads it. CRLF then leaves an empty
+   * line behind, which is dropped like any other.
+   */
   private consume(chunk: Buffer): void {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    for (;;) {
-      const at = this.buffer.indexOf(0x0a);
-      if (at === -1) return;
-      const line = this.buffer.toString('utf8', 0, at).replace(/\r$/, '');
-      this.buffer = this.buffer.subarray(at + 1);
-      if (line.trim() === '') continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        this.refuse(PARSE_ERROR_FRAME);
-        continue;
-      }
-      // A LONE SURROGATE is text `JSON.parse` keeps and pydantic's parser refuses, so the
-      // reference's SDK cannot read such a frame at all; `mcpstdio.py` answers it `-32600`
-      // (the standard library CAN read it). The one exception is job65/#160's: a `tools/call`
-      // carrying one in its arguments is refused BY NAME, which the server does here too.
-      if (LONE_ESCAPE.test(line) && holdsLoneSurrogate(parsed) && !refusedByName(line, parsed)) {
-        this.refuse(INVALID_REQUEST_FRAME);
-        continue;
-      }
-      // The reference's adapter is pydantic, which IGNORES a member it has no field for and
-      // takes `params: null` as no params; the TS SDK's schemas are strict and refuse both.
-      // Measured on both SDKs (J66-3 note): normalised here, so a frame the reference answers
-      // is not one the port calls an Invalid Request.
-      if (isObject(parsed)) {
-        for (const key of Object.keys(parsed)) if (!MESSAGE_KEYS.has(key)) delete parsed[key];
-        if (parsed['params'] === null) delete parsed['params'];
-      }
-      // A REQUEST (an object with an id and a method) travels under a token of this file's
-      // own; its client id is kept as text. Anything else goes to the SDK's schema unchanged.
-      let token: string | undefined;
-      let idText: string | undefined;
-      if (isObject(parsed) && 'id' in parsed && 'method' in parsed) {
-        idText = clientIdText(line, parsed['id']);
-        if (idText === undefined) {
-          // Not a str and not an int (`null`, `1.0`, `true`): the reference's `RequestId`
-          // refuses it, and its union then reads the frame as a NOTIFICATION with the id
-          // ignored, so nothing is answered. Measured; the port does the same.
-          delete parsed['id'];
-        } else {
-          token = `bantamkit-${++this.sequence}`;
-          parsed['id'] = token;
-        }
-      }
-      let message: JSONRPCMessage;
-      let paramsRefused = false;
-      try {
-        message = JSONRPCMessageSchema.parse(parsed);
-      } catch {
-        // #147: the TS SDK's envelope checks a request's `params._meta`; the reference's
-        // envelope takes any object as params and checks `_meta` with the METHOD's model,
-        // so `_meta: 5` is -32602 with the client's id there (and `_meta: null` or a
-        // `progressToken: true` is served), where this used to be -32600 with id null. A
-        // request the envelope takes once `_meta` is set aside travels on without it, and
-        // `server.ts`'s guard refuses it -32602 if the reference's model would have.
-        const params = token !== undefined && isObject(parsed) ? parsed['params'] : undefined;
-        const withoutMeta = isObject(params) && '_meta' in params ? withoutKey(parsed as Record<string, unknown>, params) : undefined;
-        const retry = withoutMeta === undefined ? undefined : JSONRPCMessageSchema.safeParse(withoutMeta);
-        if (retry === undefined || !retry.success) {
-          this.refuse(INVALID_REQUEST_FRAME);
-          continue;
-        }
-        message = retry.data;
-        paramsRefused = !referenceTakesMeta((params as Record<string, unknown>)['_meta']);
-      }
-      if (token !== undefined && idText !== undefined) {
-        this.inFlight.set(token, paramsRefused ? { idText, line, paramsRefused } : { idText, line });
-        this.newest.set(idText, token);
-      } else {
-        this.retarget(message);
-      }
-      this.onmessage?.(message);
+    let from = 0;
+    let lf = chunk.indexOf(0x0a);
+    let cr = chunk.indexOf(0x0d);
+    while ((lf !== -1 || cr !== -1) && !this.closed) {
+      const at = lf === -1 || (cr !== -1 && cr < lf) ? cr : lf;
+      const rest = chunk.subarray(from, at);
+      const bytes = this.held.length === 0 ? rest : Buffer.concat([...this.held, rest]);
+      this.held = [];
+      from = at + 1;
+      if (at === lf) lf = chunk.indexOf(0x0a, from);
+      else cr = chunk.indexOf(0x0d, from);
+      if (bytes.length > 0) this.take(bytes.toString('utf8'));
     }
+    if (from < chunk.length && !this.closed) this.held.push(chunk.subarray(from));
+  }
+
+  private take(line: string): void {
+    const decision = decideFrame(line, serves);
+    if (decision.act === 'drop') return;
+    if (decision.act === 'answer') {
+      void this.write(decision.frame);
+      return;
+    }
+    // The reference's model of a notification refuses it on its `_meta` and nothing is answered.
+    if (decision.kind === 'notification' && decision.metaRefused) return;
+    let token: string | undefined;
+    let taskRefused = false;
+    if (decision.kind === 'request' && decision.idText !== null) {
+      token = `bantamkit-${++this.sequence}`;
+      decision.members['id'] = token;
+      // The SDK refuses a `task` before any handler; the protocol says a server that declares no
+      // tasks answers as if it were not there. `lineage.ts` leaves it out for both servers.
+      const params = decision.members['params'] as Record<string, unknown> | undefined;
+      if (params !== undefined) {
+        taskRefused = !takesTask(decision.members['method'] as string, params);
+        delete params['task'];
+      }
+    }
+    const message = this.sdkMessage(decision);
+    if (message === undefined) return;
+    if (token !== undefined && decision.idText !== null) {
+      this.inFlight.set(token, { idText: decision.idText, line, paramsRefused: decision.metaRefused || taskRefused });
+      this.newest.set(decision.idText, token);
+    } else {
+      if (decision.kind === 'response' || decision.kind === 'error') this.asked.delete(decision.members['id']);
+      this.retarget(message);
+    }
+    this.onmessage?.(message);
+  }
+
+  /**
+   * The message as this SDK types it. Its envelope checks `params._meta`, which the reference leaves
+   * to the method's model, so a `_meta` it refuses is set aside (#147). What it still refuses is an
+   * answer to a request this server never made (an id past 2^53, an error with `id: null`).
+   */
+  private sdkMessage(frame: PassedFrame): JSONRPCMessage | undefined {
+    const read = JSONRPCMessageSchema.safeParse(frame.members);
+    if (read.success) return read.data;
+    const params = frame.members['params'];
+    if (params !== undefined) {
+      const { _meta: _dropped, ...rest } = params as Record<string, unknown>;
+      const again = JSONRPCMessageSchema.safeParse({ ...frame.members, params: rest });
+      if (again.success) return again.data;
+    }
+    this.onerror?.(read.error);
+    return undefined;
   }
 
   /** Point a `notifications/cancelled` at the token now standing for the id it names. */
@@ -307,59 +358,8 @@ export class RawStdioTransport implements Transport {
     if (note.method !== 'notifications/cancelled' || note.params === undefined) return;
     const named = namedIdText(note.params.requestId);
     const token = named === undefined ? undefined : this.newest.get(named);
-    if (token !== undefined) note.params.requestId = token;
+    if (token === undefined) return;
+    note.params.requestId = token;
+    this.inFlight.get(token)!.cancelled = true;
   }
-}
-
-/** Only a line spelling a surrogate escape can hold a lone surrogate (`mcpstdio._ESCAPE`). */
-const LONE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/;
-const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
-/** Whether any string in the value, member names included, holds a lone surrogate. */
-function holdsLoneSurrogate(value: unknown): boolean {
-  if (typeof value === 'string') return LONE.test(value);
-  if (Array.isArray(value)) return value.some(holdsLoneSurrogate);
-  if (isObject(value)) return Object.entries(value).some(([key, item]) => LONE.test(key) || holdsLoneSurrogate(item));
-  return false;
-}
-
-/**
- * `mcpstdio.refusal_for`'s test, less the roster: a `tools/call` with a str or int id whose
- * `arguments` object holds a lone surrogate goes on to the server, which refuses it by name
- * (`pyargs.loneSurrogateArgument`). The reference also requires the tool to be one it
- * serves; for an unserved name it answers `-32600` where the port answers `Unknown tool:`.
- */
-function refusedByName(line: string, parsed: unknown): boolean {
-  if (!isObject(parsed) || parsed['method'] !== 'tools/call' || !('id' in parsed)) return false;
-  if (clientIdText(line, parsed['id']) === undefined) return false;
-  const params = parsed['params'];
-  return isObject(params) && typeof params['name'] === 'string' && isObject(params['arguments']) && holdsLoneSurrogate(params['arguments']);
-}
-
-/** The frame again with `params._meta` left out. */
-function withoutKey(frame: Record<string, unknown>, params: Record<string, unknown>): Record<string, unknown> {
-  const { _meta: _dropped, ...rest } = params;
-  return { ...frame, params: rest };
-}
-
-/**
- * Whether `mcp_types.RequestParams.meta` (`RequestParamsMeta | None`, lax) takes this
- * `_meta`: absent or `null`, or an open object whose `progressToken`, if any, is a str or
- * what lax `int` takes — an integral number or a bool (`NotRequired`, so not `null`).
- * Measured on the reference: `5`, `[]`, `{"progressToken": 1.5}`, `{"progressToken": null}`
- * and `{"progressToken": {}}` are -32602; `null`, `{"progressToken": true}` and
- * `{"progressToken": 2.0}` are served.
- */
-function referenceTakesMeta(meta: unknown): boolean {
-  if (meta === undefined || meta === null) return true;
-  if (!isObject(meta)) return false;
-  const token = meta['progressToken'];
-  return token === undefined || typeof token === 'string' || typeof token === 'boolean' || Number.isInteger(token);
-}
-
-/** The members a JSON-RPC 2.0 message may carry; any other is dropped as pydantic drops it. */
-const MESSAGE_KEYS = new Set(['jsonrpc', 'id', 'method', 'params', 'result', 'error']);
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

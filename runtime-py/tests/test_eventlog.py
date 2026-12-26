@@ -29,7 +29,6 @@ pytest.importorskip("mcp")
 from mcp import Client  # noqa: E402
 
 from bantamkit.eventlog import (  # noqa: E402
-    CAP_BYTES,
     EVENT_LOG_ENV,
     SCHEMA_VERSION,
     EventLog,
@@ -39,7 +38,7 @@ from bantamkit.eventlog import (  # noqa: E402
     resolve_path,
 )
 from bantamkit.mcpserver import build_server  # noqa: E402
-from bantamkit.memory import Memory, SaveOutcome  # noqa: E402
+from bantamkit.memory import Memory  # noqa: E402
 from bantamkit.memory.store import MemoryStore  # noqa: E402
 
 # A fixed instant, so a record's bytes are a constant this file can spell out in full.
@@ -47,7 +46,6 @@ FIXED_MS = 1_756_029_153_412
 FIXED_TS = "2025-08-24T09:52:33.412Z"
 
 REPO = Path(__file__).resolve().parents[2]
-EXAMPLE_CHECKPOINT = REPO / "tools" / "shiftwork" / "example-codefix-checkpoint.json"
 
 DESCRIPTION = "how the widget cache is invalidated on deploy"
 BODY = "the cache key carries the build id, so a deploy misses every entry"
@@ -110,8 +108,8 @@ WORDINGS = {
 async def test_the_record_does_not_move_when_the_reply_wording_does(tmp_path, status):
     """Change the sentence `save` returns; the record must be byte-identical.
 
-    THE MUTATION IS THE TEST. `Memory.save_outcome` is replaced by one that decides the
-    same thing and says it in two different ways. If any field were derived from the
+    THE MUTATION IS THE TEST. `saveOutcome` of the compiled `Memory` is replaced by one that decides
+    the same thing and says it in two different ways. If any field were derived from the
     reply — `reply.startswith("similar memory")` is the tempting one — the two files
     would differ, because the second wording of each pair contains no phrase the first
     one did. They do not differ, and that is the only evidence that this log is not a
@@ -127,20 +125,10 @@ async def test_the_record_does_not_move_when_the_reply_wording_does(tmp_path, st
         memory = Memory(store=room / "store")
         path = room / "log.jsonl"
 
-        def outcome(
-            type,
-            name,
-            description,
-            body,
-            links=None,
-            keywords=None,
-            queries=None,
-            _t=template,
-            **_kw,
-        ):
-            return SaveOutcome(reply=_t.format(name=name), status=status)
+        def outcome(type, name, *_rest, _t=template):
+            return {"reply": _t.format(name=name), "status": status}
 
-        memory.save_outcome = outcome  # type: ignore[method-assign]
+        memory._core.saveOutcome = outcome
         server = build_server(memory, EventLog(path, clock=lambda: FIXED_MS))
         async with Client(server) as client:
             reply = await save(client, "widget-cache")
@@ -236,24 +224,27 @@ async def test_the_two_refusals_are_told_apart_and_from_each_other(tmp_path):
 
 
 @synchronous
-async def test_an_escalating_clock_in_is_a_successful_tool_call(tmp_path):
-    """The register's stop-and-ask contract, invisible in the host's log, is a record.
+async def test_a_workflow_tool_records_its_own_result(tmp_path):
+    """The tool's verdict, invisible in the host's log, is a record.
 
-    `clock_in` answering `escalate` returns normally: the host times it and writes
-    "completed successfully". The outcome is read off the register's own `result` key.
+    `workflow_plan` answering `error` returns normally: the host times it and writes
+    "completed successfully". The outcome is read off the answer's own `result` key.
     """
     _, path, server = make(tmp_path)
-    document = json.loads(EXAMPLE_CHECKPOINT.read_text(encoding="utf-8"))
-    briefing = tmp_path / "brief.json"
-    briefing.write_text(json.dumps(document), encoding="utf-8")
-    document["handoff"]["open_questions"] = ["who owns the deploy key?"]
-    escalating = tmp_path / "escalate.json"
-    escalating.write_text(json.dumps(document), encoding="utf-8")
-
+    draft = {
+        "repo": str(tmp_path),
+        "job": {"id": "job1", "goal": "g"},
+        "units": [{"id": "A", "title": "a"}],
+    }
     async with Client(server) as client:
-        for checkpoint in (briefing, escalating):
-            await client.call_tool("shiftwork_clock_in", {"checkpoint": str(checkpoint)})
-    assert [r["outcome"] for r in records(path)] == ["brief", "escalate"]
+        await client.call_tool("workflow_draft", draft)
+        await client.call_tool("workflow_plan", {"state": str(tmp_path / "none.json")})
+        await client.call_tool("shiftwork_plan", {"checkpoint": "x"})
+    assert [(r["tool"], r["outcome"]) for r in records(path)] == [
+        ("workflow_draft", "draft"),
+        ("workflow_plan", "error"),
+        ("shiftwork_plan", "error"),
+    ]
 
 
 @synchronous
@@ -292,16 +283,19 @@ async def test_a_raising_handler_names_the_type_and_leaks_no_argument_value(tmp_
 
     The sentinel is first proven to be IN `str(exc)` — otherwise this asserts the
     absence of something that was never there, which is the vacuous version of this
-    node. Measured 2026-08-24: `SchemaError`'s text is
-    `'<sentinel>' is not valid under any of the given schemas`. The host has already
-    persisted exactly this class of leak from `validate_json` (`eventlog.py` docstring).
+    node. Measured 2026-08-24: `SchemaError`'s text was
+    `'<sentinel>' is not valid under any of the given schemas`; since J103-D6 (#316 G11, F18)
+    the schema check is the port's on both runtimes and the text is
+    `jsonschema seam: the schema: type must be a simple type name, got '<sentinel>'`. The host
+    has already persisted exactly this class of leak from `validate_json` (`eventlog.py`
+    docstring).
     """
     sentinel = "/Users/kktest/SENTINEL-9f3a/secret-checkpoint.json"
     from bantamkit.contract import schema_error
 
     with pytest.raises(Exception) as caught:  # noqa: B017 - the type is the assertion below
         schema_error("{}", {"type": sentinel})
-    assert type(caught.value).__name__ == "SchemaError"
+    assert type(caught.value).__name__ == "PyJsonSchemaUnsupported"
     assert sentinel in str(caught.value)  # the leak is real, not hypothetical
 
     _, path, server = make(tmp_path)
@@ -335,14 +329,14 @@ async def test_a_raising_handler_names_the_type_and_leaks_no_argument_value(tmp_
             "ts": FIXED_TS,
             "tool": "validate_json",
             "outcome": "raised",
-            "detail": {"type": "SchemaError"},
+            "detail": {"type": "PyJsonSchemaUnsupported"},
         }
     ]
 
 
 @synchronous
 async def test_no_free_text_argument_reaches_the_file(tmp_path):
-    """Ten of the sixteen tools take an unbounded string. None of it is on disk.
+    """Eleven of the 22 tools take an unbounded string. None of it is on disk.
 
     (The count is `eventlog.py`'s rule over `assets/tools/`: a `string` parameter with no
     `enum` or `maxLength`, or an array of such.) `skill_audit`'s `root` is covered by
@@ -369,6 +363,13 @@ async def test_no_free_text_argument_reaches_the_file(tmp_path):
             "validate_json",
             {"output": secrets["output"], "schema": {"type": "object"}},
         )
+        job = {"id": "job1", "goal": secrets["body"]}
+        unit = {"id": "A", "title": secrets["description"]}
+        await client.call_tool(
+            "workflow_draft", {"repo": str(tmp_path), "job": job, "units": [unit]}
+        )
+        await client.call_tool("workflow_plan", {"state": secrets["query"]})
+        await client.call_tool("shiftwork_plan", {"checkpoint": secrets["query"]})
     raw = path.read_bytes()
     assert b"SECRET" not in raw
     for value in secrets.values():
@@ -377,6 +378,9 @@ async def test_no_free_text_argument_reaches_the_file(tmp_path):
         "memory_save",
         "memory_recall",
         "validate_json",
+        "workflow_draft",
+        "workflow_plan",
+        "shiftwork_plan",
     ]
 
 
@@ -526,8 +530,8 @@ def test_a_bad_detail_is_not_swallowed(tmp_path):
 # ---- bounded ------------------------------------------------------------------------
 
 
-def test_the_cap_is_one_mebibyte_and_keeps_one_generation():
-    assert CAP_BYTES == 1048576
+# `CAP_BYTES == 1048576` is pinned per side by `--suite eventlog`'s `LITERAL: the constants are
+# what docs/eventlog.md says` (#316 G2, J88-2 retired the duplicate here).
 
 
 def test_rotation_fires_on_the_byte_that_would_cross_the_cap(tmp_path):
@@ -797,9 +801,85 @@ def test_an_on_log_never_creates_the_store_it_lives_in(tmp_path):
     assert [json.loads(x)["tool"] for x in lines] == ["work_plan"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="links need a right there")
+def test_an_on_log_is_written_only_as_a_file_of_the_store(tmp_path):
+    """A path the operator names may be a link; the one inside the store may not."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "f").write_text("mine\n", encoding="utf-8")
+    (tmp_path / "file" / "events").mkdir(parents=True)
+    (tmp_path / "file" / "events" / "mcp.jsonl").symlink_to(outside / "f")
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "dir" / "events").symlink_to(outside)
+    for tag in ("file", "dir"):
+        log = EventLog.from_env(tmp_path / tag, {EVENT_LOG_ENV: "on"})
+        log.record("work_plan", "plan")
+        assert log.write_failed is True
+        assert [p.name for p in outside.iterdir()] == ["f"]
+        assert (outside / "f").read_text(encoding="utf-8") == "mine\n"
+    (tmp_path / "named").symlink_to(outside / "f")
+    EventLog.from_env(tmp_path, {EVENT_LOG_ENV: str(tmp_path / "named")}).record("t", "plan")
+    assert len((outside / "f").read_text(encoding="utf-8").splitlines()) == 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right there")
+@pytest.mark.parametrize("swapped", ["events/mcp.jsonl", "events"])
+def test_an_on_log_that_becomes_a_link_after_the_check_is_not_written(
+    tmp_path, monkeypatch, swapped
+):
+    from bantamkit._generated import eventlog as generated
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "mcp.jsonl").write_text("mine\n", encoding="utf-8")
+    store = tmp_path / "store"
+    (store / "events").mkdir(parents=True)
+    log = EventLog.from_env(store, {EVENT_LOG_ENV: "on"})
+    log.record("work_plan", "plan")
+    assert log.write_failed is False
+    made = []
+
+    def swap(*args):  # the folder is made after the check and before the write
+        (store / swapped).rename(tmp_path / "aside")
+        (store / swapped).symlink_to(outside if swapped == "events" else outside / "mcp.jsonl")
+        made.append(args)
+        return real(*args)
+
+    real = generated.mkdir_sync
+    monkeypatch.setattr(generated, "mkdir_sync", swap)
+    log.record("work_plan", "plan")
+    assert made and log.write_failed is True
+    assert (outside / "mcp.jsonl").read_text(encoding="utf-8") == "mine\n"
+
+
 def test_a_literal_log_path_is_still_created_where_the_operator_named_it(tmp_path):
     target = tmp_path / "logs" / "deep" / "mcp.jsonl"
     log = EventLog.from_env(tmp_path / "absent-store", {EVENT_LOG_ENV: str(target)})
     log.record("work_plan", "plan")
     assert target.exists()
     assert not (tmp_path / "absent-store").exists()
+
+
+@pytest.mark.parametrize("spelled", ["/a//b.jsonl", "/a/b/", "./x", "a//b/./ev.jsonl"])
+def test_a_literal_path_keeps_its_spelling_on_every_python(tmp_path, spelled):
+    # J88-RF F3: `_SpelledPath` raised TypeError on 3.11 (and 3.10) for any spelling a plain
+    # `Path` would normalise, because `Path.__init__` there is `object.__init__`. Pinned here on
+    # whichever interpreter runs the suite, and measured on 3.11, 3.12, 3.13 and 3.14 (J88-RF).
+    from bantamkit.eventlog import EventLog, resolve_path
+
+    for p in (
+        resolve_path(Path("/s"), spelled),
+        EventLog.from_env(Path("/s"), {"BANTAMKIT_EVENT_LOG": spelled}).path,
+    ):
+        assert str(p) == os.fspath(p) == spelled
+        assert repr(p) == f"{type(Path()).__name__}({spelled!r})"
+        plain = Path(spelled)
+        assert p == plain and plain == p and hash(p) == hash(plain)
+        assert str(p.parent) == str(plain.parent) and type(p.parent)(p.parent) == plain.parent
+        assert str(p / "z") == str(plain / "z")
+        assert str(p.with_name("n")) == str(plain.with_name("n"))
+    # the spelled path is the one written, and a log made from it keeps it
+    target = str(tmp_path) + "/q//ev.jsonl"
+    log = EventLog.from_env(Path("/s"), {"BANTAMKIT_EVENT_LOG": target})
+    log.record("t", "ok", {})
+    assert str(EventLog(log.path).path) == target and os.listdir(tmp_path / "q") == ["ev.jsonl"]

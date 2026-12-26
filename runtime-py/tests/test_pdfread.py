@@ -15,11 +15,13 @@ the first, in a way its caller cannot see.
 
 from __future__ import annotations
 
+import sys
 import zlib
 
 import pytest
 
 from bantamkit import pdfread
+from bantamkit._generated import pdffilters, pdflex
 from bantamkit.contract import document_manifest
 from bantamkit.docread import (
     OMIT_UNMAPPED,
@@ -742,7 +744,7 @@ def test_widths_place_a_space_between_separated_runs_not_inside_a_word(tmp_path)
     ],
 )
 def test_runlength_decode(data, expected):
-    assert pdfread._runlength(data) == expected
+    assert pdffilters.runlength(data) == expected
 
 
 def test_ascii85_and_asciihex_content_streams_are_read(tmp_path):
@@ -768,20 +770,18 @@ def test_ascii85_and_asciihex_content_streams_are_read(tmp_path):
 
 def test_the_png_predictor_undoes_an_up_filter():
     rows = bytes([2]) + bytes([1, 1, 1]) + bytes([2]) + bytes([1, 1, 1])
-    assert pdfread._png_predictor(rows, colors=3, bpc=8, columns=1) == bytes([1, 1, 1, 2, 2, 2])
+    assert pdffilters.png_predictor(rows, 3, 8, 1) == bytes([1, 1, 1, 2, 2, 2])
 
 
 def test_the_png_predictor_undoes_a_sub_filter():
     """A second branch needs its own row. A mutation of the Sub branch left the Up test green,
     which says nothing about Sub — an untested branch is untested however green the file is."""
     rows = bytes([1]) + bytes([5, 1, 1, 1])
-    assert pdfread._png_predictor(rows, colors=1, bpc=8, columns=4) == bytes([5, 6, 7, 8])
+    assert pdffilters.png_predictor(rows, 1, 8, 4) == bytes([5, 6, 7, 8])
 
 
 def test_the_tiff_predictor_adds_the_pixel_to_its_left():
-    assert pdfread._tiff_predictor(bytes([5, 1, 1]), colors=1, bpc=8, columns=3) == bytes(
-        [5, 6, 7]
-    )
+    assert pdffilters.tiff_predictor(bytes([5, 1, 1]), 1, 8, 3) == bytes([5, 6, 7])
 
 
 def test_a_row_is_never_whitespace_only(tmp_path):
@@ -789,16 +789,60 @@ def test_a_row_is_never_whitespace_only(tmp_path):
 
     HONEST NOTE, and it is a finding rather than a claim: a mutation replacing that character
     test with `doc.text_bytes != 0` left the whole suite green. The two are equivalent ON THIS
-    PATH — but only because `_rows_from_runs` drops any row that strips to nothing, so a
+    PATH — but only because `rowsOf` (`pdfread.ts`) drops any row that strips to nothing, so a
     whitespace-only rendering never reaches the document check. That equivalence is a property
     of `pdfread`, not of `extract`, and it is this test rather than that one which holds it.
     """
-    runs = [
-        pdfread._Run(y=700.0, x=10.0, end_x=20.0, size=12.0, text="   "),
-        pdfread._Run(y=680.0, x=10.0, end_x=20.0, size=12.0, text="\u00a0"),
-        pdfread._Run(y=660.0, x=10.0, end_x=20.0, size=12.0, text=" real "),
-    ]
-    assert pdfread._rows_from_runs(runs, 0) == ("real",)
+    body = b"BT /F1 12 Tf 10 700 Td (   ) Tj 0 -20 Td (\\240) Tj 0 -20 Td ( real ) Tj ET"
+    assert pages_of(tmp_path, [(body, b"/F1 9 0 R")]) == [("real",)]
+
+
+def pages_of(tmp_path, pages, extra=None):
+    """The rows of a document with these pages: (content, fonts), over the fonts 8 and 9."""
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        8: b"<< /Type /Font /Subtype /Type1 /BaseFont /Other /Encoding "
+        b"<< /BaseEncoding /WinAnsiEncoding /Differences [97 /B /C] >> >>",
+        9: HELVETICA,
+        **(extra or {}),
+    }
+    kids = []
+    for n, (body, fonts) in enumerate(pages):
+        page = 20 + 2 * n
+        kids.append(b"%d 0 R" % page)
+        objects[page] = (
+            b"<< /Type /Page /Parent 2 0 R /Contents %d 0 R /Resources "
+            b"<< /Font << %s >> /XObject << /Fm 7 0 R >> >> >>" % (page + 1, fonts)
+        )
+        objects[page + 1] = stream_obj(b"", body)
+    objects[2] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(kids), len(kids))
+    path = write(tmp_path, "pages.pdf", build_pdf(objects))
+    return [page.rows for page in pdfread.read_pdf(path).pages]
+
+
+def test_a_font_is_kept_by_its_object_and_not_by_its_name(tmp_path):
+    body = b"BT /F1 12 Tf 72 720 Td (ab) Tj ET"
+    inline = b"/F1 << /Type /Font /Subtype /Type1 /BaseFont /X "
+    inline += b"/Encoding << /Differences [97 /D /E] >> >>"
+    pages = [(body, b"/F1 9 0 R"), (body, b"/F1 8 0 R"), (body, inline), (body, b"/F1 9 0 R")]
+    assert pages_of(tmp_path, pages) == [("ab",), ("BC",), ("DE",), ("ab",)]
+
+
+def test_a_form_that_shows_a_new_code_of_the_page_s_font(tmp_path):
+    """The font is one object for both: what the form learns of it, the page knows after `Do`."""
+    form = b"/Type /XObject /Subtype /Form /Resources << /Font << /F1 8 0 R >> >>"
+    form = {7: stream_obj(form, b"BT /F1 12 Tf 72 700 Td (a) Tj ET")}
+    body = b"BT /F1 12 Tf 72 720 Td (x) Tj /Fm Do 0 -40 Td (a) Tj ET"
+    assert pages_of(tmp_path, [(body, b"/F1 8 0 R")], form) == [("x", "B", "B")]
+
+
+def test_two_heights_on_one_baseline_are_placed_run_by_run(tmp_path):
+    """The small text starts inside the big one's line, whose baseline is not the row's."""
+    body = (
+        b"BT /F1 10 Tf 1 0 0 1 180 703 Tm (top) Tj 1 0 0 1 50 700 Tm (mmm) Tj (bb) Tj"
+        b" /F1 4 Tf 1 0 0 1 55 700 Tm (small) Tj ET"
+    )
+    assert pages_of(tmp_path, [(body, b"/F1 9 0 R")]) == [("mmm top", "smallbb")]
 
 
 def test_glyph_names_resolve_only_when_the_name_states_a_character():
@@ -818,3 +862,147 @@ def test_the_unvouched_rendering_is_audit_only_and_differs(tmp_path):
     loose = pdfread.read_pdf(path, vouch=False).pages[0].rows
     assert loose and loose[0] != ""
     assert not loose[0].isascii() or "$" in loose[0]
+
+
+# ------------------------------------------------- the streams of a page, and what was not read
+
+
+def streams_pdf(streams, form=None):
+    """One page whose `/Contents` is these streams: bytes, or a whole stream object."""
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /Contents [%s] /Resources << /Font << /F1 5 0 R >> "
+        b"/XObject << /Fm 30 0 R >> >> >>"
+        % b" ".join(b"%d 0 R" % (10 + n) for n in range(len(streams))),
+        5: HELVETICA,
+        **(form or {}),
+    }
+    for n, data in enumerate(streams):
+        objects[10 + n] = data if b"\nstream\n" in data else stream_obj(b"", data)
+    return build_pdf(objects)
+
+
+BROKEN = stream_obj(b"/Filter /FlateDecode", b"not compressed")
+SHOWN = b"BT /F1 12 Tf 72 720 Td (Visible) Tj ET"
+
+
+@pytest.mark.parametrize(
+    "streams,rows",
+    [
+        ([b"BT /F1 12 Tf 72 720 Td (one) Tj", b"0 -30 Td (two) Tj ET"], ("one", "two")),
+        ([b"BT /F1 12 Tf 72 720", b"Td [(in) -20", b"(voice)", b"] TJ ET"], ("invoice",)),
+        ([b"q 1 0 0 1 0 50 cm", SHOWN + b" Q", b"BT 72 740 Td (low) Tj ET"], ("Visible", "low")),
+        ([b"BT /F1 12 Tf 72 720 Td (one) Tj", BROKEN, b"T* (two) Tj ET"], ("onetwo",)),
+        # A token that is cut takes nothing of the next stream with it.
+        ([SHOWN + b" (cut", b"BT 72 600 Td (next\\)) Tj ET"], ("Visible", "next)")),
+        ([SHOWN + b" <48", b"BT 72 600 Td (next) Tj ET"], ("Visible", "next")),
+        ([SHOWN + b" /P << /A 1", b"BT 72 600 Td (next) Tj ET"], ("Visible", "next")),
+        ([SHOWN + b" BI /W 1 ID x", b"BT 72 600 Td (next) Tj ET"], ("Visible", "next")),
+        ([SHOWN + b" BI /W 1", b"ID (no) Tj EI", b"BT 72 600 Td (z) Tj ET"], ("Visible", "z")),
+    ],
+)
+def test_the_content_streams_of_a_page_are_one_stream(tmp_path, streams, rows):
+    """ISO 32000-1, 7.8.2: they are divided between tokens only."""
+    path = write(tmp_path, "a.pdf", streams_pdf(streams))
+    assert pdfread.read_pdf(path).pages[0].rows == rows
+
+
+def test_a_stream_that_cannot_be_decoded_is_said(tmp_path):
+    broken_form = {30: stream_obj(b"/Subtype /Form /Filter /What", b"x")}
+    streams = [SHOWN + b" /Fm Do /Fm Do", BROKEN]
+    path = write(tmp_path, "a.pdf", streams_pdf(streams, broken_form))
+    part = extract(path).parts[0]
+    assert part.rows == ("Visible",)
+    assert [(o.subject, o.count, o.what) for o in part.omissions] == [
+        ("unread-stream", 1, "a FlateDecode stream is not decompressible by zlib"),
+        ("unread-stream", 1, "stream filter /What is one this reader does not implement"),
+    ]
+
+
+def test_a_page_whose_only_stream_is_broken_is_not_called_a_scan(tmp_path):
+    with pytest.raises(DocumentReadError) as caught:
+        extract(write(tmp_path, "a.pdf", streams_pdf([BROKEN])))
+    message = str(caught.value)
+    assert "scan" not in message and "pictures" not in message
+    assert "could not read 1 content stream(s) (a FlateDecode stream is not decompress" in message
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        3: b"<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+        4: b"<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>",
+        5: HELVETICA,
+        6: stream_obj(b"", SHOWN),
+        7: BROKEN,
+    }
+    parts = extract(write(tmp_path, "b.pdf", build_pdf(objects))).parts
+    assert [[o.subject for o in part.omissions] for part in parts] == [[], ["unread-stream"]]
+
+
+def test_a_form_that_is_nested_too_deep_is_said(tmp_path):
+    def chain(last):
+        return {
+            n: stream_obj(
+                b"/Subtype /Form /Resources << /Font << /F1 5 0 R >> /XObject << /Fm %d 0 R >> >>"
+                % (n + 1),
+                b"/Fm Do /Fm Do" if n < last else b"BT /F1 12 Tf 72 600 Td (deep) Tj ET",
+            )
+            for n in range(30, last + 1)
+        }
+
+    # 38 is inside eight others; the last one says how deep the chain is.
+    read = extract(write(tmp_path, "a.pdf", streams_pdf([SHOWN + b" /Fm Do"], chain(37))))
+    assert read.parts[0].rows[0] == "Visible" and "deep" in read.parts[0].rows[1]
+    assert read.parts[0].omissions == ()
+    part = extract(write(tmp_path, "b.pdf", streams_pdf([SHOWN + b" /Fm Do"], chain(38)))).parts[0]
+    assert part.rows == ("Visible",)
+    assert [(o.subject, o.count, o.what) for o in part.omissions] == [
+        ("size-cap", 1, "form(s) nested deeper than 8; this reader opens 8 levels")
+    ]
+    with pytest.raises(DocumentReadError, match=r"could not read 1 form\(s\) nested deeper than 8"):
+        extract(write(tmp_path, "c.pdf", streams_pdf([b"/Fm Do"], chain(38))))
+
+
+@pytest.mark.parametrize("tag", [3, 4])
+def test_the_png_predictor_reads_a_row_of_any_width(tag):
+    """A row was handed to one call as arguments: 100,001 columns were too many."""
+    width = 200_000
+    row = pdffilters.png_predictor(bytes([tag]) + b"\x01" + bytes(width - 1), 1, 8, width)
+    assert len(row) == width
+    assert row[:3] == (b"\x01\x00\x00" if tag == 3 else b"\x01\x01\x01")
+
+
+def test_the_lexer_reads_a_failed_string_and_a_long_window_once(monkeypatch):
+    """Counts, not time: twice the input is twice the work."""
+
+    def calls(data):
+        count = 0
+
+        def step(_frame, event, _arg):
+            nonlocal count
+            count += event in ("call", "c_call")
+
+        sys.setprofile(step)
+        try:
+            pdflex.tokenize_content(data)
+        finally:
+            sys.setprofile(None)
+        return count
+
+    for unit in (b"(", b"(a ", b"\\(", b"[ ( "):
+        assert calls(b"(" + unit * 400) < 2.5 * calls(b"(" + unit * 200), unit
+
+    joined = 0
+    before = pdflex._length_before
+
+    def length_before(tokens, index):
+        nonlocal joined
+        size = before(tokens, index)
+        joined += size
+        return size
+
+    monkeypatch.setattr(pdflex, "_length_before", length_before)
+    data = b"(a) Tj " * 100 + b"[" + b"+1 " * 1000 + b"] TJ"
+    assert len(pdflex.tokenize_content(data)[200]) == 1000
+    assert joined <= len(data)

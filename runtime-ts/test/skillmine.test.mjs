@@ -11,6 +11,8 @@ import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 import * as sm from '../dist/skillmine.js';
+import { ARCHIVE_MAX_BYTES } from '../dist/workflowread.js';
+import { doneHere } from './_workdone.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'bk-skillmine-'));
 
@@ -211,6 +213,21 @@ test('a plain checkpoint takes job.id and a live job wins over its archive', () 
   );
 });
 
+test('an archive that holds more than the limit, or is a link to a device, is not read', { skip: process.platform === 'win32' }, () => {
+  const root = makeRoot(tmp());
+  const archive = join(root, '.shiftwork', 'archive');
+  mkdirSync(archive, { recursive: true });
+  const bundle = (id, n) => {
+    const files = { [`.shiftwork/checkpoint-${id}.json`]: ckpt(id, [['A', id, 'x.md']]), [`.shiftwork/checkpoint-${id}.json.log.jsonl`]: line('A', 'done', '2026-01-01T00:00:00Z') };
+    writeFileSync(join(archive, `${id}.json.gz`), gzipSync(JSON.stringify(files) + ' '.repeat(n)));
+  };
+  bundle('small', 0);
+  bundle('big', ARCHIVE_MAX_BYTES);
+  symlinkSync('/dev/zero', join(archive, 'dev.json.gz'));
+  const jobs = sm.shiftworkPieces(root).map((p) => p.id);
+  assert.ok(jobs.includes('small/A') && !jobs.includes('big/A'), jobs.join());
+});
+
 test('the worktrees of one repo share the repo key', () => {
   const base = tmp();
   const main = makeRoot(base);
@@ -313,7 +330,7 @@ const wp = (id, prompt, ok = true, o = {}) => ({
   repo: o.repo ?? REPO_A,
   prompt,
   tools: o.tools ?? [],
-  paths: new Set(),
+  paths: new Set(o.paths),
   ok,
   signals: {},
   failure: o.failure ?? null,
@@ -371,9 +388,10 @@ test('session bar at four and five', () => {
   assert.equal(got.bravo.auto_eligible, false);
 });
 
-test('auto bar is twice the bar', () => {
+test('auto bar is twice the bar, and only of sessions', () => {
   const sw = byWord(sm.mine(corpus([['alpha', 5, 0], ['bravo', 6, 0]], 'shiftwork', 8), null, NOW));
-  assert.deepEqual([sw.alpha.auto_eligible, sw.bravo.auto_eligible], [false, true]);
+  assert.deepEqual([sw.alpha.auto_eligible, sw.bravo.auto_eligible], [false, false]);
+  assert.deepEqual([sw.bravo.eligible, sw.bravo.auto_bar], [true, 6]);
   const se = byWord(sm.mine(corpus([['alpha', 9, 0], ['bravo', 10, 0]], 'session', 4), null, NOW));
   assert.deepEqual([se.alpha.auto_eligible, se.bravo.auto_eligible], [false, true]);
 });
@@ -497,6 +515,40 @@ test('leader ties go to the older cluster', () => {
     got[0].members.map((m) => m.id),
     ['1', '3'],
   );
+});
+
+/** The rule word for word: every leader is compared, the most alike of those at the bar wins, the older on a tie. */
+const everyLeader = (pieces) => {
+  const groups = [];
+  const [df, n] = sm.docFreq(pieces);
+  const of = (p) => sm.signature(p, df, n);
+  for (const p of pieces) {
+    let best = null;
+    let most = 0;
+    for (const g of groups) {
+      const [num, den] = sm.similarity(of(g[0]), of(p));
+      if (2 * num >= den && num / den > most) [best, most] = [g, num / den];
+    }
+    if (best) best.push(p);
+    else groups.push([p]);
+  }
+  return groups.map((g) => g.map((m) => m.id)).sort();
+};
+
+test('a piece joins the leader that a look at every leader finds', () => {
+  let seed = 5;
+  const below = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const some = (n, from) => Array.from({ length: n }, () => `${from}${below(9)}`);
+  let joined = 0;
+  for (let round = 0; round < 60; round += 1) {
+    const pieces = Array.from({ length: 30 }, (_, i) =>
+      wp(String(i).padStart(2, '0'), some(below(6), 'word').join(' '), true, { paths: some([0, 0, 1, 2][below(4)], 'src/p') }),
+    );
+    const got = sm.cluster(pieces).map((c) => c.members.map((m) => m.id)).sort();
+    assert.deepEqual(got, everyLeader(pieces));
+    joined += 30 - got.length;
+  }
+  assert.ok(joined > 100, `${joined} joined`);
 });
 
 test('singletons are not written but a carried status is', () => {
@@ -900,8 +952,39 @@ test('minerPieces adds the window repo tops', () => {
   writeFileSync(join(repo, '.shiftwork', 'checkpoint-job9.json'), ckpt('job9', [['U1', 'port it', 'nope.md']]));
   writeFileSync(join(repo, '.shiftwork', 'checkpoint-job9.json.log.jsonl'), `${line('U1', 'done', ts(3))}\n`);
   mkdirSync(join(base, 'elsewhere'));
-  const got = sm.minerPieces(home, join(base, 'elsewhere'), new ClaudeCodeAdapter(), parseNow(SNOW), sm.MinerCache.forHome(home));
-  assert.deepEqual(got.map((p) => [p.source, p.id]), [['shiftwork', 'job9/U1'], ['session', 'sa1b2c3d4#1']]);
+  const pieces = () => sm.minerPieces(home, join(base, 'elsewhere'), new ClaudeCodeAdapter(), parseNow(SNOW), sm.MinerCache.forHome(home));
+  assert.deepEqual(pieces().map((p) => [p.source, p.id]), [['session', 'sa1b2c3d4#1']]);
+  doneHere(home, repo);
+  assert.deepEqual(pieces().map((p) => [p.source, p.id]), [['shiftwork', 'job9/U1'], ['session', 'sa1b2c3d4#1']]);
+});
+
+test('a job unit counts when its last run ended on this machine', () => {
+  const { base, home, repo } = sHome();
+  const at = (name) => join(repo, '.shiftwork', name);
+  mkdirSync(join(repo, '.shiftwork'));
+  const put = (job, units, when) => {
+    writeFileSync(at(`checkpoint-${job}.json`), ckpt(job, units));
+    writeFileSync(at(`checkpoint-${job}.json.log.jsonl`), units.map(([id], i) => `${line(id, 'done', ts(when + i))}\n`).join(''));
+  };
+  const own = [['U1', 'port it', 'b.md']];
+  const mined = () => sm.minerPieces(home, repo, new ClaudeCodeAdapter(), parseNow(SNOW), sm.MinerCache.forHome(home)).map((p) => [p.id, p.prompt]);
+  writeFileSync(join(repo, 'b.md'), 'the brief\n');
+  put('job9', own, 3);
+  doneHere(home, repo);
+  const [[id, prompt]] = mined();
+  assert.equal(id, 'job9/U1');
+  assert.match(prompt, /^port it\n[^]*the brief/);
+  // another job, and another unit of the same job, that no run ended here
+  put('job8', own, 3);
+  put('job9', [...own, ['U2', 'port that', 'b.md']], 3);
+  assert.deepEqual(mined(), [['job9/U1', prompt]]);
+  // a brief that is another one now is left out, and its unit still counts
+  writeFileSync(join(repo, 'b.md'), 'words of another\n');
+  assert.deepEqual(mined(), [['job9/U1', 'port it']]);
+  // the same unit with another end is not the run that ended here
+  put('job9', own, 4);
+  assert.deepEqual(mined(), []);
+  assert.ok(base);
 });
 
 test('task 4b constants', () => {
@@ -1055,3 +1138,129 @@ test('the proposal record carries triggers', () => {
   doc = sm.mine(corpus([['bravo', 3, 0]]), null, NOW);
   assert.deepEqual(byWord(doc).bravo.triggers, []);
 });
+// J94-8P: `cutTags` (the text up to the first `>` looked up), `heredocAt` (one anchored pattern) and
+// the trigger order (keys compared by code point) answer as before on the edges their new forms
+// could get wrong (Node's answers at e3e5c2aa); mirrored in test_skillmine.py.
+test('the J94-8P respellings of the miner answer as before on their edges', () => {
+  const clean = [
+    'a <system-reminder>x</system-reminder> b',
+    '<local-command-stdout>x',
+    '<local-command-caveat>x</local-command-caveat>y<local-command-stderr>z',
+    '<browser_instruction>q</browser_instruction>w',
+    'a <b <system-reminder>c</system-reminder> d',
+    'x < y and <system-reminder> z',
+    '<<system-reminder>>x</system-reminder>>',
+    'p < q',
+    'a > b <ide_selection>s</ide_selection> c',
+    '<system-reminder >x</system-reminder>',
+    '<System-reminder>x</System-reminder>y',
+    '<system-reminder>a</system-reminder><system-reminder>b',
+    '<x' + 'y'.repeat(30) + '> <task-notification>t</task-notification>',
+    '<ide_opened_file>😀</ide_opened_file>ก<ide_diagnostics>',
+  ];
+  assert.deepEqual(
+    clean.map((t) => sm.cleanPrompt(t)),
+    [
+      "a  b",
+      "",
+      "y",
+      "w",
+      "a <b  d",
+      "x < y and",
+      "<>",
+      "p < q",
+      "a > b  c",
+      "<system-reminder >x</system-reminder>",
+      "<System-reminder>x</System-reminder>y",
+      "",
+      "<xyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy>",
+      "\u0e01"
+    ],
+  );
+  const commits = [
+    'git commit -m "$(cat <<\'EOF\'\nfeat: a\n\nbody\nEOF\n)"',
+    'git commit -m "$(cat <<"EOF"\nfeat: b\nEOF\n)"',
+    'git commit -m "$(cat <<EOF\nfeat: c\nEOF\n)"',
+    'git commit -m "$(cat <<-  EOF  \nfeat: d\n  EOF\n)"',
+    'git commit -m "$(cat <<\'EOF"\nfeat: e\nEOF\n)"',
+    'git commit -m "$(cat <<\'EOF\' x\nfeat: f\nEOF\n)"',
+    'git commit -m "$(cat <<1EOF\nfeat: g\n1EOF\n)"',
+    'git commit -m "$(cat <<\'\'\nfeat: h\n)"',
+    'git commit -m $(cat <<E_1\nfeat: i\nE_1\n)',
+    'git commit -m "$(cat\t<<\t\'T\'\t\nfeat: j\nT\n)"',
+    'git commit -m "$(cat <<EOF',
+    'git commit -m "$(cat <<EOFé\nfeat: k\n)"',
+    'git commit -m "$(cat <EOF\nfeat: l\nEOF\n)"',
+  ];
+  assert.deepEqual(
+    commits.map((t) => sm.commitSubject(t)),
+    [
+      "feat: a",
+      "feat: b",
+      "feat: c",
+      "feat: d",
+      "$(cat <<'EOF",
+      "$(cat <<'EOF' x",
+      "$(cat <<1EOF",
+      "$(cat <<''",
+      "feat: i",
+      "feat: j",
+      "$(cat <<EOF",
+      "$(cat <<EOF\u00e9",
+      "$(cat <EOF"
+    ],
+  );
+  const noise = [...Array(30).keys()].map((i) => tp(10 + i, `n${i} m${i}`));
+  for (const [prompt, want] of [
+    [() => 'a bc ab c zz yy ab cd a bcd', [
+      "ab cd bcd",
+      "ab zz yy",
+      "bc ab zz",
+      "yy ab cd",
+      "zz yy ab"
+    ]],
+    [(i) => `ข้อ ความ ab abc ab ab x${i}`, [
+      "ab abc ab",
+      "abc ab ab",
+      "\u0e02\u0e49\u0e2d \u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21",
+      "\u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21 ab",
+      "\u0e27\u0e32\u0e21 ab abc"
+    ]],
+  ]) {
+    const members = [0, 1, 2].map((i) => tp(i, prompt(i)));
+    const [df, n] = sm.phraseDocFreq([...members, ...noise]);
+    assert.deepEqual(sm.clusterTriggers(members, df, n), want);
+  }
+});
+
+// J94-8P: the share's right-hand product is computed once; 2 of 4 successes is exactly 1/2.
+test('the share cut at exactly one half keeps and one fewer drops', () => {
+  for (const [k, want] of [
+    [2, ['gamma delta']],
+    [1, []],
+  ]) {
+    const members = [...Array(k).keys()].map((i) => tp(i, 'gamma delta'));
+    for (let i = 0; i < 4 - k; i++) members.push(tp(5 + i, `other${i} thing${i}`));
+    const noise = [...Array(30).keys()].map((i) => tp(10 + i, `noise item${i}`));
+    const [df, n] = sm.phraseDocFreq([...members, ...noise]);
+    assert.deepEqual(sm.clusterTriggers(members, df, n), want);
+  }
+});
+
+for (const which of ['proposals', 'cache']) {
+  test(`a link planted at a guessable temp name is not written through: ${which}`, { skip: process.platform === 'win32' }, () => {
+    const home = tmp();
+    const cache = sm.MinerCache.forHome(home);
+    const file = which === 'proposals' ? sm.proposalsPath(home) : cache.path;
+    const victim = join(home, 'user.md');
+    writeFileSync(victim, 'keep');
+    mkdirSync(join(home, '.bantamkit'), { recursive: true });
+    const planted = `${file}.${process.pid}.tmp`;
+    symlinkSync(victim, planted);
+    if (which === 'proposals') sm.writeProposals(home, sm.mine([], null, NOW));
+    else cache.save();
+    assert.equal(readFileSync(victim, 'utf8'), 'keep');
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(join(home, '.bantamkit')).map((n) => join(home, '.bantamkit', n)).sort(), [file, planted].sort());
+  });
+}

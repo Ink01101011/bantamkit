@@ -106,25 +106,49 @@ port to reproduce instead of two.
 Both checks are deliberately SHAPE checks and not parsers — a `YYYY-MM-DD` prefix, and a
 dotted version whose first component is digits — because a `datetime` parse and a PEP 440
 parse are each a second, larger thing for `runtime-ts` to reproduce exactly, in service of
-strings neither writer here can produce. Same reasoning as `selfupdate._version_key`'s.
+strings neither writer here can produce. Same reasoning as the version key's
+(`runtime-ts/src/versionseams.ts`, `selfupdate._version_key` until J97-2).
 
-Version ordering is `selfupdate.compare_versions`, imported rather than reimplemented. There
-is no second comparator in this codebase and this module does not add one.
+Version ordering is `compare_versions`, imported rather than reimplemented (since J97-2 from
+`_generated.versioncmp`, which `selfupdate` re-exports). There is no second comparator in this
+codebase and this module does not add one.
 
 Layer 5 (Composition): this module reads a file off the operator's home directory and exists
 to be called from `mcpserver.bantamkit_status`. It imports no `mcp` and reaches no network.
+
+## Generated (#316 G9, J97-2)
+
+The reader is `runtime-ts/src/updatecheck.ts` compiled by crabpot (`_generated/updatecheck.py`,
+over `_generated/versioncmp.py` and `_generated/versionseams.py`); this module is its shim. The
+read, the JSON parse and the update command are the seams of `runtime-ts/src/updateseams.ts`,
+each an adapter row with a Python half; the strip, the sentence filling and the version order are
+compiled. U1-U4 and V1-V4 of J97-1 are as the owner ruled
+them on 2026-12-10 (J97-L; `docs/porting.md`, "G9 as it stands").
+
+What stays here: the public names and their signatures, `UpdateStatus`, the path
+(`_home() / RECORD_DIR / RECORD_NAME`, a `Path`, never Node's normalising join) and the command
+(`update_command`). Since #316 J105-PT19 (ruling R3) assigning a name of this module does not
+reach the compiled decision.
+
+The import cycle is gone: the hand-written module imported `PROGRAM` and `compare_versions` from
+`selfupdate`, which imported this module inside `record_update`; this shim imports nothing from
+`selfupdate`.
 """
 
 from __future__ import annotations
 
-import json
-import re
+import os
+import sys
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
-from bantamkit._launch import interpreter
-from bantamkit.selfupdate import PROGRAM, compare_versions
+from crabpot_runtime import _JS_UNDEFINED
+
+import bantamkit.stdlib312 as _stdlib312  # noqa: F401  (a name of the hand-written module)
+from bantamkit._generated import updatecheck as _g
+from bantamkit._generated.versioncmp import compare_versions  # noqa: F401 - public re-export
 
 __all__ = [
     "PROGRAM",
@@ -155,80 +179,38 @@ __all__ = [
     "update_command",
 ]
 
+#: The command the operator types, on both runtimes (equal to `selfupdate.PROGRAM`, pinned).
+PROGRAM: str = _g.PROGRAM
+
 #: The key of the record THIS runtime reads. Divergent by construction: `runtime-ts` reads
-#: `npm`. Registered as a `docs/porting.md` divergence row by J57-5.
-KEY = "pypi"
+#: `npm`. Registered as a `docs/porting.md` divergence row by J57-5 (the seam
+#: `updateseams.RECORD_KEY` since J97-2).
+KEY: str = _g.KEY
 
-#: The two path components, spelled once. `.bantamkit` under a HOME is this toolbox's own
-#: directory; `.bantamkit` under a cwd is a memory store, and this module never builds one.
-RECORD_DIR = ".bantamkit"
-RECORD_NAME = "update-check.json"
+#: The two path components, spelled once (`runtime-ts/src/updatecheck.ts`).
+RECORD_DIR: str = _g.RECORD_DIR
+RECORD_NAME: str = _g.RECORD_NAME
 
-# --- the sentences ------------------------------------------------------------------
-# Copied into `runtime-ts` byte for byte by J57-2. Changing one is a change to both runtimes
-# and to the conformance suite, never to this file alone.
+# --- the sentences (their comments are in `runtime-ts/src/updatecheck.ts`) ----------------
 
-#: No record at all. The state of a machine that has never been checked and of one that has
-#: been offline since it was installed — deliberately the same state, because they are the
-#: same fact about what is known.
-UPDATE_NEVER = "update: never checked."
+UPDATE_NEVER: str = _g.UPDATE_NEVER
+UPDATE_AVAILABLE: str = _g.UPDATE_AVAILABLE
+UPDATE_CURRENT: str = _g.UPDATE_CURRENT
+UPDATE_AHEAD: str = _g.UPDATE_AHEAD
+UPDATE_UNREADABLE: str = _g.UPDATE_UNREADABLE
 
-#: The whole point of the feature. `{latest}` and `{installed}` are BOTH here so the reader
-#: can falsify the claim, the same reason `selfupdate.COMPARISON` carries both.
-#:
-#: `{command}` is `update_command()` (job66/#171). WAS: `` `{program} --update` ``, the bare
-#: command, which a pip venv or an npm kept install puts on nobody's PATH -- so the sentence
-#: answered `command not found` from a GUI-launched host's shell. The TEMPLATE is still
-#: byte-identical across runtimes; what each runtime fills into `{command}` is its own
-#: interpreter and entry point (the `docs/porting.md` row *the update command names each
-#: runtime's own interpreter*).
-UPDATE_AVAILABLE = (
-    "update: {program} {installed} is running; the package index has {latest} — run "
-    "`{command}`, then reconnect the host."
-)
+# --- the states and what the loader found ---------------------------------------------------
 
-#: Names the date because the record may be months old.
-UPDATE_CURRENT = "update: {program} {installed} is current as of {date}."
+STATE_NEVER: str = _g.STATE_NEVER
+STATE_AVAILABLE: str = _g.STATE_AVAILABLE
+STATE_CURRENT: str = _g.STATE_CURRENT
+STATE_AHEAD: str = _g.STATE_AHEAD
+STATE_UNREADABLE: str = _g.STATE_UNREADABLE
+STATES = tuple(_g.STATES)
 
-#: A real state, not a curiosity: a checkout build, or a release not yet published, lands
-#: here — the same pair `selfupdate.AHEAD` exists for.
-UPDATE_AHEAD = (
-    "update: {program} {installed} is ahead of the package index, which has {latest}."
-)
-
-#: One sentence for every malformed shape. It does not name WHICH shape: the operator cannot
-#: act differently on any of them, and a per-shape sentence would be N more strings to port.
-UPDATE_UNREADABLE = "update: the update record could not be read."
-
-# --- the states -----------------------------------------------------------------------
-# The names are what the non-ruled conformance companion compares: given one record and one
-# running version, both runtimes must land in the SAME state, whichever key each one read.
-
-STATE_NEVER = "never"
-STATE_AVAILABLE = "available"
-STATE_CURRENT = "current"
-STATE_AHEAD = "ahead"
-STATE_UNREADABLE = "unreadable"
-STATES = (STATE_NEVER, STATE_AVAILABLE, STATE_CURRENT, STATE_AHEAD, STATE_UNREADABLE)
-
-# --- what the loader found --------------------------------------------------------------
-# Three outcomes and not two, because "there is no file" and "there is a file I cannot read"
-# are different sentences. Collapsing them would print `never checked` over a corrupted
-# record, which is the one wrong thing a reader of this file can do.
-
-SOURCE_ABSENT = "absent"
-SOURCE_UNREADABLE = "unreadable"
-SOURCE_RECORD = "record"
-
-#: `0.36.0`, and `0.31.0rc1` too — a first component of digits and dotted parts after it.
-#: NOT a PEP 440 parse: see the module docstring. `v1.2.3` and `nightly` are not versions
-#: here, and neither registry serves either.
-_VERSION = re.compile(r"^[0-9]+(?:\.[0-9A-Za-z_+-]+)*$")
-
-#: The `YYYY-MM-DD` prefix, and only the prefix. Whatever follows it is the writer's
-#: business: this module never renders a date, it slices one.
-_DATE_PREFIX = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})")
-
+SOURCE_ABSENT: str = _g.SOURCE_ABSENT
+SOURCE_UNREADABLE: str = _g.SOURCE_UNREADABLE
+SOURCE_RECORD: str = _g.SOURCE_RECORD
 
 @dataclass(frozen=True)
 class UpdateStatus:
@@ -256,6 +238,8 @@ def record_path() -> Path:
     """`<homedir>/.bantamkit/update-check.json`. Never relative to a cwd — see the docstring.
 
     Returns a path whether or not anything is at it. Nothing here creates either component.
+    Joined with `Path`, as it always was: the generated `recordPath` joins with Node's
+    `path.join`, which normalises a `..` the operator's HOME may hold.
     """
     return _home() / RECORD_DIR / RECORD_NAME
 
@@ -263,51 +247,17 @@ def record_path() -> Path:
 def load_record(path: Path | None = None) -> tuple[str, dict[str, Any] | None]:
     """`(SOURCE_*, record)`. Opens one file, creates nothing, and never raises.
 
-    `ENOENT` and `ENOTDIR` are ABSENT — in both, nothing is at the path, and a `.bantamkit`
-    that is a regular file leaves the operator in exactly the position of one who has never
-    been checked. Every other `OSError` (a directory where the record should be, a mode that
-    cannot be read) is UNREADABLE, because something IS there and this reader cannot use it.
-    Undecodable bytes and bad JSON are UNREADABLE for the same reason.
-
-    `utf-8-sig` AND NOT `utf-8`, AND THAT IS A PARITY FIX, NOT A PREFERENCE. `json.loads`
-    refuses a leading BOM by name (`Unexpected UTF-8 BOM (decode using utf-8-sig)`), while the
-    port's `new TextDecoder('utf-8', {fatal: true})` strips one before `JSON.parse` ever sees
-    it — so the same file was `unreadable` here and `available` there until J57-5b. WHAT HAS TO
-    BE ACCEPTED IS THE THREE BYTES `EF BB BF`, WHOEVER WROTE THEM: a record a reader can plainly
-    act on is not "a shape this reader cannot act on". `utf-8-sig` strips a LEADING BOM and is
-    `utf-8` in every other respect: bytes that are not UTF-8 still raise here and are still
-    UNREADABLE. The property is gated by `tools/conformance/suites/updatecheck.mjs`'s
-    `available|current|ahead/utf-8-bom` arms, with `unreadable/bom-not-json` as the control that
-    says stripping the BOM is not a blanket pass.
-
-    AMENDED 2026-09-21 (J62-16). This paragraph used to justify the codec with the sentence
-    "PowerShell's `Set-Content` and `Out-File` write UTF-8 WITH a BOM by default". THAT SENTENCE
-    IS VERSION-QUALIFIED AND HAD NEVER BEEN RUN. Measured in `mcr.microsoft.com/powershell:latest`
-    — PowerShell **7.4.2** (Core, Ubuntu 22.04, linux/amd64) — `Set-Content`, `Out-File`, `>` and
-    `Add-Content` ALL write UTF-8 with NO BOM, `-Encoding utf8` is the alias of `utf8NoBOM`, and
-    `EF BB BF` appears only under an explicit `-Encoding utf8BOM`. So the sentence is FALSE of
-    PowerShell 6+ on every platform, and it is UNMEASURED for WINDOWS PowerShell 5.1, which runs
-    only on a Windows kernel this machine does not have. THE CODEC DOES NOT DEPEND ON IT EITHER
-    WAY: `Out-File -Encoding utf8BOM`, Notepad before 2019 and any editor set to "UTF-8 with BOM"
-    each produce the same three bytes, and this reader's business is the bytes, not the writer.
+    The generated `loadRecord` over the `readRecordText` / `parseRecordText` seams, whose Python
+    halves are this function's old body (`Path.read_text(encoding='utf-8-sig')`,
+    `stdlib312.json_loads`): `ENOENT` and `ENOTDIR` are ABSENT, every other `OSError` and
+    undecodable bytes or bad JSON UNREADABLE, a leading BOM accepted; its doc comment, and
+    `updateseams.ts`'s, carry the argument and the J62-16 amendment. A record holding `NaN` or
+    `Infinity` (U1), or nested deeper than 9,997 levels or past the interpreter's limit (U4), is
+    UNREADABLE (ruled 2026-12-10, J97-L; the last raised `RecursionError` before).
     """
     target = record_path() if path is None else Path(path)
-    try:
-        text = target.read_text(encoding="utf-8-sig")
-    except (FileNotFoundError, NotADirectoryError):
-        return (SOURCE_ABSENT, None)
-    except (OSError, ValueError):
-        # `UnicodeDecodeError` is a `ValueError`; `IsADirectoryError` and `PermissionError`
-        # are `OSError`s. None of them may escape: every failure here is a state.
-        return (SOURCE_UNREADABLE, None)
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        return (SOURCE_UNREADABLE, None)
-    if not isinstance(payload, dict):
-        # A list or a bare number is well-formed JSON and is not a record.
-        return (SOURCE_UNREADABLE, None)
-    return (SOURCE_RECORD, payload)
+    found = _g.load_record(target)
+    return (found["source"], found["record"])
 
 
 def read_record(path: Path | None = None) -> dict[str, Any] | None:
@@ -320,53 +270,62 @@ def read_record(path: Path | None = None) -> dict[str, Any] | None:
     return load_record(path)[1]
 
 
-def _latest_in(record: dict[str, Any], key: str) -> str | None:
-    """`record[key]["latest"]` when it is a version string, else `None`. No exceptions."""
-    entry = record.get(key)
-    if not isinstance(entry, dict):
-        return None
-    latest = entry.get("latest")
-    if not isinstance(latest, str):
-        return None
-    latest = latest.strip()
-    return latest if _VERSION.match(latest) else None
-
-
-def _checked_date(record: dict[str, Any], key: str) -> str | None:
-    """The `YYYY-MM-DD` prefix of the stamp that dates THIS key's number. Sliced, never rendered.
-
-    ONE SELECTION, THEN ONE RULE. The stamp is `record[key]["checked_at"]` when the entry is
-    an object that CARRIES that name, and `record["checked_at"]` otherwise; whichever was
-    selected is then judged by the single shape check this module has always applied. A
-    per-key stamp that is present and unparseable is unreadable exactly as a top-level one
-    is — see the module docstring for why that is one thing to port rather than two.
-
-    `"checked_at" in entry` and not a truth test: an entry that carries the name is the
-    entry's own answer even when the value is garbage, and falling back from a garbage stamp
-    to the record's would be a reader quietly preferring the more flattering of two dates.
-    """
-    entry = record.get(key)
-    if isinstance(entry, dict) and "checked_at" in entry:
-        checked_at = entry["checked_at"]
-    else:
-        checked_at = record.get("checked_at")
-    if not isinstance(checked_at, str):
-        return None
-    found = _DATE_PREFIX.match(checked_at.strip())
-    return found.group(1) if found else None
-
-
 def update_command() -> str:
     """The command `UPDATE_AVAILABLE` tells the operator to run: THIS interpreter, absolute.
 
-    job66/#171. `sys.executable`, double-quoted, then `-m bantamkit.mcpserver --update` --
-    the interpreter that is running this server, so the command needs no PATH (a host
-    launched from a GUI gets `/usr/bin:/bin`) and runs the same install that answered. The
+    job66/#171. `sys.executable`, double-quoted, then the arguments the installer records
+    (`-E -P -m bantamkit.mcpserver`, without `-E` where `PYTHONPATH` is what finds this package)
+    and `--update` -- the interpreter that is running this server, so the command needs no PATH (a
+    host launched from a GUI gets `/usr/bin:/bin`) and runs the same install that answered. The
     quotes hold a home directory with a space in it. The port fills in `process.execPath`
-    and its own `cli.js` instead.
+    and its own `cli.js` instead. The generated decision asks this function (the
+    `updateCommand` seam), so rebinding it here reaches the sentence.
     """
-    python, *flags = interpreter()
-    return f'"{python}" {" ".join(flags)} -m bantamkit.mcpserver --update'
+    flags = "-P" if _on_pythonpath() else "-E -P"
+    return f'"{sys.executable}" {flags} -m bantamkit.mcpserver --update'
+
+
+def _on_pythonpath() -> bool:
+    """Whether this process may have found bantamkit, or a package it needs, through the
+    environment that `-E` leaves out. Read from the environment and from where each package is or
+    would be loaded from: none is imported and no process is started, since a hook asks at every
+    session start."""
+    if os.environ.get("PYTHONHOME"):
+        return True
+    named = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+    entries = {os.path.realpath(entry) for entry in named if entry}
+    needs = ("bantamkit", "crabpot_runtime", "mcp", "httpx", "jsonschema", "yaml")
+    found = (_file_of(name) for name in needs)
+    return any(os.path.realpath(os.path.join(f, "..", "..")) in entries for f in found if f)
+
+
+def _file_of(name: str) -> str | None:
+    module = sys.modules.get(name)
+    if module is not None:
+        return getattr(module, "__file__", None)
+    try:
+        spec = find_spec(name)
+    except (ImportError, ValueError):
+        return None
+    return None if spec is None else spec.origin
+
+
+#: An entry the generated code reads as JS reads a JSON value; anything else is handed over as
+#: "no entry", which is what the hand-written `isinstance(entry, dict)` made of it.
+_JSON_VALUE = (dict, list, str, int, float)
+
+#: The key a borrowed view of the record holds its entry under (`_entry_view`).
+_VIEW = "entry"
+
+
+def _entry_view(record: dict[Any, Any], key: Any) -> dict[str, Any]:
+    """The two things the decision reads of `record`, as the hand-written module read them:
+    `record.get(key)` (any hashable key; an entry that is not a dict is no entry) and
+    `record.get("checked_at")`. Used for a key that is not a `str` and for an entry no JSON text
+    can hold (a tuple, an object), which the generated code would read as JS reads an object."""
+    entry = record.get(key)
+    view = entry if isinstance(entry, dict) else None
+    return {_VIEW: view, "checked_at": record.get("checked_at")}
 
 
 def decide(
@@ -379,36 +338,23 @@ def decide(
     """The five-state decision, pure: no filesystem, no clock, no network, no TTL.
 
     Split from the reading so the conformance harness and the tests can construct a state
-    directly and so the only thing that touches a disk is `load_record`.
+    directly and so the only thing that touches a disk is `load_record`. The generated `decide`;
+    a `record` that is not a dict is no record, as the hand-written `isinstance` made it.
     """
-    if source == SOURCE_ABSENT:
-        return UpdateStatus(STATE_NEVER, UPDATE_NEVER)
-    if source != SOURCE_RECORD or not isinstance(record, dict):
-        return UpdateStatus(STATE_UNREADABLE, UPDATE_UNREADABLE)
-    date = _checked_date(record, key)
-    latest = _latest_in(record, key)
-    if date is None or latest is None:
-        return UpdateStatus(STATE_UNREADABLE, UPDATE_UNREADABLE)
-    order = compare_versions(installed, latest)
-    if order < 0:
-        return UpdateStatus(
-            STATE_AVAILABLE,
-            UPDATE_AVAILABLE.format(
-                program=PROGRAM,
-                installed=installed,
-                latest=latest,
-                command=update_command() if command is None else command,
-            ),
-        )
-    if order == 0:
-        return UpdateStatus(
-            STATE_CURRENT,
-            UPDATE_CURRENT.format(program=PROGRAM, installed=installed, date=date),
-        )
-    return UpdateStatus(
-        STATE_AHEAD,
-        UPDATE_AHEAD.format(program=PROGRAM, installed=installed, latest=latest),
-    )
+    if not isinstance(record, dict):
+        record = None
+    elif source == SOURCE_RECORD:
+        if type(key) is not str:
+            record, key = _entry_view(record, key), _VIEW
+        else:
+            entry = record.get(key)
+            if entry is not None and not isinstance(entry, _JSON_VALUE):
+                record, key = _entry_view(record, key), _VIEW
+    # `format`, as `str.format` rendered a command that is no `str`; the compiled fill would
+    # render it as JS does (`1.0` as `1`).
+    command = _JS_UNDEFINED if command is None else format(command)
+    found = _g.decide(installed, source, record, key, command)
+    return UpdateStatus(found["state"], found["line"])
 
 
 def update_status(
@@ -430,3 +376,4 @@ def update_line(
 ) -> str:
     """Exactly one of the five sentences. Always a line: there is no silent state here."""
     return update_status(installed, key, path, command).line
+

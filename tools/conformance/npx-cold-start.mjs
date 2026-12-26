@@ -61,7 +61,7 @@
  * -------------------------------------------------------------
  * Asserted, and a failure exits 1:
  *   1. the cold run answers `initialize`, advertises exactly the tools the shipped surface
- *      declares -- NAMES, in order, derived from `runtime-ts/src/mcp/server.ts`'s `MCP_TOOLS`
+ *      declares -- NAMES, in order, derived from `runtime-ts/src/mcp/toolrun.ts`'s `MCP_TOOLS`
  *      and never typed here -- and 2 resource templates;
  *   2. every stdout line is a JSON-RPC frame and stdout does not end mid-line — stdout is
  *      the protocol channel, so a stray `console.log` in a dependency is a protocol error;
@@ -113,7 +113,7 @@ const check = (ok, what, detail = '') => {
  * thing that can disagree with the first.
  *
  * So the expectation comes from the one place the Node package declares what it serves:
- * `MCP_TOOLS` in `runtime-ts/src/mcp/server.ts`, which `build_server` maps straight onto
+ * `MCP_TOOLS` in `runtime-ts/src/mcp/toolrun.ts`, which `build_server` maps straight onto
  * `tools/list` (server.ts: `const advertised = MCP_TOOLS.map(...)`). Names and order, not a
  * count — a count cannot tell a rename from a swap.
  *
@@ -144,7 +144,7 @@ const check = (ok, what, detail = '') => {
  * A parse that finds nothing is a hard stop (exit 2), not a silent pass: an empty expectation
  * would make this check vacuous rather than failing, which is the defect it exists to prevent.
  */
-const servedDecl = join(runtimeTs, 'src', 'mcp', 'server.ts');
+const servedDecl = join(runtimeTs, 'src', 'mcp', 'toolrun.ts');
 const EXPECTED_TOOLS = (() => {
   const src = readFileSync(servedDecl, 'utf8');
   const block = /export const MCP_TOOLS = \[([\s\S]*?)\] as const;/.exec(src);

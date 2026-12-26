@@ -22,6 +22,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -29,6 +30,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -617,6 +619,22 @@ test('a pair whose profile copy is already archived is refused, not overwritten'
   assert.deepEqual(namesOf(profile), ['shared-ruling']);
 });
 
+test('a pass that left every fact alone does not say there was nothing to consolidate (#316 J105-PT112)', () => {
+  const [project, profile] = stores(bed());
+  writeFact(project.root, 'shared-ruling', { description: 'one ruling', body: 'here' });
+  writeFact(profile.root, 'shared-ruling', { description: 'one ruling', body: 'here' });
+  writeFileSync(join(profile.root, 'archive', 'shared-ruling.md'), 'older', 'utf8');
+  const memory = memoryOver(project.root, profile);
+  const [first, ...rest] = memory.dream(false).split('\n');
+  assert.equal(
+    first,
+    `nothing was consolidated: 1 fact(s) of ${project.root} and ${profile.root} were left alone, each named below with the reason.`,
+  );
+  assert.ok(rest.some((l) => l.includes('shared-ruling') && l.includes('refusing to overwrite')));
+  rmSync(join(profile.root, 'facts', 'shared-ruling.md'));
+  assert.match(memory.dream(false), /^nothing to consolidate: /);
+});
+
 // ------------------------------------------------------------------ preview, budget, diff
 
 test('a dry run writes nothing and still reports the whole plan', () => {
@@ -896,7 +914,7 @@ test('memory_dream is served eleventh and its schema is the asset', async () => 
   // this node is about where `memory_dream` sits, and a later tool moving in behind it
   // must not be able to satisfy it.
   assert.equal(listed[10].name, 'memory_dream');
-  assert.equal(listed.length, 16); // + memory_queries (#207 amendment 3), shiftwork_draft (#226)
+  assert.equal(listed.length, 22); // the six workflow tools (J105-BA7) beside the sixteen
   const asset = JSON.parse(readFileSync(join(scratchRepoRoot(), 'assets', 'tools', 'memory_dream.json'), 'utf8'));
   const served = listed.find((t) => t.name === 'memory_dream');
   assert.equal(served.description, asset.description);
@@ -973,9 +991,12 @@ test('dry_run is the lax pydantic bool, measured against the reference over the 
 });
 
 /** The repository root: `fileURLToPath`, never `URL.pathname` — the latter is a percent-
- *  encoded POSIX path and on Windows it comes back as `/C:/...`, which `join` never fixes. */
+ *  encoded POSIX path and on Windows it comes back as `/C:/...`, which `join` never fixes.
+ *  Three levels up from `runtime-ts/test/`, J100-X: it stopped at two, the PACKAGE root, whose
+ *  `assets/` is the untracked copy `npm run sync-assets` makes, so on a tree that had never synced
+ *  `npm test` failed here on a missing file; the checkout's `assets/` is the source of the copy. */
 function scratchRepoRoot() {
-  return dirname(dirname(fileURLToPath(import.meta.url)));
+  return dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 }
 
 // -------------------- #199 Task 6: keywords union, hand-written keys survive (J68-3 ruling)
@@ -1011,3 +1032,90 @@ for (const identical of [true, false]) {
     );
   });
 }
+
+test('an emoji changes no match and an astral letter still blocks one', () => {
+  // The same literals as test_memory_dream.py (dreamre.ts, `masked`, J105-PT93).
+  const [out, hits, unresolved] = absolutise('😀today🎉 recently😀 2😀days ago', '2026-09-06', 'n', 'project');
+  assert.equal(out, '😀today (2026-09-06)🎉 recently😀 2😀days ago');
+  assert.deepEqual(hits.map((h) => h.term), ['today']);
+  assert.deepEqual(unresolved.map((h) => h.term), ['recently']);
+  for (const body of ['𝐀today', 'today𠀋', '𝟙today', 'recently𝐀']) {
+    assert.deepEqual(absolutise(body, '2026-09-06', 'n', 'project'), [body, [], []]);
+  }
+  const [dated, found] = absolutise('𝟛 days ago 𠀋 2026 today', '2026-09-06', 'n', 'project');
+  assert.equal(dated, '𝟛 days ago (2026-09-03) 𠀋 2026 today (2026-09-06)');
+  assert.deepEqual(found.map((h) => h.term), ['𝟛 days ago', 'today']);
+});
+
+/** Run `act` once the plan is made, before the first write: when `dream` takes this store's lock. */
+function betweenPlanAndWrites(store, act) {
+  const real = store.internals.bind(store);
+  store.internals = () => {
+    const members = real();
+    return { ...members, locked: (body) => (act(), members.locked(body)) };
+  };
+}
+
+for (const edited of ['project', 'profile']) {
+  test(`a fact edited after the plan is left alone and named: ${edited}`, () => {
+    const [project, profile] = stores(bed());
+    for (const name of ['changes', 'stays']) {
+      for (const root of [project.root, profile.root]) {
+        writeFact(root, name, { description: `rule ${name}`, body: 'Seen today.', mtime: '2026-08-27' });
+      }
+    }
+    const path = join((edited === 'project' ? project : profile).root, 'facts', 'changes.md');
+    betweenPlanAndWrites(project, () => appendFileSync(path, 'and more\n'));
+    const result = dream(project, profile, false);
+    assert.ok(readFileSync(path, 'utf8').endsWith('Seen today.\nand more\n'));
+    assert.ok(existsSync(join(profile.root, 'facts', 'changes.md')));
+    assert.deepEqual(profile.archived(), ['stays']);
+    assert.equal(result.applied, true);
+    assert.deepEqual([result.consumed, result.rewritten, result.merged.map((m) => m.name)], [['stays'], ['stays'], ['stays']]);
+    assert.deepEqual(result.absolutised.map((h) => h.name), ['stays']);
+    assert.deepEqual(result.refused, [['changes', `${path} changed after this pass read it; it is left as it is — run again`]]);
+  });
+}
+
+test('a copy that reaches the archive after the plan is not replaced', () => {
+  const [project, profile] = stores(bed());
+  for (const root of [project.root, profile.root]) writeFact(root, 'twin', { description: 'one', body: 'same', mtime: '2026-08-27' });
+  const destination = join(profile.root, 'archive', 'twin.md');
+  betweenPlanAndWrites(project, () => writeFileSync(destination, 'earlier'));
+  const result = dream(project, profile, false);
+  assert.equal(readFileSync(destination, 'utf8'), 'earlier');
+  assert.ok(existsSync(join(profile.root, 'facts', 'twin.md')));
+  assert.equal(result.applied, false);
+  assert.ok(result.refused[0][1].startsWith(`${destination} already exists; refusing to overwrite`));
+});
+
+test('two stores over one directory are refused, preview included', () => {
+  const dir = bed();
+  const root = join(dir, 'store');
+  const path = writeFact(root, 'only', { description: 'the one copy', body: 'today', mtime: '2026-08-27' });
+  const link = join(dir, 'link');
+  symlinkSync(root, link, 'junction');
+  const before = readFileSync(path, 'utf8');
+  for (const other of [root, `${root}/facts/..`, link, ...(existsSync(join(dir, 'STORE')) ? [join(dir, 'STORE')] : [])]) {
+    for (const dryRun of [true, false]) {
+      assert.throws(() => dream(new MemoryStore(root), new MemoryStore(other), dryRun), /are one directory, where every fact would/, other);
+    }
+  }
+  assert.equal(readFileSync(path, 'utf8'), before);
+});
+
+test('an applied dream and a save hold the lock of each store they write', () => {
+  const [project, profile] = stores(bed());
+  const locks = [project, profile].map((s) => join(s.root, 'store.lock'));
+  const seen = [];
+  const real = project.writeFact.bind(project);
+  project.writeFact = (fact) => {
+    seen.push(locks.map((p) => existsSync(p)));
+    real(fact);
+  };
+  project.save('project', 'alpha', 'the first rule', 'one');
+  for (const root of [project.root, profile.root]) writeFact(root, 'twin', { description: 'two', body: 'same', mtime: '2026-08-27' });
+  dream(project, profile, false);
+  assert.deepEqual(seen, [[true, false], [true, true]]);
+  assert.deepEqual(locks.filter((p) => existsSync(p)), []);
+});

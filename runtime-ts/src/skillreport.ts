@@ -35,18 +35,21 @@
  * that keeps a leading U+FEFF, as Python's strict `decode("utf-8")` does; `str.partition(':')`
  * is the FIRST colon; `strip(" \t")` strips spaces and tabs only.
  */
-import fs from 'node:fs';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
-import { cmpCodepoint } from './pysem.js';
+import { cmpCodepoint, pyRstripChars, pyStripChars } from './pysem.js';
+import { readRegular } from './regularfile.js';
 import { auditRoots, KIND_NEVER_INVOKED, scanRoots } from './skillaudit.js';
 import type { FindingDict, LabelledRoot, OmissionDict, ScannedSkill } from './skillaudit.js';
 import { parseSkill } from './skillfile.js';
-import { Gathered, HOST_NONE, USAGE_DAYS, selectAdapter } from './skillhost.js';
+import { Gathered, HOST_NONE, selectAdapter, USAGE_DAYS } from './skillhost.js';
 import type { UsageSummary } from './skillhost.js';
 import { dumpIndex } from './storage/hotindex.js';
 import { exclusive } from './storage/lock.js';
 import { auditEnabled, parseNow } from './storage/retention.js';
+import { replaceFile } from './storage/tempfile.js';
+import { oneLine } from './textutil.js';
 
 export const STATE_NAME = 'skill-audit.json';
 export const STATE_VERSION = 1;
@@ -58,6 +61,9 @@ export const OWN_PROJECT = 'bantamkit-project';
 export const OWN_USER = 'bantamkit-user';
 export const GENERATED_KEY = 'bantamkit-generated-by';
 const HOST_LOCAL = ['project', 'user'];
+/** Keys read through a binding: `unreadable` and `count` are method names crabpot will not read as a value. */
+const UNREADABLE = 'unreadable';
+const COUNT = 'count';
 
 /** The `skill_audit` MCP prompt (#205 Task 6), a PERSON's command; both servers serve these bytes. */
 export const SKILL_AUDIT_NAME = 'skill_audit';
@@ -69,9 +75,6 @@ export const SKILL_AUDIT_PROMPT_DESCRIPTION =
 export const SKILL_AUDIT_PROMPT_TAIL =
   'Show me this report as it stands. Do not edit settings.json yourself; if a change is ' +
   'proposed above, ask me before applying it.';
-
-/** The injection point a unit test overrides, as `retentionFs` is overridden. */
-export const skillreportDeps = { selectAdapter };
 
 export interface Proposal {
   plugin: string;
@@ -110,7 +113,6 @@ export interface ErrorRecord {
 export type SkillRecord = AuditRecord | ErrorRecord;
 
 const plural = (count: number, word: string): string => (count === 1 ? `${count} ${word}` : `${count} ${word}s`);
-const stripWs = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
 
 /**
  * The line of `file` that switches `plugin` on, and that line switched off: the first line
@@ -120,7 +122,7 @@ const stripWs = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
 function locate(file: string, plugin: string): [number | null, string | null, string | null] {
   let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readRegular(file));
   } catch {
     return [null, null, null];
   }
@@ -134,8 +136,8 @@ function locate(file: string, plugin: string): [number | null, string | null, st
       continue;
     }
     const colon = line.indexOf(':');
-    if (colon < 0 || stripWs(line.slice(0, colon)) !== `"${plugin}"`) continue;
-    if (stripWs(line.slice(colon + 1)).replace(/,+$/, '').replace(/[ \t]+$/, '') !== 'true') continue;
+    if (colon < 0 || pyStripChars(line.slice(0, colon), ' \t') !== `"${plugin}"`) continue;
+    if (pyRstripChars(pyRstripChars(pyStripChars(line.slice(colon + 1), ' \t'), ','), ' \t') !== 'true') continue;
     const at = line.lastIndexOf('true');
     return [i + 1, line, line.slice(0, at) + 'false' + line.slice(at + 4)];
   }
@@ -167,7 +169,7 @@ export function propose(
   for (const pid of [...plugins.keys()].sort(cmpCodepoint)) {
     const ids = [...plugins.get(pid)!].sort(cmpCodepoint);
     if (ids.some((i) => (usage.get(i) ?? 0) > 0)) continue;
-    if (!Object.prototype.hasOwnProperty.call(sources, pid)) continue;
+    if (!Object.hasOwn(sources, pid)) continue;
     const file = sources[pid]!;
     const [line, before, after] = locate(file, pid);
     out.push({ plugin: pid, file, line, before, after, skills: ids });
@@ -226,12 +228,21 @@ export function ownRoots(home: string, cwd: string | null): [string, string][] {
 /** Whether the `SKILL.md` at `file` carries a `bantamkit-generated-by` string; any failure is false. */
 function stamped(file: string): boolean {
   try {
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readRegular(file));
     const value = parseSkill(text).metadata[GENERATED_KEY];
     return typeof value === 'string' && value !== '';
   } catch {
     return false; // unreadable, not UTF-8 or not an X9 shape: the audit already reports it
   }
+}
+
+/** Whether a host root holds `directory` as a symlink whose real path is `real`. */
+function linkedFrom(host: readonly string[], directory: string, real: string | null): boolean {
+  for (const r of host) {
+    const p = path.join(r, directory);
+    if (isLink(p) && real !== null && realOr(p) === real) return true;
+  }
+  return false;
 }
 
 /** `[generated ids, layer ids, layer bytes]` over the counted skills outside a plugin. */
@@ -248,11 +259,7 @@ function ownership(found: readonly ScannedSkill[], roots: [string, string][]): [
     const file = path.join(where.get(label)!, s.relpath.slice(slash + 1));
     if (stamped(file)) generated.add(s.id);
     if (label !== OWN_PROJECT && label !== OWN_USER) continue;
-    const real = realOr(path.dirname(file));
-    const linked = host.some((r) => {
-      const p = path.join(r, s.directory);
-      return isLink(p) && real !== null && realOr(p) === real;
-    });
+    const linked = linkedFrom(host, s.directory, realOr(path.dirname(file)));
     if (!linked) {
       layer.add(s.id);
       layerBytes += s.bytes;
@@ -300,11 +307,14 @@ export function buildRecord(g: Gathered, now: string, own: [string, string][] = 
   return record;
 }
 
-/** Gather and audit now. Never throws: a failure is the error record (spec, "Gather fails"). */
-export function runLive(home: string, cwd: string | null, now: string): SkillRecord {
+/**
+ * Gather and audit now. Never throws: a failure is the error record (spec, "Gather fails"). `select`
+ * picks the host's usage adapter; a test hands in one that fails.
+ */
+export function runLive(home: string, cwd: string | null, now: string, select: typeof selectAdapter = selectAdapter): SkillRecord {
   let host = HOST_NONE;
   try {
-    const adapter = skillreportDeps.selectAdapter(home);
+    const adapter = select(home);
     host = adapter.host;
     return buildRecord(adapter.gather(home, cwd, parseNow(now)), now, ownRoots(home, cwd));
   } catch {
@@ -351,10 +361,20 @@ function diffLines(record: AuditRecord): string[] {
 /** The report a person reads: the prompt's body, byte-identical across runtimes. */
 export function renderReport(record: SkillRecord): string {
   if ('error' in record) {
-    return `skill audit — could not run: ${record.error}. The \`skill_audit\` tool still audits any directory you name as \`root\`.`;
+    return `skill audit — could not run: ${oneLine(record.error)}. The \`skill_audit\` tool still audits any directory you name as \`root\`.`;
   }
-  const sev = new Map<string, number>();
-  for (const f of record.findings) sev.set(f.severity, (sev.get(f.severity) ?? 0) + 1);
+  // The severities counted without a `Map` (J94-9P): a `Map` key is SameValueZero, which is `===`
+  // for a string, and only these three keys are read back. Each severity is read once. The loop
+  // keeps its spelling, so V8 names the same expression when `findings` is not iterable.
+  let high = 0;
+  let medium = 0;
+  let low = 0;
+  for (const f of record.findings) {
+    const s = f.severity;
+    if (s === 'high') high += 1;
+    else if (s === 'medium') medium += 1;
+    else if (s === 'low') low += 1;
+  }
   const lines = [
     `skill audit — ${record.host}, ${plural(record.skills, 'skill')}, ${record.catalogue_bytes} catalogue bytes`,
     'roots: ' + record.roots.map(([label, path]) => `${label} ${path}`).join('; '),
@@ -365,27 +385,55 @@ export function renderReport(record: SkillRecord): string {
   } else {
     lines.push(
       `usage: ${plural(usage.calls, 'skill call')} over ${usage.span_days} days in ` +
-        `${plural(usage.transcripts, 'transcript')} (${usage.unreadable} unreadable, ` +
+        `${plural(usage.transcripts, 'transcript')} (${usage[UNREADABLE]} unreadable, ` +
         `${usage.skipped_lines} lines skipped)`,
     );
   }
   const generated = record.generated ?? [];
   const layer = record.layer ?? [];
-  lines.push(`findings: ${sev.get('high') ?? 0} high, ${sev.get('medium') ?? 0} medium, ${sev.get('low') ?? 0} low`);
+  lines.push(`findings: ${high} high, ${medium} medium, ${low} low`);
+  // Each finding's line (J94-9P): its fields read once, in the order the template read them
+  // (`skills`, then `severity`, `kind`, `detail`). `marked` is `generated` as a `Set` when it is an
+  // array (`includes` and `Set.has` both compare by SameValueZero). A `skills` that is no array
+  // takes the `.map` as it was spelled, so it throws as it did, V8's message naming `f.skills.map`.
+  const marked = Array.isArray(generated) ? new Set<string>(generated) : null;
   for (const f of record.findings) {
-    const named = f.skills.map((s) => (generated.includes(s) ? `${s} (generated)` : s));
+    const skills = f.skills;
+    const named: string[] = Array.isArray(skills)
+      ? []
+      : f.skills.map((s) => (generated.includes(s) ? `${s} (generated)` : s));
+    if (Array.isArray(skills)) {
+      for (const s of skills) {
+        if (marked !== null ? marked.has(s) : generated.includes(s)) named.push(`${s} (generated)`);
+        else named.push(s);
+      }
+    }
     const who = named.length > 0 ? named.join(', ') : 'the catalogue';
-    lines.push(`- ${f.severity} ${f.kind}: ${who} — ${f.detail}`);
+    // `${x}` of each field in the template's order; a string is its own `${x}`.
+    const severity = f.severity;
+    const sv = typeof severity === 'string' ? severity : `${severity}`;
+    const kind = f.kind;
+    const kd = typeof kind === 'string' ? kind : `${kind}`;
+    const detail = f.detail;
+    const dt = typeof detail === 'string' ? detail : `${detail}`;
+    lines.push(`- ${sv} ${kd}: ${who} — ${dt}`);
   }
-  if (generated.length > 0) lines.push(`generated by bantamkit (${GENERATED_KEY}): ${generated.length} — ${generated.join(', ')}`);
+  // An array is joined as a copy the compiler proves an array (the same elements; J94-9P).
+  if (generated.length > 0) {
+    lines.push(
+      `generated by bantamkit (${GENERATED_KEY}): ${generated.length} — ${Array.isArray(generated) ? [...generated].join(', ') : (generated as string[]).join(', ')}`,
+    );
+  }
   if (layer.length > 0) {
-    lines.push(`in bantamkit's [skill] layer only, so not in the catalogue bytes and never called never-invoked: ${layer.length} — ${layer.join(', ')}`);
+    lines.push(
+      `in bantamkit's [skill] layer only, so not in the catalogue bytes and never called never-invoked: ${layer.length} — ${Array.isArray(layer) ? [...layer].join(', ') : (layer as string[]).join(', ')}`,
+    );
   }
   if (record.omissions.length > 0) {
-    lines.push('omissions: ' + record.omissions.map((o) => `${o.subject} ${o.count} (${o.size} bytes)`).join('; '));
+    lines.push('omissions: ' + record.omissions.map((o) => `${o.subject} ${o[COUNT]} (${o.size} bytes)`).join('; '));
   }
   lines.push(...diffLines(record));
-  return lines.join('\n');
+  return lines.map((line) => oneLine(line)).join('\n');
 }
 
 // ------------------------------------------------------------------------- the daily run
@@ -395,8 +443,16 @@ export function statePath(home: string): string {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+/** `xs.every(isRecord)` of an array, one loop (no array `readState` sees has a hole; J94-9P). */
+function allRecords(xs: readonly unknown[]): boolean {
+  for (const v of xs) {
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  }
+  return true;
+}
 /** Python's `_is_int`: a whole number a JS number holds exactly; `true` is not one. */
-const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+const isInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= -Number.MAX_SAFE_INTEGER && v <= Number.MAX_SAFE_INTEGER;
 
 /**
  * The stored record, or null: missing, unreadable, not JSON, `version !== 1`, or a shape the
@@ -421,7 +477,7 @@ export function readState(home: string): SkillRecord | null {
     isInt(doc['skills']) &&
     isInt(doc['catalogue_bytes']) &&
     Array.isArray(findings) &&
-    findings.every(isRecord) &&
+    allRecords(findings) &&
     Array.isArray(doc['proposals']) &&
     Array.isArray(doc['roots']) &&
     Array.isArray(doc['omissions']) &&
@@ -432,14 +488,19 @@ export function readState(home: string): SkillRecord | null {
 /** `kind<TAB>skills,joined<TAB>detail`: what `surfaced` remembers was already shown. */
 export function surfaceKey(finding: FindingDict | Record<string, unknown>): string {
   const f = finding as Record<string, unknown>;
-  const skills = Array.isArray(f['skills']) ? (f['skills'] as unknown[]).join(',') : '';
-  return `${String(f['kind'] ?? 'None')}\t${skills}\t${String(f['detail'] ?? 'None')}`;
+  // `skills` read once, and joined as a copy the compiler proves an array (the same elements;
+  // J94-9P); `kind` and `detail` in the template's order, a string its own `String(x)`.
+  const list = f['skills'];
+  const skills = Array.isArray(list) ? [...(list as unknown[])].join(',') : '';
+  const kind = f['kind'];
+  const kd = typeof kind === 'string' ? kind : String(kind ?? 'None');
+  const detail = f['detail'];
+  const dt = typeof detail === 'string' ? detail : String(detail ?? 'None');
+  return kd + '\t' + skills + '\t' + dt;
 }
 
 function writeRecord(p: string, record: SkillRecord): void {
-  const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${dumpIndex(record)}\n`, 'utf8');
-  fs.renameSync(tmp, p);
+  replaceFile(p, `${dumpIndex(record)}\n`);
 }
 
 /** The once-a-day run the Retention child makes (K1). Silent; never throws. */
@@ -483,12 +544,19 @@ export function statusLine(home: string): string {
     } catch {
       exists = false;
     }
-    if (!exists) return `skill audit: ${prefix}never ran; usage adapter ${skillreportDeps.selectAdapter(home).host}`;
+    if (!exists) return `skill audit: ${prefix}never ran; usage adapter ${selectAdapter(home).host}`;
     const record = readState(home);
     if (record === null) return unreadable;
     if ('error' in record) return `skill audit: ${prefix}last ran ${record.ts}; no report — ${record.error}`;
-    const sev = new Map<unknown, number>();
-    for (const f of record.findings) sev.set(f.severity, (sev.get(f.severity) ?? 0) + 1);
+    let high = 0;
+    let medium = 0;
+    let low = 0;
+    for (const f of record.findings) {
+      const s = f.severity;
+      if (s === 'high') high += 1;
+      else if (s === 'medium') medium += 1;
+      else if (s === 'low') low += 1;
+    }
     const usage = record.usage;
     const clause =
       usage === null
@@ -499,7 +567,7 @@ export function statusLine(home: string): string {
     return (
       `skill audit: ${prefix}last ran ${record.ts} on ${record.host}; ` +
       `${plural(record.skills, 'skill')}${layerSplit(record)}, ${record.catalogue_bytes} catalogue bytes; ` +
-      `findings ${sev.get('high') ?? 0} high, ${sev.get('medium') ?? 0} medium, ${sev.get('low') ?? 0} low; ${clause}`
+      `findings ${high} high, ${medium} medium, ${low} low; ${clause}`
     );
   } catch {
     return unreadable;
@@ -539,10 +607,25 @@ function wellFormed(f: Record<string, unknown>): boolean {
 export function surfaceable(record: AuditRecord): FindingDict[] {
   const usage = record.usage;
   const longEnough = isRecord(usage) && (usage.span_days ?? 0) >= USAGE_DAYS;
-  return record.findings.filter((f) => {
+  const findings = record.findings;
+  if (!Array.isArray(findings)) {
+    return record.findings.filter((f) => {
+      const d = f as unknown as Record<string, unknown>;
+      return wellFormed(d) && (d['severity'] === 'high' || (d['kind'] === 'never-invoked' && longEnough));
+    });
+  }
+  // The filter above as one loop over an array (J94-9P): `wellFormed`'s reads in its order
+  // (`skills`, `kind`, `detail`), then `severity`; `kind` is read once.
+  const out: FindingDict[] = [];
+  for (const f of findings) {
     const d = f as unknown as Record<string, unknown>;
-    return wellFormed(d) && (d['severity'] === 'high' || (d['kind'] === 'never-invoked' && longEnough));
-  });
+    const skills = d['skills'];
+    const kind = d['kind'];
+    if (typeof kind !== 'string' || typeof d['detail'] !== 'string') continue;
+    if (!Array.isArray(skills) || !skills.every((s) => typeof s === 'string')) continue;
+    if (d['severity'] === 'high' || (kind === 'never-invoked' && longEnough)) out.push(f);
+  }
+  return out;
 }
 
 function item(f: FindingDict): string {
@@ -566,7 +649,7 @@ export function renderLine(items: string[]): string {
     body = body ? `${body}; +${items.length - i} more` : clip(it, room - bytes(more)) + more;
     break;
   }
-  return head + body + TAIL;
+  return oneLine(head + body + TAIL);
 }
 
 /**

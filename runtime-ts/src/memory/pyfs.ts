@@ -53,23 +53,31 @@
  * Also registered, in `store.ts` rather than here: the `ValueError` arms `_facts` catches
  * and this port reaches by a different route. Owner: whichever unit consolidates `pyfs`.
  */
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
+  closeSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
+  openSync,
   opendirSync,
+  osBytes,
+  osReadlink,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
-} from 'node:fs';
+  writeSync,
+} from '../osfs.js';
 import { constants as osConstants, homedir, userInfo } from 'node:os';
 
 import { cmpCodepoint, pyRepr } from '../pysem.js';
+// A cycle (`pyjson.ts` imports this module), safe because the class is only read at call time.
+import { PyBuiltinValueError } from '../pyjson.js';
 
 // ------------------------------------------------------------------------------ errno
 
@@ -96,6 +104,7 @@ const STRERROR: Record<string, string> = {
   EBADF: 'Bad file descriptor',
   EEXIST: 'File exists',
   EFAULT: 'Bad address',
+  EFBIG: 'File too large',
   EINVAL: 'Invalid argument',
   EIO: 'Input/output error',
   EISDIR: 'Is a directory',
@@ -110,6 +119,106 @@ const STRERROR: Record<string, string> = {
   ENOTEMPTY: 'Directory not empty',
   EPERM: 'Operation not permitted',
   EROFS: 'Read-only file system',
+};
+
+/**
+ * `os.strerror` on macOS for every OTHER errno CPython's `errno.errorcode` names there (#316
+ * J103-AY, J103-AR m1): 86 names, GENERATED on CPython 3.12.13, macOS-27.2.1-arm64-arm-64bit, by
+ * `{n: os.strerror(getattr(errno, n)) for n in errno.errorcode.values()}`, less the names
+ * `STRERROR` already carries (whose wordings that run matched, all 20). Until then an
+ * errno outside `STRERROR` printed libuv's message after its own code: `[Errno 69] EDQUOT:
+ * EDQUOT: ...` where CPython prints `[Errno 69] Disc quota exceeded`. Keyed on darwin because
+ * these wordings are BSD's and glibc's differ for many (Linux is unmeasured here: no Linux
+ * CPython on the machine that generated this); elsewhere such an errno falls back to libuv's
+ * description, with its code and syscall taken off (`asPyOSError`).
+ */
+const STRERROR_DARWIN: Record<string, string> = {
+  EADDRINUSE: 'Address already in use',
+  EADDRNOTAVAIL: "Can't assign requested address",
+  EAFNOSUPPORT: 'Address family not supported by protocol family',
+  EAGAIN: 'Resource temporarily unavailable',
+  EALREADY: 'Operation already in progress',
+  EAUTH: 'Authentication error',
+  EBADARCH: 'Bad CPU type in executable',
+  EBADEXEC: 'Bad executable (or shared library)',
+  EBADMACHO: 'Malformed Mach-o file',
+  EBADMSG: 'Bad message',
+  EBADRPC: 'RPC struct is bad',
+  EBUSY: 'Resource busy',
+  ECANCELED: 'Operation canceled',
+  ECHILD: 'No child processes',
+  ECONNABORTED: 'Software caused connection abort',
+  ECONNREFUSED: 'Connection refused',
+  ECONNRESET: 'Connection reset by peer',
+  EDEADLK: 'Resource deadlock avoided',
+  EDESTADDRREQ: 'Destination address required',
+  EDEVERR: 'Device error',
+  EDOM: 'Numerical argument out of domain',
+  EDQUOT: 'Disc quota exceeded',
+  EFTYPE: 'Inappropriate file type or format',
+  EHOSTDOWN: 'Host is down',
+  EHOSTUNREACH: 'No route to host',
+  EIDRM: 'Identifier removed',
+  EILSEQ: 'Illegal byte sequence',
+  EINPROGRESS: 'Operation now in progress',
+  EINTR: 'Interrupted system call',
+  EISCONN: 'Socket is already connected',
+  EMLINK: 'Too many links',
+  EMSGSIZE: 'Message too long',
+  EMULTIHOP: 'EMULTIHOP (Reserved)',
+  ENEEDAUTH: 'Need authenticator',
+  ENETDOWN: 'Network is down',
+  ENETRESET: 'Network dropped connection on reset',
+  ENETUNREACH: 'Network is unreachable',
+  ENOATTR: 'Attribute not found',
+  ENOBUFS: 'No buffer space available',
+  ENODATA: 'No message available on STREAM',
+  ENODEV: 'Operation not supported by device',
+  ENOEXEC: 'Exec format error',
+  ENOLCK: 'No locks available',
+  ENOLINK: 'ENOLINK (Reserved)',
+  ENOMSG: 'No message of desired type',
+  ENOPOLICY: 'Policy not found',
+  ENOPROTOOPT: 'Protocol not available',
+  ENOSR: 'No STREAM resources',
+  ENOSTR: 'Not a STREAM',
+  ENOSYS: 'Function not implemented',
+  ENOTBLK: 'Block device required',
+  ENOTCONN: 'Socket is not connected',
+  ENOTRECOVERABLE: 'State not recoverable',
+  ENOTSOCK: 'Socket operation on non-socket',
+  ENOTSUP: 'Operation not supported',
+  ENOTTY: 'Inappropriate ioctl for device',
+  ENXIO: 'Device not configured',
+  EOPNOTSUPP: 'Operation not supported on socket',
+  EOVERFLOW: 'Value too large to be stored in data type',
+  EOWNERDEAD: 'Previous owner died',
+  EPFNOSUPPORT: 'Protocol family not supported',
+  EPIPE: 'Broken pipe',
+  EPROCLIM: 'Too many processes',
+  EPROCUNAVAIL: 'Bad procedure for program',
+  EPROGMISMATCH: 'Program version wrong',
+  EPROGUNAVAIL: 'RPC prog. not avail',
+  EPROTO: 'Protocol error',
+  EPROTONOSUPPORT: 'Protocol not supported',
+  EPROTOTYPE: 'Protocol wrong type for socket',
+  EPWROFF: 'Device power is off',
+  EQFULL: 'Interface output queue is full',
+  ERANGE: 'Result too large',
+  EREMOTE: 'Too many levels of remote in path',
+  ERPCMISMATCH: 'RPC version wrong',
+  ESHLIBVERS: 'Shared library version mismatch',
+  ESHUTDOWN: "Can't send after socket shutdown",
+  ESOCKTNOSUPPORT: 'Socket type not supported',
+  ESPIPE: 'Illegal seek',
+  ESRCH: 'No such process',
+  ESTALE: 'Stale NFS file handle',
+  ETIME: 'STREAM ioctl timeout',
+  ETIMEDOUT: 'Operation timed out',
+  ETOOMANYREFS: 'Too many references: can\'t splice',
+  ETXTBSY: 'Text file busy',
+  EUSERS: 'Too many users',
+  EXDEV: 'Cross-device link',
 };
 
 /**
@@ -132,7 +241,8 @@ const STRERROR_WINDOWS: Record<string, string> = {
 };
 
 /** The errno names this port claims to render in CPython's words. The suite reads it. */
-export const STRERROR_NAMES: readonly string[] = Object.keys(STRERROR);
+export const STRERROR_NAMES: readonly string[] =
+  process.platform === 'darwin' ? [...Object.keys(STRERROR), ...Object.keys(STRERROR_DARWIN)] : Object.keys(STRERROR);
 
 /**
  * `os.strerror` for one errno NAME — the table alone, with no Windows arm in front of it.
@@ -144,7 +254,8 @@ export const STRERROR_NAMES: readonly string[] = Object.keys(STRERROR);
  */
 export function pyStrerror(code: string): string | undefined {
   if (process.platform === 'win32' && code in STRERROR_WINDOWS) return STRERROR_WINDOWS[code];
-  return STRERROR[code];
+  if (process.platform === 'darwin' && Object.hasOwn(STRERROR_DARWIN, code)) return STRERROR_DARWIN[code];
+  return Object.hasOwn(STRERROR, code) ? STRERROR[code] : undefined;
 }
 
 /**
@@ -156,17 +267,25 @@ export function pyStrerror(code: string): string | undefined {
  * CPython's does. Anything not listed stays `OSError`, which is also CPython's default.
  */
 const OSERROR_SUBCLASS: Record<string, string> = {
+  // J103-AY: EALREADY, ECONNABORTED, ECONNREFUSED, ECONNRESET, EINPROGRESS, ESHUTDOWN, ETIMEDOUT added from CPython 3.12.13's errnomap, measured with STRERROR_DARWIN.
   EACCES: 'PermissionError',
   EAGAIN: 'BlockingIOError',
+  EALREADY: 'BlockingIOError',
   ECHILD: 'ChildProcessError',
+  ECONNABORTED: 'ConnectionAbortedError',
+  ECONNREFUSED: 'ConnectionRefusedError',
+  ECONNRESET: 'ConnectionResetError',
   EEXIST: 'FileExistsError',
+  EINPROGRESS: 'BlockingIOError',
   EINTR: 'InterruptedError',
   EISDIR: 'IsADirectoryError',
   ENOENT: 'FileNotFoundError',
   ENOTDIR: 'NotADirectoryError',
   EPERM: 'PermissionError',
   EPIPE: 'BrokenPipeError',
+  ESHUTDOWN: 'BrokenPipeError',
   ESRCH: 'ProcessLookupError',
+  ETIMEDOUT: 'TimeoutError',
 };
 
 /**
@@ -224,7 +343,7 @@ export class PyOSError extends Error {
     // apostrophes. WAS the latter, and N8 measured the difference: a path holding a `'`, a
     // newline or a tab produced a sentence CPython does not print — `pyRepr` switches to
     // double quotes for the first and escapes the other two. That sentence is quoted
-    // verbatim into what `component.Memory` and shiftwork's clock-out put before a model.
+    // verbatim into what `component.Memory` and a job file's writer put before a model.
     const where =
       filename === null
         ? ''
@@ -247,6 +366,21 @@ export class PyOSError extends Error {
 }
 
 /**
+ * `str(e)` of the CPython `OSError` that `e` ports: `OSError.__str__`, which the constructor above
+ * builds as the message (#316 G3 U2, J89-4b). A function and not `e.message` so that crabpot can
+ * hand the compiled store CPython's own text: in Python every `PyOSError` IS CPython's `OSError`,
+ * whose `message` a compiled read cannot ask for (Node's fs errors spell it differently).
+ */
+export function pyOSErrorText(e: PyOSError): string {
+  return e.message;
+}
+
+/** `e.strerror` of the CPython `OSError` that `e` ports (J89-4b; see `pyOSErrorText`). */
+export function pyOSErrorStrerror(e: PyOSError): string {
+  return e.strerror;
+}
+
+/**
  * The number CPython would print, which is NOT the number libuv hands over.
  *
  * `err.errno` is a libuv status, and on POSIX libuv reuses the platform's own errno so the
@@ -254,7 +388,7 @@ export class PyOSError extends Error {
  * at -4096, so `ENOENT` arrives as **-4058** and `EISDIR` as **-4068** where CPython prints
  * `[Errno 2]` and `[Errno 21]`. MEASURED on windows-latest, run 32644269451: five test
  * nodes reported `[Errno 4058] No such file or directory` for a sentence the reference
- * renders `[Errno 2] ...`, and that sentence is quoted verbatim into what shiftwork's
+ * renders `[Errno 2] ...`, and that sentence is quoted verbatim into what a job tool's
  * clock-out and `component.Memory` put in front of a model.
  *
  * `os.constants.errno` is the platform's own `errno.h` table — 2/21/13 on Windows exactly
@@ -486,7 +620,7 @@ function notFoundWinerror(
  *
  * One entry, and it is measured: opening a directory for writing is `EISDIR` to libuv and
  * `EACCES` to the Windows CRT, so CPython prints `[Errno 13] Permission denied` for the
- * `.tmp` that shiftwork's clock-out could not write. Everything else the CRT can raise here
+ * `.tmp` that a job file's writer could not write. Everything else the CRT can raise here
  * — ENOENT, EACCES, EEXIST, EINVAL — already agrees with libuv in both number and wording.
  */
 export function crtCode(code: string, path: string | null = null): string {
@@ -545,8 +679,41 @@ export function asPyOSError(
   const strerror =
     (winerror === null ? pyStrerror(finalCode) : WINERROR[winerror]) ??
     pyStrerror(finalCode) ??
-    `${finalCode}: ${e?.message ?? 'unknown error'}`;
+    libuvDescription(finalCode, e);
   return new PyOSError(finalErrno, finalCode, strerror, filename, filename2, winerror);
+}
+
+/**
+ * libuv's own description of an errno no table here carries: its message with the code in front
+ * (`EDQUOT: `) and the call behind (`, open '<p>'`) taken off, since `PyOSError` prints the code's
+ * number and the file itself. It printed `<CODE>: <CODE>: <description>, <call> '<p>': '<p>'`
+ * (J103-AR m1; #316 J103-AY).
+ */
+function libuvDescription(code: string, e: NodeFsError | undefined): string {
+  let text = typeof e?.message === 'string' ? e.message : 'unknown error';
+  if (text.startsWith(`${code}: `)) text = text.slice(code.length + 2);
+  if (typeof e?.syscall === 'string') {
+    const at = text.lastIndexOf(`, ${e.syscall}`);
+    if (at > 0) text = text.slice(0, at);
+  }
+  return text;
+}
+
+/**
+ * The text CPython's `str(e)` gives for the error a Node `fs` call threw (J103-A2): a libuv
+ * rejection (a numeric `errno`, a string `code` and `syscall`) restated through `asPyOSError`, so
+ * `EACCES: permission denied, open '<p>'` reads `[Errno 13] Permission denied: '<p>'`; anything
+ * else (a `PyOSError` already, Node's own `ERR_INVALID_ARG_VALUE` TypeError, a JS error) keeps its
+ * message. `fallbackPath` names the file for a call whose rejection carries no path (a `read` of
+ * a directory: `EISDIR`). For the Node-only seams that print an OS error where the Python half
+ * prints `str(OSError)`: the hooks' `message` and the host installer's refusals.
+ */
+export function pyOSErrorMessage(error: unknown, fallbackPath?: string): string {
+  const e = error as NodeFsError & { syscall?: unknown };
+  if (e instanceof Error && typeof e.errno === 'number' && typeof e.code === 'string' && typeof e.syscall === 'string') {
+    return asPyOSError(error, fallbackPath).message;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 // -------------------------------------------------------------------------- utf-8 text
@@ -666,38 +833,23 @@ export function pyReadText(path: string): string {
 }
 
 /**
- * `io.TextIOWrapper`'s outgoing newline translation, which is `newline=None`'s whole effect.
- *
- * THIS REVERSES N2's RULING, and the reason it was reversed is worth more than the ruling
- * was. N2 wrote LF on every platform, arguing that CRLF "already disagrees with the store's
- * own arithmetic" and that reproducing it "would make the same Fact emit different bytes on
- * two machines". Both halves describe the REFERENCE, not a defect being avoided: CPython's
- * `_check_index_budget` counts the LF string it just built while `write_text` puts CRLF on
- * the disk, and CPython already emits different bytes for the same Fact on Windows and on
- * macOS. A port that "fixes" that is not byte-compatible with the thing it stands beside —
- * and byte-compatibility is the product, because the Python server and this one read and
- * write the SAME store on the SAME machine. MEASURED, run 32646521489: 83 conformance cases
- * differed by exactly this, one byte per line, in files both runtimes had just written.
- *
- * The arithmetic does not move. Python counts the in-memory LF text and so does this port;
- * only the bytes leaving through `write` are translated, which is where CPython does it too.
- *
- * The translation is unconditional on `\n`, INCLUDING the `\n` of a `\r\n`: CPython emits
- * `\r\r\n` for a string that already held a CRLF, and so does this.
+ * `text` with every `\n` as `\r\n`: what a text-mode write does on Windows. No writer here uses it
+ * (J105-PT76); the codec suite holds it beside CPython's translation.
  */
 export function toCrlf(text: string): string {
   return text.replace(/\n/g, '\r\n');
 }
 
-/** The same translation, gated the way CPython gates it: `#ifdef MS_WINDOWS`. */
+/**
+ * The text a writer puts on disk: the text itself. ONE LINE ENDING, LF, ON EVERY PLATFORM (owner
+ * ruling Q2, 2026-12-12, J104-10), on both runtimes; every reader still accepts CRLF
+ * (`pyReadText`). Before, both wrote CRLF on Windows.
+ */
 export function pyNewlineOut(text: string): string {
-  return process.platform === 'win32' ? toCrlf(text) : text;
+  return text;
 }
 
-/** `os.linesep` as one string — the line terminator a text-mode write actually emits. */
-export const PY_LINESEP: string = process.platform === 'win32' ? '\r\n' : '\n';
-
-/** `Path.write_text(text, encoding="utf-8")`, newline translation included. */
+/** `Path.write_text(text, encoding="utf-8", newline="\n")`. */
 export function pyWriteText(path: string, text: string): void {
   try {
     writeFileSync(path, pyNewlineOut(text), 'utf8');
@@ -709,7 +861,7 @@ export function pyWriteText(path: string, text: string): void {
 /**
  * `path.open("a", encoding="utf-8").write(text)` — the accounting log's append.
  *
- * Same newline translation as `pyWriteText`, for the same reason. One `appendFileSync` is
+ * The same line ending as `pyWriteText`. One `appendFileSync` is
  * one `open(O_APPEND)/write/close`, which is what CPython's `with` block does, so a line is
  * never interleaved with another process's.
  */
@@ -719,6 +871,101 @@ export function pyAppendText(path: string, text: string): void {
   } catch (e) {
     throw asPyOSError(e, path, undefined, 'crt');
   }
+}
+
+/**
+ * `Path(path).open("x", encoding="utf-8", newline="\n").write(text)` — O_EXCL:
+ * a job file's temp (the generated module reaches it through an adapter).
+ */
+export function pyWriteTextExclusive(path: string, text: string): void {
+  try {
+    writeFileSync(path, pyNewlineOut(text), { encoding: 'utf8', flag: 'wx' });
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+}
+
+/**
+ * `Path(path).open("xb").write(text.encode("utf-8"))` — O_EXCL, no newline translation: a drafted
+ * brief's or job file's temp.
+ */
+export function pyWriteBytesExclusive(path: string, text: string): void {
+  try {
+    writeFileSync(path, Buffer.from(text, 'utf8'), { flag: 'wx' });
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+}
+
+/**
+ * #351 item 1: `pyWriteTextExclusive` (`durable` false: `pyWriteBytesExclusive`) made durable — the
+ * same O_EXCL create and the same bytes, then `os.fsync` of the file before it is closed, so the
+ * rename that follows never publishes a name whose blocks a power cut can still lose. Every byte
+ * is written or a `PyOSError` is thrown (CPython's buffered writer writes all or raises); a failed
+ * fsync is CPython's OSError with no filename, which the caller puts its own path into.
+ */
+export function pyWriteExclusiveSynced(path: string, text: string, newlines: boolean): void {
+  let fd: number;
+  try {
+    fd = openSync(path, 'wx', 0o666);
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+  try {
+    const data = Buffer.from(newlines ? pyNewlineOut(text) : text, 'utf8');
+    let done = 0;
+    while (done < data.length) {
+      const n = writeSync(fd, data, done, data.length - done);
+      if (n <= 0) throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', errno: -5, syscall: 'write' });
+      done += n;
+    }
+    fsyncSync(fd);
+  } catch (e) {
+    throw asPyOSError(e, undefined, undefined, 'crt');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * #351 item 1: fsync a directory so a rename into it is durable — `retentionfs.ts`'s `fsyncDir`,
+ * the house pattern: POSIX only (Windows cannot open a directory for fsync), best effort, never
+ * throws. Answers whether a sync was made.
+ */
+export function pyFsyncDir(dir: string): boolean {
+  if (process.platform === 'win32') return false;
+  let fd: number;
+  try {
+    fd = openSync(dir, 'r');
+  } catch {
+    return false;
+  }
+  try {
+    fsyncSync(fd);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
+/**
+ * `Path(path).read_bytes() == text.encode("utf-8")`: does the file hold exactly these bytes? A read
+ * the OS refuses is the `PyOSError` CPython's raises.
+ */
+export function pyReadBytesEqual(path: string, text: string): boolean {
+  let data: Buffer;
+  try {
+    data = readFileSync(path);
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+  return data.equals(Buffer.from(text, 'utf8'));
 }
 
 // ------------------------------------------------------------------------- path probes
@@ -767,14 +1014,33 @@ export function pyExists(path: string): boolean {
  * `exist_ok` suppresses `FileExistsError` only when the path is a DIRECTORY: CPython
  * re-raises when a regular file sits there, which is exactly how `save` fails on a store
  * whose `facts/` is a file — before the listing, with a bare `FileExistsError`
- * (`test_a_facts_path_that_is_not_a_directory_is_unreadable_not_empty` says so). Node's
- * recursive `mkdirSync` raises EEXIST there too; this only restates the error.
+ * (`test_a_facts_path_that_is_not_a_directory_is_unreadable_not_empty` says so).
+ *
+ * J103-DX (the driver's row 2): CPython 3.12's algorithm, one `os.mkdir` at a time, not Node's
+ * recursive `mkdirSync`. The recursive call does not pass the filesystem's errno through: at `/`
+ * on macOS it stats the missing `/facts` and reports ENOENT where `os.mkdir('/facts')` is EROFS,
+ * so a store at the filesystem root was "could not be created" here and "not writable: ...:
+ * Read-only file system" on Python.
  */
 export function pyMkdirParents(path: string): void {
   try {
-    mkdirSync(path, { recursive: true });
+    mkdirSync(path);
   } catch (e) {
-    throw asPyOSError(e, path);
+    if ((e as NodeFsError)?.code === 'ENOENT') {
+      // `except FileNotFoundError: if self.parent == self: raise`, then the parent, then this
+      // one again with `parents=False` (a second ENOENT is raised, anything else is `exist_ok`'s).
+      const parent = pyParent(path);
+      if (parent === pyJoin(path)) throw asPyOSError(e, path);
+      pyMkdirParents(parent);
+      try {
+        mkdirSync(path);
+      } catch (again) {
+        if ((again as NodeFsError)?.code === 'ENOENT' || !pyIsDir(path)) throw asPyOSError(again, path);
+      }
+      return;
+    }
+    // `except OSError: if not exist_ok or not self.is_dir(): raise` (EEXIST, EACCES, EROFS alike).
+    if (!pyIsDir(path)) throw asPyOSError(e, path);
   }
 }
 
@@ -893,10 +1159,10 @@ export function sortedPathNames(names: readonly string[]): string[] {
  *     sorted(["assets/a/b", "assets/a-b"])             -> ['assets/a-b', 'assets/a/b']
  *
  * N3 measured that this does not bite `_fact_paths`, whose paths are all siblings of one
- * directory. It DOES bite `mcpserver._tree_digest`, which walks a nested tree and folds the
- * order straight into `assets_digest` — a digest computed in string order over the shipped
- * pack is a different digest, silently, and `build_identity` exists precisely to be
- * trustworthy about that. A shorter tuple sorts first when it is a prefix of the longer one,
+ * directory. It DOES bite the asset digest (`identitycore.ts`), which walks a nested tree and
+ * folds the order straight into `assets_digest` — a digest computed in string order over the
+ * shipped pack is a different digest, silently. A shorter tuple sorts first when it is a prefix
+ * of the longer one,
  * which is `[] < ['b']` and needs no special case.
  */
 export function sortedPathParts(paths: readonly (readonly string[])[]): string[][] {
@@ -965,17 +1231,19 @@ function parsePath(path: string): ParsedPath {
     const { drive, root, tail } = parseWindowsPath(path);
     return { anchor: drive + root, parts: tail };
   }
-  const pieces = path.split('/');
+  // `posixpath.splitroot`, read off the TEXT: the root is `//` when the path starts with
+  // exactly two separators and `/` when it starts with one or with three or more. `''` has no
+  // anchor (`str(PurePath(''))` is `.`, measured through `Path('').expanduser()`).
+  //
+  // J103-D8: this used to count the empty pieces of `path.split('/')`, and `'//'.split('/')`
+  // is THREE empty pieces (the third is the empty text after the second separator), so `//`
+  // alone was read as three separators and answered `/` where `str(PurePosixPath('//'))` is
+  // `//`. Measured (CPython 3.12.13): `PurePath('//')`, `PurePath('//', 'a')` and
+  // `PurePath('/x', '//')` are `//`, `//a` and `//`. No other spelling parsed differently.
   let anchor = '';
-  // `''.split('/')` is `['']`, which is not a leading separator: `str(PurePath(''))` is `.`
-  // and has no anchor. Measured against CPython through `Path('').expanduser()`.
-  if (path !== '' && pieces[0] === '') {
-    let leading = 0;
-    while (pieces[leading] === '') leading += 1;
-    anchor = leading === 2 && pieces.length > 2 ? '//' : '/';
-    pieces.splice(0, leading);
-  }
-  return { anchor, parts: pieces.filter((piece) => piece !== '' && piece !== '.') };
+  if (path.startsWith('/')) anchor = path.startsWith('//') && !path.startsWith('///') ? '//' : '/';
+  const parts = path.split('/').filter((piece) => piece !== '' && piece !== '.');
+  return { anchor, parts };
 }
 
 // --------------------------------------------------------------------- ntpath, on Windows
@@ -1120,7 +1388,7 @@ export function winIsAbsolute(path: string): boolean {
 /** `PureWindowsPath.with_suffix`, which rebuilds the path in the flavour's own spelling. */
 export function winWithSuffix(path: string, suffix: string): string {
   const { drive, root, tail } = parseWindowsPath(path);
-  if (tail.length === 0) return winFormat(drive, root, tail);
+  if (tail.length === 0) throw emptyName('PureWindowsPath', winFormat(drive, root, tail).replaceAll('\\', '/'));
   const name = tail[tail.length - 1]!;
   const dot = suffixDot(name);
   const stem = dot === -1 ? name : name.slice(0, dot);
@@ -1199,6 +1467,20 @@ export class PyRuntimeError extends Error {
 }
 
 /**
+ * The `ValueError` CPython's `os.lstat` / `os.stat` raise for a path holding a NUL
+ * (`lstat: embedded null character in path`), before any system call. NOT an `OSError`, so
+ * `realpath`'s non-strict `except OSError` does not swallow it and `Path.resolve()` raises it
+ * (J103-A2: Node treated the refused `lstat` as "not a link" and answered the path, so the next fs
+ * call threw `ERR_INVALID_ARG_VALUE`; the ruled G7-2 row).
+ */
+export class PyEmbeddedNulError extends Error {
+  constructor(syscall: string) {
+    super(`${syscall}: embedded null character in path`);
+    this.name = 'ValueError';
+  }
+}
+
+/**
  * `Path.home()`, which is `os.path.expanduser('~')`.
  *
  * `$HOME` FIRST, and only then the passwd database — verified by overriding it. That order
@@ -1233,13 +1515,12 @@ export function pyHome(): string {
  * `/~/x` and `a/~` are left alone. An MCP host passes `env` verbatim with no shell, so the
  * tilde arrives literal and this is the only thing that expands it — see `_pinned_store`.
  *
- * RULING — `~someone-else`. Python asks the passwd database and resolves any account on the
- * machine (measured: `~root` -> `/var/root`). Node has no `getpwnam`, so this resolves `~`
- * and `~<the current user>` and raises Python's own `RuntimeError` for anything else, where
- * Python would have answered a path. Reproducing it means shelling out to `dscl`/`getent` at
- * runtime — a subprocess, in a pure-Node package, for a spelling of the pin nothing has ever
- * used. Carried as a must-differ case in `tools/conformance/suites/recall-strings.mjs`, so
- * it is re-measured on every run rather than remembered.
+ * `~someone-else`. Node has no `getpwnam`, so this resolves `~` and `~<the current user>`
+ * and raises Python's own `RuntimeError` for anything else. Since J103-B2 (owner ruling
+ * 2026-12-11, "same unless forced"; J102-A F19) the Python adapter refuses it the same way;
+ * it USED to ask the passwd database and resolve any account (measured: `~root` ->
+ * `/var/root`), which was a ruled difference. `tools/conformance/suites/recall-strings.mjs`
+ * compares both runtimes on it.
  */
 export function pyExpanduser(path: string): string {
   const { anchor, parts } = parsePath(path);
@@ -1299,8 +1580,10 @@ export function pyCwd(): string {
  */
 export function pyResolve(path: string): string {
   if (process.platform === 'win32') return resolveWindows(path);
-  const [resolved] = joinRealpath('', pyJoin(path), new Map<string, string | null>());
+  const [resolved] = joinRealpath('', pyJoin(path), new Map<string, string | null>(), true);
   const absolute = posixAbspath(resolved);
+  // `p.stat()` after a non-strict realpath that stopped at a loop before the NUL's component.
+  if (absolute.includes('\0')) throw new PyEmbeddedNulError('stat');
   try {
     statSync(absolute);
   } catch (e) {
@@ -1312,11 +1595,52 @@ export function pyResolve(path: string): string {
   return absolute;
 }
 
+/**
+ * `os.path.realpath(path)` with `strict=False` (#316 G3, J89-1F): symlinks resolved as far as
+ * the path exists, the rest kept, a DANGLING symlink followed to its target text, `..` applied
+ * after the link before it, and no raise for a loop (that is `pyResolve`'s `Path.resolve`
+ * check, which `os.path.realpath` does not make). POSIX is `posixpath.realpath` itself,
+ * `abspath(_joinrealpath('', path))`; Windows is the `ntpath` arm `pyResolve` already uses,
+ * without the ELOOP stat.
+ *
+ * WHY NOT `fs.realpathSync.native` WITH A PARENT FALLBACK, which `usage.storeId`,
+ * `skills.same` and `component.sameDirectory` used: it is strict, so a dangling symlink
+ * failed and the fallback kept the LINK's own name where CPython follows it to the target
+ * text (`storeId` of one store gave two usage ledgers); and macOS's `realpath(3)` answers a
+ * case-folded name in the filesystem's spelling, where CPython keeps the caller's. The
+ * emulation is written once, here, so it can be the `realpathSync.native` adapter's contract
+ * when these modules are generated. A path string reaches the OS as `osfs.ts` hands it over
+ * (J103-K2: a POSIX surrogateescape code point as its byte, any other lone surrogate as U+FFFD),
+ * the G2 path policy, the same bytes on both runtimes (docs/porting.md).
+ */
+export function pyRealpath(path: string): string {
+  if (process.platform === 'win32') {
+    const absolute = ntIsAbs(path) ? path : ntJoin(process.cwd(), path);
+    try {
+      return realpathSync.native(absolute);
+    } catch {
+      return getFinalPathNameNonStrict(absolute);
+    }
+  }
+  return posixAbspath(joinRealpath('', path, new Map<string, string | null>())[0]);
+}
+
+/**
+ * sha256, in hex, of `os.fsencode(path)` under the G2 path policy (J103-K2): of the bytes the OS
+ * receives for `path` from either runtime. UTF-8; on POSIX a surrogateescape code point (a lone
+ * U+DC80..U+DCFF) is the byte 0x80..0xFF it stands for; any other lone surrogate is U+FFFD (on
+ * Windows every one). `usage.storeId` keys a store's ledger on it.
+ */
+export function pyPathSha256(path: string): string {
+  return createHash('sha256').update(osBytes(path)).digest('hex');
+}
+
 /** `posixpath._joinrealpath`, ported statement for statement including the `seen` protocol. */
 function joinRealpath(
   path: string,
   rest: string,
   seen: Map<string, string | null>,
+  nulRaises = false,
 ): [string, boolean] {
   let current = path;
   let remaining = rest;
@@ -1340,6 +1664,9 @@ function joinRealpath(
       continue;
     }
     const newpath = posixJoin(current, name);
+    // `os.lstat` raises `ValueError` for a NUL, which the non-strict `except OSError` lets out.
+    // Only `pyResolve` asks for it: `pyRealpath`'s callers keep the answer they had (J103-A2).
+    if (nulRaises && newpath.includes('\0')) throw new PyEmbeddedNulError('lstat');
     let isLink = false;
     try {
       isLink = lstatSync(newpath).isSymbolicLink();
@@ -1359,7 +1686,7 @@ function joinRealpath(
       return [posixJoin(newpath, remaining), false]; // a loop; non-strict leaves it alone
     }
     seen.set(newpath, null);
-    const [resolved, ok] = joinRealpath(current, readlinkSync(newpath), seen);
+    const [resolved, ok] = joinRealpath(current, osReadlink(newpath), seen, nulRaises);
     if (!ok) return [posixJoin(resolved, remaining), false];
     current = resolved;
     seen.set(newpath, current);
@@ -1448,7 +1775,7 @@ function readlinkDeep(start: string): string {
     seen.add(normcase(path));
     let target: string;
     try {
-      target = readlinkSync(path);
+      target = osReadlink(path);
     } catch {
       break; // not a link, or unreadable: what we have is the answer
     }
@@ -1548,6 +1875,21 @@ export function pyIsFile(path: string): boolean {
 }
 
 /**
+ * J93-4S: `stat.S_ISREG(os.stat(path).st_mode)` over the path AS GIVEN, with `Path.is_file()`'s
+ * swallow set (pathlib 3.12's ignored errnos answer `false`, the rest raise). Not `pyIsFile`: its
+ * reference parses the string into a `Path` first, which drops a trailing separator, so
+ * `F1.md/` would be the file `F1.md`; here the separator reaches the OS, which answers ENOTDIR.
+ */
+export function pyStatIsFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch (e) {
+    if (IGNORED.has((e as NodeFsError)?.code ?? '')) return false;
+    throw asPyOSError(e, path);
+  }
+}
+
+/**
  * `os.stat(p)` reduced to "is it a directory", unguarded.
  *
  * `_pinned_store` uses `os.stat` rather than `is_dir()` on purpose: a pin is a single path
@@ -1575,10 +1917,7 @@ export function pyStatIsDir(path: string): boolean {
  * spelled it `\p{C}|\p{Z}`; the two were compared on all 1,114,112 codepoints and answered
  * byte-identically before they were merged.
  *
- * The one place it can drift is a codepoint whose category changed between CPython 3.12's
- * Unicode 15.0 and the ICU this Node was built against: a newly assigned character is `Cn`
- * (not printable, escaped) for Python and assigned (printable, raw) here. A pin path made of
- * brand-new codepoints is the only input that reaches it.
+ * What is printable is Unicode 15.0's answer, CPython 3.12's, on every Node (`pyRepr`).
  */
 export { pyRepr };
 
@@ -1619,7 +1958,9 @@ export function pyFloatRepr(x: number): string {
  * `_write_fact` writes `path.with_suffix(".md.tmp")`, and the rule is not "append": a name
  * whose last component already has a suffix has that suffix REPLACED, while a component
  * that is all leading dots has one appended. `facts/a.b.md` -> `facts/a.b.md.tmp`, and the
- * degenerate `facts/.md` (a fact whose frontmatter name is empty) -> `facts/.md.md.tmp`.
+ * degenerate `facts/.md` (a fact whose frontmatter name is empty) -> `facts/.md.md.tmp`. A path
+ * with no name at all (`''`, `.`, `/`, `//`) throws CPython's `ValueError` (`PyBuiltinValueError`):
+ * `PurePosixPath('/') has an empty name` (J103-DX).
  */
 export function pyWithSuffix(path: string, suffix: string): string {
   // `with_suffix` rebuilds a `PurePath`, so the answer comes back in the flavour's own
@@ -1628,11 +1969,18 @@ export function pyWithSuffix(path: string, suffix: string): string {
   // string kept `/f/a.md.tmp`, which is a path the reference never prints.
   if (process.platform === 'win32') return winWithSuffix(path, suffix);
   const { anchor, parts } = parsePath(path);
-  if (parts.length === 0) return renderPath(anchor, parts);
+  // J103-DX (the driver's row 1): CPython refuses a path with no name ('', '.', '/', '//'), where
+  // this returned the path unchanged (87 of J103-D8's 291,041 path-algebra calls).
+  if (parts.length === 0) throw emptyName('PurePosixPath', renderPath(anchor, parts));
   const name = parts[parts.length - 1]!;
   const dot = suffixDot(name);
   const stem = dot === -1 ? name : name.slice(0, dot);
   return renderPath(anchor, [...parts.slice(0, -1), `${stem}${suffix}`]);
+}
+
+/** `with_suffix`'s `ValueError("%r has an empty name" % (self,))`; `shown` is `as_posix()`. */
+function emptyName(flavour: string, shown: string): PyBuiltinValueError {
+  return new PyBuiltinValueError(`${flavour}(${pyRepr(shown)}) has an empty name`);
 }
 
 /**
@@ -1645,7 +1993,7 @@ function suffixDot(name: string): number {
 }
 
 /**
- * `PurePath.suffix` as a value, which `shiftwork.clock_out` needs on its own:
+ * `PurePath.suffix` as a value, which a job file's writer needs on its own:
  * `path.with_suffix(path.suffix + ".tmp")` turns `cp.json` into `cp.json.tmp` and a
  * suffix-less `cp` into `cp.tmp`, and the two arms are only distinguishable by reading the
  * suffix first.

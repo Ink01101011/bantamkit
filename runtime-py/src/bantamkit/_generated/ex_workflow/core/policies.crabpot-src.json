@@ -1,0 +1,4 @@
+{"crabpot_function_sources":1,"source_sha256":"b471a377dd4bc6c7f92d092665371d5e28ffd3d1af065131a7c8cd1c0a63d6c2","functions":[
+{"qualname":"evaluate_policies","line":78,"text":null,"name":"evaluatePolicies","length":4},
+{"qualname":"assert_policies","line":125,"text":null,"name":"assertPolicies","length":5}
+]}

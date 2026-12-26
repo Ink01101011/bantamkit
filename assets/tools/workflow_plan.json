@@ -1,0 +1,95 @@
+{
+  "name": "workflow_plan",
+  "title": "See what could start",
+  "description": "Read-only: which units could start now and why the others wait. Call it before workflow_next when you want to choose, and whenever nothing starts. Returns {result: plan|stopped|done|error, ready, held: [{unit, reason, why}], running, questions, budget, checks, over_estimate}. `why` is one sentence and names the unit, path or limit in the way. result=stopped: a question about the whole job is open; ask the user, then answer it with workflow_change op=resume.",
+  "surfaces": [
+    "mcp"
+  ],
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "description": "Path of the job file, .workflow/jobs/<job>.json. Relative: from the working directory."
+      }
+    },
+    "required": [
+      "state"
+    ],
+    "additionalProperties": false,
+    "title": "workflow_planArguments"
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "plan",
+          "stopped",
+          "done",
+          "error"
+        ],
+        "description": "How the call ended."
+      },
+      "ready": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units that could start."
+      },
+      "held": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Waiting units: {unit, reason, why}."
+      },
+      "running": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units that run."
+      },
+      "questions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Open questions: {id, text}."
+      },
+      "budget": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "{limit, spent, remaining}."
+      },
+      "checks": {
+        "type": "object",
+        "description": "Checks and done rows."
+      },
+      "over_estimate": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units far over estimate."
+      },
+      "reason": {
+        "type": "string",
+        "description": "With error: what is wrong and what to do."
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+  }
+}

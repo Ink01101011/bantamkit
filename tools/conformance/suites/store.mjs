@@ -36,6 +36,8 @@ import { EOL } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { auditCorpus, corpusIntegrityCase } from '../lib/corpus.mjs';
+import { g3Cases } from '../lib/g3pure.mjs';
+import { byteNames } from '../lib/osbytes.mjs';
 
 export const name = 'store';
 export const summary = 'save/recall/index: the directory after the call, byte for byte';
@@ -200,6 +202,38 @@ const memorySave = (type, name, description, body, links = [], keywords = null) 
 
 const memoryRecall = (query, stamp) => ({ op: 'memory_recall', args: [b64(query), stamp] });
 
+/**
+ * J103-K2: what Node hands `node:fs`, on any filesystem. APFS refuses a name that is not UTF-8, so
+ * the ext4 half (the name is created) cannot be seen in a file here: `lib/osbytes.mjs`, run as a child, stands in for
+ * the kernel, records each path, and keeps a byte name on disk as `%80`.
+ */
+function byteFsCases(ctx, root) {
+  const child = (request) => {
+    const r = spawnSync(process.execPath, [join(here, 'lib', 'osbytes.mjs'), JSON.stringify(request)], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`osbytes.mjs: ${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+  const dist = join(ctx.repoRoot, 'runtime-ts', 'dist');
+  const paths = ['/plain', '/caf\u00e9', '/s\udc80x', '/\udcff\udc80', '/s\ud800x', '/s\udc80\ud800x', '/s\ud83d\udc80x', '/d\udc80/\u00e9\udcfe/f'];
+  const names = [[0x61], [0x80], [0xff, 0x61], [0xc3, 0xa9, 0xc3], [0xe2, 0x82], [0xe2, 0x82, 0xac], [0xed, 0xb2, 0x80],
+    [0xf0, 0x9f, 0x92, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xc0, 0xaf], [0xe0, 0x9f, 0x80], [0xef, 0xbb, 0xbf, 0x61], [0xf0, 0x9f, 0x92]];
+  const py = ctx.runPython(REF, { op: 'ospaths', paths, names });
+  const nd = child({ op: 'sent', dist, paths, names });
+  const out = [{ name: 'J103-K2 a name as bytes: osText is os.fsdecode', kind: 'json', expected: py.text, actual: nd.text }];
+  for (const [fn, sent] of Object.entries(nd.sent)) {
+    out.push({ name: `J103-K2 the bytes fs.${fn} receives for a path are os.fsencode's`, kind: 'json', expected: py.sent, actual: sent });
+  }
+  out.push({ name: 'LITERAL: J103-K2 every path function of osfs.ts was asked', kind: 'json', expected: 19, actual: Object.keys(nd.sent).length });
+  const ran = child({ op: 'run', dist, root: join(root, 'byte-fs') });
+  out.push({
+    name: 'LITERAL: J103-K2 a store, a usage ledger and an event log below the byte names 0x80 and 0xff, where the filesystem takes them',
+    kind: 'json',
+    expected: { saved: 'saved', recalled: 1, again: 1, used: '2026-01-02T00:00:00Z', listed: ['s%80x', 't%ffx'], event: ['ev%80.jsonl'], failed: false, lost: [] },
+    actual: ran,
+  });
+  return out;
+}
+
 /** The Node side of one scenario, shaped exactly like `store_ref.py`'s answer. */
 function runNode(store, request) {
   /** `str(value)` as the PORT spells it — the same function the index line goes through. */
@@ -292,6 +326,14 @@ function runNode(store, request) {
         const [query, stamp] = call.args;
         const out = mem.recallOutcome(unb64(query), null, 0.0, stamp);
         results.push({ reply: b64(out.reply), status: out.status, repaired: mem.repaired });
+      } else if (call.op === 'memory_recall_bare') {
+        // C8 (#316 J103-A3): `Memory.recall()` with no argument at all, as an untyped caller
+        // writes it. Until J103-A3 the query had no default and this reached `pyStrip(undefined)`.
+        const mem = new request.component.Memory(request.root, {
+          ...(request.index_budget === null ? {} : { indexBudget: request.index_budget }),
+          ...(request.k === null ? {} : { k: request.k }),
+        });
+        results.push({ hits: mem.recall().length });
       } else {
         throw new Error(`unknown call op ${call.op}`);
       }
@@ -659,48 +701,165 @@ function scenarios(ctx, real) {
     );
   }
 
-  const ruled = [
+  // J103-B1 (owner ruling R5, 2026-12-11): Python drops the PyYAML fallback, so a document outside
+  // the codec's language is refused with the codec's own reason on BOTH sides. These six were
+  // `ruling:` cases (PyYAML's ScannerError / ConstructorError text with marks on Python, and for
+  // `!` Python's read of an empty value) and are ordinary compared scenarios now: the answer AND
+  // the tree, unruled.
+  list.push([
+    'malformed: outside the codec grammar',
+    malformed('---\nname: [unclosed\n---\n\nbody\n'),
+    { create: false },
+    [indexText()],
+  ]);
+  // J103-B6: the codec wrote files it then refused (J103-B1: 301 of 1,500 fuzz facts). Two of the
+  // shapes a real save path reaches. (1) a save (`memory_save`'s and the CLI's) with a description, a link or a keyword that
+  // ENDS in `---`: the writer puts it on a line of its own, and the reader took that line's end
+  // for the closing fence (`text.split("---\n", 2)`), so the next save, recall or index read
+  // refused the file (`malformed fact file …: 'type'`) or read the link back as `link`.
+  // (2) a hand-written fact whose `metadata` holds a flow list: it reads, and a save that updates
+  // it rewrites it as a block sequence under a nested key, which the reader refused, so the updated
+  // fact dropped out of the store. Both read back on both sides since J103-B6 (red on base).
+  list.push([
+    'J103-B6 a saved description, link and keyword ending in --- read back as saved',
+    { dirs: ['facts', 'archive'], files: {} },
+    { create: true },
     [
-      'malformed: outside the codec grammar',
-      malformed('---\nname: [unclosed\n---\n\nbody\n'),
-      { create: false },
-      [indexText()],
-      "PyYAML answers a document outside the emitter's grammar with a ScannerError carrying " +
-        'its marks and a rendered snippet; this port answers with parseFrontmatter\'s own ' +
-        'reason. Matching would mean porting PyYAML\'s scanner diagnostics — a surface larger ' +
-        'than the store — for strings no runtime-py test pins. The prefix "malformed fact ' +
-        'file <name>: ", which is what names the file, IS identical and is pinned by the ' +
-        'malformed cases above; only the reason after it differs, and the TREE still has to ' +
-        'match, so the ruling cannot hide a byte moving on disk.',
+      save('project', 'dash-one', 'a subject---', 'b'),
+      save('project', 'dash-two', 'another subject', 'b', ['link---'], ['kw---']),
+      lookup('dash-one', false),
+      lookup('dash-two', false),
+      recall('subject', 5, false),
+      indexText(),
     ],
-    [
-      'a sequence where a name should be',
+  ]);
+  list.push([
+    'J103-B6 an updated hand-written fact holding nested collections still reads',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/nested.md':
+          '---\nname: nested\ndescription: nested probe token\ntype: project\ncreated: \'2026-08-01\'\n' +
+          'last_recalled: null\nlinks: []\nmetadata:\n  tags: [a, b]\n  owner: me\n---\n\nb\n',
+      },
+      mtimes: { 'facts/nested.md': 1755990000 },
+    },
+    { create: false },
+    [save('project', 'nested', 'nested probe token, updated', 'b2'), lookup('nested', false), recall('nested probe token', 5, false), indexText()],
+  ]);
+  // J103-BX (J103-BR M1): the same for `description` and `type` (and the memory-keeper
+  // `metadata.type` the store falls back to). WAS: read, and rendered by each runtime's own
+  // `str()` / `String()` into the index, recall and lookup (`['a', 'b']` against `a,b`,
+  // `{'a': 'b'}` against `[object Object]`), and `type: [project]` passed Node's lint where
+  // Python's refused it; no case compared it. NOW malformed on both sides, `<key> is not a
+  // scalar` (`store.ts` `readFact`), compared here beside a readable fact; literals below.
+  // J103-BX (an older defect, J103-BR): `links: 5` made every read AND `save` raise
+  // `TypeError: 'int' object is not iterable` on both sides; now `links is not a list`.
+  for (const [label, front] of [
+    ['a description that is a block list', 'description:\n- a\n- b\ntype: project'],
+    ['a description that is a flow list', 'description: [a, b]\ntype: project'],
+    ['a description that is a mapping', 'description:\n  a: b\ntype: project'],
+    ['a type that is a block list', 'description: shared probe token\ntype:\n- project'],
+    ['a type that is a flow list', 'description: shared probe token\ntype: [project]'],
+    ['a type that is a mapping', 'description: shared probe token\ntype:\n  a: b'],
+    ['a metadata type that is a list', 'description: shared probe token\nmetadata:\n  type:\n  - project'],
+    ['links that are a number', 'description: shared probe token\ntype: project\nlinks: 5'],
+    ['links that are true', 'description: shared probe token\ntype: project\nlinks: true'],
+  ]) {
+    list.push([
+      `J103-BX ${label}: the file is malformed on both sides`,
       {
         dirs: ['facts', 'archive'],
-        files: { 'facts/seq.md': '---\nname:\n- a\n- b\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n' },
-        mtimes: { 'facts/seq.md': 1755990000 },
+        files: {
+          'facts/odd.md': `---\nname: odd\n${front}\n---\n\nb\n`,
+          'facts/good.md': factFile('good', { description: 'shared probe token' }),
+        },
+        mtimes: { 'facts/odd.md': 1755990000, 'facts/good.md': 1755990000 },
       },
       { create: false },
-      [indexText()],
-      'A `name` that resolved to a LIST is interpolated by Python as `[\'a\', \'b\']` and by ' +
-        'JS as `a,b`. `pyText` reproduces `None` because a null name is a plausible ' +
-        'hand-edit; a list is not, and reproducing `list.__repr__` means reproducing ' +
-        '`str.__repr__`, which means the Unicode printability table. Both runtimes produce ' +
-        'garbage for this file — the ruling is about WHICH garbage, and it is written down ' +
-        'here rather than discovered later. THE RULING COVERS THE COLLECTION SHAPES ONLY: a ' +
-        'list, and (measured) a MAP, where Python says `{\'a\': 1}` and JS says `{a: 1}`. ' +
-        'The plain non-string SCALARS were once here too, as a defect awaiting a unit; they ' +
-        'are NOT a divergence any more. N10 ported `SafeConstructor`, and the 37 ' +
-        '`frontmatter scalar:` scenarios above compare `name: 7`, `description: 2026`, ' +
-        '`type: true`, `created: 2026-08-23` and 33 more at every place the store renders ' +
-        'one — index line, file path, token text, tie-break, both truthiness tests, and the ' +
-        'bytes `_stamp` writes back — with the whole tree diffed and nothing ruled.',
-    ],
-  ];
+      [
+        indexText(),
+        recall('shared probe token', 5, false),
+        lookup('good', false),
+        save('project', 'fresh-one', 'an unrelated subject entirely', 'b'),
+        indexText(),
+      ],
+    ]);
+  }
+  // A status or outcome holding a list still reads (they were read alike). NOT here: a `created`
+  // or `last_recalled` holding a list, which reads on both but renders by each runtime's own
+  // `str()` / `String()` (`['a']` against `a`), as before J103-BX: outside the rows J103-BX moves.
+  list.push([
+    'J103-BX a status and outcome holding lists still read, alike',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/odd.md': '---\nname: odd\ndescription: shared probe token\ntype: project\nstatus:\n- done\noutcome: [error]\n---\n\nb\n',
+        'facts/good.md': factFile('good', { description: 'shared probe token' }),
+      },
+      mtimes: { 'facts/odd.md': 1755990000, 'facts/good.md': 1755990000 },
+    },
+    { create: false },
+    [indexText(), recall('shared probe token', 5, false), lookup('odd', false), save('project', 'fresh-one', 'an unrelated subject entirely', 'b'), indexText()],
+  ]);
+  // J103-BX (J103-BR m3): a hand-written file whose frontmatter line ENDS in `---` with body
+  // text before the next `---` line read before J103-B6 (closed at that line end) and stopped
+  // reading at J103-B6; it reads again, its body as before J103-B6. Literal below.
+  list.push([
+    'J103-BX a frontmatter line ending in --- with body text before a --- line reads as before J103-B6',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/glued.md': '---\nname: glued\ndescription: shared probe token\ntype: project\nlinks: []\nnote: x---\nbody line\n\n---\n\nmore\n',
+        'facts/good.md': factFile('good', { description: 'shared probe token' }),
+      },
+      mtimes: { 'facts/glued.md': 1755990000, 'facts/good.md': 1755990000 },
+    },
+    { create: false },
+    [indexText(), lookup('glued', false), recall('shared probe token', 5, false)],
+  ]);
+  // J103-B3 (J102-A F5): a `name` that is a LIST or a MAPPING. Until J103-B3 this was the one
+  // `ruling:` left here ('a sequence where a name should be'): both runtimes read the file and
+  // interpolated the collection into the index line and the file path, Python as `['a', 'b']`
+  // (`{'a': 1}`) and JS as `a,b` (`[object Object]`). Both now refuse the file as malformed,
+  // `malformed fact file seq.md: name is not a scalar` (`store.ts` `readFact`, one source), and
+  // these are compared scenarios: the answer and the tree, unruled, beside a readable fact so the
+  // recall, the lookup and the save past the refused file are compared too. The sentence itself
+  // is pinned per side below (`J103-B3 … LITERAL`). The plain non-string SCALARS (`name: 7`,
+  // `true`, `null`, a date) are still read; the 37 `frontmatter scalar:` scenarios above compare
+  // them at every place the store renders one.
+  for (const [label, line] of [
+    ['a block list', 'name:\n- a\n- b'],
+    ['a flow list', 'name: [a, b]'],
+    ['an empty flow list', 'name: []'],
+    ['a block mapping', 'name:\n  a: 1'],
+  ]) {
+    list.push([
+      `J103-B3 a name that is ${label}: the file is malformed on both sides`,
+      {
+        dirs: ['facts', 'archive'],
+        files: {
+          'facts/seq.md': `---\n${line}\ndescription: shared probe token\ntype: project\nlinks: []\n---\n\nb\n`,
+          'facts/good.md': factFile('good', { description: 'shared probe token' }),
+        },
+        mtimes: { 'facts/seq.md': 1755990000, 'facts/good.md': 1755990000 },
+      },
+      { create: false },
+      [
+        indexText(),
+        recall('shared probe token', 5, false),
+        lookup('good', false),
+        save('project', 'fresh-one', 'an unrelated subject entirely', 'b'),
+        indexText(),
+      ],
+    ]);
+  }
+  const ruled = [];
 
-  // The three tags whose ANSWER differs, at the width it was measured and no wider. Each is
-  // one fact file holding one plain scalar; the tree still has to match, so none of these
-  // can hide a byte moving on disk.
+  // The five plain scalars PyYAML's scanner read as a tag, an anchor or an alias. Each is one fact
+  // file holding one plain scalar. Until J103-B1 each was a `ruling:` (the `why` below, kept as the
+  // record of what Python answered before R5); since R5 both runtimes refuse with the codec's
+  // reason, compared unruled with the tree.
   for (const [label, shape, why] of [
     [
       'the merge tag',
@@ -745,7 +904,8 @@ function scenarios(ctx, real) {
       '`*` starts an alias, and the same scanner failure. Measured, not inferred from `&`.',
     ],
   ]) {
-    ruled.push([
+    void why;
+    list.push([
       `frontmatter scalar: ${label} (${shape})`,
       {
         dirs: ['facts', 'archive'],
@@ -756,7 +916,6 @@ function scenarios(ctx, real) {
       },
       { create: false },
       [indexText()],
-      why,
     ]);
   }
 
@@ -771,6 +930,16 @@ function scenarios(ctx, real) {
  * move HOME — without this, every such call here would write the operator's real home. The
  * reference children inherit it (`runPython` spreads `process.env`).
  */
+/** J103-AR m1's five, and CPython 3.12's words for them on macOS (`os.strerror`, measured). */
+const M1_NAMES = ['EDQUOT', 'EXDEV', 'ETXTBSY', 'EBUSY', 'EAGAIN'];
+const M1_LITERAL = (path) => [
+  `[Errno 69] Disc quota exceeded: '${path}'`,
+  `[Errno 18] Cross-device link: '${path}'`,
+  `[Errno 26] Text file busy: '${path}'`,
+  `[Errno 16] Resource busy: '${path}'`,
+  `[Errno 35] Resource temporarily unavailable: '${path}'`,
+];
+
 export async function run(ctx) {
   const was = [process.env.HOME, process.env.USERPROFILE];
   const home = join(ctx.scratch, 'store-home');
@@ -840,6 +1009,221 @@ async function runIn(ctx, home) {
     });
   }
   notes.push(`${list.length} scenarios compared, ${ruled.length} ruled to differ in their answer`);
+
+  // J103-B3 (J102-A F5): the sentence a list or mapping `name` is refused with, per side against
+  // a LITERAL, because a regression that lands in both (both read the file again, both print
+  // another reason) leaves the side-to-side scenarios above green. A save past the file names it
+  // in `skipped` and lands.
+  {
+    const want = { status: 'saved', skipped: [['seq.md', 'malformed fact file seq.md: name is not a scalar']] };
+    let bedN = 0;
+    for (const [label, line] of [
+      ['a block list', 'name:\n- a\n- b'],
+      ['a flow list', 'name: [a, b]'],
+      ['a block mapping', 'name:\n  a: 1'],
+    ]) {
+      bedN += 1;
+      const spec = {
+        dirs: ['facts', 'archive'],
+        files: { 'facts/seq.md': `---\n${line}\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n` },
+        mtimes: { 'facts/seq.md': 1755990000 },
+      };
+      const said = {};
+      for (const side of ['py', 'node']) {
+        const root = join(ctx.scratch, `j103-b3-${bedN}`, side);
+        materialise(root, spec);
+        const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls: [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')] };
+        const r = (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results[0];
+        said[side] = r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) };
+      }
+      for (const side of ['py', 'node']) {
+        cases.push({
+          name: `LITERAL: J103-B3 ${side === 'py' ? 'python' : 'node'}: a name that is ${label} is refused as not a scalar`,
+          kind: 'json',
+          expected: want,
+          actual: said[side],
+        });
+      }
+    }
+  }
+
+  // J103-BX (J103-BR M1, the older `links: 5` defect, m3): per side against a LITERAL, because a
+  // regression that lands in both leaves the side-to-side scenarios above green.
+  {
+    const runOne = (side, k, files, calls) => {
+      const root = join(ctx.scratch, `j103-bx-${k}`, side);
+      const mt = Object.fromEntries(Object.keys(files).map((f) => [f, 1755990000]));
+      materialise(root, { dirs: ['facts', 'archive'], files, mtimes: mt });
+      const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls };
+      return (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results;
+    };
+    let k = 0;
+    for (const [label, front, reason] of [
+      ['a description list', 'description:\n- a\n- b\ntype: project', 'description is not a scalar'],
+      ['a description mapping', 'description:\n  a: b\ntype: project', 'description is not a scalar'],
+      ['a type list', 'description: d\ntype: [project]', 'type is not a scalar'],
+      ['a type mapping', 'description: d\ntype:\n  a: b', 'type is not a scalar'],
+      ['a metadata type list', 'description: d\nmetadata:\n  type:\n  - project', 'type is not a scalar'],
+      ['links: 5', 'description: d\ntype: project\nlinks: 5', 'links is not a list'],
+    ]) {
+      k += 1;
+      const want = { status: 'saved', skipped: [['odd.md', `malformed fact file odd.md: ${reason}`]] };
+      for (const side of ['py', 'node']) {
+        const r = runOne(side, k, { 'facts/odd.md': `---\nname: odd\n${front}\n---\n\nb\n` }, [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')])[0];
+        const said = r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) };
+        cases.push({
+          name: `LITERAL: J103-BX ${side === 'py' ? 'python' : 'node'}: ${label} is refused, and a save past it lands`,
+          kind: 'json',
+          expected: want,
+          actual: said,
+        });
+      }
+    }
+    // The limits of a fact file, each at the last size that reads and the first that does not. A blank
+    // run as long as the file is among them: reading it takes one pass.
+    const odd = (more, body = 'b') => `---\nname: odd\ndescription: d\ntype: project\n${more}---\n\n${body}\n`;
+    const head = 'name: odd\ndescription: d\ntype: project\n'.length;
+    const comment = (size) => `#${'c'.repeat(size - head - 2)}\n`;
+    const list = (deep) => `k:\n${'- '.repeat(deep)}a\n`;
+    const whole = (size) => odd('', 'b'.repeat(size - odd('', '').length));
+    for (const [label, text, reason] of [
+      ['a frontmatter of 32768 characters', odd(comment(32768)), null],
+      ['a frontmatter of 32769 characters', odd(comment(32769)), 'the frontmatter has 32769 characters, and at most 32768 are read'],
+      ['lists 64 levels deep', odd(list(64)), null],
+      ['lists 65 levels deep', odd(list(65)), 'a list or mapping more than 64 levels deep is not read'],
+      ['a file of 1048576 characters', whole(1048576), null],
+      ['a file of 1048577 characters', whole(1048577), 'the file has 1048577 characters, and at most 1048576 are read'],
+      ['a million blanks inside the body', odd('', `b${' '.repeat(1000000)}b`), null],
+    ]) {
+      k += 1;
+      for (const side of ['py', 'node']) {
+        const r = runOne(side, k, { 'facts/odd.md': text }, [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')])[0];
+        cases.push({
+          name: `LITERAL: ${side === 'py' ? 'python' : 'node'}: ${label}: ${reason === null ? 'read' : 'refused in one line'}, and a save beside it lands`,
+          kind: 'json',
+          expected: { status: 'saved', skipped: reason === null ? [] : [['odd.md', `malformed fact file odd.md: ${reason}`]] },
+          actual: r.error ? unb64(r.error.message) : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) },
+        });
+      }
+    }
+    // What would not read back is not written.
+    k += 1;
+    for (const side of ['py', 'node']) {
+      const results = runOne(side, k, {}, [
+        save('project', 'long-front', 'an unrelated subject', 'b', ['x'.repeat(33000)]),
+        save('project', 'long-body', 'an unrelated subject', 'b'.repeat(1048576)),
+      ]);
+      cases.push({
+        name: `LITERAL: ${side === 'py' ? 'python' : 'node'}: a save over a limit is refused`,
+        kind: 'json',
+        expected: [
+          'cannot emit a frontmatter of 33117 characters: at most 32768 are read back',
+          'cannot write a fact of 1048702 characters: at most 1048576 are read back',
+        ],
+        actual: results.map((r) => (r.error ? unb64(r.error.message) : r.status)),
+      });
+    }
+    k += 1;
+    for (const side of ['py', 'node']) {
+      const r = runOne(
+        side,
+        k,
+        { 'facts/glued.md': '---\nname: glued\ndescription: d\ntype: project\nlinks: []\nnote: x---\nbody line\n\n---\n\nmore\n' },
+        [lookup('glued', false)],
+      )[0];
+      cases.push({
+        name: `LITERAL: J103-BX ${side === 'py' ? 'python' : 'node'}: a frontmatter line ending in --- before body text reads as before J103-B6`,
+        kind: 'json',
+        expected: { description: 'd', body: 'body line\n\n---\n\nmore' },
+        actual: r === null || r.error ? r : { description: unb64(r.description), body: unb64(r.body) },
+      });
+    }
+  }
+
+  // J103-B6: the two round-trip scenarios above, per side against a LITERAL, because on the tree
+  // before J103-B6 both sides refused alike and the side-to-side scenarios were green.
+  {
+    const pick = (r) =>
+      r === null || r === undefined
+        ? r
+        : r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { description: unb64(r.description), links: r.links.map(unb64), keywords: (r.keywords ?? []).map(unb64) };
+    const beds = [
+      [
+        'a saved description, link and keyword ending in --- read back as saved',
+        { dirs: ['facts', 'archive'], files: {} },
+        [
+          save('project', 'dash-one', 'a subject---', 'b'),
+          save('project', 'dash-two', 'another subject', 'b', ['link---'], ['kw---']),
+          lookup('dash-one', false),
+          lookup('dash-two', false),
+        ],
+        [2, 3],
+        [
+          { description: 'a subject---', links: [], keywords: [] },
+          { description: 'another subject', links: ['link---'], keywords: ['kw---'] },
+        ],
+      ],
+      [
+        'an updated hand-written fact holding nested collections still reads',
+        {
+          dirs: ['facts', 'archive'],
+          files: {
+            'facts/nested.md':
+              "---\nname: nested\ndescription: nested probe token\ntype: project\ncreated: '2026-08-01'\n" +
+              'last_recalled: null\nlinks: []\nmetadata:\n  tags: [a, b]\n  owner: me\n---\n\nb\n',
+          },
+          mtimes: { 'facts/nested.md': 1755990000 },
+        },
+        [save('project', 'nested', 'nested probe token, updated', 'b2'), lookup('nested', false)],
+        [1],
+        [{ description: 'nested probe token, updated', links: [], keywords: [] }],
+      ],
+    ];
+    beds.forEach(([label, spec, calls, at, want], bedN) => {
+      for (const side of ['py', 'node']) {
+        const root = join(ctx.scratch, `j103-b6-${bedN}`, side);
+        materialise(root, spec);
+        const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls };
+        const results = (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results;
+        cases.push({
+          name: `LITERAL: J103-B6 ${side === 'py' ? 'python' : 'node'}: ${label}`,
+          kind: 'json',
+          expected: want,
+          actual: at.map((i) => pick(results[i])),
+        });
+      }
+    });
+  }
+
+  // J103-B3 (J102-C row 12): `VALID_TYPES` is a sorted tuple on Python, the generated value as it
+  // is, and Node's readonly array. It was a `set`, so its iteration order moved with
+  // PYTHONHASHSEED (seed 0 iterated `reference, feedback, user, project`, seed 12345 `user,
+  // feedback, reference, project`). Read under two seeds, in order, against Node's.
+  {
+    const node = [...store.VALID_TYPES];
+    for (const seed of ['0', '12345']) {
+      const r = spawnSync(
+        ctx.python,
+        ['-c', "import sys, json; sys.path.insert(0, sys.argv[1]); from bantamkit.memory.store import VALID_TYPES as v; print(json.dumps([type(v).__name__, list(v)]))", join(ctx.repoRoot, 'runtime-py', 'src')],
+        { encoding: 'utf8', env: { ...process.env, PYTHONHASHSEED: seed } },
+      );
+      let py;
+      try {
+        py = JSON.parse(r.stdout);
+      } catch {
+        py = ['unreadable', r.stdout + r.stderr];
+      }
+      cases.push({ name: `J103-B3 VALID_TYPES in iteration order, PYTHONHASHSEED=${seed}`, kind: 'json', expected: py[1], actual: node });
+      cases.push({ name: `LITERAL: J103-B3 python: VALID_TYPES is a sorted tuple, PYTHONHASHSEED=${seed}`, kind: 'json', expected: ['tuple', ['feedback', 'project', 'reference', 'user']], actual: py });
+    }
+    cases.push({ name: 'LITERAL: J103-B3 node: VALID_TYPES in sorted order', kind: 'json', expected: ['feedback', 'project', 'reference', 'user'], actual: node });
+  }
 
   // #199 (job68 J68-3): THE `keywords` FACT FIELD. Optional, a list of strings, written after
   // `links` and only when non-empty; any other shape refuses the file with
@@ -938,6 +1322,11 @@ async function runIn(ctx, home) {
       save('project', 'empty-kw', 'keywords given but empty', 'b', [], []),
     ]);
     cases.push({ name: '#199 keywords: save, lookup, stamping recall, memory_save — answers, side to side', kind: 'json', expected: a.py, actual: a.nd });
+    // C8 (#316 J103-A3): `Memory.recall()` with no argument is the query's `null` default on both:
+    // the one MemoryValidationError sentence, on a store with facts in it.
+    const bare = runBoth({}, [save('project', 'one-fact', 'a fact to find', 'body'), { op: 'memory_recall_bare', args: [] }]);
+    cases.push({ name: 'C8 Memory.recall() with no argument — answers, side to side', kind: 'json', expected: bare.py, actual: bare.nd });
+    cases.push({ name: 'C8 LITERAL: Memory.recall() with no argument is the needs-a-query refusal', kind: 'json', expected: { type: 'MemoryValidationError', message: 'memory_recall needs a query or a file.' }, actual: bare.nd[1]?.error ? { type: bare.nd[1].error.type, message: unb64(bare.nd[1].error.message) } : bare.nd[1] });
     cases.push({ name: '#199 keywords: save, lookup, stamping recall, memory_save — tree, side to side', kind: 'bytes', expected: manifest(a.roots.py), actual: manifest(a.roots.node) });
     // #199 D5: the stamping recall no longer rewrites the file (WAS `last_recalled: '${TODAY}'`
     // here, and the case name said "kept by the stamp"); its use is a ledger line, below.
@@ -1008,19 +1397,27 @@ async function runIn(ctx, home) {
       cases.push({ name: `#199 keywords: wrong shape ${tag} — PINNED PER SIDE: node refuses in these words`, kind: 'json', expected: sentence, actual: message(b.nd) });
     }
 
-    // C.
+    // C. Two of #120's codec shapes (`{a: b}`, `[[a]]`). Until J103-B1 Python read the YAML and
+    // refused with the keywords sentence while Node's codec refused the file first (a `ruling:`
+    // case); since R5 (Python drops the PyYAML fallback) both refuse the file with the codec's
+    // reason: compared unruled, and each side pinned to that sentence.
+    const codecRefusal = {
+      '{a: b}': 'malformed fact file bad.md: "{" starts a flow mapping — YAML this codec does not implement, so it is refused rather than read as plain text: "{a: b}"',
+      '[[a]]': 'malformed fact file bad.md: a flow sequence holding a nested collection is outside this codec\'s language: "[[a]]"',
+    };
     for (const shape of ['{a: b}', '[[a]]']) {
       const c = runBoth({ 'facts/bad.md': badFile(shape) }, [lookup('bad', false)]);
       cases.push({
-        name: `ruling: #120 keywords ${shape} — python refuses with the keywords sentence, node's codec refuses the file first`,
+        name: `J103-B1 #120 keywords ${shape} — both runtimes refuse the file with the codec's reason, side to side`,
         kind: 'json',
         expected: c.py,
         actual: c.nd,
-        ruling: `#120 (docs/porting.md): ${shape} is one of the eight YAML shapes PyYAML reads and the port refuses by name; the keywords check never sees it on Node`,
       });
       const refused = (results) => ({ refused: Boolean(results[0]?.error), type: results[0]?.error?.type ?? null });
       cases.push({ name: `#199 keywords ${shape} — the refusal bit: both runtimes refuse the file`, kind: 'json', expected: refused(c.py), actual: refused(c.nd) });
-      cases.push({ name: `#199 keywords ${shape} — PINNED PER SIDE: python refuses with the keywords sentence`, kind: 'json', expected: sentence, actual: message(c.py) });
+      for (const [side, got] of [['python', c.py], ['node', c.nd]]) {
+        cases.push({ name: `J103-B1 #120 keywords ${shape} — PINNED PER SIDE: ${side} refuses with the codec's reason`, kind: 'json', expected: codecRefusal[shape], actual: message(got) });
+      }
     }
   }
 
@@ -1132,9 +1529,9 @@ async function runIn(ctx, home) {
   //   A. a file BOTH runtimes refuse (truncated): every answer and the whole tree compared
   //      side to side, plus a per-side literal, because a differential is blind to the old
   //      refusal coming back in both;
-  //   B. a file only PYTHON reads (an anchor, one of the eight ruled codec shapes): Python
-  //      reads it and Node skips it, so the answers differ — `ruling:` over them — while the
-  //      refusal bit (did the save land?) and the written fact's bytes are compared UNRULED.
+  //   B. a file the codec refuses (an anchor, one of #120's shapes): until J103-B1 Python read it
+  //      with PyYAML and Node skipped it (a `ruling:`); since R5 both skip and name it, and every
+  //      answer, the save's landing and the written fact's bytes are compared UNRULED.
   {
     const component = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'component.js')).href);
     // A file that is not there reads as null, so a side that refused the save fails ITS case
@@ -1215,42 +1612,93 @@ async function runIn(ctx, home) {
       actual: [a.roots.py, a.roots.node].map((r) => readOr(join(r, 'facts', 'zz-bad.md')) === 'just text, no frontmatter\n'),
     });
 
-    // B. an anchored description: PyYAML reads it, the port refuses it by ruling.
+    // B. an anchored description. Until J103-B1 PyYAML read it on Python and Node skipped it (a
+    // `ruling:` over the answers); since R5 (Python drops the PyYAML fallback) BOTH runtimes skip
+    // and name it, so the answers are compared unruled and each side is pinned to the skip.
     const anchored = factFile('zz-anchored', { description: '&a anchored subject' });
     const b = runBoth('b', { 'facts/healthy.md': factFile('healthy'), 'facts/zz-anchored.md': anchored }, [
       save('project', 'fresh-fact', 'a brand new subject', 'body'),
       memorySave('project', 'second-fact', 'another unrelated subject', 'body'),
     ]);
     cases.push({
-      name: 'ruling: #120 save past a file only python reads — the answers',
+      name: 'J103-B1 #120 save past a file the codec refuses (an anchor) — the answers, side to side',
       kind: 'json',
       expected: b.py,
       actual: b.nd,
-      ruling:
-        'An anchored description is one of the eight YAML shapes PyYAML reads and the port refuses ' +
-        'by name (codec.mjs, "ruling: #120 node refuses where python reads"); the user ruled on ' +
-        '2026-10-15 that the scanner is not ported. So Python reads the file and Node skips it: ' +
-        'the save LANDS on both sides (compared unruled below), and only Node names the file as ' +
-        'skipped. The index each side rebuilds differs by that one line for the same reason. ' +
-        'Registered in docs/porting.md ("the YAML scanner cases").',
     });
     const landed = (results) => results.map((r) => r.status ?? 'refused');
-    cases.push({ name: '#120 ruling: save past a file only python reads — the save lands on both sides', kind: 'json', expected: landed(b.py), actual: landed(b.nd) });
+    cases.push({ name: 'J103-B1 #120 save past a file the codec refuses — the save lands on both sides', kind: 'json', expected: landed(b.py), actual: landed(b.nd) });
     cases.push({
-      name: '#120 ruling: save past a file only python reads — the fact written is the same bytes',
+      name: 'J103-B1 #120 save past a file the codec refuses — the fact written is the same bytes',
       kind: 'bytes',
       expected: readOr(join(b.roots.py, 'facts', 'fresh-fact.md')) ?? '<python wrote no fresh-fact.md>',
       actual: readOr(join(b.roots.node, 'facts', 'fresh-fact.md')) ?? '<node wrote no fresh-fact.md>',
     });
     cases.push({
-      name: '#120 ruling: save past a file only python reads — the anchored file is untouched on both sides',
+      name: 'J103-B1 #120 save past a file the codec refuses — the anchored file is untouched on both sides',
       kind: 'json',
       expected: [true, true],
       actual: [b.roots.py, b.roots.node].map((r) => readOr(join(r, 'facts', 'zz-anchored.md')) === anchored),
     });
     const skippedFiles = (results) => decode(results).map((r) => (r.skipped ?? []).map((x) => x.file).concat(r.reply?.includes('[project] malformed fact file zz-anchored.md') ? ['reply names zz-anchored.md'] : []));
-    cases.push({ name: '#120 ruling: PINNED PER SIDE — python reads the anchored file, so it skips nothing', kind: 'json', expected: [[], []], actual: skippedFiles(b.py) });
-    cases.push({ name: '#120 ruling: PINNED PER SIDE — node skips the anchored file and names it', kind: 'json', expected: [['zz-anchored.md'], ['reply names zz-anchored.md']], actual: skippedFiles(b.nd) });
+    for (const [side, got] of [['python', b.py], ['node', b.nd]]) {
+      cases.push({ name: `J103-B1 #120 PINNED PER SIDE — ${side} skips the anchored file and names it`, kind: 'json', expected: [['zz-anchored.md'], ['reply names zz-anchored.md']], actual: skippedFiles(got) });
+    }
+
+    // J100-1 (#334), J103-B5: A HAND-EDITED `!!set` VALUE. `!!set` is a core-schema tag like the
+    // ruled `!!str 5` (codec.mjs), and BOTH runtimes refuse the file by the `!` indicator with the
+    // codec's sentence (owner ruling Q4, 2026-12-11: Node's answer). Until J103-B5 this was an
+    // UNRULED difference: PyYAML (0.40.x, then J103-B1's named hold) built a Python `set`, so a
+    // description was read and printed as `{'a'}`, an extra key was read, `keywords` was refused by
+    // the store's own check, and `links` raised `TypeError: 'set' object is not iterable` out of
+    // recall and save (a regression since G3 85c59588; CLOSED). The answers are compared side to
+    // side, and each side is pinned to the refusal (the #120 refusal: recall raises, save skips the
+    // file and names it, the index omits it, the file is left as it was).
+    {
+      const SET = '!!set {a}';
+      const q = 'zz set fact healthy';
+      const variants = [
+        ['description', factFile('zz-set', { description: SET })],
+        ['links', factFile('zz-set', { description: 'zz set fact', links: SET })],
+        ['keywords', factFile('zz-set', { description: 'zz set fact' }).replace('links: []\n', `links: []\nkeywords: ${SET}\n`)],
+        ['an extra key', factFile('zz-set', { description: 'zz set fact' }).replace('links: []\n', `links: []\nmetadata: ${SET}\n`)],
+      ];
+      const show = (results, root) =>
+        results.map((r) =>
+          Array.isArray(r)
+            ? r.map((f) => `${unb64(f.name)}: ${f.description === null ? null : unb64(f.description)}`)
+            : r.error
+              ? `${r.error.type}: ${unb64(r.error.message)}`
+              : r.index_text !== undefined
+                ? unb64(r.index_text)
+                : `${r.status}${(r.skipped ?? []).map((x) => ` [skipped ${unb64(x.reason)}]`).join('')}`,
+        ).concat([readOr(join(root, 'facts', 'zz-set.md'))]);
+      const refused = 'malformed fact file zz-set.md: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"';
+      const answers = (file) => [
+        `MemoryValidationError: ${refused}`,
+        `MemoryValidationError: ${refused}`,
+        `saved [skipped ${refused}]`,
+        `MemoryValidationError: ${refused}`,
+        file,
+      ];
+      variants.forEach(([label, text], i) => {
+        const r = runBoth(`set-${i}`, { 'facts/healthy.md': factFile('healthy'), 'facts/zz-set.md': text }, [
+          recall(q, null, false),
+          recall(q, null, true),
+          save('project', 'fresh-fact', 'a brand new subject', 'body'),
+          indexText(),
+        ]);
+        cases.push({ name: `J103-B5 a hand-edited !!set ${label}: both runtimes refuse the file — the answers`, kind: 'json', expected: r.py, actual: r.nd });
+        for (const [side, got, root] of [['python', r.py, r.roots.py], ['node', r.nd, r.roots.node]]) {
+          cases.push({
+            name: `J103-B5 a hand-edited !!set ${label}: ${side} refuses it by the ! indicator — recall, stamped recall, save, index text and the file after`,
+            kind: 'json',
+            expected: answers(text),
+            actual: show(got, root),
+          });
+        }
+      });
+    }
   }
 
   // The five tag rulings above pin their WORDING, and a `ruling` case fails only when the
@@ -1403,6 +1851,118 @@ async function runIn(ctx, home) {
       cases.push({ name: 'j65-6: #161 a write cut short by a file-size limit leaves no temp — answer', kind: 'json', expected: huge.py, actual: huge.node });
       cases.push({ name: 'j65-6: #161 a write cut short by a file-size limit leaves no temp — python against the literal', kind: 'json', expected, actual: huge.py });
       cases.push({ name: 'j65-6: #161 a write cut short by a file-size limit leaves no temp — node against the literal', kind: 'json', expected, actual: huge.node });
+      // #316 G3 (J89-1, fixed J89-1F). The SENTENCE the same failed write raises, the one a
+      // caller (and `memory_save`'s reply) carries. WAS a difference, FIXED IN NODE: CPython's
+      // `OSError` from the buffered write has no filename, `[Errno 27] File too large`; the
+      // port's `asPyOSError` over `writeFileSync`'s error kept libuv's text and the temp's path
+      // (`[Errno 27] EFBIG: EFBIG: file too large, write: '<temp>'`). `atomicwrite.pyWriteTextAtomic`
+      // now opens, writes and closes as three steps, and only the open names a file; EFBIG is in
+      // the strerror table (`File too large`). The per-side literal pins the sentence itself.
+      const said = {};
+      for (const side of ['py', 'node']) {
+        const root = join(ctx.scratch, 'j891-efbig', side);
+        materialise(root, base);
+        const [cmd, ...args] = side === 'py'
+          ? [ctx.python, '-c', "import sys, signal; signal.signal(signal.SIGXFSZ, signal.SIG_IGN); sys.path.insert(0, sys.argv[2]); from bantamkit.memory.store import MemoryStore\ntry: MemoryStore(sys.argv[1]).save('project', 'huge', 'big body', 'z' * 8192)\nexcept OSError as e: print(type(e).__name__ + ': ' + str(e).replace(sys.argv[1], '<ROOT>'))", root, join(ctx.repoRoot, 'runtime-py', 'src')]
+          : [process.execPath, '--input-type=module', '-e', `process.on('SIGXFSZ', () => {}); import { MemoryStore } from ${JSON.stringify(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'store.js')).href)}; try { new MemoryStore(process.argv[1]).save('project', 'huge', 'big body', 'z'.repeat(8192)); } catch (e) { console.log(e.name + ': ' + String(e.message).split(process.argv[1]).join('<ROOT>')); }`, root];
+        const r = spawnSync('/bin/sh', ['-c', 'ulimit -f 4; exec "$@"', 'sh', cmd, ...args], { encoding: 'utf8' });
+        said[side] = r.stdout.trim().replace(/\.\d+\.[0-9a-f]{8}\.tmp/, '.<pid>.<hex>.tmp');
+      }
+      cases.push({ name: 'J89-1F a fact write cut short by EFBIG — the sentence raised', kind: 'string', expected: said.py, actual: said.node });
+      cases.push({ name: 'LITERAL: J89-1F node raises a fact write cut short by EFBIG as CPython does', kind: 'string', expected: 'OSError: [Errno 27] File too large', actual: said.node });
+
+      // #316 G3 (J89-1F): `index.md` and `save`'s budget rollback were rewritten IN PLACE on both
+      // sides (`write_text` / `pyWriteText`), so a write cut short left a PREFIX: `index.md`
+      // truncated at the limit, or the fact the rollback was restoring truncated at the limit.
+      // Both now go through a temp and a rename (`_write_text_atomic` / `pyWriteTextAtomic`).
+      // `ulimit -f 4` stands for every short write (EFBIG here; ENOSPC takes the same path, and
+      // a tmpfs probe measured it, docs/porting.md). Each side runs its own bed: a setup with no
+      // limit, then ONE save under the limit. `index`: 30 facts (index.md 3,800 bytes) and a
+      // save whose fact fits and whose index does not. `rollback`: a 6,000-byte fact updated
+      // past the index budget, so the rollback rewrites 6,000 bytes. Red at 64a69df8 on both
+      // sides: index.md and the fact were left 4,096 bytes long.
+      const cutProg = {
+        py: join(ctx.scratch, 'j891f-cut.py'),
+        node: join(ctx.scratch, 'j891f-cut.mjs'),
+      };
+      writeFileSync(cutProg.py, [
+        'import signal, sys',
+        'signal.signal(signal.SIGXFSZ, signal.SIG_IGN)',
+        'sys.path.insert(0, sys.argv[1])',
+        'root, phase, sc, budget = sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])',
+        'from bantamkit.memory.store import MemoryStore',
+        's = MemoryStore(root, today=lambda: "2026-08-23", index_budget=budget)',
+        'try:',
+        '    if phase == "setup" and sc == "index":',
+        '        for i in range(30):',
+        '            s.save("project", f"f{i:02d}", " ".join(["word"] * 20) + f" {i}", "b")',
+        '    elif phase == "setup":',
+        '        s.save("project", "roll", "roll desc", "z" * 6000)',
+        '    elif sc == "index":',
+        '        s.save("project", "big", "x " * 300 + "end", "b")',
+        '    else:',
+        '        s.save("project", "roll", "roll desc " + "y " * 300 + "end", "short")',
+        '    print("saved")',
+        'except Exception as e:',
+        '    print(type(e).__name__ + ": " + str(e).replace(root, "<ROOT>"))',
+        '',
+      ].join('\n'));
+      writeFileSync(cutProg.node, [
+        "process.on('SIGXFSZ', () => {});",
+        'const [dist, root, phase, sc, budget] = process.argv.slice(2);',
+        'const { MemoryStore } = await import(dist);',
+        "const s = new MemoryStore(root, { today: () => '2026-08-23', indexBudget: Number(budget) });",
+        'try {',
+        "  if (phase === 'setup' && sc === 'index') for (let i = 0; i < 30; i += 1) s.save('project', `f${String(i).padStart(2, '0')}`, `${Array(20).fill('word').join(' ')} ${i}`, 'b');",
+        "  else if (phase === 'setup') s.save('project', 'roll', 'roll desc', 'z'.repeat(6000));",
+        "  else if (sc === 'index') s.save('project', 'big', `${'x '.repeat(300)}end`, 'b');",
+        "  else s.save('project', 'roll', `roll desc ${'y '.repeat(300)}end`, 'short');",
+        "  console.log('saved');",
+        '} catch (e) {',
+        "  console.log(`${e.name}: ${String(e.message).split(root).join('<ROOT>')}`);",
+        '}',
+        '',
+      ].join('\n'));
+      const cutArgv = {
+        py: [ctx.python, cutProg.py, join(ctx.repoRoot, 'runtime-py', 'src')],
+        node: [process.execPath, cutProg.node, pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'store.js')).href],
+      };
+      const temps = (dir) => readdirSync(dir, { recursive: true }).filter((n) => String(n).endsWith('.tmp')).length;
+      for (const sc of ['index', 'rollback']) {
+        const cut = {};
+        for (const side of ['py', 'node']) {
+          const root = join(ctx.scratch, 'j891f-cut', sc, side);
+          mkdirSync(root, { recursive: true });
+          const setup = spawnSync(cutArgv[side][0], [...cutArgv[side].slice(1), root, 'setup', sc, '24000'], { encoding: 'utf8' });
+          const indexBefore = readFileSync(join(root, 'index.md'));
+          const fact = join(root, 'facts', sc === 'index' ? 'big.md' : 'roll.md');
+          const budget = sc === 'index' ? 24000 : indexBefore.length + 50;
+          const r = spawnSync('/bin/sh', ['-c', 'ulimit -f 4; exec "$@"', 'sh', ...cutArgv[side], root, 'act', sc, String(budget)], { encoding: 'utf8' });
+          const indexAfter = readFileSync(join(root, 'index.md'));
+          let factText = null;
+          try {
+            factText = readFileSync(fact, 'utf8');
+          } catch {
+            // absent
+          }
+          cut[side] = {
+            setup: setup.stdout.trim(),
+            said: r.stdout.trim(),
+            index_unchanged: indexBefore.equals(indexAfter),
+            index_bytes: indexAfter.length,
+            // A whole fact file: the frontmatter closes and the body is one of the two writes'.
+            fact_whole: factText === null ? null : /^---\n[\s\S]*\n---\n\n(z{6000}|short|b)\n$/.test(factText),
+            fact_bytes: factText === null ? null : Buffer.byteLength(factText, 'utf8'),
+            temps: temps(root),
+          };
+        }
+        cases.push({ name: `J89-1F a ${sc === 'index' ? 'save whose index.md' : 'budget rollback whose fact'} write is cut short — answer and tree`, kind: 'json', expected: cut.py, actual: cut.node });
+        const want = { said: 'OSError: [Errno 27] File too large', index_unchanged: true, fact_whole: true, temps: 0 };
+        for (const side of ['py', 'node']) {
+          const { said: got, index_unchanged: same, fact_whole: whole, temps: t } = cut[side];
+          cases.push({ name: `LITERAL: J89-1F ${side}: a ${sc === 'index' ? 'cut-short index.md write leaves the old index.md' : 'cut-short rollback leaves a whole fact, never a prefix'}`, kind: 'json', expected: want, actual: { said: got, index_unchanged: same, fact_whole: whole, temps: t } });
+        }
+      }
     }
     // #184: `load_grants` over a config naming a regular file, and one naming nothing.
     const layers = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'layers.js')).href);
@@ -1444,8 +2004,9 @@ async function runIn(ctx, home) {
   //
   // WAS: the port's reader took `[ \t]*` as indentation and LAYERED a tab-indented grant list;
   // PyYAML refused the same file at startup — one config, two verdicts. Now both refuse, in one
-  // sentence: Python rewrites PyYAML's `found character '\t' that cannot start any token` from
-  // its own mark, Node finds the same byte with `firstTokenTab`. A differential per document and
+  // sentence: Python rewrote PyYAML's `found character '\t' that cannot start any token` from
+  // its own mark, Node finds the same byte with `firstTokenTab` (since J103-B2 Python runs the
+  // same compiled `firstTokenTab`, owner ruling R5). A differential per document and
   // a literal per side (a symmetric regression keeps a differential green). The last two rows
   // are the boundary: a tab inside a quoted scalar and inside a comment is NOT refused by
   // PyYAML, so it must not be refused here either.
@@ -1469,6 +2030,10 @@ async function runIn(ctx, home) {
       ['a tab-indented second key', 'extra_stores: []\n\tother: 1\n', { error: tabbed(2, 1) }],
       ['a tab between a value and its comment', 'extra_stores: []\t# none\n', { error: tabbed(1, 17) }],
       ['a tab alone on a line', 'extra_stores: []\n\t\n', { error: tabbed(2, 1) }],
+      ['a value with 300000 blanks inside, read in one pass', `extra_stores:\n  - ../../other\nk: x${' '.repeat(300000)}y\n`, { grants: ['<ROOT>/other'] }],
+      ['a quoted value of 300000 characters past the BMP, read in one pass', `extra_stores:\n  - ../../other\nk: '${'\u{1f600}'.repeat(150000)}'\n`, { grants: ['<ROOT>/other'] }],
+      ['a doubled quote inside a quoted grant', "extra_stores:\n  - '../../o''th''er'\n", { error: `granted store does not exist: <ROOT>/o'th'er (from ${CFG})` }],
+      ['escapes inside a quoted grant', 'extra_stores:\n  - "../../o\\"th\\ er"\n', { error: `granted store does not exist: <ROOT>/o"th er (from ${CFG})` }],
       ['boundary: a tab inside a comment is accepted', '# a\tcomment\nextra_stores:\n  - ../../other\n', { grants: ['<ROOT>/other'] }],
       ['boundary: a tab inside a quoted grant is content', "extra_stores:\n  - '../../other'\n  - \"../../other\"\n", { grants: ['<ROOT>/other', '<ROOT>/other'] }],
     ];
@@ -1747,7 +2312,35 @@ async function runIn(ctx, home) {
         lists.push(spec);
       }
     }
-    const py = ctx.runPython(REF, { op: 'sortnames', lists });
+    // J90-P8F (#316 G4): ARMED BELOW CPython 3.13 ONLY. 3.13 relaxed `count_run`'s notion of a
+    // descending run (gh-116554, "Relax list.sort()'s notion of 'descending' runs"), so which
+    // pair `sorted` compares first — and so which two type names a TypeError carries — moved:
+    // measured, the 3.13.18 and 3.14.10 references part from the port on the first list whose
+    // incomparable pair a non-strict descending run reaches (byte 11725 of 3.5 MB). That is
+    // the REFERENCE moving, not the product: neither runtime sorts these names with
+    // `sorted` — the Python store runs the compiled `sort_scored`, this port's own listsort
+    // spelled out — so both answer 3.12's order on every interpreter. 3.12's C listsort cannot
+    // be run from a 3.13 interpreter, so from 3.13 the case is WITHHELD — named and counted
+    // in a note, as the winpaths case is below 3.12 (J63-1b) — rather than left a permanent
+    // red or given a `ruling:`, which is for a difference somebody chose.
+    const sortRef = ctx.runPython(REF, { op: 'version' });
+    const [sortMajor, sortMinor] = sortRef.version_info;
+    const sortArmed = sortMajor === 3 && sortMinor < 13;
+    cases.push({
+      name: 'the recall tie-break is armed exactly when the reference is below 3.13, against a literal',
+      kind: 'json',
+      expected: { armed: sortMajor === 3 && sortMinor <= 12 },
+      actual: { armed: sortArmed },
+    });
+    if (!sortArmed) {
+      notes.push(
+        `1 case withheld from Python 3.13 (the reference is ${sortRef.version}): \`the recall ` +
+          `tie-break over ${lists.length} generated lists\` — the port follows 3.12's listsort ` +
+          "and 3.13's count_run compares in a different order (gh-116554); run the reference on " +
+          '3.11 or 3.12 to arm it',
+      );
+    }
+    const py = sortArmed ? ctx.runPython(REF, { op: 'sortnames', lists }) : { lists: [] };
     const nodeAnswers = lists.map((spec) => {
       const scored = spec.map(([score, text], i) => ({ score, name: pyyaml.constructPlain(text), i }));
       try {
@@ -1757,13 +2350,13 @@ async function runIn(ctx, home) {
       }
     });
     const raised = py.lists.filter((r) => r.error !== undefined).length;
-    cases.push({
+    if (sortArmed) cases.push({
       name: `the recall tie-break over ${lists.length} generated lists (${raised} of them raise)`,
       kind: 'json',
       expected: py.lists,
       actual: nodeAnswers,
     });
-    notes.push(
+    if (sortArmed) notes.push(
       `tie-break: ${lists.length} generated (score, name) lists, n from 2 to 300; ` +
         `CPython's sorted raises TypeError on ${raised} of them and the port reproduces the ` +
         'order or the sentence for every one',
@@ -1850,6 +2443,55 @@ async function runIn(ctx, home) {
       missing: strerror.missing,
     },
   });
+
+  // J103-AY (J103-AR m1): every errno this CPython names, raised by `open()` as libuv reports it
+  // (`<CODE>: <description>, open '<p>'`), against CPython's `str(OSError)` and class. On macOS
+  // every name compares; elsewhere the names the port's tables carry for that platform, and for
+  // the rest only that the code is not printed twice (glibc's wordings are unmeasured here).
+  {
+    const path = '/no/such/dir/f.txt';
+    const ref = ctx.runPython(REF, { op: 'oserrors', path }).errors;
+    const known = (name) => process.platform === 'darwin' || pyfs.STRERROR_NAMES.includes(name);
+    const nodeSide = {};
+    const pySide = {};
+    for (const [name, [number, cls, text]] of Object.entries(ref)) {
+      const libuv = Object.assign(new Error(`${name}: some description, open '${path}'`), {
+        errno: -number,
+        code: name,
+        syscall: 'open',
+        path,
+      });
+      const e = pyfs.asPyOSError(libuv);
+      const got = [e.errno, e.name, pyfs.pyOSErrorMessage(libuv)];
+      if (known(name)) {
+        nodeSide[name] = got;
+        pySide[name] = [number, cls, text];
+      } else {
+        nodeSide[name] = !got[2].includes(`${name}: ${name}`) && !got[2].includes(`${name}: some`);
+        pySide[name] = true;
+      }
+    }
+    cases.push({
+      name: 'str(OSError) and its class for every errno CPython names, raised by open()',
+      kind: 'json',
+      expected: pySide,
+      actual: nodeSide,
+    });
+    cases.push(
+      {
+        name: 'str(OSError) for EDQUOT, EXDEV, ETXTBSY, EBUSY, EAGAIN against a literal (macOS) — the reference',
+        kind: 'json',
+        expected: process.platform === 'darwin' ? M1_LITERAL(path) : null,
+        actual: process.platform === 'darwin' ? M1_NAMES.map((n) => ref[n]?.[2] ?? null) : null,
+      },
+      {
+        name: 'str(OSError) for EDQUOT, EXDEV, ETXTBSY, EBUSY, EAGAIN against a literal (macOS) — the port',
+        kind: 'json',
+        expected: process.platform === 'darwin' ? M1_LITERAL(path) : null,
+        actual: process.platform === 'darwin' ? M1_NAMES.map((n) => (n in ref ? nodeSide[n]?.[2] : null)) : null,
+      },
+    );
+  }
 
   // The utf-8 decoder's message, over the corpus its rules were derived from.
   const seqs = [];
@@ -1983,6 +2625,120 @@ async function runIn(ctx, home) {
       suffixed: suffixes.map(([p, s]) => pyfs.pyWithSuffix(p, s)),
     },
   });
+
+  // J103-D8: a path that starts with EXACTLY two separators keeps them (`posixpath.splitroot`:
+  // `//` is a root of its own; one, or three or more, collapse to `/`). `parsePath` read `//`
+  // ALONE as three separators (`'//'.split('/')` is three empty pieces) and answered `/`, and
+  // every `pyfs` answer built on it followed: `pyJoin('//')`, `pyJoin('//', 'facts')`,
+  // `pyJoin('/x', '//')`, `pyParent('//')`, `pyExpanduser('//')`. Python is the reference (its
+  // halves are `pathlib` itself), so Node moved. Three cases: the two runtimes against each
+  // other, and each against the literal below, so a change landing on both sides is still red.
+  // POSIX flavour only: on win32 `pyfs` is `PureWindowsPath`'s, and `//a/b` is a UNC drive
+  // there (the `ntpath.splitroot` case below covers that flavour on every platform).
+  if (process.platform === 'win32') {
+    notes.push('3 cases withheld on win32: `PurePosixPath with exactly two leading separators (J103-D8)`: the port answers in the Windows flavour there');
+  } else {
+    const dRaws = ['//', '//.', '//./', '//a', '//a/b', '///', '///a', '/', '//..'];
+    const dJoins = [['//', 'facts'], ['/x', '//'], ['/x', '//', 'a'], ['//', '..', 'a'], ['a', '//b'], ['//', '/'], ['//.', 'facts']];
+    const dSuffixes = [['//a.md', '.md.tmp'], ['//a', '.t']];
+    const dResolves = ['//', '//nonexistent-j103-d8/x', '//..'];
+    const literal = {
+      str: ['//', '//', '//', '//a', '//a/b', '/', '/a', '/', '//..'],
+      parents: [[], [], [], ['//'], ['//a', '//'], [], ['/'], [], ['//']],
+      parent: ['//', '//', '//', '//', '//a', '/', '/', '/', '//'],
+      name: ['', '', '', 'a', 'b', '', 'a', '', '..'],
+      absolute: [true, true, true, true, true, true, true, true, true],
+      expanduser: ['//', '//', '//', '//a', '//a/b', '/', '/a', '/', '//..'],
+      joined: ['//facts', '//', '//a', '//../a', '//b', '/', '//facts'],
+      suffixed: ['//a.md.tmp', '//a.t'],
+      resolved: ['/', '/nonexistent-j103-d8/x', '/'],
+    };
+    const posix = ctx.runPython(REF, {
+      op: 'posixpaths',
+      raws: dRaws.map(b64),
+      joins: dJoins.map((parts) => parts.map(b64)),
+      suffixes: dSuffixes.map(([p, s]) => [b64(p), b64(s)]),
+      resolves: dResolves.map(b64),
+    });
+    const python = {
+      str: posix.str.map(unb64),
+      parents: posix.parents.map((row) => row.map(unb64)),
+      parent: posix.parent.map(unb64),
+      name: posix.name.map(unb64),
+      absolute: posix.absolute,
+      expanduser: posix.expanduser.map(unb64),
+      joined: posix.joined.map(unb64),
+      suffixed: posix.suffixed.map(unb64),
+      resolved: posix.resolved.map(unb64),
+    };
+    const node = {
+      str: dRaws.map((r) => pyfs.pyJoin(r)),
+      parents: dRaws.map((r) => pyfs.pyParents(r)),
+      parent: dRaws.map((r) => pyfs.pyParent(r)),
+      name: dRaws.map((r) => pyfs.pyName(r)),
+      absolute: dRaws.map((r) => pyfs.pyIsAbsolute(r)),
+      expanduser: dRaws.map((r) => pyfs.pyExpanduser(r)),
+      joined: dJoins.map((parts) => pyfs.pyJoin(...parts)),
+      suffixed: dSuffixes.map(([p, s]) => pyfs.pyWithSuffix(p, s)),
+      resolved: dResolves.map((r) => pyfs.pyResolve(r)),
+    };
+    const dName = 'PurePosixPath with exactly two leading separators (J103-D8)';
+    cases.push({ name: dName, kind: 'json', expected: python, actual: node });
+    cases.push({ name: `LITERAL: ${dName} (py)`, kind: 'json', expected: literal, actual: python });
+    cases.push({ name: `LITERAL: ${dName} (node)`, kind: 'json', expected: literal, actual: node });
+  }
+
+  // J103-DX (the driver's row 1): `with_suffix` on a path with NO NAME ('', '.', '/', '//') is
+  // CPython's `ValueError: PurePosixPath('/') has an empty name`; the port returned the path
+  // unchanged (87 of J103-D8's 291,041 path-algebra calls). Python is the reference, Node moved.
+  // Both flavours, on every platform: `pyWithSuffix` is the POSIX one off Windows, `winWithSuffix`
+  // is pure. A path that keeps a name (`a/..`, `a/.`) still answers, as the control.
+  {
+    const attempt = (f, raw) => {
+      try {
+        return `ok: ${f(raw, '.t')}`;
+      } catch (e) {
+        return `${e.name}: ${e.message}`;
+      }
+    };
+    const ePosix = ['', '.', '/', '//', '///', '/./', '//.', './/', 'a/..', 'a/.'];
+    const eWindows = ['', '.', 'C:', 'C:\\', 'C:/', '\\', '\\\\srv\\share\\', 'a\\..'];
+    const literal = {
+      posix: [
+        "ValueError: PurePosixPath('.') has an empty name",
+        "ValueError: PurePosixPath('.') has an empty name",
+        "ValueError: PurePosixPath('/') has an empty name",
+        "ValueError: PurePosixPath('//') has an empty name",
+        "ValueError: PurePosixPath('/') has an empty name",
+        "ValueError: PurePosixPath('/') has an empty name",
+        "ValueError: PurePosixPath('//') has an empty name",
+        "ValueError: PurePosixPath('.') has an empty name",
+        'ok: a/...t',
+        'ok: a.t',
+      ],
+      windows: [
+        "ValueError: PureWindowsPath('.') has an empty name",
+        "ValueError: PureWindowsPath('.') has an empty name",
+        "ValueError: PureWindowsPath('C:') has an empty name",
+        "ValueError: PureWindowsPath('C:/') has an empty name",
+        "ValueError: PureWindowsPath('C:/') has an empty name",
+        "ValueError: PureWindowsPath('/') has an empty name",
+        "ValueError: PureWindowsPath('//srv/share/') has an empty name",
+        'ok: a\\...t',
+      ],
+    };
+    const ref = ctx.runPython(REF, { op: 'emptynames', posix: ePosix.map(b64), windows: eWindows.map(b64) });
+    const python = { posix: ref.posix, windows: ref.windows };
+    const node = {
+      posix: process.platform === 'win32' ? literal.posix : ePosix.map((r) => attempt(pyfs.pyWithSuffix, r)),
+      windows: eWindows.map((r) => attempt(pyfs.winWithSuffix, r)),
+    };
+    if (process.platform === 'win32') notes.push('with_suffix on an empty name: the POSIX half of the Node side is the literal on win32 (`pyWithSuffix` is the Windows flavour there)');
+    const eName = 'with_suffix on a path with an empty name raises ValueError (J103-DX)';
+    cases.push({ name: eName, kind: 'json', expected: python, actual: node });
+    cases.push({ name: `LITERAL: ${eName} (py)`, kind: 'json', expected: literal, actual: python });
+    cases.push({ name: `LITERAL: ${eName} (node)`, kind: 'json', expected: literal, actual: node });
+  }
 
   // ------------------------------------------ the pressure line, as integer arithmetic
   //
@@ -2207,5 +2963,232 @@ async function runIn(ctx, home) {
     );
   }
 
+  // #316 G3 (J89-1, settled J89-1F): inputs on the paths a user's data takes on which the
+  // hand-written runtimes disagreed at 64a69df8. J89-1 pinned each as an `UNRULED DIVERGENCE`;
+  // J89-1F fixed D1 and D2 (now agreeing, each with a per-side literal) and ruled D3-D5
+  // (docs/porting.md), each ruling with an unruled companion or a per-side literal beside it,
+  // so a ruling never licenses more than the one difference it names.
+  {
+    const g3ref = join(here, 'ref', 'g3_ref.py');
+    let bedN = 0;
+    const bed = () => join(ctx.scratch, `g3-${String((bedN += 1)).padStart(2, '0')}`);
+    const runBoth = (spec, calls) => {
+      const b = bed();
+      const roots = { py: join(b, 'py'), node: join(b, 'node') };
+      for (const side of ['py', 'node']) materialise(roots[side], spec);
+      const request = (root) => ({ op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls });
+      return {
+        roots,
+        py: scrub(ctx.runPython(REF, request(roots.py)).results, roots.py),
+        nd: scrub(runNode(store, request(roots.node)).results, roots.node),
+      };
+    };
+
+    // D1. A `__proto__` key in a fact's frontmatter (J87-R F1, carried from G1). WAS a
+    // difference, FIXED IN NODE by J89-1F: `factfile.ts`'s `parseFrontmatter` assigned
+    // `meta[key] =` and `scanNestedMapping` built a plain object the same way, so on Node a
+    // top-level `__proto__:` set the prototype and a nested one vanished, and a save that UPDATES
+    // the fact (writing `Fact.extra` back) dropped both lines. Both now build the mapping with
+    // `Object.fromEntries` (own keys), as CPython's dict keeps them. Agreeing, plus a per-side
+    // literal: the updated fact still holds both lines (a symmetric drop would pass the diff).
+    const protoFact = (proto) =>
+      '---\nname: pfact\ndescription: proto probe word\ntype: project\ncreated: \'2026-08-01\'\n' +
+      `last_recalled: null\nlinks: []\n${proto ? '__proto__: polluted\n' : ''}constructor: c\n` +
+      `meta:\n${proto ? '  __proto__: inner\n' : ''}  toString: t\n---\n\nbody\n`;
+    const protoSpec = (proto) => ({
+      dirs: ['facts', 'archive'],
+      files: { 'facts/pfact.md': protoFact(proto), 'index.md': '- [[pfact]] (project) — proto probe word\n' },
+      mtimes: { 'facts/pfact.md': 1755990000 },
+    });
+    const update = [save('project', 'pfact', 'proto probe word', 'new body')];
+    const withProto = runBoth(protoSpec(true), update);
+    cases.push({ name: 'J89-1 a save over a fact with __proto__ keys — both answer saved', kind: 'json', expected: withProto.py, actual: withProto.nd });
+    cases.push({ name: 'J89-1F a save over a fact with __proto__ keys — the tree', kind: 'bytes', expected: manifest(withProto.roots.py), actual: manifest(withProto.roots.node) });
+    for (const side of ['py', 'node']) {
+      const text = readFileSync(join(withProto.roots[side], 'facts', 'pfact.md'), 'utf8');
+      cases.push({
+        name: `LITERAL: J89-1F ${side}'s updated fact keeps the top-level and the nested __proto__ lines`,
+        kind: 'json',
+        expected: [true, true, true],
+        actual: [text.includes('\n__proto__: polluted\n'), text.includes('\n  __proto__: inner\n'), text.includes('new body')],
+      });
+    }
+    const noProto = runBoth(protoSpec(false), update);
+    cases.push({ name: 'J89-1 a save over a fact with constructor / toString keys — answer', kind: 'json', expected: noProto.py, actual: noProto.nd });
+    cases.push({ name: 'J89-1 a save over a fact with constructor / toString keys — tree', kind: 'bytes', expected: manifest(noProto.roots.py), actual: manifest(noProto.roots.node) });
+
+    // D2. `candidates_done`'s done-word next to U+0345 COMBINING GREEK YPOGEGRAMMENI. WAS a
+    // difference, FIXED IN NODE by J89-1F: Node spelled CPython's `\b` as
+    // `(?<![\p{L}\p{N}_])...(?![\p{L}\p{N}_])` under the `iu` flags, and under `i` U+0345
+    // case-folds to iota, a letter, so the boundary was gone and the word not found. CPython's
+    // `\w` does not hold U+0345 (category Mn). The regex is now compiled without `i`
+    // (`pysem.PY_WORD_CLASS`, `pyCaseless`); the sweep below holds the class to CPython's `\w`.
+    const doneFact = (desc) => ({
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/d-fact.md': `---\nname: d-fact\ndescription: ${desc}\ntype: project\ncreated: '2026-08-01'\nlast_recalled: null\nlinks: []\n---\n\nb\n`,
+        'index.md': '- [[d-fact]] (project) — x\n',
+      },
+    });
+    const done = (desc) => {
+      const b = bed();
+      const roots = { py: join(b, 'py'), node: join(b, 'node') };
+      for (const side of ['py', 'node']) materialise(roots[side], doneFact(desc));
+      const py = ctx.runPython(g3ref, { op: 'candidates_done', root: roots.py }).out;
+      const s = new store.MemoryStore(roots.node, { today: () => TODAY, create: false });
+      const nd = s.candidatesDone().map(([f, why]) => [store.pyText(f.name), why]);
+      return { py, nd };
+    };
+    const ypo = done('work doneͅ today');
+    cases.push({ name: 'J89-1F candidates_done: "done" followed by U+0345', kind: 'json', expected: ypo.py, actual: ypo.nd });
+    cases.push({ name: 'LITERAL: J89-1F node lists "done" followed by U+0345 as a done-word', kind: 'json', expected: [['d-fact', "done-word 'done' in description"]], actual: ypo.nd });
+    {
+      // The word class over EVERY code point 0..0x10FFFF against CPython's `\w`. The two UCDs
+      // differ (CPython's is older than Node's ICU), so a code point CPython leaves unassigned
+      // (`Cn`) is not compared; every other one must agree. `[\p{L}\p{N}_]` under `iu`, the old
+      // spelling, disagreed on exactly one assigned code point, U+0345.
+      const { PY_WORD_CLASS } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'pysem.js')).href);
+      const ref = ctx.runPython(g3ref, { op: 'word_class' }).out;
+      const inRanges = (ranges) => {
+        const set = new Uint8Array(0x110000);
+        for (const [lo, hi] of ranges) set.fill(1, lo, hi + 1);
+        return set;
+      };
+      const w = inRanges(ref.w);
+      const cn = inRanges(ref.cn);
+      const cls = new RegExp(`^${PY_WORD_CLASS}$`, 'u');
+      const off = [];
+      for (let cp = 0; cp < 0x110000; cp += 1) {
+        if (cn[cp] === 0 && cls.test(String.fromCodePoint(cp)) !== (w[cp] === 1)) off.push(cp.toString(16));
+      }
+      cases.push({ name: 'J89-1F the word class over every code point CPython assigns — disagreements with CPython\'s \\w', kind: 'json', expected: [], actual: off });
+      notes.push(`G3 (J89-1F): PY_WORD_CLASS swept over 0..0x10FFFF against CPython's \\w (UCD ${ref.ucd}); code points that UCD leaves unassigned are not compared`);
+    }
+    const plain = done('work done today');
+    cases.push({ name: 'J89-1 candidates_done: "done" followed by a space', kind: 'json', expected: plain.py, actual: plain.nd });
+    // J89-2 (#316 G3, the orchestrator's ruling on J89-1F's open dotless-i report): CPython's
+    // `re.IGNORECASE` matches U+0130 and U+0131 for an `i` (JS `iu` does not), so `shıpped` and
+    // `shİpped` are done-words to the reference. FIXED IN NODE: `pysem.pyCaseless` spells `i` as
+    // `[iIİı]` (swept: every other ASCII letter's case-fold set already agreed). Was: node listed
+    // nothing for either. The per-side literal keeps a symmetric regression red.
+    // The reason names the word lowercased, as `str.lower()` spells it: U+0130 is `i` + U+0307.
+    for (const [label, desc, word] of [['U+0131 (dotless i)', 'work shıpped today', 'shıpped'], ['U+0130 (dotted capital I)', 'work shİpped today', 'shi\u0307pped']]) {
+      const dotless = done(desc);
+      cases.push({ name: `J89-2 candidates_done: "shipped" spelled with ${label}`, kind: 'json', expected: dotless.py, actual: dotless.nd });
+      cases.push({ name: `LITERAL: J89-2 node lists "shipped" spelled with ${label} as a done-word`, kind: 'json', expected: [['d-fact', `done-word '${word}' in description`]], actual: dotless.nd });
+    }
+    // J89-4 found (#316 G3 U2) and J89-4a FIXED IN NODE (D1, the orchestrator's ruling: python is
+    // right): `candidates_done(older_than_days)` over a `created` in the years 0001-0099. The
+    // reference ages it (`date.fromisoformat`); node's `ordinal` built the day with
+    // `Date.UTC(y, ...)`, which reads a year 0-99 as 1900-1999, so the year read back differed and
+    // the fact was never aged. It now counts the day as `parseTs` does (`daysFromCivil`), so both
+    // age it; year 0000 is refused by both (CPython ValueError; `parseTs` NaN), and every year
+    // from 0100 agrees. The per-side literals keep each answer red-able (a symmetric regression to
+    // "never aged" would leave the agreeing case green).
+    {
+      const aged = (years) => {
+        const b = bed();
+        const roots = { py: join(b, 'py'), node: join(b, 'node') };
+        const files = { 'index.md': '' };
+        for (const y of years) {
+          files[`facts/y${y}.md`] = `---\nname: y${y}\ndescription: fact ${y}\ntype: user\ncreated: '${y}-03-01'\nlast_recalled: null\nlinks: []\n---\n\nb\n`;
+        }
+        for (const side of ['py', 'node']) materialise(roots[side], { dirs: ['facts', 'archive'], files });
+        const py = ctx.runPython(g3ref, { op: 'candidates_done', root: roots.py, older_than: 0 }).out;
+        const s = new store.MemoryStore(roots.node, { today: () => TODAY, create: false });
+        const nd = s.candidatesDone(0).map(([f, why]) => [store.pyText(f.name), why]);
+        return { py, nd };
+      };
+      const early = aged(['0001', '0050', '0099']);
+      const ages = ['y0001', 'y0050', 'y0099'].map((n) => [n, `older than 0d (created ${n.slice(1)}-03-01)`]);
+      cases.push({ name: 'J89-4a candidates_done(older_than_days=0): created in the years 0001-0099', kind: 'json', expected: early.py, actual: early.nd });
+      cases.push({ name: 'LITERAL: J89-4 python ages a fact created in 0001, 0050 and 0099', kind: 'json', expected: ages, actual: early.py });
+      cases.push({ name: 'LITERAL: J89-4a node ages a fact created in 0001, 0050 and 0099', kind: 'json', expected: ages, actual: early.nd });
+      const late = aged(['0000', '0100', '1999', '2026']);
+      cases.push({ name: 'J89-4 candidates_done(older_than_days=0): created in 0000, 0100, 1999 and 2026', kind: 'json', expected: late.py, actual: late.nd });
+    }
+
+    // D3-D5. A store ROOT the OS cannot be handed as the caller spelled it, RULED by J89-1F
+    // (docs/porting.md, the `G3 as Node` rows and the G2 target-specific I/O row). The two `G3 as
+    // Node` rulings went STALE by design when store.ts was generated (#316 G3 U2, J89-4b: the
+    // store's file calls take the G2 path policy, `_store_path` in tools/crabpot-bantamkit/adapters.py),
+    // and are now agreeing cases with a literal for each side:
+    // - A NUL: both refuse and write nothing, with the store's could-not-be-created sentence
+    //   (`MemoryValidationError`): python's mkdir raises the OSError `asPyOSError` makes of Node's
+    //   ERR_INVALID_ARG_VALUE, where CPython's `ValueError` escaped before generation.
+    // - A lone U+D800, which no encoding takes: both save at U+FFFD (the G2 lone-surrogate policy),
+    //   where python raised `UnicodeEncodeError` before generation.
+    // - U+DC80, a POSIX surrogateescape code point (the undecodable byte 0x80 of a real name):
+    //   WAS RULED target-specific (the G2 policy; J89-1F), FIXED IN NODE by J103-K2 (audit J102-A
+    //   F9). Both hand the OS the real byte now (Node through a Buffer path, osfs.ts; it saved into
+    //   `s\uFFFDx` before). What the OS does with the byte is the filesystem's answer and is the
+    //   same for both (P3, forced): APFS refuses the name (the store's could-not-be-created
+    //   sentence, nothing made), ext4 creates the directory `73 80 78`.
+    // Each answer is `[what the caller is told, the base directory's entry names as bytes]`.
+    const rootAnswer = (base, suffix) => {
+      const py = ctx.runPython(g3ref, { op: 'store_root', roots: [`${base.py}/${suffix}`] }).out[0];
+      const pyList = ctx.runPython(g3ref, { op: 'listing', base: base.py }).out;
+      let nd;
+      try {
+        const s = new store.MemoryStore(`${base.node}/${suffix}`, { today: () => TODAY, now: () => `${TODAY}T00:00:00Z` });
+        const saved = s.save('project', 'x-fact', 'desc words here', 'body');
+        nd = { ok: [saved.status, s.recall('desc words', 3, true).length] };
+      } catch (e) {
+        nd = { err: [e?.name ?? 'Error', String(e?.message ?? e)] };
+      }
+      const ndList = readdirSync(Buffer.from(base.node), { encoding: 'buffer' }).map((n) => n.toString('hex')).sort();
+      const clean = (a, root) => JSON.parse(JSON.stringify(a).split(JSON.stringify(root).slice(1, -1)).join('<BASE>'));
+      return { py: [clean(py, base.py), pyList], nd: [clean(nd, base.node), ndList] };
+    };
+    const NODE_SAVES_FFFD = [{ ok: ['saved', 1] }, ['73efbfbd78']];
+    for (const [label, suffix] of [['a NUL', 'a\u0000b'], ['a lone U+D800', 's\ud800x']]) {
+      const b = bed();
+      const base = { py: join(b, 'py'), node: join(b, 'node') };
+      for (const side of ['py', 'node']) mkdirSync(base[side], { recursive: true });
+      const a = rootAnswer(base, suffix);
+      cases.push({ name: `J89-4b a store root holding ${label} — both answer as node (was ruled G3 as Node)`, kind: 'json', expected: a.py, actual: a.nd });
+      for (const [side, got] of [['python', a.py], ['node', a.nd]]) {
+        if (suffix.includes('\u0000')) {
+          cases.push({ name: `LITERAL: J89-4b ${side}'s answer for a store root holding ${label}`, kind: 'json', expected: { err: 'MemoryValidationError', wrote: [] }, actual: { err: got[0].err?.[0], wrote: got[1] } });
+        } else {
+          cases.push({ name: `LITERAL: J89-4b ${side}'s answer for a store root holding ${label}`, kind: 'json', expected: NODE_SAVES_FFFD, actual: got });
+        }
+      }
+    }
+    {
+      const bytes = byteNames(join(bed(), 'k2-probe'));
+      for (const [label, suffix, hex] of [
+        ['U+DC80 (a surrogateescape byte)', 's\udc80x', '738078'],
+        ['U+DCFF (a surrogateescape byte)', 's\udcffx', '73ff78'],
+        ['U+DC80 beside a lone U+D800', 's\udc80\ud800x', '7380efbfbd78'],
+      ]) {
+        const b = bed();
+        const base = { py: join(b, 'py'), node: join(b, 'node') };
+        for (const side of ['py', 'node']) mkdirSync(base[side], { recursive: true });
+        const a = rootAnswer(base, suffix);
+        // J103-K2: enforced. The sentence names the root as the caller spelled it, on both.
+        cases.push({ name: `J103-K2 a store root holding ${label} — both hand the OS the byte (was ruled G2 target-specific)`, kind: 'json', expected: a.py, actual: a.nd });
+        // Per side, what THIS filesystem does with the byte name (P3: forced by the filesystem,
+        // shared by both runtimes): refused, and nothing made; or created under the byte name.
+        for (const [side, got] of [['python', a.py], ['node', a.nd]]) {
+          cases.push({
+            name: `LITERAL: J103-K2 ${side}'s answer for a store root holding ${label}: ${bytes.words}`,
+            kind: 'json',
+            expected: bytes.takes ? { ok: ['saved', 1], wrote: [hex] } : { err: 'MemoryValidationError', wrote: [] },
+            actual: bytes.takes ? { ok: got[0].ok, wrote: got[1] } : { err: got[0].err?.[0], wrote: got[1] },
+          });
+        }
+      }
+    }
+  }
+
+  if (process.platform !== 'win32') cases.push(...byteFsCases(ctx, ctx.scratch));
+
+  {
+    // #316 G3 (J89-1): memory/store's constants and pure functions, compared directly.
+    const g3 = await g3Cases(ctx, 'store');
+    cases.push(...g3.cases);
+    notes.push(...g3.notes);
+  }
   return { cases, notes };
 }

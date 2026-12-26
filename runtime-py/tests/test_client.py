@@ -1,10 +1,25 @@
+import dataclasses
+import errno
+import gzip
 import json
+import pickle
+import socket
+import ssl
+import sys
+import threading
+import time
+import traceback
+from base64 import b64encode
+from unittest import mock
 
 import httpx
 import pytest
 
 from bantamkit.client import (
+    ADDRESS_REFUSAL,
+    PROXY_REFUSALS,
     APIError,
+    BantamError,
     Message,
     OpenAICompatible,
     Response,
@@ -103,7 +118,7 @@ def test_context_manager_closes_even_when_the_body_raises():
 def test_no_backoff_sleep_after_the_final_failed_attempt(monkeypatch):
     """Each retry waits, but the attempt that gives up must not sleep before raising."""
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     requests: list[httpx.Request] = []
 
     def handler(request):
@@ -120,7 +135,7 @@ def test_no_backoff_sleep_after_the_final_failed_attempt(monkeypatch):
 
 def test_backoff_sleeps_between_a_failure_and_a_later_success(monkeypatch):
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     responses = [httpx.Response(503, text="down"), httpx.Response(200, json=OK_BODY)]
 
     client = make_client(httpx.MockTransport(lambda request: responses.pop(0)), max_retries=3)
@@ -198,7 +213,7 @@ def test_response_format_is_sent_verbatim_when_given():
 def test_four_hundred_retries_once_without_response_format_and_memoizes(monkeypatch):
     """The single 400-retry is the capability detection: no probe, no allowlist."""
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     bodies = []
 
     def handler(request):
@@ -266,7 +281,7 @@ def test_response_format_does_not_disturb_the_rest_of_the_payload():
 
 def test_single_attempt_client_never_sleeps(monkeypatch):
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
 
     client = make_client(
         httpx.MockTransport(lambda request: httpx.Response(500, text="boom")), max_retries=1
@@ -418,3 +433,479 @@ def test_two_different_uncut_reasons_collapse_to_no_single_reason():
     stopped = _usage_for(finish_reason="stop")
     tooled = _usage_for(finish_reason="tool_calls")
     assert (stopped + tooled).finish_reason is None
+
+
+# L11 (#316 J103-A3, a security fix): an API key no header can carry is refused before the
+# first attempt, in one sentence that never quotes it. Until J103-A3 such a key reached httpx,
+# whose `Illegal header value b'Bearer <key>'` put the key itself into the TransportError.
+_L11_MARK = "L11SECRETMARK"
+_L11_KEYS = [
+    "",
+    f"{_L11_MARK}\n",
+    f"{_L11_MARK}\r",
+    f"{_L11_MARK}\x00x",
+    f"{_L11_MARK}\x7f",
+    f"{_L11_MARK}\x1f",
+    f"{_L11_MARK}é",
+    f"{_L11_MARK}中",
+    f"{_L11_MARK}\udc80",
+    f"{_L11_MARK} ",
+    f"{_L11_MARK}\t",
+]
+
+
+@pytest.mark.parametrize("key", _L11_KEYS)
+def test_an_api_key_a_header_cannot_carry_is_refused_unquoted_and_unsent(key, monkeypatch):
+    from bantamkit.client import API_KEY_REFUSAL, BantamError
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    requests: list[httpx.Request] = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=OK_BODY)
+
+    client = make_client(httpx.MockTransport(handler), api_key=key, max_retries=3)
+    with pytest.raises(BantamError) as caught:
+        client.chat([Message(role="user", content="x")])
+    assert str(caught.value) == API_KEY_REFUSAL
+    assert type(caught.value) is BantamError
+    assert _L11_MARK not in str(caught.value) and _L11_MARK not in repr(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert requests == [] and sleeps == []
+
+
+@pytest.mark.parametrize("key", ["sk a\tb", " sk-lead", "sk-~!", "x"])
+def test_an_api_key_a_header_can_carry_is_sent_as_it_is(key):
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=OK_BODY)
+
+    client = make_client(httpx.MockTransport(handler), api_key=key)
+    client.chat([Message(role="user", content="x")])
+    assert seen[0].headers["authorization"] == f"Bearer {key}"
+
+
+# F13 (#316 J105-PT30): the words after the attempts are the library's own, by the kind of failure.
+# httpx's sentence and the platform's errno are on `__cause__`, never in the message.
+def _over(cls, under):
+    error = cls("httpx's words")
+    error.__cause__ = under
+    return error
+
+
+HUNG_UP = "Server disconnected without sending a response."
+
+
+@pytest.mark.parametrize(
+    ("raised", "words"),
+    [
+        (_over(httpx.ConnectError, ConnectionRefusedError(61, "no")), "connection refused"),
+        (_over(httpx.ConnectError, socket.gaierror(8, "no")), "unknown host"),
+        (httpx.ConnectTimeout("x"), "timed out"),
+        (httpx.ReadTimeout("x"), "timed out"),
+        (_over(httpx.ConnectError, OSError(errno.EINPROGRESS, "no")), "timed out"),
+        (_over(httpx.ReadError, ConnectionResetError(54, "no")), "connection lost"),
+        (httpx.RemoteProtocolError(HUNG_UP), "connection lost"),
+        (_over(httpx.ConnectError, ssl.SSLError(1, "bad certificate")), "TLS failure"),
+        (_over(httpx.ReadError, ssl.SSLEOFError(8, "eof")), "connection lost"),
+        (httpx.RemoteProtocolError("illegal status line"), "the connection failed"),
+        (_over(httpx.ConnectError, OSError(65, "No route")), "the connection failed"),
+    ],
+    ids=lambda v: v if isinstance(v, str) else type(v).__name__,
+)
+def test_a_transport_failure_is_worded_by_kind_and_keeps_httpxs_error_as_its_cause(raised, words):
+    def handler(request):
+        raise raised
+
+    client = make_client(httpx.MockTransport(handler), max_retries=1)
+    with pytest.raises(TransportError) as caught:
+        client.chat([Message(role="user", content="x")])
+    assert str(caught.value) == f"chat failed after 1 attempts: {words}"
+    assert caught.value.__cause__ is raised
+
+
+def test_a_server_error_after_retries_is_one_line_and_has_no_cause():
+    transport = httpx.MockTransport(lambda r: httpx.Response(500, text="bo\x1b[2Jom\r\n\u202eend"))
+    with pytest.raises(TransportError, match=r"server error 500: bo \[2Jom end$") as caught:
+        make_client(transport, max_retries=1).chat([Message(role="user", content="x")])
+    assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("base", ["", "localhost:11434/v1", "ftp://127.0.0.1", " http://127.0.0.1"])
+def test_a_base_url_that_is_not_http_is_refused_before_any_attempt(base, monkeypatch):
+    waits = []
+    monkeypatch.setattr("time.sleep", waits.append)
+    sent = []
+    transport = httpx.MockTransport(lambda r: sent.append(r))
+    with pytest.raises(BantamError) as caught:
+        OpenAICompatible(base, "m", transport=transport).chat([Message(role="user", content="x")])
+    assert type(caught.value) is BantamError
+    assert str(caught.value) == "the model endpoint URL must start with http:// or https://"
+    assert (sent, waits) == ([], [])
+
+
+def _tool_call_reply(arguments):
+    call = {"id": "c1", "function": {"name": "look", "arguments": arguments}}
+    body = {"choices": [{"message": {"content": None, "tool_calls": [call]}}]}
+    return httpx.MockTransport(lambda r: httpx.Response(200, json=body))
+
+
+def test_tool_call_arguments_are_read_to_512_levels():
+    user = [Message(role="user", content="x")]
+    ok = make_client(_tool_call_reply("[" * 512 + "]" * 512)).chat(user)
+    assert ok.message.tool_calls[0].name == "look"
+    with pytest.raises(BantamError) as caught:
+        make_client(_tool_call_reply("[" * 513 + "]" * 513)).chat(user)
+    assert str(caught.value) == (
+        "tool call 'look' is nested too deeply (more than 512 levels), so this refuses to read it"
+    )
+
+
+# The wire types are the generated classes themselves; what a dataclass gave a caller stays.
+def test_the_wire_types_are_dataclasses_and_what_chat_answers():
+    assert Message("user") == Message(role="user", content=None, tool_calls=[], tool_call_id=None)
+    assert Message("user") != Message("tool")
+    assert repr(ToolCall("c1", "look", {})) == "ToolCall(id='c1', name='look', arguments={})"
+    assert dataclasses.replace(Usage(1, 2), finish_reason="length").truncated is True
+    first, second = Message("user"), Message("user")
+    first.tool_calls.append(ToolCall("c1", "look", {}))
+    assert second.tool_calls == []
+    assert pickle.loads(pickle.dumps(first)) == first
+    answer = make_client(_tool_call_reply('{"a": 1}')).chat([first])
+    assert answer.message == Message("assistant", None, [ToolCall("c1", "look", {"a": 1})])
+    assert {type(answer.message), type(answer.usage)} == {Message, Usage}
+
+
+def test_a_callers_own_message_and_tool_need_only_to_wire():
+    class Mine:
+        def __init__(self, wire):
+            self.to_wire = lambda: wire
+
+    bodies = []
+    client = make_client(capturing_transport(bodies))
+    client.chat((Mine({"role": "user", "content": "x"}),), tools=(Mine({"type": "function"}),))
+    assert bodies[0]["messages"] == [{"role": "user", "content": "x"}]
+    assert bodies[0]["tools"] == [{"type": "function"}]
+
+
+# L7 (J105-PT99): a connection is kept for the next chat, and one the server closed meanwhile is no
+# failed chat.
+_OK = json.dumps(_completion("stop", 1)).encode()
+_RAW_OK = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(_OK), _OK)
+
+
+def _chats(answer, count):
+    """The requests each connection carried; `answer(n)` is what the n-th of one is sent, and
+    whether the connection stays."""
+    counts = []
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        while True:
+            try:
+                peer, _ = server.accept()
+            except OSError:
+                return
+            counts.append(0)
+            with peer:
+                while data := peer.recv(65536):
+                    if not data.endswith(b"}]}"):  # the head, sent before the body
+                        continue
+                    counts[-1] += 1
+                    raw, stays = answer(counts[-1])
+                    peer.sendall(raw)
+                    if not stays:
+                        break
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        with OpenAICompatible(
+            f"http://127.0.0.1:{server.getsockname()[1]}", "m", max_retries=1, timeout=5
+        ) as client:
+            for _ in range(count):
+                client.chat([Message(role="user", content="x")])
+                time.sleep(0.02)
+    finally:
+        server.close()
+    return counts
+
+
+def test_the_chats_of_a_client_share_one_connection():
+    assert _chats(lambda n: (_RAW_OK, True), 3) == [3]
+
+
+def test_a_connection_the_server_closed_between_two_chats_costs_no_attempt():
+    assert _chats(lambda n: (_RAW_OK, False), 3) == [1, 1, 1]
+
+
+def test_a_kept_connection_closed_as_the_next_request_arrives_costs_no_attempt():
+    assert _chats(lambda n: (_RAW_OK, True) if n == 1 else (b"", False), 3) == [2, 2, 1]
+
+
+def test_an_answer_that_breaks_off_on_a_kept_connection_is_lost():
+    with pytest.raises(TransportError, match="after 1 attempts: connection lost"):
+        _chats(lambda n: (_RAW_OK, True) if n == 1 else (_RAW_OK[:-5], False), 2)
+
+
+# J105-PT110, findings 4 to 8 of J105-PT84. Every plan of a peer, TCP and TLS, and every address is
+# a case of `tools/conformance/lib/clientpeers.mjs`, on both runtimes; here is one of each kind.
+@pytest.mark.parametrize("begun", [b"H", b"HTTP/1.1 100 Continue\r\n\r\n", _RAW_OK[:30]])
+def test_a_request_is_not_sent_again_once_a_byte_of_an_answer_came(begun):
+    sent = []
+
+    def answer(n):
+        sent.append(n)
+        return (_RAW_OK, True) if n == 1 else (begun, False)
+
+    with pytest.raises(TransportError, match="after 1 attempts: connection lost$"):
+        _chats(answer, 2)
+    assert sent == [1, 2]
+
+
+_CHUNKED = b"Transfer-Encoding: chunked\r\n\r\n%x\r\n%b\r\n0\r\n\r\n" % (len(_OK), _OK)
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        _RAW_OK + b"JUNK",
+        _RAW_OK + _RAW_OK,
+        b"HTTP/1.1 200 OK\r\n" + _CHUNKED + _RAW_OK,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n" + _CHUNKED,
+    ],
+)
+def test_a_connection_that_may_hold_nobodys_answer_is_not_used_again(answered):
+    assert _chats(lambda n: (answered, True), 3) == [1, 1, 1]
+
+
+def test_large_headers_are_read_to_one_limit():
+    def padded(size):
+        head, body = _RAW_OK.split(b"\r\n\r\n")
+        return b"%b\r\nX: %b\r\n\r\n%b" % (head, b"a" * (size - len(head) - 9), body)
+
+    limit = 100 * 1024
+    assert _chats(lambda n: (padded(limit), True), 2) == [2]
+    over = f"^chat failed: the headers of the answer take more than {limit} bytes$"
+    with pytest.raises(TransportError, match=over):
+        _chats(lambda n: (padded(limit + 1), True), 1)
+
+
+def _everything_said(error, caplog):
+    said = [caplog.text, "".join(traceback.format_exception(error))]
+    while error is not None:
+        said += [repr(error), repr(vars(error)), repr(getattr(error, "_request", None))]
+        error = error.__cause__ or error.__context__
+    return "\n".join(said)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "MARK@127.0.0.1:65536",
+        "MARK@bad host",
+        "MARK@",
+        "MARK/x@127.0.0.1:1",
+        "MARK?x@127.0.0.1:1",
+        "MARK#x@127.0.0.1:1",
+        "1#MARK@127.0.0.1:1",
+        "MARK@[::1",
+        "MARK@127.0.0.1:1\n",
+    ],
+)
+def test_an_address_no_request_can_be_sent_to_is_refused_unquoted(rest, caplog):
+    caplog.set_level("DEBUG")
+    with OpenAICompatible(f"http://u:{rest}", "m") as client, pytest.raises(BantamError) as refused:
+        client.chat([Message(role="user", content="x")])
+    assert type(refused.value) is BantamError
+    assert str(refused.value) == ADDRESS_REFUSAL
+    assert "MARK" not in _everything_said(refused.value, caplog)
+
+
+def test_a_password_travels_as_a_header_and_is_in_no_log_and_no_error(caplog):
+    caplog.set_level("DEBUG")
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if len(seen) == 2:
+            raise httpx.ConnectError("no", request=request)
+        return httpx.Response(200, json=OK_BODY)
+
+    client = OpenAICompatible(
+        "http://u:MARK%2F\\@h.test/v1", "m", max_retries=1, transport=httpx.MockTransport(handler)
+    )
+    client.chat([Message(role="user", content="x")])
+    assert seen[0].headers["authorization"] == "Basic " + b64encode(b"u:MARK/\\").decode()
+    assert str(seen[0].url) == "http://h.test/v1/chat/completions"
+    with pytest.raises(TransportError) as failed:
+        client.chat([Message(role="user", content="x")])
+    assert "MARK" not in _everything_said(failed.value, caplog)
+
+
+def test_the_headers_of_a_request_are_these_and_no_others():
+    seen = []
+
+    def handler(request):
+        seen.append(sorted(request.headers))
+        return httpx.Response(200, json=OK_BODY)
+
+    make_client(httpx.MockTransport(handler)).chat([Message(role="user", content="x")])
+    assert seen == [["authorization", "connection", "content-length", "content-type", "host"]]
+
+
+def test_a_callers_own_httpx_client_can_take_the_place_of_the_transport():
+    client = make_client(httpx.MockTransport(lambda request: httpx.Response(500)))
+    client._http = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=OK_BODY))
+    )
+    assert client.chat([Message(role="user", content="x")]).message.content == "hi"
+
+
+def test_a_body_that_is_not_the_gzip_it_says_is_a_transport_error():
+    bodies = [b"{}", gzip.compress(_OK)]
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(bodies.pop(0))
+        )
+    )
+    client = make_client(transport, max_retries=1)
+    with pytest.raises(TransportError) as raised:
+        client.chat([Message(role="user", content="x")])
+    assert str(raised.value) == (
+        "chat failed after 1 attempts: the answer could not be decompressed"
+    )
+    assert isinstance(raised.value.__cause__, httpx.DecodingError)
+    client.chat([Message(role="user", content="x")])
+
+
+@pytest.mark.parametrize(
+    "value, kind",
+    [
+        ("socks5://u:MARK@127.0.0.1:1", "socks"),
+        ("http://u:MARK/x@127.0.0.1:1", "address"),
+        ("http://u:MARK@127.0.0.1:65536", "address"),
+        ("http://u:MARK@", "address"),
+    ],
+)
+def test_a_proxy_variable_no_client_can_use_is_refused_unquoted(value, kind, monkeypatch):
+    if kind == "socks":
+        monkeypatch.setitem(sys.modules, "socksio", None)
+    monkeypatch.setenv("HTTPS_PROXY", value)
+    with pytest.raises(BantamError) as raised:
+        OpenAICompatible("http://127.0.0.1:9", "m")
+    assert type(raised.value) is BantamError
+    assert str(raised.value) == PROXY_REFUSALS[kind]
+    assert raised.value.__context__ is None
+    assert "MARK" not in "".join(traceback.format_exception(raised.value))
+
+
+# J105-PT113.
+_KEY = "sk-KEYMARK-1234"
+
+
+def _quoting(status, wrap="%s", lead=183):
+    """A server that answers `status` with the `Authorization` header it was sent, placed so that a
+    cut at 200 falls inside the key."""
+
+    def handler(request):
+        return httpx.Response(status, text=wrap % ("." * lead + request.headers["authorization"]))
+
+    return httpx.MockTransport(handler)
+
+
+_CALL = (
+    '{"choices": [{"message": {"tool_calls": '
+    '[{"id": "1", "function": {"name": "t", "arguments": "%s"}}]}}]}'
+)
+
+
+@pytest.mark.parametrize(
+    "transport",
+    [_quoting(401), _quoting(500), _quoting(200, '{"error": "%s"}', 175), _quoting(200, _CALL)],
+)
+def test_an_error_that_quotes_the_server_holds_no_api_key(transport):
+    client = make_client(transport, api_key=_KEY, max_retries=1)
+    with pytest.raises(BantamError) as raised:
+        client.chat([Message(role="user", content="x")])
+    assert "Bearer" in str(raised.value)
+    assert "sk-" not in "".join(traceback.format_exception(raised.value))
+    assert "sk-" not in getattr(raised.value, "body", "")
+
+
+def test_a_short_key_is_taken_out_only_after_bearer():
+    def handler(request):
+        return httpx.Response(400, text="none found: " + request.headers["authorization"])
+
+    with pytest.raises(APIError) as raised:
+        make_client(httpx.MockTransport(handler)).chat([Message(role="user", content="x")])
+    assert raised.value.body == "none found: Bearer [API key]"
+
+
+def test_a_malformed_answer_that_holds_the_key_is_not_quoted_by_the_cause():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def answer():
+            peer, _ = listener.accept()
+            with peer:
+                peer.recv(65536)
+                peer.sendall(f"HTTP/1.1 200 OK\r\n{_KEY} no header\r\n\r\n".encode())
+
+        server = threading.Thread(target=answer)
+        server.start()
+        base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        with pytest.raises(TransportError) as raised:
+            OpenAICompatible(base, "m", api_key=_KEY, max_retries=1).chat([Message("user", "x")])
+        server.join()
+    assert isinstance(raised.value.__cause__, httpx.RemoteProtocolError)
+    assert _KEY not in "".join(traceback.format_exception(raised.value))
+
+
+@pytest.mark.parametrize(
+    "usage, want",
+    [
+        ('{"prompt_tokens": -9, "completion_tokens": 2}', (0, 2, "UNREPORTED")),
+        ('{"prompt_tokens": 5, "completion_tokens": -1000}', (5, 0, "UNCHECKED")),
+        ('{"prompt_tokens": 5, "completion_tokens": NaN}', (5, 0, "UNCHECKED")),
+        ('{"prompt_tokens": 5, "completion_tokens": -Infinity}', (5, 0, "UNCHECKED")),
+        ('{"prompt_tokens": 5, "completion_tokens": 1e999}', (5, float("inf"), "UNCHECKED")),
+        (f'{{"prompt_tokens": {2**70}, "completion_tokens": 0}}', (2**70, 0, "UNCHECKED")),
+    ],
+)
+def test_a_count_a_server_cannot_mean_is_0_and_a_huge_one_stays(usage, want):
+    body = f'{{"choices": [{{"message": {{"content": "x"}}}}], "usage": {usage}}}'
+    client = make_client(httpx.MockTransport(lambda request: httpx.Response(200, text=body)))
+    got = client.chat([Message(role="user", content="x")]).usage
+    assert (got.prompt_tokens, got.completion_tokens, got.prompt_tokens_verdict) == want
+
+
+def test_the_key_and_the_url_are_ordinary_attributes():
+    client = make_client(ok_transport(), api_key=_KEY)
+    with mock.patch.object(client, "api_key", "other"):
+        assert client.api_key == "other"
+    assert (client.api_key, vars(client)["base_url"]) == (_KEY, "http://endpoint/v1")
+    assert _KEY not in repr(client)
+
+
+# Every limit, on both runtimes and over TLS, is a case of `tools/conformance/lib/clientpeers.mjs`;
+# here are the ones only a caller's own `httpx` transport can reach.
+def test_an_answer_of_a_callers_own_transport_is_held_to_the_same_size():
+    asked = []
+
+    def answer(request):
+        asked.append(request)
+        body = json.dumps(_completion("stop", 1)).encode()
+        return httpx.Response(200, content=body + b" " * (2000 - len(body) + len(asked) - 1))
+
+    with OpenAICompatible(
+        "http://stub", "m", transport=httpx.MockTransport(answer), max_answer_bytes=2000
+    ) as client:
+        client.chat([Message(role="user", content="x")])
+        with pytest.raises(TransportError, match="more than 2000 bytes, as it came or unpacked$"):
+            client.chat([Message(role="user", content="x")])
+    assert len(asked) == 2

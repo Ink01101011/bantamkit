@@ -38,6 +38,7 @@ import { createHash } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { g3Cases } from '../lib/g3pure.mjs';
 
 export const name = 'recall-strings';
 export const summary = 'the binding layer: every sentence an empty recall can produce';
@@ -329,7 +330,7 @@ function scenarios() {
       [recall('profile subject')]],
     ['layered: a grant layer is labelled by its project directory',
       merge(emptyOwn, homeStore, storeSpec('shared', { 'g-fact': 'granted subject' }), {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [layersOp(), recall('granted subject')]],
@@ -391,7 +392,7 @@ function scenarios() {
       [recall('anything')]],
     ['layered: an unlistable grant is named, and the binding is still diagnosed',
       merge(emptyOwn, homeStore, { dirs: ['granted/facts'], modes: { 'granted/facts': 0o311 } }, {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [recall('anything')]],
@@ -400,7 +401,7 @@ function scenarios() {
     // unreadable, and the operator is told to stop looking. Reproduced, not fixed.
     ['layered: a dangling grant is NOT named — the deferred count_facts defect, end to end',
       merge(emptyOwn, homeStore, { dirs: ['granted'], symlinks: [['granted/facts', '{ROOT}/nowhere-at-all']] }, {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [recall('anything')]],
@@ -415,7 +416,7 @@ function scenarios() {
         storeSpec('granted'), {
           files: {
             'granted/facts/broken.md': 'no frontmatter at all\n',
-            'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n',
+            'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n',
           },
         }),
       { registration: 'layered', start: 'companyA' },
@@ -432,13 +433,25 @@ function scenarios() {
         save('project', 'Bad Name!', 'd', 'b'),
         save('project', 'x', '   \n', 'b'),
       ]],
+    // J89-7b (J89-R2 F2): the name is lowercased before it is checked, so a refusal echoes the
+    // lowercased name. CPython 3.11-3.13's `str.lower()` keeps U+1C89 where Node lowers it, and
+    // the sentence differed by that one character until `pyLower`'s adapter became the runtime's
+    // `toLowerCase()`.
+    ['--store: a save refused for a name holding U+1C89 or a sigma beside a newer code point',
+      storeSpec('direct'),
+      { registration: 'store', root: 'direct' },
+      [
+        save('project', '\u1c89x', 'd', 'b'),
+        save('project', 'Ᲊ_Fact', 'd', 'b'),
+        save('project', 'ΑΣ\u{1FAE9}', 'd', 'b'),
+      ]],
     ['--store: a budget refusal names a remedy the model has',
       storeSpec('direct'),
       { registration: 'store', root: 'direct', index_budget: 10 },
       [save('project', 'a', 'a long description', 'b')]],
     ['layered: a save lands in the project layer and the grant is untouched',
       merge(emptyOwn, homeStore, storeSpec('shared', { 'g-fact': 'granted subject' }), {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [save('project', 'new_fact', 'a subject nothing else shares', 'body'), recall('granted subject')]],
@@ -678,6 +691,8 @@ function sealedProbe(scratch) {
  *
  * `<ROOT>` is `scrub`'s marker for the side's own bed, so the path is compared and not dropped.
  */
+// Use native spelling only in the literals. Each differential still compares the full answer.
+const rootPath = (...parts) => join('<ROOT>', ...parts);
 const DESIGNATED_TAIL = (from, root) =>
   `No memory store existed at or above ${from}, so ${root} was designated for this session; ` +
   'nothing was created there. That is a binding, not a search result — if your facts are in ' +
@@ -687,7 +702,7 @@ const DESIGNATED_TAIL = (from, root) =>
 /** What `memory_recall` says when the walk designated a root and nothing is saved anywhere. */
 const DESIGNATED_FROM_NOTHING =
   'no memories to search: nothing is saved in any layer bound here. ' +
-  DESIGNATED_TAIL('<ROOT>/lonely/proj', '<ROOT>/lonely/proj/.bantamkit/memory');
+  DESIGNATED_TAIL(rootPath('lonely', 'proj'), rootPath('lonely', 'proj', '.bantamkit', 'memory'));
 
 /**
  * The four answers the sealed scenario must give, in order.
@@ -709,8 +724,8 @@ const DESIGNATED_FROM_NOTHING =
 const SEALED_ANSWERS = [
   'project, profile',
   '[profile] [p-fact] (project) profile subject\nb',
-  `no memories matched. Try different words, or proceed without. ${DESIGNATED_TAIL('<ROOT>/sealed/proj', '<ROOT>/sealed/proj/.bantamkit/memory')}`,
-  'error: memory store could not be created: <ROOT>/sealed/proj/.bantamkit/memory; the directory ' +
+  `no memories matched. Try different words, or proceed without. ${DESIGNATED_TAIL(rootPath('sealed', 'proj'), rootPath('sealed', 'proj', '.bantamkit', 'memory'))}`,
+  `error: memory store could not be created: ${rootPath('sealed', 'proj', '.bantamkit', 'memory')}; the directory ` +
     'is not there and this filesystem would not make it, so nothing was written',
 ];
 
@@ -907,8 +922,8 @@ export async function run(ctx) {
     '[native] [gc-pauses] (feedback) garbage collector pauses in prod\nnative body\n\n' +
       '[project] [gc-tuning] (project) garbage collector tuning\nb\n\n' +
       '2 fact files could not be read and were skipped; every other fact was searched:\n' +
-      '[native] malformed fact file <ROOT>/native/broken.md: no frontmatter fences\n' +
-      "[native] malformed fact file <ROOT>/native/notype.md: no 'type' at the top level and none under " +
+      `[native] malformed fact file ${rootPath('native', 'broken.md')}: no frontmatter fences\n` +
+      `[native] malformed fact file ${rootPath('native', 'notype.md')}: no 'type' at the top level and none under ` +
       "'metadata:' — this file matches neither store's shape",
   ]);
   pinned('layered+native: an exact native name answers alone, past the bantamkit layers', [
@@ -917,7 +932,7 @@ export async function run(ctx) {
   pinned('layered+native: a native directory that is not there is a layer of nothing, silently', [
     'project, profile, native',
     'no memories to search: nothing is saved in any layer bound here. ' +
-      'The project store <ROOT>/companyA/.bantamkit/memory is empty; it is <ROOT>/companyA\'s own store, ' +
+      `The project store ${rootPath('companyA', '.bantamkit', 'memory')} is empty; it is ${rootPath('companyA')}'s own store, ` +
       'bound without the walk leaving that directory. That is a binding, not a search result — if your ' +
       'facts are in another store, set BANTAMKIT_MEMORY_DIR to its absolute path and restart; otherwise ' +
       'save a memory to start this one.',
@@ -1061,6 +1076,95 @@ export async function run(ctx) {
       actual: { python: py, node: nd },
     });
   }
+  // ---- J89-5 (#316 G3 U3): the native layer's own file read, `candidates`, with a file that
+  // does not parse and a second file claiming a name. Both are SKIPPED with the index's
+  // sentences, never fatal. The generated layer first raised here: the restated `BantamError`
+  // was a second class, so `e instanceof BantamError` missed it (`_native_bantam_error`).
+  {
+    const natDir = join(shapes, 'native-candidates');
+    materialise(natDir, {
+      files: {
+        'MEMORY.md': '# Memory index\n',
+        'a.md': nativeFile('a', 'alpha one'),
+        'b.md': 'no frontmatter fences here\n',
+        'c.md': nativeFile('a', 'a second alpha'),
+        'd.md': nativeFile('d', 'delta'),
+        'e.md': nativeFile('e', 'shadowed'),
+      },
+    });
+    const req = { op: 'native_candidates', dir: b64(natDir), shadow: [b64('e')] };
+    const raw = ctx.runPython(REF, req, probeEnv);
+    const py = {
+      facts: raw.facts.map((f) => f.map(unb64)),
+      skipped: raw.skipped.map((s) => s.map(unb64)),
+    };
+    const nativeMod = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'native.js')).href);
+    const skipped = [];
+    const facts = new nativeMod.NativeStore(natDir).candidates(skipped, new Set(['e']));
+    const nd = {
+      facts: facts.map((f) => [f.name, f.type, f.description, f.body]),
+      skipped: skipped.map((s) => [s.file, s.reason.split(natDir).join('<DIR>')]),
+    };
+    cases.push({ name: 'native candidates past a malformed file and a duplicate name: the two sides agree', kind: 'json', expected: py, actual: nd });
+    const SKIPPED = [
+      ['b.md', 'malformed fact file <DIR>/b.md: no frontmatter fences'],
+      ['c.md', "duplicate name 'a': a.md holds it"],
+    ];
+    cases.push({
+      name: 'PINNED PER SIDE: native candidates skip b.md and c.md and keep a and d',
+      kind: 'json',
+      expected: { python: [['a', 'd'], SKIPPED], node: [['a', 'd'], SKIPPED] },
+      actual: {
+        python: [py.facts.map((f) => f[0]), py.skipped],
+        node: [nd.facts.map((f) => f[0]), nd.skipped],
+      },
+    });
+  }
+  // ---- J103-UX (review row a): a fact file the layer cannot read (no read permission) and one
+  // that is not UTF-8. Both are SKIPPED with `unreadable fact file <path>: <str(OSError)>` /
+  // `<str(UnicodeDecodeError)>`. The generated layer read `e.message` of CPython's `OSError`,
+  // which a compiled read cannot ask for, and raised a ts2py TypeError out of `candidates`.
+  // POSIX only: a mode of 000 does not stop a read on Windows; a root user reads it anyway.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const natDir = join(shapes, 'native-unreadable');
+    materialise(natDir, {
+      files: {
+        'MEMORY.md': '# Memory index\n',
+        'a.md': nativeFile('a', 'alpha one'),
+        'f.md': nativeFile('f', 'locked'),
+      },
+    });
+    writeFileSync(join(natDir, 'g.md'), Buffer.from([0x2d, 0x2d, 0x2d, 0x0a, 0xff, 0xfe, 0x0a]));
+    chmodSync(join(natDir, 'f.md'), 0o000);
+    try {
+      const req = { op: 'native_candidates', dir: b64(natDir), shadow: [] };
+      const raw = ctx.runPython(REF, req, probeEnv);
+      const py = { facts: raw.facts.map((f) => f.map(unb64)), skipped: raw.skipped.map((s) => s.map(unb64)) };
+      const nativeMod = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'native.js')).href);
+      const skipped = [];
+      const facts = new nativeMod.NativeStore(natDir).candidates(skipped, new Set());
+      const nd = {
+        facts: facts.map((f) => [f.name, f.type, f.description, f.body]),
+        skipped: skipped.map((s) => [s.file, s.reason.split(natDir).join('<DIR>')]),
+      };
+      cases.push({ name: 'J103-UX native candidates past an unreadable and an undecodable fact file: the two sides agree', kind: 'json', expected: py, actual: nd });
+      const SKIPPED = [
+        ['f.md', "unreadable fact file <DIR>/f.md: [Errno 13] Permission denied: '<DIR>/f.md'"],
+        ['g.md', "unreadable fact file <DIR>/g.md: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte"],
+      ];
+      cases.push({
+        name: 'PINNED PER SIDE: J103-UX native candidates skip f.md (Errno 13) and g.md (not UTF-8) and keep a',
+        kind: 'json',
+        expected: { python: [['a'], SKIPPED], node: [['a'], SKIPPED] },
+        actual: {
+          python: [py.facts.map((f) => f[0]), py.skipped],
+          node: [nd.facts.map((f) => f[0]), nd.skipped],
+        },
+      });
+    } finally {
+      chmodSync(join(natDir, 'f.md'), 0o644);
+    }
+  }
   const countRoots = ['populated', 'empty', 'nofacts', 'dangling', 'filefacts', 'dotted', 'dirfact']
     .map((r) => join(shapes, r));
   const pyCounts = ctx.runPython(REF, { op: 'count_facts', roots: countRoots.map(b64) }, probeEnv).counts;
@@ -1163,6 +1267,34 @@ export async function run(ctx) {
     actual: names.map((x) => mod.normalizeName(x)),
   });
 
+  // J89-7b (J89-R2 F2): U+1C89 and its kin, which CPython 3.11-3.13's `str.lower()` keeps, and a
+  // sigma whose context reaches a code point those tables classify apart from Node's. Compared
+  // side to side, and each side pinned against Node's answer typed here, because a differential
+  // is blind to both sides moving together.
+  const newerNames = ['\u1c89x', 'Ᲊ_Fact Name', 'ΑΣ\u{1FAE9}', '\u{16EA0}Σ', '\ua7cb\u03a3 \u{1171E}'];
+  const newerLowered = ['\u1c8ax', '\u1c8a-fact-name', 'ας\u{1FAE9}', '\u{16EBB}ς', '\u0264ς-\u{1171E}'];
+  const newerPy = ctx.runPython(REF, { op: 'normalize', names: newerNames.map(b64) }, probeEnv)
+    .names.map((x) => (x === null ? null : unb64(x)));
+  const newerNode = newerNames.map((x) => mod.normalizeName(x));
+  cases.push({
+    name: 'normalize_name over U+1C89 and a sigma beside a code point the tables classify apart (J89-7b)',
+    kind: 'json',
+    expected: newerPy,
+    actual: newerNode,
+  });
+  cases.push({
+    name: 'LITERAL: J89-7b python: normalize_name over U+1C89 and the newer sigma contexts',
+    kind: 'json',
+    expected: newerLowered,
+    actual: newerPy,
+  });
+  cases.push({
+    name: 'LITERAL: J89-7b node: normalize_name over U+1C89 and the newer sigma contexts',
+    kind: 'json',
+    expected: newerLowered,
+    actual: newerNode,
+  });
+
   const labelRoots = ['/a/b/.bantamkit/memory', '/a/b/memory', '/memory', '/a/.bantamkit/memory/',
     'relative/.bantamkit/memory', '/.bantamkit/memory'];
   cases.push({
@@ -1245,28 +1377,68 @@ export async function run(ctx) {
   // ------------------------------------------------------------------ ruled to differ
   // Both of these are required to DIFFER, and a ruling whose case starts matching fails.
 
-  const otherUser = ['~root/mem', '~nobody-here/mem'];
+  // J103-B2 (owner ruling 2026-12-11, "same unless forced"; J102-A F19). WAS `RULED: ~someone-else
+  // needs a passwd lookup Node does not have`: Python resolved any account through passwd
+  // (`~root/mem` -> `/var/root/mem`), Node raised CPython's unknown-user RuntimeError. Python now
+  // refuses as Node does, so both are compared, and a literal pins the shared answer (a symmetric
+  // change would keep the differential green). The pin itself is compared too: the expansion is
+  // reached through `BANTAMKIT_MEMORY_DIR`, and that is where a user meets it.
+  const otherUser = ['~root/mem', '~nobody-here/mem', '~root', '~daemon/x'];
+  const UNKNOWN_USER = 'RuntimeError: Could not determine home directory.';
+  const nodeOther = otherUser.map((raw) => {
+    try {
+      return pyfs.pyExpanduser(raw);
+    } catch (e) {
+      return `${e?.name}: ${e?.message}`;
+    }
+  });
   cases.push({
-    name: 'RULED: ~someone-else needs a passwd lookup Node does not have',
+    name: 'J103-B2 ~someone-else: both refuse with the unknown-user RuntimeError (F19)',
     kind: 'json',
     expected: ctx.runPython(REF, { op: 'expanduser', raws: otherUser.map(b64) }, probeEnv)
       .expanded.map((e) => (e.error ? `${e.error.type}: ${unb64(e.error.message)}` : unb64(e))),
-    actual: otherUser.map((raw) => {
-      try {
-        return pyfs.pyExpanduser(raw);
-      } catch (e) {
-        return `${e?.name}: ${e?.message}`;
-      }
-    }),
-    ruling:
-      'Python asks the passwd database and resolves any account on the machine (measured: ' +
-      '`~root` -> `/var/root`). Node has no getpwnam, so `pyExpanduser` resolves `~` and ' +
-      '`~<the current user>` and raises the same RuntimeError Python raises for an unknown ' +
-      'user for everything else. Reproducing it means a subprocess (dscl/getent) at runtime ' +
-      'inside a package whose whole point is that it is pure Node, for a spelling of ' +
-      'BANTAMKIT_MEMORY_DIR nothing has ever used. The `~` and `~/mem` arms — the ones an ' +
-      'operator actually writes — are pinned as EXACT in the case above.',
+    actual: nodeOther,
   });
+  cases.push({
+    name: 'LITERAL: J103-B2 ~someone-else, every answer (F19)',
+    kind: 'json',
+    expected: otherUser.map(() => UNKNOWN_USER),
+    actual: nodeOther,
+  });
+  {
+    const pinStart = join(scratch, 'f19-start');
+    mkdirSync(pinStart, { recursive: true });
+    const pinAnswers = (side) =>
+      otherUser.map((pin) => {
+        if (side === 'py') {
+          const out = ctx.runPython(REF, { op: 'discover', starts: [b64(pinStart)] }, { ...probeEnv, BANTAMKIT_MEMORY_DIR: pin }).paths[0];
+          return out.error ? `${out.error.type}: ${unb64(out.error.message)}` : unb64(out);
+        }
+        const before = process.env[layers.MEMORY_DIR_ENV];
+        process.env[layers.MEMORY_DIR_ENV] = pin;
+        try {
+          return layers.discoverProjectStore(pinStart);
+        } catch (e) {
+          return `${e?.name}: ${e?.message}`;
+        } finally {
+          if (before === undefined) delete process.env[layers.MEMORY_DIR_ENV];
+          else process.env[layers.MEMORY_DIR_ENV] = before;
+        }
+      });
+    const nodePins = pinAnswers('node');
+    cases.push({
+      name: 'J103-B2 BANTAMKIT_MEMORY_DIR=~someone-else: both refuse the pin (F19)',
+      kind: 'json',
+      expected: pinAnswers('py'),
+      actual: nodePins,
+    });
+    cases.push({
+      name: 'LITERAL: J103-B2 BANTAMKIT_MEMORY_DIR=~someone-else, every answer (F19)',
+      kind: 'json',
+      expected: otherUser.map(() => UNKNOWN_USER),
+      actual: nodePins,
+    });
+  }
 
   const badYaml = join(scratch, 'bad-yaml');
   const badRoots = {};
@@ -1286,20 +1458,243 @@ export async function run(ctx) {
   } catch (e) {
     nodeBad = `${e?.name}: ${e?.message}`;
   }
+  // J103-B2 (owner ruling R5; J102-A F4). WAS `RULED: a config outside the reader's language, and
+  // PyYAML's scanner diagnostics`: Python answered PyYAML's `while parsing a flow sequence ...`
+  // after the shared prefix. Both runtimes read the config with the compiled `grantconfig.ts` now,
+  // so the reader's reason is compared, and a literal pins it.
   cases.push({
-    name: 'RULED: a config outside the reader\'s language, and PyYAML\'s scanner diagnostics',
+    name: 'J103-B2 a config outside the reader\'s language: both give the reader\'s reason',
     kind: 'string',
     expected: scrub(pyBad.error ? `${pyBad.error.type}: ${unb64(pyBad.error.message)}` : String(pyBad), badRoots.py),
     actual: scrub(nodeBad, badRoots.node),
-    ruling:
-      'PyYAML answers a malformed document with a ScannerError carrying line/column marks ' +
-      'and a rendered snippet; `load_grants` interpolates that into `invalid memory config ' +
-      '{path}: {e}`. This port answers with its own reason after the IDENTICAL prefix. ' +
-      'Matching would mean porting PyYAML\'s scanner diagnostics — larger than the whole ' +
-      'memory package — for a string no runtime-py test pins. The prefix, and every ' +
-      'document whose OUTCOME differs (a mapping or not, a list of paths or not), are ' +
-      'pinned exactly by the config battery above; only the reason after the colon differs.',
+  });
+  cases.push({
+    name: 'LITERAL: J103-B2 a config outside the reader\'s language, the answer',
+    kind: 'string',
+    expected: `MemoryValidationError: invalid memory config ${join('<ROOT>', '.bantamkit', 'config.yaml')}: an unterminated flow sequence`,
+    actual: scrub(nodeBad, badRoots.node),
   });
 
+  // ---------------------- J89-5b (#316 G3 U3), J103-B2 (R5): the config family, one reader now
+  //
+  // J89-5b: the generated Python read `config.yaml` with `yaml.safe_load` and Node with its own
+  // reader (`grantconfig.ts`); a document outside that reader's language was RULED, one case per
+  // document with a per-side outcome-bit companion. J89-5d added seven documents CPython raised
+  // on (an impossible timestamp, a 5,000-digit int, a decoded NUL, a 1,000-deep flow sequence).
+  //
+  // J103-B2 (owner ruling R5, 2026-12-11; J102-A F4): Python drops PyYAML here too.
+  // `grantconfig.ts` is compiled with layers.ts (adapters `firstTokenTab` / `parseConfigDocument`
+  // retired), so every document below is an ENFORCED equality, and a literal per side pins the
+  // shared answer. The third column is kept as the record of what Python answered BEFORE
+  // (PyYAML, 8e8b7869); the fourth is what both answer now. Two Node answers moved with it: the
+  // raw NUL grant (was a raw `OSError` out of `pyResolve`; now refused by J89-5d's sentence, in
+  // layers.ts) and a flow sequence deep enough to overflow Node's stack (the reader loops now).
+  {
+    const G = rootPath('.bantamkit', 'g');
+    const CFG = rootPath('.bantamkit', 'config.yaml');
+    const GRANT = `grants: ${G}`;
+    const INVALID = (why) => `MemoryValidationError: invalid memory config ${CFG}: ${why}`;
+    const NOT_A_LIST = INVALID('extra_stores must be a list of paths');
+    const NOT_ROOT = (n) => INVALID(`line ${n} is not a root "key: value" mapping entry`);
+    const OUTSIDE = INVALID('a tag, an anchor, an alias or a second document is outside this reader');
+    const MAPPING = INVALID('expected a mapping');
+    const MISSING = (name) => `MemoryValidationError: granted store does not exist: ${rootPath('.bantamkit', name)} (from ${CFG})`;
+    // J103-BX (J103-BR M3): the reader's one new sentence, for a double-quoted escape it does not decode.
+    const ESCAPE = INVALID('a double-quoted escape other than \\\\, \\", \\/ and a backslash before a blank is outside this reader');
+    // [label, document, python's answer before J103-B2 (PyYAML; first line), both runtimes' answer
+    // since J103-B2 (first line), family]
+    const FAMILY = [
+      ['an anchored grant list (the J89-5 finding)', 'extra_stores: &a [g]\n', GRANT, OUTSIDE, 'ruled'],
+      ['an anchored block list', 'extra_stores: &a\n- g\n', GRANT, OUTSIDE, 'ruled'],
+      ['an anchored item', 'extra_stores:\n- &x g\n', GRANT, OUTSIDE, 'ruled'],
+      ['an alias item', 'base: &x g\nextra_stores:\n- *x\n', GRANT, OUTSIDE, 'ruled'],
+      ['an alias item alone (J103-BX)', 'extra_stores:\n- *x\n', 'n/a', OUTSIDE, 'ruled'],
+      ['an aliased list', 'base: &x [g]\nextra_stores: *x\n', GRANT, OUTSIDE, 'ruled'],
+      ['a merge key', 'base: &b\n  extra_stores: [g]\n<<: *b\n', GRANT, OUTSIDE, 'ruled'],
+      ['a flow merge key', '<<: {extra_stores: [g]}\n', GRANT, OUTSIDE, 'ruled'],
+      ['a !!str item', 'extra_stores:\n- !!str g\n', GRANT, OUTSIDE, 'ruled'],
+      ['a !!seq list', 'extra_stores: !!seq [g]\n', GRANT, OUTSIDE, 'ruled'],
+      ['a !!map root', '!!map\nextra_stores: [g]\n', GRANT, OUTSIDE, 'ruled'],
+      ['a %YAML directive', '%YAML 1.1\n---\nextra_stores: [g]\n', GRANT, MAPPING, 'ruled'],
+      ['a %TAG directive', '%TAG !e! tag:yaml.org,2002:\n---\nextra_stores: !e!seq [g]\n', GRANT, MAPPING, 'ruled'],
+      ['a document end marker', 'extra_stores: [g]\n...\n', GRANT, NOT_ROOT(2), 'ruled'],
+      ['a document on the start line', '--- {extra_stores: [g]}\n', GRANT, OUTSIDE, 'ruled'],
+      ['a flow mapping document', '{extra_stores: [g]}\n', GRANT, MAPPING, 'ruled'],
+      ['a flow mapping under another key', 'x: {a: 1}\nextra_stores: [g]\n', GRANT, INVALID('a flow mapping is outside this reader'), 'ruled'],
+      ['a nested mapping under another key', 'x:\n  a: 1\nextra_stores: [g]\n', GRANT, NOT_ROOT(2), 'ruled'],
+      ['a double-quoted \\x escape', 'extra_stores: ["\\x67"]\n', GRANT, ESCAPE, 'ruled'],
+      ['a double-quoted \\u escape', 'extra_stores: ["\\u0067"]\n', GRANT, ESCAPE, 'ruled'],
+      ['a flow sequence over three lines', 'extra_stores: [\n  g\n]\n', GRANT, INVALID('an unterminated flow sequence'), 'ruled'],
+      ['a double-quoted key', '"extra_stores": [g]\n', GRANT, MAPPING, 'ruled'],
+      ['a single-quoted key', "'extra_stores': [g]\n", GRANT, MAPPING, 'ruled'],
+      ['an explicit key', '? extra_stores\n: [g]\n', GRANT, MAPPING, 'ruled'],
+      ['a comment right after the closing bracket', 'extra_stores: [g]#c\n', GRANT, INVALID('an unterminated flow sequence'), 'ruled'],
+      ['a byte order mark', '\ufeffextra_stores: [g]\n', GRANT, MAPPING, 'ruled'],
+      ['a trailing comma in a flow sequence', 'extra_stores: [g, ]\n', GRANT, NOT_A_LIST, 'ruled'],
+      ['a block item on the next line', 'extra_stores:\n-\n  g\n', GRANT, INVALID('a null item in a block sequence is outside this reader'), 'ruled'],
+      ['a folded scalar item', 'extra_stores:\n- >-\n  g\n', GRANT, NOT_ROOT(3), 'ruled'],
+      // Both refuse, in different sentences (or, for `\t`, after reading a different path).
+      ['a !!str int item', 'extra_stores:\n- !!str 3\n', MISSING('3'), OUTSIDE, 'ruled'],
+      ['a local tag', 'extra_stores: !foo [g]\n', INVALID("could not determine a constructor for the tag '!foo'"), OUTSIDE, 'ruled'],
+      ['a second document', 'extra_stores: [g]\n---\nother: 1\n', INVALID('expected a single document in the stream'), NOT_ROOT(2), 'ruled'],
+      ['a literal block scalar item', 'extra_stores:\n- |\n  g\n', `MemoryValidationError: granted store does not exist: ${G}`, NOT_ROOT(3), 'ruled'],
+      ['a literal block scalar value', 'extra_stores: |\n  g\n', NOT_A_LIST, NOT_ROOT(2), 'ruled'],
+      ['a double-quoted \\t escape', 'extra_stores:\n- "g\\t"\n', MISSING('g\t'), ESCAPE, 'ruled'],
+      ['a plain item over two lines', 'extra_stores:\n- g\n  h\n', MISSING('g h'), NOT_ROOT(3), 'ruled'],
+      ['a !!binary item', 'extra_stores:\n- !!binary Zw==\n', NOT_A_LIST, OUTSIDE, 'ruled'],
+      ['a list as a key', '[a]: 1\nextra_stores: [g]\n', INVALID('while constructing a mapping'), MAPPING, 'ruled'],
+      ['an empty flow item', 'extra_stores: [, g]\n', INVALID('while parsing a flow node'), NOT_A_LIST, 'ruled'],
+      ['a nested flow sequence', 'extra_stores: [[g]]\n', NOT_A_LIST, INVALID('a nested sequence is outside this reader'), 'ruled'],
+      ['a nested block sequence', 'extra_stores:\n- - g\n', NOT_A_LIST, INVALID('a nested sequence is outside this reader'), 'ruled'],
+      // Node's answer before J103-B2: `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path'
+      // must be a string, Uint8Array, or URL without null bytes.` (out of `pyResolve`).
+      ['a NUL character', 'extra_stores: [g\u0000]\n', INVALID('unacceptable character #x0000: special characters are not allowed'), NOT_A_LIST, 'ruled'],
+      // J89-5d (ruled: a crash is a bug): seven documents where CPython raised out of `load_grants`
+      // what it never caught. Python now refuses each by name, `invalid memory config <path>:
+      // <reason>`: a value PyYAML resolves but cannot construct with CPython's own reason, nesting
+      // past CPython's limit with a fixed one, and a decoded NUL as a list that is not of paths.
+      // Where node grants, python refuses a document PyYAML cannot construct: this family. Where
+      // node also refuses (the timestamp item, the NUL, the deep sequence) the outcome bit agrees
+      // and the sentences differ: this family's wording. Red against 053569d5's python (raised).
+      ['an impossible date under another key', 'k: 2001-02-30\nextra_stores: [g]\n', INVALID('day is out of range for month'), GRANT, 'ruled'],
+      ['an impossible date as a key', '2001-02-30: x\nextra_stores: [g]\n', INVALID('day is out of range for month'), GRANT, 'ruled'],
+      ['an impossible hour', 'k: 2001-02-03 25:00:00\nextra_stores: [g]\n', INVALID('hour must be in 0..23'), GRANT, 'ruled'],
+      ['an int of 5000 digits', `k: ${'9'.repeat(5000)}\nextra_stores: [g]\n`, INVALID('Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit'), GRANT, 'ruled'],
+      ['an impossible date as a grant', 'extra_stores:\n- 2001-02-30\n', INVALID('day is out of range for month'), NOT_A_LIST, 'ruled'],
+      ['a decoded NUL in a grant', 'extra_stores: ["a\\0b"]\n', NOT_A_LIST, ESCAPE, 'ruled'],
+      ['a flow sequence 1000 deep', `extra_stores: ${'['.repeat(1000)}${']'.repeat(1000)}\n`, INVALID('the document is nested too deeply to read'), INVALID('a nested sequence is outside this reader'), 'ruled'],
+      // J103-BX (J103-BR M3). WAS, J103-B2 to J103-BX, the reader READ several of the documents
+      // above as a different path (the fourth column then: `&x g`, `*x`, `!!str g`, `gt`, `x67`,
+      // `u0067`, `a0b`, `- g`), failing closed only because that directory rarely exists. Each is
+      // refused now. These rows add the no-break space after `-` (WAS granted: `\s` matched it),
+      // an anchor under an unrelated key, and the escapes the reader still decodes as YAML does.
+      ['a no-break space after an item\'s dash', 'extra_stores:\n-\u00a0g\n', 'n/a', NOT_ROOT(2), 'ruled'],
+      ['a no-break space as an item\'s indent', 'extra_stores:\n\u00a0- g\n', 'n/a', NOT_ROOT(2), 'ruled'],
+      ['an anchor under another key', 'base: &x a\nextra_stores: [g]\n', 'n/a', OUTSIDE, 'ruled'],
+      ['a \\/ escape, read as /', 'extra_stores: ["g\\/h"]\n', 'n/a', MISSING('g/h'), 'ruled'],
+      ['a \\\\ escape, read as \\', 'extra_stores: ["g\\\\h"]\n', 'n/a', MISSING('g\\h'), 'ruled'],
+      ['a \\" escape, read as "', 'extra_stores: ["g\\"h"]\n', 'n/a', MISSING('g"h'), 'ruled'],
+      ['an escaped space, read as a space', 'extra_stores: ["g\\ h"]\n', 'n/a', MISSING('g h'), 'ruled'],
+      ['a \\n escape', 'extra_stores: ["g\\nh"]\n', 'n/a', ESCAPE, 'ruled'],
+    ];
+    // A literal compares the first line (the third column's PyYAML diagnostics carried a rendered
+    // snippet below it; Node's raw NUL message was cut before the path it quotes).
+    const head = (text) => text.split('\n')[0].split(' Received ')[0];
+    const beds = { py: [], node: [] };
+    FAMILY.forEach(([, text], k) => {
+      for (const side of ['py', 'node']) {
+        const bed = join(scratch, 'j895b-config', side, String(k));
+        materialise(bed, merge(storeSpec('.bantamkit/memory'), { dirs: ['.bantamkit/g'] }));
+        writeFileSync(join(bed, '.bantamkit', 'config.yaml'), text);
+        beds[side].push(bed);
+      }
+    });
+    const pyAll = ctx.runPython(REF, {
+      op: 'grants',
+      stores: beds.py.map((bed) => b64(join(bed, '.bantamkit', 'memory'))),
+    }, { HOME: join(scratch, 'probe-home'), BANTAMKIT_MEMORY_DIR: '' }).grants;
+    const rendered = { py: [], node: [] };
+    FAMILY.forEach(([label], k) => {
+      const py = scrub(Array.isArray(pyAll[k]) ? `grants: ${pyAll[k].map(unb64).join(' | ')}` : answer(pyAll[k]), beds.py[k]);
+      let nd;
+      try {
+        nd = `grants: ${layers.loadGrants(join(beds.node[k], '.bantamkit', 'memory')).join(' | ')}`;
+      } catch (e) {
+        nd = `${e?.name}: ${e?.message}`;
+      }
+      nd = scrub(nd, beds.node[k]);
+      rendered.py.push(head(py));
+      rendered.node.push(head(nd));
+      cases.push({
+        name: `J103-B2 config family, one reader: ${label}`,
+        kind: 'string',
+        expected: py,
+        actual: nd,
+      });
+    });
+    for (const [side, who] of [['py', 'python'], ['node', 'node']]) {
+      cases.push({
+        name: `LITERAL: J103-B2 ${who}: load_grants over the config family, every answer`,
+        kind: 'json',
+        expected: FAMILY.map((row) => [row[0], row[3]]),
+        actual: FAMILY.map((row, k) => [row[0], rendered[side][k]]),
+      });
+    }
+    notes.push(`J103-B2: ${FAMILY.length} config documents outside the reader's language, each compared (one reader since R5); per-side literals`);
+
+    // J103-BX (J103-BR m6): the `bantamkit_status` condition for a config broken after start,
+    // compared byte for byte. The decision and the key are `layers.ts`'s `grantsCondition`
+    // (compiled for Python); each side's status surface (`status.ts` `grantsCondition`,
+    // `mcpserver._grants_condition`) only reads its memory's binding. A layered memory is bound on
+    // a valid config, the config is replaced by the family's document, the condition is asked.
+    // WAS: the decision and the key literal written in each status module, compared by no case.
+    const status = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'mcp', 'status.js')).href);
+    const cbeds = { py: [], node: [] };
+    const docs = [['a valid config', 'extra_stores: []\n'], ...FAMILY.map((row) => [row[0], row[1]])];
+    docs.forEach(([, text], k) => {
+      for (const side of ['py', 'node']) {
+        const bed = join(scratch, 'j103-bx-condition', side, String(k));
+        materialise(bed, merge(storeSpec('.bantamkit/memory'), { dirs: ['.bantamkit/g'] }));
+        writeFileSync(join(bed, '.bantamkit', 'config.yaml'), 'extra_stores: []\n');
+        cbeds[side].push(bed);
+      }
+    });
+    const pyCond = ctx.runPython(REF, {
+      op: 'grants_condition',
+      starts: cbeds.py.map(b64),
+      configs: docs.map(([, text]) => b64(text)),
+    }, { HOME: join(scratch, 'probe-home'), BANTAMKIT_MEMORY_DIR: '' }).conditions;
+    const condText = (c, bed) =>
+      c === null ? 'no condition' : c.error ? scrub(answer(c), bed) : `${unb64(c.key)}: ${scrub(unb64(c.sentence), bed)}`;
+    const said = { py: [], node: [] };
+    docs.forEach(([label, text], k) => {
+      const py = condText(pyCond[k], cbeds.py[k]);
+      let nd;
+      try {
+        const memory = mod.Memory.layered(cbeds.node[k]);
+        writeFileSync(join(cbeds.node[k], '.bantamkit', 'config.yaml'), text);
+        const c = status.grantsCondition(memory);
+        nd = c === null ? 'no condition' : `${c.key}: ${scrub(c.sentence, cbeds.node[k])}`;
+      } catch (e) {
+        nd = scrub(`${e?.name}: ${e?.message}`, cbeds.node[k]);
+      }
+      said.py.push(py);
+      said.node.push(nd);
+      cases.push({ name: `J103-BX status condition, a config broken after start: ${label}`, kind: 'string', expected: py, actual: nd });
+    });
+    // The literal: the key and the sentence around the reader's own refusal (the family's fourth
+    // column, `MemoryValidationError: ` dropped), per side; a grant the config names that does
+    // not exist is the reader's refusal too.
+    const NOTICE = (refusal) =>
+      "memory-grants-refused: bantamkit refuses this project's memory grants config, so the MCP server cannot " +
+      `start with it and prompts get no recalled memory until it is fixed: ${refusal}`;
+    const wantCond = docs.map(([label], k) => {
+      if (k === 0) return [label, 'no condition'];
+      const row = FAMILY[k - 1][3];
+      return [label, row.startsWith('grants: ') ? 'no condition' : NOTICE(row.replace(/^MemoryValidationError: /, ''))];
+    });
+    for (const [side, who] of [['py', 'python'], ['node', 'node']]) {
+      cases.push({
+        name: `LITERAL: J103-BX ${who}: the status condition over the config family, every answer`,
+        kind: 'json',
+        expected: wantCond,
+        actual: docs.map(([label], k) => [label, said[side][k]]),
+      });
+    }
+    notes.push(`J103-BX: the status condition over ${docs.length} configs broken after start, compared; per-side literals`);
+  }
+
+  {
+    // #316 G3 (J89-1): memory/layers's constants and pure functions, compared directly.
+    const g3 = await g3Cases(ctx, 'layers');
+    cases.push(...g3.cases);
+    notes.push(...g3.notes);
+  }
+  {
+    // #316 G3 (J89-1): memory/native's constants and pure functions, compared directly.
+    const g3 = await g3Cases(ctx, 'native');
+    cases.push(...g3.cases);
+    notes.push(...g3.notes);
+  }
   return { cases, notes };
 }

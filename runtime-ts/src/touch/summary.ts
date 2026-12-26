@@ -10,6 +10,7 @@
 import { parseTs } from '../memory/usage.js';
 import { cmpCodepoint } from '../pysem.js';
 import type { Row } from '../storage/logsegment.js';
+import { oneLine } from '../textutil.js';
 
 export const SUMMARY_MAX = 600;
 export const SUMMARY_COMMIT_GRACE_S = 1800;
@@ -21,14 +22,21 @@ const TOUCH = new Set(['read', 'edit', 'write']);
 const EDIT = new Set(['edit', 'write']);
 const HEAD = '[bantamkit touch]';
 
-/** At most `max` BYTES of UTF-8, never split inside a character (`hookadapter.capBytes`). */
+/**
+ * At most `max` BYTES of UTF-8, never split inside a character (`hookadapter.capBytes`). Owner
+ * ruling 2026-12-04 Q8 (J95-1B's S5): never throws on a lone surrogate, which encodes as U+FFFD
+ * (EF BF BD), as `Buffer.from` writes it.
+ */
 export function capBytes(text: string, max: number): string {
   const buf = Buffer.from(String(text), 'utf8');
   if (buf.length <= max) return String(text);
   let end = max;
-  while (end > 0 && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1; // back off a continuation byte
+  // Back off a continuation byte (10xxxxxx, 0x80-0xBF; spelled as a range: crabpot lowers no `&`).
+  while (end > 0 && isContinuation(buf[end] ?? 0)) end -= 1;
   return buf.subarray(0, end).toString('utf8');
 }
+
+const isContinuation = (b: number): boolean => b >= 0x80 && b < 0xc0;
 
 export function ageText(seconds: number): string {
   const s = Math.max(0, Number(seconds));
@@ -70,8 +78,15 @@ function edited(rows: readonly Touch[]): string[] {
     if (EDIT.has(r.op)) keyed.push([seqOf(r['seq']) ?? -1, i, r.path]);
   });
   keyed.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+  // J95-1C: first appearance kept through a Set (the same SameValueZero test `includes` makes),
+  // not a scan of `out` per row: generated, the scan was quadratic over a long log.
   const out: string[] = [];
-  for (const [, , p] of keyed) if (!out.includes(p)) out.push(p);
+  const seen = new Set<string>();
+  for (const [, , p] of keyed) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    out.push(p);
+  }
   return out;
 }
 
@@ -110,7 +125,11 @@ export function lastSessionLine(
   if (ts.length === 0) return ''; // commits but no stamped touch row: there is no session to date
   let last = ts[0]!.ts;
   for (const r of ts) if (r.ts > last) last = r.ts;
-  const age = ageText((parseTs(now) - parseTs(last)) / 1000);
+  // Owner ruling 2026-12-04 Q10 (J95-1B's S4): a `now` that is not a ledger stamp is refused,
+  // where the reference refused it (`usage._parse`'s ValueError; a RangeError is one in Python).
+  const nowMs = parseTs(now);
+  if (Number.isNaN(nowMs)) throw new RangeError(`not a ledger timestamp: ${JSON.stringify(now)}`);
+  const age = ageText((nowMs - parseTs(last)) / 1000);
   const head = `${HEAD} last session here (${last.slice(0, 10)}, ${age}): `;
   let body =
     ed.length > 0
@@ -121,14 +140,14 @@ export function lastSessionLine(
     body += `; commits: ${subjects}${more(commits.length - SUMMARY_COMMITS)}`;
   }
   if (uncommitted > 0) body += `; uncommitted: ${files(uncommitted)}`;
-  return capBytes(head + body, SUMMARY_MAX);
+  return capBytes(oneLine(head + body), SUMMARY_MAX);
 }
 
 export function compactLine(rows: readonly Row[], session: string, display: (p: string) => string): string {
   const ed = edited(touches(rows).filter((r) => r.session === session));
   if (ed.length === 0) return '';
   const names = ed.slice(0, COMPACT_FILES).map((p) => display(p)).join(', ');
-  return capBytes(`${HEAD} edited in this session before compaction: ${names}${more(ed.length - COMPACT_FILES)}`, SUMMARY_MAX);
+  return capBytes(oneLine(`${HEAD} edited in this session before compaction: ${names}${more(ed.length - COMPACT_FILES)}`), SUMMARY_MAX);
 }
 
 /**

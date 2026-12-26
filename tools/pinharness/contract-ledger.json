@@ -14,7 +14,8 @@
     "3070d9c + L6, the FIRST sweep under the fixed harness, at the 31-claim ledger: PINNED 30, UNPINNED 0, FALSE-PINNED 1, BROKEN 0 -- behaviour 25/26 (96%), prose 5/5 (100%), overall 30/31. THE 31/31 THIS FILE CARRIED BEFORE WAS NOT WHAT IT WAS REPORTED TO BE and is not cited anywhere: it was '31 hand-written mutations each turned >=1 node red', measured by a harness that related no killer to its claim. B16 read FALSE-PINNED; on inspection the cause was an inventory error in its own pin list and not a false pinning (see its note).",
     "8cd6078 + L6 (799 nodes: 799 passed, 2 xfailed) with the 34-claim ledger, measured not asserted: behaviour 29/29 (100%), prose 5/5 (100%), overall 34/34 -- PINNED 34, UNPINNED 0, FALSE-PINNED 0, BROKEN 0. READ THIS AS THE NARROW THING: 34 mutations each turned a node the claim NAMED red, with the naming done by hand. The 31/31 this file used to carry is WITHDRAWN and is not the same measurement -- it was '31 mutations each turned >=0 nodes red' under `pinned = rc != 0`. The honest trajectory is 31/31 (meaningless) -> 30/31 (first honest sweep, B16 FALSE-PINNED) -> 34/34 (B16's pin list corrected on inspection of the node's own docstring, and N11/N12/N13 added by this unit). That the number came back to 100% is the WEAKER half of that sentence and the record says so: `pins` is author-chosen and B16 is a documented instance of the discipline being applied after the measurement. Calibration at HEAD (calibration-head.json), which is what licenses believing any of it: CAL-HEAD-RED PINNED, CAL-HEAD-GREEN UNPINNED, both as expected. Record: docs/eval-data/2026-08-14-contract-claim-pinning-remeasured.md.",
     "6b22889 + L7 (802 collected: 800 passed, 2 xfailed) with the 35-claim ledger, measured not asserted: behaviour 30/30 (100%), prose 5/5 (100%), overall 35/35 -- PINNED 35, UNPINNED 0, FALSE-PINNED 0, BROKEN 0. N14 landed PINNED at 1/1 named killers, and all 34 pre-existing claims are still PINNED. THE DENOMINATOR GREW BECAUSE A DEFECT WAS FIXED, NOT BECAUSE THE COUNTER GOT LOOSER: N14 is L5's M1, the RB-P18 reader that shipped outside __all__. The 34/34 at 8cd6078 stands exactly as L6 measured it and is not restated here, and the caveat travels with both numbers unchanged -- `pins` is AUTHOR-CHOSEN and B16 is a documented instance of the discipline being applied after the measurement, because nothing in this sweep changed how `pins` is chosen. `of which NAMED` re-reproduces unchanged: N01 1/8, N02 1/3, N03 1/4, B10 1/6. Calibration at HEAD, which is what licenses reading any of it: CAL-HEAD-RED PINNED, CAL-HEAD-GREEN UNPINNED, both known answers returned. Also measured and filed rather than reported as a feature: of the 67 pins across 35 claims exactly ONE is a family PREFIX (B01's `test_closed_pipe_`, matching 5 nodes), because assert_pins_exist matches with `pin in node`. Record: docs/eval-data/2026-08-14-l7-closure-residuals.md.",
-    "4122a60 + L7, RE-SWEPT after RB-P35 changed a shipped sentence and re-aimed a node (800 passed, 2 xfailed), 35-claim ledger: behaviour 30/30 (100%), prose 5/5 (100%), overall 35/35 -- PINNED 35, UNPINNED 0, FALSE-PINNED 0, BROKEN 0, unchanged from the 6b22889 sweep. Calibration at this HEAD: CAL-HEAD-RED PINNED, CAL-HEAD-GREEN UNPINNED. RB-P35 itself is NOT in this ledger and the 35 is not evidence about it: the corrected contract sentence is PROSE, and reversing it back to 'exits 120' turns no node red. That is L5's I2 with a worked example, not an exception to it, and it is filed at RB-P35 in docs/eval.md rather than counted here."
+    "4122a60 + L7, RE-SWEPT after RB-P35 changed a shipped sentence and re-aimed a node (800 passed, 2 xfailed), 35-claim ledger: behaviour 30/30 (100%), prose 5/5 (100%), overall 35/35 -- PINNED 35, UNPINNED 0, FALSE-PINNED 0, BROKEN 0, unchanged from the 6b22889 sweep. Calibration at this HEAD: CAL-HEAD-RED PINNED, CAL-HEAD-GREEN UNPINNED. RB-P35 itself is NOT in this ledger and the 35 is not evidence about it: the corrected contract sentence is PROSE, and reversing it back to 'exits 120' turns no node red. That is L5's I2 with a worked example, not an exception to it, and it is filed at RB-P35 in docs/eval.md rather than counted here.",
+    "2026-12-26, J105-PT66: the replay's tables and command line moved from criticreplay.py into TypeScript that is compiled to Python, so most claims now name and mutate `runtime-py/src/bantamkit/_generated/critic*.py`, which is what pytest runs; the host's parts (the writes, stdout, `summarize`) stay in criticreplay.py. Each anchor moved and each mutation does what it did; `where` still names the Python function a claim was filed against. Regenerate before trusting an anchor: a compiler change can move these."
   ],
   "claims": [
     {
@@ -26,8 +27,8 @@
       "pins": [
         "test_closed_pipe_"
       ],
-      "anchor": "                sys.stdout = _LostStdout(e)\n            else:",
-      "replacement": "                render_failure = str(e)\n                sys.stdout = _LostStdout(e)\n            else:",
+      "anchor": "        return None if gone else str(e)\n",
+      "replacement": "        return str(e)\n",
       "note": "Mutation makes a dead pipe report 5 instead of the earned status. RE-ANCHORED 2026-08-22: job31's W13 replaced the two `except` clauses with one clause plus `_stdout_reader_is_gone`, so the old anchor (which quoted `except (OSError, UnicodeEncodeError)`) matched 0x and the ledger refused to sweep. The MUTATION IS UNCHANGED - it still makes the reader-gone arm invent a render failure; only the text it hangs on moved."
     },
     {
@@ -40,8 +41,8 @@
         "test_a_lost_stdout_raises_on_the_next_write_instead_of_swallowing_it",
         "test_a_lost_pipe_also_raises_on_the_next_write_instead_of_swallowing_it"
       ],
-      "anchor": "                sys.stdout = _LostStdout(e)\n            else:",
-      "replacement": "                sys.stdout = type(\"SilentSink\", (), {\"write\": lambda s, t: len(t), \"flush\": lambda s: None})()\n            else:",
+      "anchor": "        sys.stdout = _LostStdout(e)\n",
+      "replacement": "        sys.stdout = type(\"SilentSink\", (), {\"write\": lambda s, t: len(t), \"flush\": lambda s: None})() if gone else _LostStdout(e)\n",
       "note": "K4 I6: this scored 748/748 at 3981efd. RE-ANCHORED 2026-08-22, same cause as B01. The mutation still swaps the lost-stdout sentinel for a sink that silently swallows, which is the one behaviour RB-P33 says is unavailable."
     },
     {
@@ -53,8 +54,8 @@
       "pins": [
         "test_a_closed_stdout_does_not_turn_a_measured_run_into_a_refusal"
       ],
-      "anchor": "        render_failure = \"fd 1 was not open when this process started\"",
-      "replacement": "        pass  # mutation: the state is read and then dropped",
+      "anchor": "        return \"fd 1 was not open when this process started\"\n",
+      "replacement": "        return None  # mutation: the state is read and then dropped\n",
       "note": "The cell RB-P31's own filed attack direction would not have closed."
     },
     {
@@ -70,8 +71,8 @@
         "test_the_hatch_does_not_suppress_a_render_failure_from_a_dead_fd",
         "test_the_render_failure_status_outranks_the_unwritable_summary_status"
       ],
-      "anchor": "        except (OSError, UnicodeEncodeError) as e:",
-      "replacement": "        except UnicodeEncodeError as e:",
+      "anchor": "    except (OSError, UnicodeEncodeError) as e:\n",
+      "replacement": "    except UnicodeEncodeError as e:\n",
       "note": "Drops OSError from the arm: the RB-P31 case regresses to 1/120."
     },
     {
@@ -85,8 +86,8 @@
         "test_the_hatch_does_not_suppress_a_render_failure_from_a_codec",
         "test_the_render_failure_status_outranks_the_unwritable_summary_from_a_codec"
       ],
-      "anchor": "        except (OSError, UnicodeEncodeError) as e:",
-      "replacement": "        except OSError as e:",
+      "anchor": "    except (OSError, UnicodeEncodeError) as e:\n",
+      "replacement": "    except OSError as e:\n",
       "note": "This is exactly the 3981efd state K4 found: PYTHONIOENCODING=latin-1 -> 1 on a run that measured."
     },
     {
@@ -98,8 +99,8 @@
       "pins": [
         "test_a_non_oserror_at_the_table_write_is_not_downgraded"
       ],
-      "anchor": "        except (OSError, UnicodeEncodeError) as e:",
-      "replacement": "        except Exception as e:",
+      "anchor": "    except (OSError, UnicodeEncodeError) as e:\n",
+      "replacement": "    except Exception as e:\n",
       "note": "Widening laundered a real bug into a contract status."
     },
     {
@@ -111,8 +112,8 @@
       "pins": [
         "test_a_non_unicode_valueerror_at_the_table_write_is_not_downgraded"
       ],
-      "anchor": "        except (OSError, UnicodeEncodeError) as e:",
-      "replacement": "        except (OSError, ValueError) as e:",
+      "anchor": "    except (OSError, UnicodeEncodeError) as e:\n",
+      "replacement": "    except (OSError, ValueError) as e:\n",
       "note": "K4B claims a bare ValueError at the write must still propagate."
     },
     {
@@ -126,12 +127,12 @@
       ],
       "edits": [
         {
-          "anchor": "    table = format_table(summary)\n",
-          "replacement": "    table = None\n"
+          "anchor": "\"formatTable\": lambda summary: format_table(summary),",
+          "replacement": "\"formatTable\": lambda summary: summary,"
         },
         {
-          "anchor": "            print(table)\n",
-          "replacement": "            print(format_table(summary))\n"
+          "anchor": "        print(table)\n",
+          "replacement": "        print(format_table(table))\n"
         }
       ]
     },
@@ -140,13 +141,13 @@
       "kind": "behaviour",
       "claim": "5 OUTRANKS 4: a run that could write neither the summary nor the table reports 5",
       "where": "main, the status ladder",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticcommand.py",
       "pins": [
         "test_the_render_failure_status_outranks_the_unwritable_summary_status",
         "test_the_render_failure_status_outranks_the_unwritable_summary_from_a_codec"
       ],
-      "anchor": "        status = RENDER_FAILURE_EXIT\n    if status:",
-      "replacement": "        status = RENDER_FAILURE_EXIT\n    if write_failure is not None:\n        status = ARTIFACT_WRITE_EXIT\n    if status:",
+      "anchor": "        status = RENDER_FAILURE_EXIT\n",
+      "replacement": "        status = RENDER_FAILURE_EXIT\n    if unwritten is not None:\n        status = ARTIFACT_WRITE_EXIT\n",
       "note": "K4 I2: this scored 748/748 at 3981efd."
     },
     {
@@ -154,25 +155,25 @@
       "kind": "behaviour",
       "claim": "4 OUTRANKS 3: an unwritable summary beats the guard status",
       "where": "main, the status ladder",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticcommand.py",
       "pins": [
         "test_the_write_status_outranks_the_guard_status"
       ],
-      "anchor": "    if write_failure is not None:\n        # Outranks the guard status",
-      "replacement": "    if write_failure is not None and False:\n        # Outranks the guard status"
+      "anchor": "    if unwritten is not None:\n        status = ARTIFACT_WRITE_EXIT\n",
+      "replacement": "    if unwritten is not None and False:\n        status = ARTIFACT_WRITE_EXIT\n"
     },
     {
       "cid": "B11",
       "kind": "behaviour",
       "claim": "--violations-exit-zero cannot suppress 5 — the hatch is an opt-out from 3 alone",
       "where": "main, the status ladder",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticcommand.py",
       "pins": [
         "test_the_hatch_does_not_suppress_a_render_failure_from_a_codec",
         "test_the_hatch_does_not_suppress_a_render_failure_from_a_dead_fd"
       ],
-      "anchor": "        status = RENDER_FAILURE_EXIT\n    if status:",
-      "replacement": "        status = 0 if args.violations_exit_zero else RENDER_FAILURE_EXIT\n    if status:",
+      "anchor": "        status = RENDER_FAILURE_EXIT\n",
+      "replacement": "        status = 0 if _js_get(args, \"violationsExitZero\") else RENDER_FAILURE_EXIT\n",
       "note": "K4 I3: this scored 748/748 at 3981efd AND field-measured 0 on a run whose report went nowhere."
     },
     {
@@ -180,62 +181,62 @@
       "kind": "behaviour",
       "claim": "--violations-exit-zero cannot suppress 4 either",
       "where": "main, the status ladder",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticcommand.py",
       "pins": [
         "test_the_hatch_does_not_suppress_an_unwritable_summary"
       ],
-      "anchor": "        status = ARTIFACT_WRITE_EXIT",
-      "replacement": "        status = 0 if args.violations_exit_zero else ARTIFACT_WRITE_EXIT"
+      "anchor": "        status = ARTIFACT_WRITE_EXIT\n",
+      "replacement": "        status = 0 if _js_get(args, \"violationsExitZero\") else ARTIFACT_WRITE_EXIT\n"
     },
     {
       "cid": "B13",
       "kind": "behaviour",
       "claim": "--replays 0 / --identity-replays 0 are argument-SHAPE rules and report 2",
       "where": "the parser, above main's try",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticcommand.py",
       "pins": [
         "test_every_argument_shape_error_reports_the_same_number",
         "test_every_shape_rule_flag_is_the_usage_status_in_the_field",
         "test_this_modules_own_validation_errors_are_argparses_number",
         "test_cli_rejects_a_replay_count_below_one"
       ],
-      "anchor": "        parser.error(\"--replays and --identity-replays must be >= 1\")",
-      "replacement": "        raise PerturbationError(\"--replays and --identity-replays must be >= 1\")"
+      "anchor": "raise ArgvError(spec, \"--replays and --identity-replays must be >= 1\")\n    for entry in rubric:",
+      "replacement": "raise PerturbationError(\"--replays and --identity-replays must be >= 1\")\n    for entry in rubric:"
     },
     {
       "cid": "B14",
       "kind": "behaviour",
       "claim": "a malformed --rubric spec is a shape rule and reports 2 (RB-P32's four moved cases)",
       "where": "the parser, above main's try",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticcommand.py",
       "pins": [
         "test_every_argument_shape_error_reports_the_same_number",
         "test_every_shape_rule_flag_is_the_usage_status_in_the_field",
         "test_a_malformed_derive_spec_is_refused_from_the_argv_alone"
       ],
-      "anchor": "            parser.error(problem)",
-      "replacement": "            raise PerturbationError(problem)"
+      "anchor": "    for entry in rubric:\n        problem = rubric_arg_shape_problem(entry)\n        if problem is not None:\n            raise ArgvError(spec, problem)\n",
+      "replacement": "    for entry in rubric:\n        problem = rubric_arg_shape_problem(entry)\n        if problem is not None:\n            raise PerturbationError(problem)\n"
     },
     {
       "cid": "B15",
       "kind": "behaviour",
       "claim": "a duplicated --rubric LABEL is a shape rule and reports 2 — K4's C2",
       "where": "the parser, above main's try (K4B's rubric_label_collision_problem)",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticcommand.py",
       "pins": [
         "test_every_argument_shape_error_reports_the_same_number",
         "test_every_shape_rule_flag_is_the_usage_status_in_the_field",
         "test_two_variants_sharing_a_label_are_refused_rather_than_silently_collapsed"
       ],
-      "anchor": "        parser.error(collision)",
-      "replacement": "        pass  # mutation: the collision falls through to guarded_family inside the try"
+      "anchor": "raise ArgvError(spec, collision)\n    return {\"rubric\": rubric, \"manifest\": _js_get(values, \"manifest\"), \"transcripts\": _js_get(values, \"transcripts\"), \"tasks\": tasks if len(tasks)",
+      "replacement": "pass  # mutation: the collision falls through to guarded_family\n    return {\"rubric\": rubric, \"manifest\": _js_get(values, \"manifest\"), \"transcripts\": _js_get(values, \"transcripts\"), \"tasks\": tasks if len(tasks)"
     },
     {
       "cid": "B16",
       "kind": "behaviour",
       "claim": "a WORLD-dependent failure stays 1: --rubric naming a missing file is not a usage error",
       "where": "parse_rubric_arg",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticvariants.py",
       "pins": [
         "test_every_argument_shape_error_reports_the_same_number",
         "test_a_refusal_exits_one_in_a_real_shell",
@@ -243,8 +244,8 @@
         "test_no_sentence_about_the_usage_status_claims_all_of_this_modules_validations",
         "test_every_shape_rule_flag_is_the_usage_status_in_the_field"
       ],
-      "anchor": "raise PerturbationError(f\"rubric not found: {spec}\")",
-      "replacement": "raise SystemExit(USAGE_EXIT)",
+      "anchor": "raise PerturbationError(\"rubric not found: \" + spec)\n",
+      "replacement": "raise SystemExit(2)\n",
       "note": "K4 I4: moving a world-dependent rule to 2 scored 748/748 at 3981efd. PIN LIST CORRECTED 2026-08-14 (L6), AND THE HARNESS IS WHAT CAUGHT IT. On the first sweep under the new rules this claim read FALSE-PINNED: its only killer was test_every_shape_rule_flag_is_the_usage_status_in_the_field, which the first pin list did not name. Inspected rather than waved through -- that node's _world_rule_field_cases carries `--rubric a=<a path that is not there>` as its load-bearing member and its docstring cites K4's I4, which is this claim's own note. It is entitled to pin this and the omission was an inventory error. This is also the loophole 2026-08-14-pinning-harness-false-positives.md names: nothing stops an author reading the killers and writing them in. The defence here is that the node's own docstring names the case, and the correction is recorded rather than made silently."
     },
     {
@@ -268,8 +269,9 @@
           "replacement": "parsing finishes, 1 after\" is false (the parser's own error hook is called after"
         },
         {
-          "anchor": "  {USAGE_EXIT}  the command line itself is wrong and no run was attempted. Two sources,",
-          "replacement": "  {USAGE_EXIT}  usage error (argparse's number, including this module's own validations). Two sources,"
+          "anchor": "the command line itself is wrong and no run was attempted. Two sources,",
+          "replacement": "usage error (argparse's number, including this module's own validations). Two sources,",
+          "path": "runtime-py/src/bantamkit/_generated/critictable.py"
         }
       ],
       "note": "MEASURED UNPINNED at 3981efd by this harness. K4B claims a pure RENAME is now a control that stays green by design (the set is AST-derived), and that the full attack - rename plus a restored false epilog claim - is red. This tests the full attack."
@@ -279,12 +281,12 @@
       "kind": "prose",
       "claim": "the shape-rule roster in the epilog names exactly the rules the code has",
       "where": "_EXIT_CONTRACT, 'shape rules (exact set):'",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/critictable.py",
       "pins": [
         "test_the_usage_status_names_exactly_the_shape_rules_the_code_has"
       ],
-      "anchor": "\n     shape rules (exact set): --identity-replays --replays --rubric",
-      "replacement": "\n     shape rules (exact set): --identity-replays --replays",
+      "anchor": "shape rules (exact set): --identity-replays --replays --rubric",
+      "replacement": "shape rules (exact set): --identity-replays --replays",
       "note": "Drop a flag from the roster: the derivation node should notice."
     },
     {
@@ -304,7 +306,7 @@
       "kind": "prose",
       "claim": "the epilog discloses the four cases RB-P32 moved from 1 to 2",
       "where": "_EXIT_CONTRACT, the CHANGED IN RB-P32 paragraph",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/critictable.py",
       "pins": [
         "test_the_epilog_discloses_the_behaviour_change_with_the_count_the_field_record_measured"
       ],
@@ -328,12 +330,12 @@
       "kind": "behaviour",
       "claim": "a §7 comparison's report distinguishes a near-total separation from a mixed cell without the reader subtracting the two fractions himself (RB-P16, CLOSED 2026-08-14)",
       "where": "_compare, the `effect` key it ships beside every verdict",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticstats.py",
       "pins": [
         "test_OUTSIDE_pytest_a_fresh_runs_verdict_carries_its_effect_size"
       ],
-      "anchor": "        \"effect\": _effect(a, b, rows_a, rows_b, family),",
-      "replacement": "        # mutation (RB-P16): the band stops carrying its size again\n        \"effect\": {\"delta_passed\": 0, \"delta_rate\": 0.0, \"sign\": 0, \"leads\": None,\n                   \"points_from_separation\": 0, \"disagreeing_points\": 0,\n                   \"a_only\": [], \"b_only\": []},",
+      "anchor": "\"effect\": _effect_of__typed(a, b, rows_a, rows_b, family),",
+      "replacement": "\"effect\": {\"delta_passed\": 0, \"delta_rate\": 0.0, \"sign\": 0, \"leads\": None, \"points_from_separation\": 0, \"disagreeing_points\": 0, \"a_only\": [], \"b_only\": []},",
       "note": "RE-AIMED 2026-08-14 by L2, exactly as this entry's previous note required: the fix reports the gap from `_compare`, not from inside `_separation`, so the old anchor (which sat in `_separation`) would have been inert against it. The mutation above returns a CONSTANT effect — the shape stays valid, so nothing crashes; only the content stops varying, which is precisely the pre-fix state. Killed by the committed-rows node (test_the_inconclusive_band_reports_something_a_reader_can_tell_from_noise, no longer an xfail) AND by the fresh-run node test_a_fresh_runs_verdict_carries_its_effect_size_in_the_summary_and_in_the_table. The second one is the load-bearing pin: L1's structural finding is that a node reading only committed artifacts can never go red under mutation, so the pin has to run the shipped code today. Field measurement, not the suite: docs/eval-data/2026-08-14-rbp16-effect-size-report.md. OUT OF PROCESS SINCE L6 (2026-08-14): the load-bearing pin is now test_OUTSIDE_pytest_a_fresh_runs_verdict_carries_its_effect_size, which starts a real interpreter through /bin/sh with no PYTEST_* in its environment. The two in-process nodes above stay as regression guards and are NOT the pin -- measured: they are green under a patch that makes this report constant in the field."
     },
     {
@@ -341,12 +343,12 @@
       "kind": "behaviour",
       "claim": "the `rubric_ref` a run records resolves, from this repository alone, back to the rubric the critic read (RB-P17, CLOSED 2026-08-14)",
       "where": "parse_rubric_arg, the ref it records: the git branch used to store `ref` and drop the path",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticvariants.py",
       "pins": [
         "test_OUTSIDE_pytest_a_fresh_runs_rubric_ref_resolves_from_this_repo"
       ],
-      "anchor": "        _, ref, path = spec.split(\":\", 2)\n        raw = _git_show(ref, path)\n    else:",
-      "replacement": "        _, ref, path = spec.split(\":\", 2)\n        raw = _git_show(ref, path)\n        # mutation (RB-P17): the recorded ref names a commit and not a file again\n        return RubricVariant(label=label, spec=spec, ref=ref,\n                             rubric=_parse_rubric(raw, spec), sha256=sha256_text(raw))\n    else:",
+      "anchor": "def _parse_rubric_arg__typed(arg):\n    problem = _rubric_arg_shape_problem__typed(arg)\n    if problem is not None:\n        raise PerturbationError(problem)\n    label, given = _cut_label__typed(arg)\n    spec = given\n    if (spec.startswith(\"derive:\") if type(spec) is str else _js_m_startsWith(spec, \"derive:\")):\n        rubric, manifest_sha256 = _derive_rubric(spec)\n        return RubricVariant(label, spec, spec, rubric, \"\", manifest_sha256)\n    raw = _read_git__typed(spec) if spec.startswith(\"git:\") else _read_rubric_file(spec)\n    return RubricVariant(label, spec, spec, parse_rubric(raw, spec), sha256_text(raw))",
+      "replacement": "def _parse_rubric_arg__typed(arg):\n    problem = _rubric_arg_shape_problem__typed(arg)\n    if problem is not None:\n        raise PerturbationError(problem)\n    label, given = _cut_label__typed(arg)\n    spec = given\n    if (spec.startswith(\"derive:\") if type(spec) is str else _js_m_startsWith(spec, \"derive:\")):\n        rubric, manifest_sha256 = _derive_rubric(spec)\n        return RubricVariant(label, spec, spec, rubric, \"\", manifest_sha256)\n    raw = _read_git__typed(spec) if spec.startswith(\"git:\") else _read_rubric_file(spec)\n    return RubricVariant(label, spec, spec.split(\":\", 2)[1] if spec.startswith(\"git:\") else spec, parse_rubric(raw, spec), sha256_text(raw))",
       "note": "RE-AIMED 2026-08-14 by L3, for exactly the reason this entry's previous note gave. UNPINNED at b496856 because the node L1 filed (test_every_rubric_ref_in_a_committed_summary_resolves_from_this_repo) reads COMMITTED artifacts, which by invariant are never regenerated, so no source mutation can turn it red — and it is STILL xfail after the fix, permanently, because the four unresolvable refs are frozen into the historical record. The pin is a FRESH-RUN node: test_a_fresh_runs_rubric_ref_resolves_from_this_repo_back_to_the_rubric_it_recorded, which runs the shipped code today and resolves the ref it recorded by an independent reader that never calls parse_rubric_arg. The mutation above restores the pre-fix `source = ref`: the row says `d2f78b7`, a commit and not a file, and the resolver cannot recover the bytes. Field measurement, not the suite: docs/eval-data/2026-08-14-rbp17-provenance-resolution.md. OUT OF PROCESS SINCE L6 (2026-08-14): the pin is now test_OUTSIDE_pytest_a_fresh_runs_rubric_ref_resolves_from_this_repo. The in-process fresh-run node stays as a regression guard and is NOT the pin."
     },
     {
@@ -354,12 +356,12 @@
       "kind": "behaviour",
       "claim": "`payload_sha256` names one serialization, and a second column names the canonical one — so two records can be compared without either being reinterpreted (RB-P18)",
       "where": "_payload_shas, the sort_keys=True call behind payload_canonical_sha256",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticverdict.py",
       "pins": [
         "test_OUTSIDE_pytest_a_fresh_run_reproduces_both_frozen_payload_recipes"
       ],
-      "anchor": "        sha256_text(json.dumps(payload, ensure_ascii=False, sort_keys=True)),\n",
-      "replacement": "        # mutation (RB-P18): the canonical column stops being canonical\n        sha256_text(json.dumps(payload, ensure_ascii=False)),\n",
+      "anchor": "cv_payload_text(payload, True)",
+      "replacement": "cv_payload_text(payload, False)",
       "note": "UNPINNED at b496856 through 9ed1886, and it had to be: L1's node reads only COMMITTED artifacts, so no source mutation can turn it red. Re-aimed at a FRESH-run node (L4, 2026-08-14). MEASURED, NOT ASSERTED, and the filing is wrong: the bar and SA3 disagree on every one of the six committed (variant, seed) cells at an identical rendered prompt, seed, model and score, but the two recipes do NOT serialize different dicts. They serialize the SAME dict; SA3 passed sort_keys=True and the bar did not. So the fix is NOT the filed 'version the field name' -- that would make permanent, in the schema, a difference canonicalisation removes -- it is a second column under the canonical recipe. sort_keys is not chosen for taste: it is the only key-order-independent form of the same call AND it is already a committed value, so payload_canonical_sha256 reproduces SA3's frozen shas bit for bit and the fix reaches BACKWARD into the frozen record. Killed by test_a_fresh_run_reproduces_both_frozen_payload_recipes_from_one_request, which issues ONE request today and lands on BOTH frozen families at once; under the mutation the canonical column equals the insertion-order one and is not SA3's value. Additive: payload_sha256 keeps its name, its recipe and its value, which is what 1280 committed occurrences already mean, so the f8404ab byte-identity floor still restores exactly. OUT OF PROCESS SINCE L6 (2026-08-14): the pin is now test_OUTSIDE_pytest_a_fresh_run_reproduces_both_frozen_payload_recipes, which issues the one request from rbp18_payload_probe.py in a process with no pytest in it. The in-process node stays as a regression guard and is NOT the pin."
     },
     {
@@ -367,14 +369,14 @@
       "kind": "behaviour",
       "claim": "the PRINTED report carries the effect beside the verdict it belongs to, not only the summary dict a reader may never open (RB-P16)",
       "where": "format_table, the `    effect: ` continuation under every Pairwise row",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/critictable.py",
       "pins": [
         "test_OUTSIDE_pytest_a_fresh_runs_verdict_carries_its_effect_size",
         "test_a_fresh_runs_verdict_carries_its_effect_size_in_the_summary_and_in_the_table",
         "test_the_rbp16_additions_the_floor_strips_are_present_and_loaded"
       ],
-      "anchor": "            lines.append(_format_effect(comparison[\"effect\"], comparison[\"family_size\"]))",
-      "replacement": "            # mutation (RB-P16): the summary knows and the reader does not\n            _format_effect(comparison[\"effect\"], comparison[\"family_size\"])",
+      "anchor": "lines.append(_js_v6)\n",
+      "replacement": "pass  # mutation (RB-P16): the summary knows and the reader does not\n",
       "note": "A summary key nobody renders is not a report anyone gets — the field record reads this off real stdout (effect_lines 0 -> 3 on E1). The mutation still CALLS `_format_effect`, so a node that only checked the function exists would stay green; only a node that reads the table goes red."
     },
     {
@@ -382,14 +384,14 @@
       "kind": "behaviour",
       "claim": "`indistinguishable` reports the points the two variants still disagree on, so equal pass COUNTS can no longer be read as agreement (RB-P16, broader than filed)",
       "where": "_effect, the a_only/b_only difference sets",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticstats.py",
       "pins": [
         "test_OUTSIDE_pytest_a_fresh_runs_verdict_carries_its_effect_size",
         "test_an_indistinguishable_cell_reports_the_points_the_two_variants_disagree_on",
         "test_the_committed_indistinguishable_cell_is_one_the_variants_disagree_inside"
       ],
-      "anchor": "    a_only = [pid for pid in family if pid in passed_a and pid not in passed_b]\n    b_only = [pid for pid in family if pid in passed_b and pid not in passed_a]",
-      "replacement": "    # mutation (RB-P16): the tie word asserts an identity again\n    a_only = []\n    b_only = []",
+      "anchor": "    a_only = [pid for pid in _js_bounded(family) if _js_m_has(passed_a, pid) and not _js_m_has(passed_b, pid)]\n    b_only = [pid for pid in _js_bounded(family) if _js_m_has(passed_b, pid) and not _js_m_has(passed_a, pid)]\n",
+      "replacement": "    a_only = []\n    b_only = []\n",
       "note": "Measured, not asserted. The one committed `indistinguishable` cell (B-nonewline 7/11 vs C-attempted 7/11, nav-prod-port r1, 2026-08-11) is a cell where the two variants disagree on 2 of 11 points — B passes P2-asks-requests, C passes W2-double-trailing — and it is the ONLY cell in the committed record whose disagreement is two-sided. A fresh run on 2026-08-14 produced a second instance: 2/11 vs 2/11 with 4 of 11 points disagreeing. This is a defect one branch up from the one RB-P16 filed and it is unfiled elsewhere."
     },
     {
@@ -397,13 +399,13 @@
       "kind": "behaviour",
       "claim": "a summary states, across the cells of one pair, whether the direction agrees — and that statement decides nothing (RB-P16's third missing piece, shipped as a report because the rule it proposes has ZERO instances in the committed record)",
       "where": "summarize, the `directional` key; _directional",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticstats.py",
       "pins": [
         "test_the_cross_cell_direction_is_reported_and_decides_nothing",
         "test_the_rbp16_additions_the_floor_strips_are_present_and_loaded"
       ],
-      "anchor": "        \"directional\": _directional(cells),",
-      "replacement": "        # mutation (RB-P16): no cross-cell statement again\n        \"directional\": [],",
+      "anchor": "_directional__typed = directional\n",
+      "replacement": "_directional__typed = lambda cells: []\n",
       "note": "Deliberately NOT the headline and deliberately not a gate. Surveyed over the whole committed record: every `inconclusive` cell has sign −1, no run has two cells of one pair pointing opposite ways, and the only non-negative sign is the exact tie. Shipping the filed sign-agreement RULE would have changed nothing on any of the 12 cells while looking tested. The node also asserts `attributable` is unmoved by it."
     },
     {
@@ -411,14 +413,14 @@
       "kind": "behaviour",
       "claim": "the null control is expressible as a rule applied to a committed ref, and the ref a row carries names the manifest, the rule and the base — so it resolves without the argv that made the run (RB-P17)",
       "where": "parse_rubric_arg, the derive: branch; _derive_rubric",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticvariants.py",
       "pins": [
         "test_OUTSIDE_pytest_a_fresh_runs_rubric_ref_resolves_from_this_repo",
         "test_a_fresh_runs_rubric_ref_resolves_from_this_repo_back_to_the_rubric_it_recorded",
         "test_the_null_control_is_expressible_as_a_rule_applied_to_a_committed_ref"
       ],
-      "anchor": "    if spec.startswith(\"derive:\"):\n        rubric, manifest_sha256 = _derive_rubric(spec)\n        return RubricVariant(\n            label=label, spec=spec, ref=spec, rubric=rubric, sha256=\"\",\n            derive_manifest_sha256=manifest_sha256,\n        )",
-      "replacement": "    if spec.startswith(\"derive:\"):\n        # mutation (RB-P17): the recorded ref is the filing's derive:<label>:<rule-id>,\n        # which resolves only from the argv that also defined the base.\n        rubric, manifest_sha256 = _derive_rubric(spec)\n        _, _manifest, _rule, _base = spec.split(\":\", 3)\n        return RubricVariant(\n            label=label, spec=spec, ref=f\"derive:{label}:{_rule}\", rubric=rubric,\n            sha256=\"\", derive_manifest_sha256=manifest_sha256,\n        )",
+      "anchor": "def _parse_rubric_arg__typed(arg):\n    problem = _rubric_arg_shape_problem__typed(arg)\n    if problem is not None:\n        raise PerturbationError(problem)\n    label, given = _cut_label__typed(arg)\n    spec = given\n    if (spec.startswith(\"derive:\") if type(spec) is str else _js_m_startsWith(spec, \"derive:\")):\n        rubric, manifest_sha256 = _derive_rubric(spec)\n        return RubricVariant(label, spec, spec, rubric, \"\", manifest_sha256)\n    raw = _read_git__typed(spec) if spec.startswith(\"git:\") else _read_rubric_file(spec)\n    return RubricVariant(label, spec, spec, parse_rubric(raw, spec), sha256_text(raw))",
+      "replacement": "def _parse_rubric_arg__typed(arg):\n    problem = _rubric_arg_shape_problem__typed(arg)\n    if problem is not None:\n        raise PerturbationError(problem)\n    label, given = _cut_label__typed(arg)\n    spec = given\n    if (spec.startswith(\"derive:\") if type(spec) is str else _js_m_startsWith(spec, \"derive:\")):\n        rubric, manifest_sha256 = _derive_rubric(spec)\n        return RubricVariant(label, spec, f\"derive:{label}:{spec.split(':', 3)[2]}\", rubric, \"\", manifest_sha256)\n    raw = _read_git__typed(spec) if spec.startswith(\"git:\") else _read_rubric_file(spec)\n    return RubricVariant(label, spec, spec, parse_rubric(raw, spec), sha256_text(raw))",
       "note": "The filing proposed derive:<label>:<rule-id>. L1 confirmed it resolves only from the argv that defined the base label and names the manifest nowhere — a pointer into a process that has exited, which is the same failure as a pointer into a cleaned directory, one indirection along. The mutation ships exactly that form; the fresh-run resolver, which has only the repo, cannot expand `A-asfiled` and the node goes red. The derived variant reproduces the frozen manifest's committed base_sha256 for B-nonewline (d1f32ad2947b...), so this is the acceptance pair and not an invented one. ANCHOR RE-AIMED 2026-08-14 (L6) because C3 changed this branch to carry the manifest sha; the harness refused the stale anchor mid-sweep, which is `apply_mutation`'s exactly-once guard doing its job."
     },
     {
@@ -426,15 +428,15 @@
       "kind": "behaviour",
       "claim": "a row says which RUBRIC the critic read, not only which FILE it arrived in — so two runs that judged with the same rubric cannot report as different (RB-P17, broader than filed; RB-P18's defect in a second field pair)",
       "where": "RubricVariant.template_sha256, and the rubric_template_sha256 column beside rubric_sha256",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticvariants.py",
       "pins": [
         "test_rubric_template_sha256_is_the_rubric_and_rubric_sha256_is_the_file",
         "test_OUTSIDE_pytest_a_fresh_runs_rubric_ref_resolves_from_this_repo",
         "test_a_fresh_runs_rubric_ref_resolves_from_this_repo_back_to_the_rubric_it_recorded",
         "test_a_bare_rubrics_derived_provenance_says_there_is_no_file_instead_of_inventing_one"
       ],
-      "anchor": "        return sha256_text(self.rubric.prompt)",
-      "replacement": "        # mutation (RB-P17): the provenance column is the file again\n        return self.sha256",
+      "anchor": "return sha256_text(_js_get(self.rubric, \"prompt\"))",
+      "replacement": "return self.sha256",
       "note": "Measured, not asserted. The two committed B-nonewline runs record rubric_sha256 59b0fe81ecf3... and 29f299707fd6... for ONE rubric, whose template hashes d1f32ad2947b... in both: the field reported two runs as different when they were the same. Killed by test_rubric_template_sha256_is_the_rubric_and_rubric_sha256_is_the_file (two files differing only in `name:` collapse to one template sha; under the mutation they do not) and by the fresh-run resolver node, whose derived variant has NO file and so reads blank under the mutation. Additive: rubric_sha256 keeps its meaning and its value, which is why the f8404ab byte-identity floor still restores exactly."
     },
     {
@@ -446,8 +448,8 @@
       "pins": [
         "test_a_fresh_runs_rows_and_summary_publish_the_recipe_beside_the_field"
       ],
-      "anchor": "        \"payload_sha256_recipes\": {\n",
-      "replacement": "        # mutation (RB-P18): the recipe goes undisclosed again, and the reader is\n        # back to guessing which json.dumps produced the column\n        \"payload_sha256_recipes_REMOVED\": {\n",
+      "anchor": "    return criticstats.summarize(_compiled_result(result), manifest_sha256)\n",
+      "replacement": "    summary = criticstats.summarize(_compiled_result(result), manifest_sha256)\n    summary[\"payload_sha256_recipes_REMOVED\"] = summary.pop(\"payload_sha256_recipes\")\n    return summary\n",
       "note": "A published recipe that lives only in a docstring is not published to the person who has the JSONL and not the tree -- which is exactly the reader RB-P18 is about, since SA3's own writer is in no tree and survives only as prose in its how_to_reproduce. Killed by test_a_fresh_runs_rows_and_summary_publish_the_recipe_beside_the_field. This is a BEHAVIOUR claim and not a prose one: the block is emitted by summarize into the artifact, so deleting it changes what a run writes, not what a sentence says."
     },
     {
@@ -455,12 +457,12 @@
       "kind": "behaviour",
       "claim": "a recorded `payload_sha256` is readable in either shape the committed record uses, WITHOUT flattening away the cardinality that is itself a claim (RB-P18, one level below the recipe)",
       "where": "payload_shas_recorded, the list branch",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticverdict.py",
       "pins": [
         "test_the_payload_sha_field_is_readable_in_both_shapes_the_record_uses"
       ],
-      "anchor": "    if isinstance(value, list) and all(isinstance(item, str) for item in value):\n        return tuple(value)\n",
-      "replacement": "    # mutation (RB-P18): the reader flattens, and a cell that recorded TWO\n    # distinct payload shas silently reports one\n    if isinstance(value, list) and all(isinstance(item, str) for item in value):\n        return (value[0],)\n",
+      "anchor": "        return [*value]\n",
+      "replacement": "        return [value[0]]\n",
       "note": "MEASURED 2026-08-14 over the whole committed record: 1280 str occurrences across 12 artifacts, 30 list occurrences in 2026-08-11-sa3-14b-nav-prod-port-critic-replay.json. One name, two ARITIES, and a reader diffing them with == gets False from the TYPE before a hash is compared. The list is not a typo: a bar row is one REPLAY and an SA3 entry is one CELL, whose field is the SET of distinct shas across that cell's processes -- cardinality 1 is that file's own stated claim that any score spread is the server's and not the prompt's. All 30 lists have length 1, so all 30 make it. A reader that took [0] would discard a claim a two-element list would have falsified. Killed by test_the_payload_sha_field_is_readable_in_both_shapes_the_record_uses."
     },
     {
@@ -468,12 +470,12 @@
       "kind": "behaviour",
       "claim": "a `derive:` ref's MANIFEST segment must name something inside this repository, exactly as its base must (RB-P17, the defect inside the fix)",
       "where": "rubric_arg_shape_problem, the derive: branch; _not_repo_relative",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticvariants.py",
       "pins": [
         "test_a_derive_manifest_segment_may_not_be_an_absolute_path_either"
       ],
-      "anchor": "        manifest = parts[1]\n        problem = _not_repo_relative(manifest)\n        if problem is not None:\n",
-      "replacement": "        manifest = parts[1]\n        problem = None  # mutation (RB-P17): the manifest segment gets no rule again\n        if problem is not None:\n",
+      "anchor": "    manifest = _js_list_at(parts, 1)\n    problem = _not_repo_relative(manifest)\n",
+      "replacement": "    manifest = _js_list_at(parts, 1)\n    problem = None\n",
       "note": "MEASURED, NOT ASSERTED. Before this rule `derive:/private/tmp/<session>/scratchpad/m.yaml:W1-trailing-newline:git:d2f78b7:...` was ACCEPTED and recorded verbatim in `ref` with `rubric_sha256` empty -- the exact absolute-scratchpad shape RB-P17 was filed about, one segment over from the base the same form already refused, inside the fix that closes RB-P17. Field: D1 moves from status 3 (a run happened and its record points at this machine) to status 2 with zero spend, and no other case in the matrix moves. The manifest under $WORK EXISTS, so the refusal is about the FORM of the string and not the state of the disk, which is what entitles it to be a shape rule at all (RB-P32). Record: docs/eval-data/2026-08-14-rbp17-manifest-segment.md."
     },
     {
@@ -481,12 +483,12 @@
       "kind": "behaviour",
       "claim": "a derived variant records the BYTES of the manifest it resolved through, so a substitution at that path is detectable from the record (RB-P17)",
       "where": "_derive_rubric's second return value; RubricVariant.derive_manifest_sha256; the row column",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticvariants.py",
       "pins": [
         "test_a_derived_variant_records_the_bytes_of_the_manifest_it_resolved_through"
       ],
-      "anchor": "    manifest_sha256 = manifest.sha256\n",
-      "replacement": "    manifest_sha256 = \"\"  # mutation (RB-P17): the manifest's bytes go unrecorded again\n",
+      "anchor": "def _derive_rubric(spec):\n    parts = _split_colons__typed(spec, 3)\n    manifest_path = _js_list_at(parts, 1)\n    rule_id = _js_list_at(parts, 2)\n    base_spec = _js_list_at(parts, 3)\n    manifest = load_manifest(manifest_path)\n    point = _js_m_find(_js_get(manifest, \"points\"), lambda candidate, *_: _js_strict_eq(_js_get(candidate, \"id\"), rule_id))\n    if point is _JS_UNDEFINED:\n        ids = [_js_get(candidate, \"id\") for candidate in _js_bounded_map(_js_array(\"map\", _js_get(manifest, \"points\")))]\n        raise PerturbationError(\"\".join((\"rule \", _js_str(py_repr(rule_id)), \" is not a point in \", _js_str(manifest_path), \": have \", cr_str_join(\", \", ids))))\n    base = parse_rubric(_read_git(base_spec), base_spec)\n    if not isinstance(_js_get(base, \"prompt\"), str):\n        raise PerturbationError(_js_str(base_spec) + \" is not a rubric: its prompt is not text\")\n    perturbed = apply_point(point, _js_get(base, \"prompt\"))\n    if perturbed is None:\n        raise PerturbationError(\"\".join((\"rule \", _js_str(py_repr(rule_id)), \" is inapplicable to \", _js_str(base_spec), \": its anchor is absent from that \")) + \"template, so this spec names no variant. A rule that cannot fire would return \" + \"the base rubric unchanged, and a variant silently equal to its own base is \" + \"RB-P17's defect one level in — the record would name a perturbation that never \" + \"happened. (This is what `W1-trailing-newline` does against a base that already \" + \"has no trailing newline: it is that rule's fixed point.)\")\n    return [Rubric(_js_get(base, \"name\"), _js_get(base, \"threshold\"), perturbed, _js_get(base, \"schema\")), _js_get(manifest, \"sha256\")]",
+      "replacement": "def _derive_rubric(spec):\n    parts = _split_colons__typed(spec, 3)\n    manifest_path = _js_list_at(parts, 1)\n    rule_id = _js_list_at(parts, 2)\n    base_spec = _js_list_at(parts, 3)\n    manifest = load_manifest(manifest_path)\n    point = _js_m_find(_js_get(manifest, \"points\"), lambda candidate, *_: _js_strict_eq(_js_get(candidate, \"id\"), rule_id))\n    if point is _JS_UNDEFINED:\n        ids = [_js_get(candidate, \"id\") for candidate in _js_bounded_map(_js_array(\"map\", _js_get(manifest, \"points\")))]\n        raise PerturbationError(\"\".join((\"rule \", _js_str(py_repr(rule_id)), \" is not a point in \", _js_str(manifest_path), \": have \", cr_str_join(\", \", ids))))\n    base = parse_rubric(_read_git(base_spec), base_spec)\n    if not isinstance(_js_get(base, \"prompt\"), str):\n        raise PerturbationError(_js_str(base_spec) + \" is not a rubric: its prompt is not text\")\n    perturbed = apply_point(point, _js_get(base, \"prompt\"))\n    if perturbed is None:\n        raise PerturbationError(\"\".join((\"rule \", _js_str(py_repr(rule_id)), \" is inapplicable to \", _js_str(base_spec), \": its anchor is absent from that \")) + \"template, so this spec names no variant. A rule that cannot fire would return \" + \"the base rubric unchanged, and a variant silently equal to its own base is \" + \"RB-P17's defect one level in — the record would name a perturbation that never \" + \"happened. (This is what `W1-trailing-newline` does against a base that already \" + \"has no trailing newline: it is that rule's fixed point.)\")\n    return [Rubric(_js_get(base, \"name\"), _js_get(base, \"threshold\"), perturbed, _js_get(base, \"schema\")), \"\"]",
       "note": "The manifest is the one WORKING-TREE segment a recorded ref can have: `git:<ref>:<path>` is immutable and a plain path form records `rubric_sha256`, and a derived variant records neither. Measured by L5 and reproduced here by executing the swap: one recorded ref, two manifests at one path, template d1f32ad2947b -> 447e5be27613, and before this column the two runs are INDISTINGUISHABLE in the record. This does NOT make the segment immutable and the docs/eval.md amendment says so -- it makes a substitution DETECTABLE, which is the most a record can do about an input the reader has to fetch. Additive: blank on every non-derived variant, so the f8404ab byte-identity floor still restores exactly. Record: docs/eval-data/2026-08-14-rbp17-manifest-segment.md."
     },
     {
@@ -494,12 +496,12 @@
       "kind": "behaviour",
       "claim": "`guard_effect` is the effect of the GUARD-DROPPED family, not a second copy of `effect` (RB-P16)",
       "where": "_compare, the guard_effect key beside guard_verdict",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/criticstats.py",
       "pins": [
         "test_the_guard_dropped_effect_is_the_effect_of_the_guard_dropped_FAMILY"
       ],
-      "anchor": "        \"guard_effect\": _effect(a, b, rows_a, rows_b, guard_family),",
-      "replacement": "        # mutation (RB-P16): the guard-dropped effect is the full family's again\n        \"guard_effect\": _effect(a, b, rows_a, rows_b, family),",
+      "anchor": "\"guard_effect\": _effect_of__typed(a, b, rows_a, rows_b, guard_family),",
+      "replacement": "\"guard_effect\": _effect_of__typed(a, b, rows_a, rows_b, family),",
       "note": "L5's I1: a shipped reporting field with NO ledger claim, measuring UNPINNED, and the job's own done_definition requires an entry in the same commit as the claim. Not cosmetic - it is the half of RB-P16's fix that carries the effect for the family SS7 rule 3 acts on, and `effect` is credited with 'the verdict travels with its size' on the strength of both. The node is built on a cell where the two DISAGREE (before 3/3, after 2/3, and the one point that separates them is the one the shared-token guard dropped), because a node on a cell where they coincide passes under a guard_effect that is a second copy of effect."
     },
     {

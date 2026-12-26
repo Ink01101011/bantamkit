@@ -3,27 +3,12 @@
  *
  * THE PROPERTY: handed the same bytes, `docread.py` and `docread.ts` identify the same
  * container, render the same rows, count the same omissions and refuse with the same
- * sentence — except for the three kinds the Node half cannot read (`pdf`, `doc`, `rtf`),
- * each of which is a `ruling` below with its reason and a companion that pins the refusal
- * bit rather than the words (docs/conformance.md, "a ruling pins the wording, not the
- * outcome") — and except one codec, utf-7, which CPython has and WHATWG does not: that
- * ruling is over two READS, and its companion pins that neither side refuses. Job43 G3
- * added three more: two zip compression methods `node:zlib` has not got (bzip2, lzma —
- * the reference reads both, the port refuses by method and number, and the companions pin
- * the reference's row and the port's sentence as literals), and RFC 2231 charset
- * continuations, a second both-READ ruling over the one decoded row. H3 added the fourth
- * both-READ ruling, `<!ATTLIST>` defaults (`attlist.xlsx`, built below: the reference's expat
- * applies the default and reads `SHARED`, the port's subset walk skips it and reads `0`).
- * Job44's U17 added the fifth both-READ ruling and the first whose divergence is an OMISSION
- * rather than a row: a bzip2 `xl/styles.xml` that CARRIES a date format (`bzip2-date-styles
- * .xlsx`), where both sides read `46235\tok` and only the reference can say that `46235` is
- * `yyyy-mm-dd`. It is the one ruling with a CONTROL — `deflate-date-styles.xlsx`, the same
- * styles bytes behind method 8, on which both sides disclose — pinned as a literal below,
- * because a ruling over a missing omission goes quietly green if the input stops producing
- * one at all.
+ * sentence. No file here is ruled: `pdf` was until J105-PT71, bzip2 and lzma zip members, a bzip2 `xl/styles.xml` that carries a date format,
+ * utf-7, hz and iso-2022-kr were ruled until J105-PT51 and are equalities now; `attlist.xlsx`
+ * (built below), `real.doc`, `sheet.xls`, `bad.rtf` and `note.rtf` until J105-PT50.
  *
  * THE THIRTEEN CHECKED-IN FIXTURES under `runtime-py/tests/data/docread/` (job43 G1 wrote
- * seven, round 3's H1 six more) are read from where they lie, unruled but for `rfc2231-charset.eml`; and the path `a\x00b` — a NUL
+ * seven, round 3's H1 six more) are read from where they lie, unruled (`rfc2231-charset.eml` was ruled until J98-2, G8 DC6); and the path `a\x00b` — a NUL
  * inside a file name — is handed to both as typed. Both sides answer `no such file: a\x00b`
  * on macOS, where this job measured it; the case is not skipped on win32, so a Windows run
  * measures it itself — and the note says which platform the numbers in hand came from.
@@ -32,8 +17,8 @@
  * `runtime-py/tests/test_docread.py` builds with `zipfile` — the xlsx traps (shared strings,
  * rich-text runs, number formats, blank rows, unresolved rels), the docx shapes, HTML and
  * MHTML, the UTF-8 head boundary, the suffix lies — and this suite adds what the brief asks
- * for on top: a `.py` source, a copy of the host's own `ls` binary, a PDF that carries text
- * (so the pdf ruling is "the reference READS it and the port refuses", not two refusals), an
+ * for on top: a `.py` source, a copy of the host's own `ls` binary, the PDFs of `pdfFixtures`
+ * (text, forms, each kind of font, encryption, no text, images only, damage), an
  * RTF `textutil` cannot convert, and the missing path. Both sides read the SAME directory:
  * nothing here writes, so there is no `py/` vs `node/` split and no path to scrub.
  *
@@ -47,8 +32,11 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { brokenMails, brokenSheets, longPdfs } from '../lib/broken_documents.mjs';
+import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96, UNRULED_J96P } from '../lib/reader_j96.mjs';
+
 export const name = 'docread';
-export const summary = 'the reader: sniff, rows, omissions and refusals over the same files, and the pdf/doc/rtf rulings';
+export const summary = 'the reader: sniff, rows, omissions and refusals over the same files';
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(here));
@@ -101,202 +89,105 @@ export function columnLetter(index) {
   return out;
 }
 
-/**
- * The three kinds the Node half refuses by name, and what each side is EXPECTED to do with
- * each ruled fixture. `python` is a function of whether the host has `/usr/bin/textutil`,
- * which the reference reports rather than the suite assuming; `node` is always a refusal.
- *
- *   tiny.pdf   carries text: the reference reads it, the port refuses. The sharpest ruling.
- *   doc.pdf, sheet.xlsx.pdf, named.xlsx   a `%PDF-` header and nothing behind it: the
- *              reference refuses on the structure, the port refuses on the kind. BOTH refuse.
- *   real.doc, sheet.xls   an OLE2 signature over zeros / over `rest`: without textutil the reference refuses "not on
- *              this host"; with it, textutil reports `Type: plain text` and the reference
- *              refuses THAT. BOTH refuse, on every host.
- *   bad.rtf    an `{\rtf` signature over bytes textutil cannot convert: refused without
- *              textutil, and with it converts to no text, which `_nonempty` refuses. BOTH.
- *   note.rtf   a real RTF: read where textutil is, refused where it is not; the port refuses.
- */
-const RULED = {
-  // The sharpest ruling in the file, and until J46-24 the only `reads`-shaped entry without
-  // its two literals. A ruling proves the two sides still DIFFER; the refusal bit proves
-  // WHICH side refuses. Neither says what the READING side read — so a Python-side PDF
-  // regression left both green. MEASURED 2026-09-11: truncating every row by one character
-  // in `pdfread._rows_from_runs` moved this file's row to `Hello conformanc` and the suite
-  // still answered `1169 cases, 0 failures`; the only thing that moved was a note, and a
-  // note is not a case. `reads` and `sentence` close that, the same way the bzip2/lzma pair
-  // below already did — both generated from a measured run, never written by hand.
-  'tiny.pdf': {
-    kind: 'pdf',
-    python: () => false,
-    reads: ['Hello conformance'],
-    sentence: 'DocumentReadError: cannot read tiny.pdf: it is a PDF document (PDF-1.4), 592 bytes on disk. pdf is not readable by the Node server yet (the Python server reads it); see docs/porting.md',
-  },
-  // Two compression methods `node:zlib` has not got. The reference reads both to one row
-  // (`zipfile` links bz2 and lzma); the port names the member, the method NUMBER and its
-  // name in the refusal. `reads` and `sentence` are the two literals the companions pin —
-  // both were generated from a measured run (`.venv/bin/python` over the fixture, and the
-  // port's `extract` over the same bytes), never written by hand.
-  'bzip2.docx': {
-    kind: 'bzip2',
-    python: () => false,
-    reads: ['hello'],
-    sentence: 'DocumentReadError: bzip2.docx is a zip but its word/document.xml uses compression method 12 (bzip2), which the Node server cannot decompress (the Python server reads it); see docs/porting.md',
-  },
-  'lzma.docx': {
-    kind: 'lzma',
-    python: () => false,
-    reads: ['hello'],
-    sentence: 'DocumentReadError: lzma.docx is a zip but its word/document.xml uses compression method 14 (lzma), which the Node server cannot decompress (the Python server reads it); see docs/porting.md',
-  },
-  // job44 U17. The same undecompressable method on an OPTIONAL member, now CARRYING a date
-  // format. Both sides READ (`node: false`), both answer the same row, and the divergence is
-  // the DISCLOSURE — so `discloses` is the literal the reference must emit and the port must
-  // not, measured from each side's own run. Its control, `deflate-date-styles.xlsx`, is not
-  // ruled and is pinned below.
-  'bzip2-date-styles.xlsx': {
-    kind: 'bzip2Styles',
-    python: () => false,
-    node: false,
-    discloses: [{ subject: 'number-format', count: 1, size: 0, where: ['A'], what: 'yyyy-mm-dd', facts: {} }],
-  },
-  // RFC 2231: both READ, one row apart — the utf-7 shape (`node: false` below).
-  'rfc2231-charset.eml': { kind: 'rfc2231', python: () => false, node: false },
-  'doc.pdf': { kind: 'pdf', python: () => true },
-  'sheet.xlsx.pdf': { kind: 'pdf', python: () => true },
-  'named.xlsx': { kind: 'pdf', python: () => true },
-  'real.doc': { kind: 'doc', python: () => true },
-  'sheet.xls': { kind: 'doc', python: () => true },
-  'bad.rtf': { kind: 'rtf', python: () => true },
-  // J46-32 (defect 5). The FOURTH `reads`-shaped entry, and the one J46-24's fix left behind:
-  // where `/usr/bin/textutil` exists the reference READS this file and the port refuses, which
-  // is the same shape as tiny.pdf and had the same hole — a ruling proves the two differ, the
-  // refusal bit proves which side refuses, and neither could see that the reference still
-  // reads `hello`. The emitter's branch is gated on `rule.reads !== undefined`, so before this
-  // pair note.rtf got no read-side companion at all. Both literals measured from a run, never
-  // written by hand; they apply exactly where `python(textutil)` is false, which is the same
-  // condition the refusal bit already uses, so no host-specific branch is added anywhere.
-  'note.rtf': {
-    kind: 'rtf',
-    python: (textutil) => !textutil,
-    reads: ['hello'],
-    sentence:
-      'DocumentReadError: cannot read note.rtf: it is an RTF document, 18 bytes on disk. rtf ' +
-      'is read through /usr/bin/textutil by the Python server and not by the Node server; see ' +
-      'docs/porting.md',
-  },
-  // The one ruling where NEITHER side refuses: both read the file to one row, and the row
-  // differs by one codepoint. `node: false` is what makes the companion below "both read".
-  'utf7.eml': { kind: 'utf7', python: () => false, node: false },
-  // Review round 4 (H1's residual): the same divergence as `utf7.eml` under two more names.
-  // `decodeCharset`'s docstring already said so; it had no ruling row and no case, and per
-  // CLAUDE.md a deliberate difference costs three things. Both READ, so `node: false` again
-  // and the two non-ruled companions come with it — and it is the COMPANION, not the ruling,
-  // that catches one of these sides starting to refuse.
-  'hz.eml': { kind: 'statefulCjk', python: () => false, node: false },
-  'iso2022kr.eml': { kind: 'statefulCjk', python: () => false, node: false },
-  // `<!ATTLIST>` defaults (H3): both READ, the row differs by one cell (`SHARED` / `0`).
-  'attlist.xlsx': { kind: 'attlist', python: () => false, node: false },
-};
+/** A PDF of `objects` (number -> body), found by a scan: no xref table. */
+function pdfOf(objects, trailer = '') {
+  const body = Object.entries(objects).map(([n, o]) => `${n} 0 obj\n${o}\nendobj\n`).join('');
+  return Buffer.from(`%PDF-1.7\n${body}trailer\n<< /Root 1 0 R ${trailer}>>\n%%EOF\n`, 'latin1');
+}
 
-const RULING_REASON = {
-  pdf:
-    'the reference reads PDF through `bantamkit.pdfread` and the port has no PDF reader yet ' +
-    '(job44 ports it); `docread.ts` identifies the kind by `sniff` and refuses with "pdf is not ' +
-    'readable by the Node server yet (the Python server reads it); see docs/porting.md". ' +
-    'docs/porting.md, "pdf, doc and rtf on Node".',
-  doc:
-    'the reference reads a real OLE2 `.doc` through `/usr/bin/textutil`, a macOS built-in it ' +
-    'probes at every call; the port shells out to nothing and refuses with "doc is read through ' +
-    '/usr/bin/textutil by the Python server and not by the Node server; see docs/porting.md". ' +
-    'The reference\'s own sentence differs by host (absent textutil / textutil says plain text), ' +
-    'and the port\'s matches neither. docs/porting.md, "pdf, doc and rtf on Node".',
-  rtf:
-    'the reference reads RTF through `/usr/bin/textutil` where the host has it and refuses by ' +
-    'name where it does not; the port always refuses with "rtf is read through /usr/bin/textutil ' +
-    'by the Python server and not by the Node server; see docs/porting.md". ' +
-    'docs/porting.md, "pdf, doc and rtf on Node".',
-  utf7:
-    'a MIME text part declaring `charset=utf-7` is decoded by the reference through CPython\'s ' +
-    'codec registry, which has utf-7, so `+AOk-` becomes `é`; the port decodes through the WHATWG ' +
-    'Encoding Standard\'s `TextDecoder`, whose registry deliberately has no utf-7, so the label ' +
-    'is not recognised and the bytes are read as UTF-8: `+AOk-` stays `+AOk-`. Both sides READ ' +
-    'the file to one row; the row differs by that one token. The port DOES carry CPython\'s ' +
-    'single-byte tables since H2 (`runtime-ts/src/charsets.ts`, generated by ' +
-    '`runtime-ts/scripts/charsets-table.py` and pinned against the live registry by the ' +
-    '`charsets` suite), but utf-7 is a stateful modified-base64 transform, not a byte table, ' +
-    'and no decoder for it is written; the label still falls to UTF-8. ' +
-    'docs/porting.md, "utf-7 on Node".',
-  statefulCjk:
-    'a MIME text part declaring `charset=hz` or `charset=iso-2022-kr` is decoded by the ' +
-    'reference through CPython\'s codec registry, which has both; the port decodes through ' +
-    'the WHATWG Encoding Standard\'s `TextDecoder`, whose registry has neither label, so the ' +
-    'bytes are read as UTF-8 and the escape machinery comes back as literal text. MEASURED ' +
-    'on these two fixtures: `~{:O::~}` reads `合汉` on the reference and `~{:O::~}` here; ' +
-    '`ESC $ ) C SO = " SI` reads `숱` there and `\\x1b$)C\\x0e="\\x0f` here. These are the ' +
-    'same divergence as "utf-7 on Node" under two more names, and the same cause as the ' +
-    'third: each is a STATEFUL escape transform, not a byte table, so ' +
-    '`runtime-ts/src/charsets.ts` cannot carry it — H1 (`666f14f`) removed the seven tables ' +
-    'the generator had written for exactly these codecs, when its statelessness probe was six ' +
-    'hand-picked lead bytes containing neither ESC nor `~`. The decoder was chosen by ' +
-    'measurement over 8,829 inputs against CPython (ICU 5,664 correct, byte table 5,021, ' +
-    'utf-8 4,339); `hz`, `iso2022_kr` and `utf_7` score 0% through WHATWG, which is why six ' +
-    'labels route to ICU and not nine. Writing three modified-escape decoders by hand is over ' +
-    'the port budget, and no third-party dependency is allowed into runtime-ts. Both sides ' +
-    'READ the file to one row; the row is the divergence. ' +
-    'docs/porting.md, "hz and iso-2022-kr on Node".',
-  attlist:
-    'an internal DTD that declares a DEFAULT attribute value — `<!ATTLIST c t CDATA "s">` — ' +
-    'is applied by the reference\'s expat, so a `<c>` written without `t` is a shared-string ' +
-    'cell and `<v>0</v>` reads as `SHARED`; the port\'s hand-written internal-subset walk ' +
-    '(`docread.ts` `parseDoctype`) reads `<!ENTITY>` declarations and skips `<!ATTLIST>` over ' +
-    'its quoted strings, so the same cell is a number and reads `0`. Both sides READ the file ' +
-    'to one row of one part; the row differs by that one cell. No OOXML writer emits an ' +
-    'internal DTD, and applying defaults means carrying expat\'s attribute-declaration model ' +
-    '(per-element, per-attribute, `#IMPLIED`/`#REQUIRED`/`#FIXED`) into a walk that exists ' +
-    'to read four element names. docs/porting.md, "`<!ATTLIST>` defaults on Node".',
-  bzip2:
-    'a zip member stored with compression method 12 (bzip2) is read by the reference because ' +
-    'CPython\'s `zipfile` decompresses it through the `bz2` module; the port decompresses ' +
-    'through `node:zlib`, which has deflate and nothing else the zip format names, and no ' +
-    'third-party dependency is allowed into runtime-ts (package.json has one runtime dep). The ' +
-    'port names the member, the method number and its name: "<name> is a zip but its <member> ' +
-    'uses compression method 12 (bzip2), which the Node server cannot decompress (the Python ' +
-    'server reads it); see docs/porting.md". docs/porting.md, "bzip2 and lzma zip members on Node".',
-  lzma:
-    'a zip member stored with compression method 14 (lzma) is read by the reference because ' +
-    'CPython\'s `zipfile` decompresses it through the `lzma` module; the port decompresses ' +
-    'through `node:zlib`, which has no lzma, and no third-party dependency is allowed into ' +
-    'runtime-ts. The port names the member, the method number and its name: "<name> is a zip ' +
-    'but its <member> uses compression method 14 (lzma), which the Node server cannot decompress ' +
-    '(the Python server reads it); see docs/porting.md". docs/porting.md, "bzip2 and lzma zip ' +
-    'members on Node".',
-  bzip2Styles:
-    'an OPTIONAL zip member stored with compression method 12 (bzip2) costs BOTH runtimes only ' +
-    'that member since review round 4 (M1) — but the two do not lose the same amount, because ' +
-    'the member CARRIES something. `xl/styles.xml` here declares `yyyy-mm-dd` at the `cellXfs` ' +
-    'index cell A1 uses; the reference decompresses it through `bz2`, resolves the style, and ' +
-    'discloses the format as `number-format` (count 1, column A, `yyyy-mm-dd`), while ' +
-    '`docread.ts` `dateFormats` catches the method-12 refusal as an unreadable optional member ' +
-    'and answers no formats at all, so the omission list is empty. NEITHER side refuses and ' +
-    'both read the same row `46235\\tok`: the divergence is entirely in what the caller is TOLD ' +
-    'about that number, which in an `.xlsx` is the only thing separating a serial date from a ' +
-    'plain one. Same cause as "bzip2 and lzma zip members on Node" — `node:zlib` has deflate ' +
-    'and nothing else the zip format names, and runtime-ts may carry no new runtime dependency ' +
-    '— and lifting it means the same bzip2 decoder that row waits on. Measured, not predicted: ' +
-    '`deflate-date-styles.xlsx` is the SAME workbook with the SAME `xl/styles.xml` content (same ' +
-    'CRC, same uncompressed size) behind method 8, and on it both runtimes emit the omission. ' +
-    'docs/porting.md, "a bzip2 xl/styles.xml that carries date formats".',
-  rfc2231:
-    'a MIME text part whose charset arrives as RFC 2231 continuations (`charset*0=utf-8; ' +
-    'charset*1=…`, or a `charset*=utf-8\'\'…` encoded value) is reassembled by the reference ' +
-    'through `email.policy.default`\'s header parser, whose semantics are its own — `charset*1=x; ' +
-    'charset*0=y` joins to `yx`, and a plain duplicate `charset=utf-8` LOSES to the continuation — ' +
-    'so the part decodes as UTF-8 and reads `café au lait`; the port reads the plain `charset=` ' +
-    'parameter only, sees no usable label, and decodes the same bytes as latin-1-through-UTF-8: ' +
-    '`caf� au lait`. Both sides READ the file to one row. Porting `email`\'s parameter ' +
-    'reassembly — with its ordering, its duplicate rule and its language tag — is far over the ' +
-    'port budget for one row on one shape. docs/porting.md, "RFC 2231 charset continuations on Node".',
-};
+const pdfStream = (data, head = '') => `<< ${head} /Length ${data.length} >>\nstream\n${data}\nendstream`;
+
+const HELVETICA = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+
+/** One page per content stream; `/F1` is object 3, `/Fm` a form (object 4), `/Im` an image (object 5). */
+function pagesPdf(streams, { font = HELVETICA, form = 'BT /F1 9 Tf 72 100 Td (in a form) Tj ET', more = {}, trailer = '' } = {}) {
+  const kids = streams.map((_, i) => `${20 + 2 * i} 0 R`).join(' ');
+  const resources = '<< /Font << /F1 3 0 R >> /XObject << /Fm 4 0 R /Im 5 0 R >> >>';
+  const objects = {
+    1: '<< /Type /Catalog /Pages 2 0 R >>',
+    2: `<< /Type /Pages /Kids [${kids}] /Count ${streams.length} >>`,
+    3: font,
+    4: pdfStream(form, `/Type /XObject /Subtype /Form /Resources << /Font << /F1 3 0 R >> >>`),
+    5: pdfStream('\xff\xd8\xff\xd9', '/Type /XObject /Subtype /Image /Filter /DCTDecode'),
+    ...more,
+  };
+  streams.forEach((data, i) => {
+    objects[20 + 2 * i] = `<< /Type /Page /Parent 2 0 R /Resources ${resources} /Contents ${21 + 2 * i} 0 R >>`;
+    objects[21 + 2 * i] = pdfStream(data);
+  });
+  return pdfOf(objects, trailer);
+}
+
+/** One page of several content streams; `null` is one that no filter decodes. */
+function splitPdf(streams) {
+  const objects = Object.fromEntries(
+    streams.map((data, i) => [40 + i, data === null ? pdfStream('no zlib', '/Filter /FlateDecode') : pdfStream(data)]),
+  );
+  return pdfOf({
+    1: '<< /Type /Catalog /Pages 2 0 R >>',
+    2: '<< /Type /Pages /Kids [20 0 R] /Count 1 >>',
+    3: HELVETICA,
+    20: `<< /Type /Page /Resources << /Font << /F1 3 0 R >> >> /Contents [${streams.map((_, i) => `${40 + i} 0 R`).join(' ')}] >>`,
+    ...objects,
+  });
+}
+
+const shows = (text) => `BT /F1 12 Tf 72 700 Td ${text} Tj ET`;
+
+/** The PDF documents of J105-PT71, beside `tiny.pdf` and the three header-only fixtures. */
+export function pdfFixtures() {
+  const cmap = pdfStream('1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <41> <0E01> <42> <D835DC00> endbfchar');
+  const text = pagesPdf([shows('(Hello)')]);
+  return {
+    'pdf-two-pages.pdf': pagesPdf([`${shows('(one)')} BT /F1 12 Tf 200 700 Td [(two) -500 (three)] TJ ET`, shows('(next page)')]),
+    'pdf-form.pdf': pagesPdf([`${shows('(above)')} q 1 0 0 1 0 20 cm /Fm Do Q`]),
+    'pdf-type1-differences.pdf': pagesPdf([shows('(AB)')], {
+      font: '<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+X /Encoding << /Differences [65 /Euro /g23] >> >>',
+    }),
+    'pdf-truetype-winansi.pdf': pagesPdf([shows('(caf\\351 \\200)')], {
+      font: '<< /Type /Font /Subtype /TrueType /BaseFont /Arial /Encoding /WinAnsiEncoding >>',
+    }),
+    'pdf-tounicode.pdf': pagesPdf([shows('(ABC)')], {
+      font: '<< /Type /Font /Subtype /TrueType /BaseFont /T /ToUnicode 6 0 R >>',
+      more: { 6: cmap },
+    }),
+    'pdf-type0.pdf': pagesPdf([shows('<00410042>')], {
+      font: '<< /Type /Font /Subtype /Type0 /BaseFont /C /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 6 0 R >>',
+      more: {
+        6: pdfStream('1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0041> <0042> <0061> endbfrange'),
+        7: '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /C /DW 500 /W [65 [600 700]] >>',
+      },
+    }),
+    'pdf-type0-unmapped.pdf': pagesPdf([shows('<00410042>')], {
+      font: '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Sub /Encoding /Identity-H >>',
+    }),
+    'pdf-part-unmapped.pdf': pagesPdf([shows('(ok)') + ' BT /F9 12 Tf 72 600 Td <00> Tj ET']),
+    'pdf-encrypted.pdf': pagesPdf([shows('(secret)')], { trailer: '/Encrypt << /Filter /Standard /V 2 >> ' }),
+    'pdf-no-text.pdf': pagesPdf(['0 0 m 10 10 l S']),
+    'pdf-whitespace.pdf': pagesPdf([shows('(   )')]),
+    'pdf-images-only.pdf': pagesPdf(['q 100 0 0 100 0 0 cm /Im Do Q', 'BI /W 1 /H 1 /CS /G /BPC 8 ID x EI']),
+    'pdf-image-and-text.pdf': pagesPdf([`${shows('(caption)')} /Im Do`, '/Im Do']),
+    'pdf-cut.pdf': text.subarray(0, Math.floor(text.length / 2)),
+    'pdf-split-streams.pdf': splitPdf(['BT /F1 12 Tf 72 700 Td (first) Tj [(sec) -20', '(ond)] TJ 0 -20 Td', '(third) Tj ET']),
+    'pdf-broken-stream.pdf': splitPdf([shows('(kept)'), null, 'BT 72 600 Td (too) Tj ET']),
+    'pdf-only-broken-stream.pdf': splitPdf([null]),
+    'pdf-deep-forms.pdf': pagesPdf([`${shows('(top)')} /Fm Do`], {
+      more: Object.fromEntries(
+        Array.from({ length: 9 }, (_, n) => [
+          n === 0 ? 4 : 100 + n,
+          pdfStream(n < 8 ? '/Fm Do' : shows('(deep)'), `/Subtype /Form /Resources << /Font << /F1 3 0 R >> /XObject << /Fm ${101 + n} 0 R >> >>`),
+        ]),
+      ),
+    }),
+    'pdf-no-pages.pdf': pdfOf({ 1: '<< /Type /Catalog >>' }),
+    'pdf-negative-predictor.pdf': pdfOf({
+      1: '<< /Type /Catalog /Pages 2 0 R >>',
+      2: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      3: '<< /Type /Page /Contents 4 0 R >>',
+      4: pdfStream('x\x9c\x03\x00\x00\x00\x00\x01', '/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns -1 >>'),
+    }),
+  };
+}
 
 export async function run(ctx) {
   const fixtures = await import(pathToFileURL(join(repoRoot, 'runtime-ts', 'test', 'docread-fixtures.mjs')).href);
@@ -310,16 +201,13 @@ export async function run(ctx) {
   const extra = {
     'script.py': Buffer.from('#!/usr/bin/env python3\n"""A module."""\n\nimport sys\n\n\ndef main() -> int:\n    return len(sys.argv)\n', 'utf8'),
     'tiny.pdf': tinyPdf('Hello conformance'),
+    ...pdfFixtures(),
     'bad.rtf': Buffer.from('{\\rtf1\x00\x00\xff\xfe garbage', 'latin1'),
     'boundary.txt': fixtures.straddling(2),
-    // A MIME text part that names a codec CPython has and WHATWG does not — the utf-7 ruling.
+    // A MIME text part that names a codec CPython has and WHATWG does not (J105-PT51).
     'utf7.eml': Buffer.from('MIME-Version: 1.0\nContent-Type: text/plain; charset="utf-7"\nContent-Transfer-Encoding: 7bit\n\ncaf+AOk- done\n', 'latin1'),
-    // THE `<!ATTLIST>` RULING (H3). An internal DTD that declares a DEFAULT for `c`'s `t`
-    // attribute: `<!ATTLIST c t CDATA "s">`. The reference's expat applies the default, so a
-    // `<c>` with no `t` is read as a shared-string cell and `<v>0</v>` resolves to `SHARED`;
-    // the port's internal-subset walk skips `<!ATTLIST>`, so the same cell is a number and
-    // reads `0`. Both sides READ the file to one row of one part — the utf-7 shape. No OOXML
-    // writer emits an internal DTD, which is why this was a "gap" until a fixture showed it.
+    // An internal DTD that declares a DEFAULT for `c`'s `t` attribute: a `<c>` with no `t` is a
+    // shared-string cell on both sides, and `<v>0</v>` resolves to `SHARED`.
     'attlist.xlsx': fixtures.zipBytes([
       ['[Content_Types].xml', fixtures.CONTENT_TYPES],
       ['_rels/.rels', fixtures.ROOT_RELS],
@@ -391,7 +279,7 @@ export async function run(ctx) {
     ]),
     // M4 (`15c7e04`): three charset labels whose CPython codec EXISTS and RAISES. `idna` and
     // `punycode` raise `UnicodeError` on these bytes and `undefined` raises on everything —
-    // `_decoded_body` caught `LookupError` only, so the exception escaped the reader. Swept
+    // the reader caught `LookupError` only, so the exception escaped the reader. Swept
     // over all 357 aliases in `encodings.aliases`: 22 raise `LookupError`, 3 raise
     // `UnicodeError`, the rest decode, so `UnicodeError` is the CLASS and not three names.
     // The port has no decoder for any of them and falls to UTF-8; the reference now answers
@@ -415,17 +303,14 @@ export async function run(ctx) {
     // hand-picked lead bytes containing neither ESC (0x1B) nor `~`. The port then decoded
     // one byte at a time and answered `�$B$3$s$K$A$O�(B` where the reference
     // answers こんにちは. The generator now sweeps all 65,536 ordered pairs, the table is
-    // gone, and the label reaches ICU's decoder. Both sides must read the same row.
+    // gone, and the label reaches the stateful decoder. Both sides must read the same row.
     'iso2022jp.eml': Buffer.concat([
       Buffer.from('MIME-Version: 1.0\nContent-Type: text/plain; charset="iso-2022-jp"\nContent-Transfer-Encoding: 8bit\n\n', 'latin1'),
       Buffer.from([0x1b, 0x24, 0x42, 0x24, 0x33, 0x24, 0x73, 0x24, 0x4b, 0x24, 0x41, 0x24, 0x4f, 0x1b, 0x28, 0x42]),
       Buffer.from('\n', 'latin1'),
     ]),
-    // The three labels H1 measured at 0% through the WHATWG registry, so the port reads them
-    // as UTF-8 where the reference has a real codec. `utf_7` is already ruled on its own
-    // fixture (`utf7.eml`); these two are the same divergence under different names and are
-    // ruled below. `hz` marks its GB2312 run with `~{`…`~}`; `iso2022_kr` announces its
-    // charset once with ESC $ ) C and then shifts in with SO (0x0E).
+    // Two more stateful labels: `hz` marks its GB2312 run with `~{`…`~}`; `iso2022_kr`
+    // announces its charset once with ESC $ ) C and then shifts in with SO (0x0E).
     'hz.eml': Buffer.concat([
       Buffer.from('MIME-Version: 1.0\nContent-Type: text/plain; charset="hz"\nContent-Transfer-Encoding: 8bit\n\n', 'latin1'),
       Buffer.from([0x7e, 0x7b, 0x3a, 0x4f, 0x3a, 0x3a, 0x7e, 0x7d]),
@@ -472,6 +357,14 @@ export async function run(ctx) {
       { extra: { 'xl/styles.xml': fixtures.styles(['yyyy-mm-dd'], [0, 164]) } },
     ),
   };
+  // J96-1 (#316 G8 prep): the zip, XML, HTML, text and MIME shapes no case compared, built in
+  // `lib/reader_j96.mjs` and folded in here so the generic loop below compares each one. A name
+  // Windows cannot hold (a newline, a tab, a backslash, a trailing dot) is skipped there.
+  const j96 = j96Files();
+  for (const [file, bytes] of Object.entries(j96.agree)) {
+    if (process.platform === 'win32' && /[\n\t\\]|\.$/.test(file)) continue;
+    extra[file] = bytes;
+  }
   for (const [file, bytes] of Object.entries(extra)) {
     writeFileSync(join(bed, file), bytes);
     paths[file] = join(bed, file);
@@ -661,7 +554,7 @@ export async function run(ctx) {
   // The checked-in fixtures, read from where `runtime-py/tests/data/docread/` keeps them —
   // the same bytes both unit suites read, so nothing is rebuilt: `unicode-digit-shared-
   // string.xlsx` (an index `str.isdigit()` accepts and `int()` does not), `x-uuencode.eml`,
-  // `rfc2231-charset.eml` (RULED), `rfc822-nested-twice.eml`, `internal-dtd-entity.docx`,
+  // `rfc2231-charset.eml` (agreeing since J98-2, G8 DC6), `rfc822-nested-twice.eml`, `internal-dtd-entity.docx`,
   // `charref-4301-digits.html`, `encrypted-member.docx`.
   // Round 3 (H1) added six more — `eszett-cell-ref.xlsx`, `compression-method-9.docx`,
   // `encrypted-mimetype.odt`, `bad-crc.docx`, `corrupt-deflate.docx`, `charset-table.json`.
@@ -713,7 +606,7 @@ export async function run(ctx) {
   // `pathlib` collapses to `a/b` BEFORE the file is looked for, so the sentence names `a/b`
   // and not what was typed — both resolve against the same cwd because `run.mjs` spawns the
   // reference in its own. `/dev/zero` is a character device that reads as endless NULs and
-  // stats as 0 bytes: the sniff must name the first twelve bytes and stop there rather than
+  // stats as 0 bytes: both must say it is not a regular file and not open it, rather than
   // read to an end that never comes. It has no Windows counterpart, so it is skipped there.
   paths['empty-path'] = '';
   paths['dot-tail'] = 'a/b/.';
@@ -878,6 +771,8 @@ export async function run(ctx) {
     // library answers an empty window and `next_offset: null` on both sides; the schema
     // refusal for the same number on the wire is the `read-edges` session in wire.mjs.
     { name: 'offset 2**53 at the library is an empty window on both sides, not a refusal', path: p, part: 'data', offset: 2 ** 53, limit: 50 },
+    // J96-1: a row of astral and Thai characters cut at every byte ceiling from 1 to 14.
+    ...j96Pages(paths['j96-text-astral.txt']),
   ];
 
   // ------------------------------------------------------------------- the two sides
@@ -978,118 +873,14 @@ export async function run(ctx) {
 
   const cases = [shadowCase, forgedCase];
   const refused = (answer) => Boolean(answer.error);
-  let ruled = 0;
   let readBoth = 0;
   let refusedBoth = 0;
 
   names.forEach((n, i) => {
     const py = python.files[i];
     const nd = node.files[i];
-    // `sniff` agrees on every file, the ruled ones included: identifying a PDF is not
-    // reading one, and the ruling below is about what happens AFTER the kind is known.
     cases.push({ name: `sniff: ${n}: kind`, kind: 'bytes', expected: py.sniff.kind ?? py.sniff.error?.message, actual: nd.sniff.kind ?? nd.sniff.error?.message });
     cases.push({ name: `sniff: ${n}`, kind: 'json', expected: py.sniff, actual: nd.sniff });
-
-    const rule = RULED[n];
-    if (rule !== undefined) {
-      ruled += 1;
-      cases.push({
-        name: `extract: ${n}: ${rule.kind} is RULED`,
-        kind: 'json',
-        expected: py.extract,
-        actual: nd.extract,
-        ruling: RULING_REASON[rule.kind],
-      });
-      // THE COMPANIONS. A ruling only proves the two answers differ; these say what each
-      // answer IS. First the bit each side is required to have, as a literal from the table
-      // above — the case that says which side is RIGHT and would fail if the port started
-      // reading a PDF by accident or the reference stopped. Then, where both refuse, the
-      // bare bit compared side to side, the non-ruled companion CLAUDE.md requires.
-      const expectedBits = { python: rule.python(python.textutil), node: rule.node ?? true };
-      cases.push({
-        name: `extract: ${n}: the refusal bit each side is required to carry`,
-        kind: 'json',
-        expected: expectedBits,
-        actual: { python: refused(py.extract), node: refused(nd.extract) },
-      });
-      if (expectedBits.python && expectedBits.node) {
-        cases.push({
-          name: `extract: ${n}: both refuse (the refusal bit, side to side)`,
-          kind: 'json',
-          expected: refused(py.extract),
-          actual: refused(nd.extract),
-        });
-        refusedBoth += 1;
-      } else if (!expectedBits.python && expectedBits.node && rule.reads !== undefined) {
-        // The bzip2/lzma shape: the reference READS, the port refuses. The literal above
-        // says which side must do which; these two say WHAT each side must answer, so a
-        // reference that stopped reading to `hello` or a port whose sentence lost the
-        // method number would fail on its own line rather than behind "they still differ".
-        cases.push({
-          name: `extract: ${n}: the reference reads the row as measured (\`${rule.reads.join('\\n')}\`)`,
-          kind: 'bytes',
-          expected: rule.reads.join('\n'),
-          actual: (py.extract.parts ?? []).flatMap((x) => x.rows).join('\n'),
-        });
-        cases.push({
-          name: `extract: ${n}: the port refuses in the sentence the ruling quotes`,
-          kind: 'bytes',
-          expected: rule.sentence,
-          actual: `${nd.extract.error?.type}: ${nd.extract.error?.message}`,
-        });
-      } else if (!expectedBits.python && !expectedBits.node) {
-        // The utf-7 shape: a ruling over two READS. The companion pins that neither side
-        // refuses, side to side, and that they agree on everything but the decoded row —
-        // the part count, the row count, the kind — so a port that started refusing the
-        // label, or reading a second part, fails here and not behind the ruling.
-        cases.push({
-          name: `extract: ${n}: both read (the refusal bit, side to side)`,
-          kind: 'json',
-          expected: refused(py.extract),
-          actual: refused(nd.extract),
-        });
-        cases.push({
-          name: `extract: ${n}: the same shape around the ruled row (kind, parts, row counts, omissions)`,
-          kind: 'json',
-          expected: { kind: py.extract.kind, parts: (py.extract.parts ?? []).map((x) => [x.name, x.index, x.row_count, x.rows?.length]), omissions: py.extract.omissions },
-          actual: { kind: nd.extract.kind, parts: (nd.extract.parts ?? []).map((x) => [x.name, x.index, x.row_count, x.rows?.length]), omissions: nd.extract.omissions },
-        });
-        // A ruling whose divergence is an OMISSION and not a row needs the same treatment
-        // `reads`/`sentence` give the bzip2/lzma pair: the refusal bit says neither side
-        // refuses, and the shape case above compares only DOCUMENT omissions, so without
-        // these two the whole divergence would live inside the ruling — where a passing
-        // comparison is reported as stale rather than as a side that changed. Each of these
-        // is NON-RULED: one names what the reference must disclose, one names that the port
-        // discloses nothing, and a port that grew a bzip2 decoder reddens the second.
-        if (rule.discloses !== undefined) {
-          cases.push({
-            name: `extract: ${n}: the reference discloses what the unreachable member carries, as measured`,
-            kind: 'json',
-            expected: rule.discloses,
-            actual: (py.extract.parts ?? []).flatMap((x) => x.omissions),
-          });
-          cases.push({
-            name: `extract: ${n}: the port discloses nothing, because the member holding it is method 12`,
-            kind: 'json',
-            expected: [],
-            actual: (nd.extract.parts ?? []).flatMap((x) => x.omissions),
-          });
-        }
-        readBoth += 1;
-      }
-      // The port's refusal still names the container, the size and the suffix disagreement
-      // the way `_refuse` does: everything before the remedy is the reference's sentence.
-      const head = (text) => (text ?? '').split('. ')[0];
-      if (refused(py.extract) && refused(nd.extract) && py.extract.error.type === 'DocumentReadError' && py.extract.error.message.startsWith('cannot read ') && !py.extract.error.message.includes('textutil')) {
-        cases.push({
-          name: `extract: ${n}: the refusal names the same container, size and suffix before the remedy`,
-          kind: 'bytes',
-          expected: head(py.extract.error.message),
-          actual: head(nd.extract.error.message),
-        });
-      }
-      return;
-    }
 
     cases.push({ name: `extract: ${n}`, kind: 'json', expected: py.extract, actual: nd.extract });
     // The refusal BIT, on its own, beside the bytes: the whole-answer case above fails on a
@@ -1130,40 +921,24 @@ export async function run(ctx) {
     });
   });
 
-  // ------------------------------ the bzip2-styles ruling's CONTROL, as a LITERAL (U17)
+  // ------------------------------------------ a date format behind bzip2, as a LITERAL (U17)
   //
-  // `bzip2-date-styles.xlsx` is ruled above because the reference discloses a `number-format`
-  // the port cannot reach. That ruling is only worth something while the INPUT can still show
-  // the difference — and a differential cannot check that on its own, because a reader that
-  // stopped resolving date styles altogether would leave both sides silent, the ruled
-  // comparison would start MATCHING (reported as a stale ruling, i.e. as good news), and the
-  // two non-ruled companions would both read `[]`. That is the shape three parity bugs already
-  // survived in this repo: the example chosen was the one where both sides agree.
-  //
-  // So the control is pinned as a literal on BOTH sides. `deflate-date-styles.xlsx` is the same
-  // workbook, the same sheet, and the same `xl/styles.xml` CONTENT — same CRC 0x7e197e5f, same
-  // 225 uncompressed bytes — behind method 8 instead of 12. One field of one header is the only
-  // difference between the two files, so if this case is green and the ruled one differs, the
-  // method is the only thing the difference can be.
+  // A differential cannot see a reader that stopped resolving date styles on both sides, so the
+  // omission is pinned as a literal on BOTH, for `xl/styles.xml` behind method 8 and behind
+  // method 12 (the same content, CRC 0x7e197e5f; ruled different until J105-PT51).
   {
-    const control = names.indexOf('deflate-date-styles.xlsx');
     const disclosed = [{ subject: 'number-format', count: 1, size: 0, where: ['A'], what: 'yyyy-mm-dd', facts: {} }];
     const omissionsOf = (answer) => (answer.extract.parts ?? []).flatMap((part) => part.omissions);
-    cases.push({
-      name: 'the bzip2-styles ruling has a control: the same styles behind method 8 make BOTH sides disclose',
-      kind: 'json',
-      expected: { python: disclosed, node: disclosed },
-      actual: {
-        python: omissionsOf(python.files[control]),
-        node: omissionsOf(node.files[control]),
-      },
-    });
+    for (const file of ['deflate-date-styles.xlsx', 'bzip2-date-styles.xlsx']) {
+      const at = names.indexOf(file);
+      cases.push({
+        name: `${file}: BOTH sides disclose the date format its styles carry`,
+        kind: 'json',
+        expected: { python: disclosed, node: disclosed },
+        actual: { python: omissionsOf(python.files[at]), node: omissionsOf(node.files[at]) },
+      });
+    }
   }
-  notes.push(
-    'the bzip2 `xl/styles.xml` ruling is controlled: `deflate-date-styles.xlsx` carries the same ' +
-      'styles bytes (CRC 0x7e197e5f, 225 B) behind method 8 and both sides disclose `yyyy-mm-dd` ' +
-      'on it, so the ruled file\'s silence on the port is the method and not the input',
-  );
 
   // ------------------------------------------------- the column ceiling, as a LITERAL
   //
@@ -1637,13 +1412,98 @@ export async function run(ctx) {
     }
   });
 
+  // ------------------------------------------- J96-1: the divergences, UNRULED and pinned
+  //
+  // Each file the two runtimes answer differently today: one `ruling:` case that is REQUIRED to
+  // differ (STALE the day the two agree, so a fix on either side is noticed), and one literal
+  // per side from `lib/reader_j96.pins.json`, so either side moving is red while they still
+  // differ. Through the reference's `summaries` route, because the entity-amplification files
+  // render a 10,000,000-byte row on the port. Not ruled in docs/porting.md and not fixed: the
+  // owner rules each one.
+  //
+  // J98-2: the shapes the owner RULED on 2026-12-10 (`G8_RULINGS`) run through the same route,
+  // after the unruled ones. Each is compared side to side (no `ruling:`, so any difference is a
+  // failure) and each side is held to the one literal `pin` the two now share.
+  const j96Names = Object.keys(j96.unruled).sort();
+  const j96Ruled = Object.keys(j96.ruled).sort();
+  const j96All = [...j96Names, ...j96Ruled];
+  const j96Bytes = (n) => (j96.unruled[n] ?? j96.ruled[n]).bytes;
+  for (const n of j96All) writeFileSync(join(bed, n), j96Bytes(n));
+  const j96Py = ctx.runPython(REF, { paths: [], summaries: j96All.map((n) => join(bed, n)), pages: [] }).summaries;
+  const j96Node = j96All.map((n) => ({
+    sniff: attempt(() => container(docread.sniff(join(bed, n)))),
+    extract: attempt(() => summary(docread.extract(join(bed, n)))),
+  }));
+  const j96Observed = {};
+  j96All.forEach((n, i) => {
+    const python = j96Brief(j96Py[i]);
+    const node = j96Brief(j96Node[i]);
+    // A ruled file records one literal when the sides agree, and both when they do not (so a
+    // record never hides a ruled answer that came apart).
+    j96Observed[n] = j96.ruled[n] && JSON.stringify(python) === JSON.stringify(node) ? { pin: python } : { python, node };
+  });
+  if (j96Record(j96Observed)) notes.push(`J96-1: pins RECORDED for ${j96All.length} unruled and ruled files, nothing compared`);
+  const j96Pinned = j96Pins();
+  j96Ruled.forEach((n) => {
+    const i = j96All.indexOf(n);
+    const { id, side, unit, by = 'G8' } = j96.ruled[n];
+    cases.push({ name: `ruled ${id} (${side}): ${n}: both runtimes answer alike`, kind: 'json', expected: j96Py[i], actual: j96Node[i] });
+    for (const [label, observed] of [['reference', j96Brief(j96Py[i])], ['port', j96Brief(j96Node[i])]]) {
+      cases.push({
+        name: `${n}: the ${label} answers as ruled (${by} ${id}, ${side}; ${unit} pin)`,
+        kind: 'json',
+        expected: j96Pinned[n]?.pin ?? '<no pin recorded>',
+        actual: observed,
+      });
+    }
+  });
+  j96Names.forEach((n, i) => {
+    const unit = j96.unruled[n].unit;
+    const prefix = unit === 'J96-P' ? UNRULED_J96P : UNRULED_J96;
+    cases.push({ name: `ruling: ${n}`, kind: 'json', expected: j96Py[i], actual: j96Node[i], ruling: prefix + j96.unruled[n].why });
+    for (const side of ['python', 'node']) {
+      cases.push({
+        name: `${n}: the ${side === 'python' ? 'reference' : 'port'} answers as pinned (${unit})`,
+        kind: 'json',
+        expected: j96Pinned[n]?.[side] ?? '<no pin recorded>',
+        actual: j96Observed[n][side],
+      });
+    }
+  });
+  // J105-PT100: damaged directories, where `zipfile`'s own rule decides; side to side.
+  // Broken mails and sheets (`lib/broken_documents.mjs`): `email`'s and expat's own rules decide.
+  const broken = { ...brokenMails(), ...brokenSheets(), ...longPdfs() };
+  const shapes = { ...fixtures.zipShapes(), ...broken };
+  for (const [n, bytes] of Object.entries(shapes)) writeFileSync(join(bed, n), bytes);
+  const shapePy = ctx.runPython(REF, { paths: [], summaries: Object.keys(shapes).map((n) => join(bed, n)), pages: [] }).summaries;
+  Object.keys(shapes).forEach((n, i) => {
+    cases.push({
+      name: `${Object.hasOwn(broken, n) ? 'broken document' : 'zip shape'}: ${n}`,
+      kind: 'json',
+      expected: shapePy[i],
+      actual: { sniff: attempt(() => container(docread.sniff(join(bed, n)))), extract: attempt(() => summary(docread.extract(join(bed, n)))) },
+    });
+  });
+
+  const j96pCount = j96Names.filter((n) => j96.unruled[n].unit === 'J96-P').length;
+  notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount} UNRULED DIVERGENCE files pinned per side`);
+  notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments, ruled Node by the owner on 2026-12-10 and agreeing since J98-2)`);
+  const j103Ruled = j96Ruled.filter((n) => j96.ruled[n].unit === 'J103-A4').length;
+  notes.push(`J98-2: ${j96Ruled.length - j103Ruled} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
+  notes.push(`J103-A4: ${j103Ruled} files of J102-A U6 landed (ruling Q10), compared side to side and held to one literal each`);
+
+  // What the reference reads, as a literal: the two sides agreeing does not say what they read.
+  cases.push({
+    name: 'extract: tiny.pdf: the reference reads the row as measured (`Hello conformance`)',
+    kind: 'bytes',
+    expected: 'Hello conformance',
+    actual: (python.files[names.indexOf('tiny.pdf')].extract.parts ?? []).flatMap((x) => x.rows).join('\n'),
+  });
+
   notes.push(
-    `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, ${ruled} ruled ` +
-      `(pdf/doc/rtf; bzip2/lzma where the reference READS; utf-7, rfc2231, attlist and the bzip2 ` +
-      `date styles where both READ); /usr/bin/textutil ${python.textutil ? 'present' : 'absent'} on this host, so the reference ` +
-      `${python.textutil ? 'reads note.rtf and refuses real.doc as "plain text"' : 'refuses note.rtf and real.doc by name'}`,
+    `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, none ruled; ` +
+      `/usr/bin/textutil ${python.textutil ? 'present' : 'absent'} on this host, so both sides ` +
+      `${python.textutil ? 'read note.rtf and refuse real.doc as "plain text"' : 'refuse note.rtf and real.doc by name'}`,
   );
-  const pdfRows = python.files[names.indexOf('tiny.pdf')].extract.parts?.map((x) => x.rows) ?? null;
-  notes.push(`tiny.pdf on the reference: ${JSON.stringify(pdfRows)}; on the port: ${JSON.stringify(node.files[names.indexOf('tiny.pdf')].extract.error?.message)}`);
   return { cases, notes };
 }

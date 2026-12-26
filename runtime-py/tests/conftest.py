@@ -1,10 +1,53 @@
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
+import bantamkit
 from bantamkit.client import Message, Response, ToolCall, Usage
 from bantamkit.memory.layers import MEMORY_DIR_ENV
 from bantamkit.storage.hotindex import INDEX_DIR_ENV
+
+#: #339: the operator's native home, captured at import -- before any fixture or monkeypatch
+#: moves it. Match the runtime's lookup: HOME on POSIX, USERPROFILE on Windows. A measurement
+#: run points both variables at a fake home, which is captured instead of the real one.
+OPERATOR_HOME = Path.home()
+#: The two directories a test must never add a name to. Read-only: only ever listed.
+GUARDED_UNDER_HOME = (".bantamkit/index", ".bantamkit/usage")
+
+
+def operator_home_names(home: Path = OPERATOR_HOME) -> set[str]:
+    """Every file name under the guarded directories of `home`, relative to `home`."""
+    names: set[str] = set()
+    for rel in GUARDED_UNDER_HOME:
+        base = home / rel
+        if not base.is_dir():
+            continue
+        for dirpath, _dirs, files in os.walk(base):
+            for f in files:
+                names.add(os.path.relpath(os.path.join(dirpath, f), home).replace(os.sep, "/"))
+    return names
+
+
+_NAMES_AT_START = operator_home_names()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """#339: red if the session added a name under the operator's `.bantamkit/index` or `usage`.
+
+    New NAMES, not bytes: a live MCP server appends to existing ledgers while a suite runs.
+    Never writes; it lists. The run exits 1 and names each leaked file.
+    """
+    new = sorted(operator_home_names() - _NAMES_AT_START)
+    if new:
+        listed = "\n  ".join(new[:50])
+        sys.stderr.write(
+            f"\nOPERATOR HOME LEAK (#339): this session added {len(new)} name(s) "
+            f"under {OPERATOR_HOME}:\n  {listed}\n"
+        )
+        session.exitstatus = 1
+
 
 #: The one mark that opts out of `_no_ambient_memory_pin` below. Spelled once, here,
 #: because a marker name duplicated between a fixture and the node it exempts is how the
@@ -122,6 +165,8 @@ def _retention_off(monkeypatch):
     """
     monkeypatch.setenv("BANTAMKIT_RETENTION", "off")
     monkeypatch.setenv("BANTAMKIT_SKILL_AUDIT", "off")
+    # #316 PT28: no node's SessionStart starts the detached probe, which asks PyPI.
+    monkeypatch.setenv("BANTAMKIT_UPDATE_CHECK", "off")
     # #206 Task 8: that child now mines, drafts and installs. No test installs a skill or
     # reaches an endpoint unless it sets these itself.
     monkeypatch.setenv("BANTAMKIT_SKILL_AUTO", "off")
@@ -168,6 +213,40 @@ def call(name, arguments, id="c1"):
 # applied here names the measurement that proved the scenario impossible.
 
 ON_WINDOWS = sys.platform == "win32"
+
+# ------------------------------------------------------------------ checkout-only nodes
+#
+# J90-P8F (#316 G4). J90-P8 ran this suite against every INSTALLED wheel, with the tree's
+# `runtime-py/src/bantamkit` pointed at the installed package, and 11 nodes failed on every
+# interpreter, 3.11 and 3.12 included, and passed in a checkout. Each asks a question about the
+# CHECKOUT's layout -- the asset pack at `<repo>/assets`, force-included only when a wheel is
+# BUILT; an sdist and a wheel built from this tree; a build id over the checkout's own files --
+# and an installed package answers a different question: it carries `bantamkit/assets` inside
+# it, so a wheel built over it adds the pack twice, and a digest walks 111 files where the
+# checkout has 100. Those nodes are marked `checkout_only`, which skips them from an install
+# with this token in the reason and runs them, unchanged, everywhere else.
+#
+# AN INSTALL is a package directory with its own `bantamkit-*.dist-info` beside it, which a
+# wheel install always writes and a checkout (editable or `PYTHONPATH=runtime-py/src`) never
+# has under `runtime-py/src`.
+# `test_packaging.py::test_checkout_only_skips_do_not_fire_in_a_checkout` requires the
+# condition FALSE whenever the imported package is this tree's own source, so the skip cannot
+# quietly become "always" in the tree that has to run these nodes.
+
+_IMPORTED_PACKAGE = Path(bantamkit.__file__).resolve().parent
+RUNS_FROM_AN_INSTALL = any(_IMPORTED_PACKAGE.parent.glob("bantamkit-*.dist-info"))
+CHECKOUT_ONLY_TOKEN = "CHECKOUT-ONLY"
+
+
+def checkout_only(*, because: str):
+    """`pytest.mark.skipif` for a node about the checkout's layout, run from an installed wheel."""
+    return pytest.mark.skipif(
+        RUNS_FROM_AN_INSTALL,
+        reason=(
+            f"{CHECKOUT_ONLY_TOKEN}: bantamkit is imported from an installed wheel "
+            f"({_IMPORTED_PACKAGE}), and {because}"
+        ),
+    )
 
 WINDOWS_SKIP_TOKEN = "FAILS TO MEASURE on Windows"
 """The needle `test_the_windows_only_skips_do_not_fire_on_this_platform` searches for.

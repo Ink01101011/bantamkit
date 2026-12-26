@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 import test_skillinstall as tsi
+from _workdone import done_here
 
 from bantamkit import skillfile as sf
 from bantamkit import skillinstall as si
@@ -28,14 +29,16 @@ OFF = "; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)"
 NOW = "2026-10-27T00:00:00.000Z"
 DAY_S = 86_400
 NAME = "fixing-lexer-crashes"
+SID = "a1b2c3d4-0000"
 FILLERS = ["amber", "birch", "cedar", "delta", "ember", "fjord", "grove"]
 
 
 def good_draft(name: str = NAME) -> str:
     return (
         f"---\nname: {name}\ndescription: Fixes lexer crashes. Use when the lexer crashes.\n---\n\n"
-        "## When to use\n\nThe lexer crashes on input.\n\n## Steps\n\n1. Read the crash [j/U1].\n"
-        "2. Fix the token table [j/U2].\n\n## Pitfalls\n\nNone.\n\n## Example\n\nx\n"
+        "## When to use\n\nThe lexer crashes on input.\n\n"
+        "## Steps\n\n1. Read the crash [sa1b2c3d4#1].\n"
+        "2. Fix the token table [sa1b2c3d4#2].\n\n## Pitfalls\n\nNone.\n\n## Example\n\nx\n"
     )
 
 
@@ -93,6 +96,7 @@ def bed(tmp_path: Path, *, trap: bool = True, units: int = 6) -> tuple[Path, Pat
         for i, u in enumerate(ids)
     )
     _put(sw / "checkpoint-j.json.log.jsonl", ledger + "\n")
+    done_here(home, proj)
     if trap:
         _put(home / ".bantamkit" / "hooks" / "ledger-old.json", '{"seen":{}}', 8)
         _put(
@@ -100,6 +104,28 @@ def bed(tmp_path: Path, *, trap: bool = True, units: int = 6) -> tuple[Path, Pat
             '{"ts":"2026-09-10T00:00:00Z","fact":"g","kind":"seed"}\n',
             31,
         )
+    return home, proj
+
+
+def session_bed(tmp_path: Path, *, trap: bool = False, n: int = 10) -> tuple[Path, Path]:
+    """The same work, asked for in the user's own sessions: `n` turns, then one per filler."""
+    home, proj = bed(tmp_path, trap=trap)
+    words = FILLERS + [f"extra{i}" for i in range(14)]
+    prompts = ["fix the lexer crash"] * n + [f"{w} {w}notes" for w in words]
+    lines: list[str] = []
+    for i, prompt in enumerate(prompts):
+        call = {"command": 'git commit -m "fix: it"'}
+        use = {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": call}
+        res = {"type": "tool_result", "tool_use_id": f"t{i}", "content": "ok", "is_error": False}
+        done = ("user", [res], {"toolUseResult": "ok"})
+        turn = [("user", prompt, {}), ("assistant", [use], {}), done]
+        for s, (kind, content, extra) in enumerate(turn):
+            rec = {"type": kind, "sessionId": SID, "cwd": str(proj), "uuid": f"u{i}-{s}"}
+            rec |= {"timestamp": f"2026-10-10T00:{i:02d}:{s:02d}.000Z", "isSidechain": False}
+            rec |= {"message": {"role": kind, "content": content}, **extra}
+            lines.append(json.dumps(rec))
+    _put(home / ".claude" / "projects" / "-p" / f"{SID}.jsonl", "\n".join(lines) + "\n", 1)
+    _put(home / ".bantamkit" / "skill-work.jsonl", "")
     return home, proj
 
 
@@ -199,7 +225,7 @@ def test_the_child_with_the_audit_on_writes_the_proposals_file(tmp_path: Path) -
     assert doc is not None and doc["ts"] == NOW and doc["miner"]["error"] is None
     assert doc["miner"]["pieces"] == {"session": 0, "shiftwork": 13}
     [c] = [c for c in doc["clusters"] if c["successes"] == 6]
-    assert (c["auto_eligible"], c["status"], c["level"]) == (True, "pending", "project")
+    assert (c["auto_eligible"], c["status"], c["level"]) == (False, "pending", "project")
     assert bk(home, sm.CACHE_NAME).is_file()
     assert not bk(home, "skill-drafts.jsonl").exists()  # no endpoint: no draft, no log line
 
@@ -221,7 +247,7 @@ def test_j69_6_retention_off_changes_only_the_listed_files(
     """THE MOST IMPORTANT CASE: a full run (mine, draft, install, a probation removal) with the
     sweep off touches the claim, the audit record, the miner's files and skill dirs, nothing
     else — over a trap the sweep would change."""
-    home, proj = bed(tmp_path)
+    home, proj = session_bed(tmp_path, trap=True)
     old = tsi.record("old-skill", ok_draft=False)
     si.install(old, tsi.draft("old-skill"), None, home, tsi.stamp_at(-31), auto=True)
     endpoint(monkeypatch, stub)
@@ -257,12 +283,33 @@ def test_j69_6_retention_off_changes_only_the_listed_files(
         "removed unused skill old-skill",
     ]
     doc = sm.read_proposals(home)
-    [c] = [c for c in doc["clusters"] if c["successes"] == 6]
+    [c] = [c for c in doc["clusters"] if c["successes"] == 10]
     assert c["status"] == "installed" and c["draft"]["drafter"] == "endpoint m"
     assert sm.status_line(home).startswith("skills: mined 2026-10-27T00:00:00.000Z in ")
     assert sm.status_line(home).endswith(
         " ms; 0 pending, 1 of 5 auto-installed live, 0 promoted; drafter endpoint m; auto on"
     )
+
+
+def test_with_auto_on_job_units_stay_proposals_until_a_person_says_yes(
+    tmp_path: Path, monkeypatch, stub: Stub
+) -> None:
+    home, proj = bed(tmp_path)
+    endpoint(monkeypatch, stub)
+    monkeypatch.setenv(si.AUTO_ENV, "on")
+    child(home, proj)
+    assert stub.hits == 0
+    assert not (proj / ".bantamkit").exists()
+    assert sf.read_state(home)["skills"] == {}
+    [c] = [c for c in sm.read_proposals(home)["clusters"] if c["successes"] == 6]
+    assert (c["status"], c["auto_eligible"], "draft" in c) == ("pending", False, False)
+
+
+def test_job_files_whose_units_ended_elsewhere_are_no_work_of_this_machine(tmp_path: Path) -> None:
+    home, proj = bed(tmp_path)
+    _put(bk(home, "skill-work.jsonl"), "")
+    child(home, proj)
+    assert sm.read_proposals(home)["miner"]["pieces"] == {"session": 0, "shiftwork": 0}
 
 
 def test_with_auto_off_the_child_neither_drafts_nor_installs(
@@ -418,19 +465,28 @@ def test_error_name_is_oserror_for_any_filesystem_error() -> None:
     assert sm.error_name(KeyError("x")) == "KeyError"
 
 
+def test_a_bad_stamp_is_recorded_as_a_value_error(tmp_path: Path) -> None:
+    """J105-PT12: the generated `parseNow` raises a JS `Error`; `miner.error` keeps the word the
+    hand-written run wrote."""
+    home, proj = bed(tmp_path, trap=False)
+    sm.daily(home, str(proj), "junk")
+    assert sm.read_proposals(home)["miner"]["error"] == "ValueError"
+
+
 def test_the_daily_run_backfills_triggers_on_an_older_install(tmp_path: Path, monkeypatch) -> None:
     """#301: a skill installed before the miner had triggers gets them from its cluster's record
     on the next daily run, as a new version, and the run logs the event. The bed's own phrases
-    are each in 6 of 13 pieces (over 1/8), so the record's triggers are put in by hand."""
-    home, proj = bed(tmp_path, trap=False)
+    are each in 10 of 31 pieces (over 1/8), so the record's triggers are put in by hand."""
+    home, proj = session_bed(tmp_path)
     assert child(home, proj) == 0
-    [c] = [c for c in sm.read_proposals(home)["clusters"] if c["successes"] == 6]
+    [c] = [c for c in sm.read_proposals(home)["clusters"] if c["successes"] == 10]
     assert c["triggers"] == []
     si.install(c, good_draft(), None, home, NOW, auto=False)
     skill = proj / ".bantamkit" / "skills" / NAME / "SKILL.md"
     assert si.TRIGGERS_KEY not in sf.parse_skill(skill.read_text(encoding="utf-8")).metadata
 
-    real = sm.mine
+    # the daily run is generated: its `str` home and `now` take the typed specialisation of `mine`
+    real = sm._g._mine__typed
 
     def mine(*a: object, **k: object) -> dict:
         doc = real(*a, **k)
@@ -439,7 +495,7 @@ def test_the_daily_run_backfills_triggers_on_an_older_install(tmp_path: Path, mo
                 r["triggers"] = ["fix lexer crash"]
         return doc
 
-    monkeypatch.setattr(sm, "mine", mine)
+    monkeypatch.setattr(sm._g, "_mine__typed", mine)
     later = "2026-10-28T00:00:00.000Z"
     sm.daily(home, str(proj), later)
     text = skill.read_text(encoding="utf-8")

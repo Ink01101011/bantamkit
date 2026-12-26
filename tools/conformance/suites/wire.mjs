@@ -1,8 +1,8 @@
 /**
  * wire — the two MCP servers, frame for frame.
  *
- * THE PROPERTY: a client cannot tell which runtime answered, except where the two SDKs make
- * that impossible, and every such place is a `ruling` case below with its reason.
+ * THE PROPERTY: a client cannot tell which runtime answered, except where the two builds
+ * are what is reported, and every such place is a `ruling` case below with its reason.
  *
  * WHAT IS COMPARED, AND WHY IT IS NOT THE RAW LINE. Both servers are driven with the SAME
  * request bytes, and every stdout line is canonicalised as
@@ -13,10 +13,8 @@
  * convenient. `parseJson` is N6's, so it keeps `5.0` a float and an integer past 2^53 exact
  * — a `JSON.parse`/`JSON.stringify` round trip would erase the one difference this suite was
  * built to catch. Sorting the keys drops JSON object ORDER, which no conforming client can
- * observe and which the SDKs disagree about in exactly one place they both control (the
- * `initialize` result); that disagreement is itself a ruled case, so it is named rather than
- * hidden. Everything else — every string, every number literal, every present-or-absent key
- * — survives the canonicalisation and is compared.
+ * observe; the raw bytes of every frame are compared too, in one case per session, so a
+ * difference of order alone still fails, under that name.
  *
  * PATHS ARE THE SAME PATHS ON BOTH SIDES. Half the sentences on this wire embed an absolute
  * path (`checkpoint unreadable: [Errno 2] ... '/x'`, the empty-store refusal, `log`). So
@@ -33,7 +31,7 @@
  * second copy of the path-identity and `HOME`-redirection machinery — the part most likely to
  * be got subtly wrong, and getting it wrong means a conformance run writing into the
  * operator's real memory store. So one extra session sets `BANTAMKIT_EVENT_LOG` for itself,
- * its `<store>/events/mcp.jsonl` is captured beside the checkpoint, and the two files are
+ * its `<store>/events/mcp.jsonl` is captured beside the job file, and the two logs are
  * compared with only `ts` masked. Every other session leaves the variable unset and is the
  * evidence that OFF IS THE DEFAULT in both runtimes.
  */
@@ -45,7 +43,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pep440ToSemver } from './version.mjs';
 
 export const name = 'wire';
-export const summary = 'the MCP surface: sixteen tools, one prompt, two templates, and the frames themselves';
+export const summary = 'the MCP surface: twenty-two tools, three prompts, two templates, and the frames themselves';
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(here));
@@ -53,13 +51,10 @@ const REF = join(here, 'ref', 'wire_ref.py');
 const CLI = join(repoRoot, 'runtime-ts', 'dist', 'cli.js');
 const ASSETS = join(repoRoot, 'assets');
 /**
- * The tracked template, not the live job checkpoint — same reason as
- * tools/conformance/suites/shiftwork.mjs. `.shiftwork/` is gitignored, so this suite could
- * only ever have run in a checkout that happened to be mid-job, and the live file's
- * `plan.cursor` moves underneath it while the job advances. `cursorUnit` below already
- * reads the cursor out of the document rather than hardcoding it, so nothing else changes.
+ * The tracked template, not a live job: `.shiftwork/` is gitignored, and a live file moves while
+ * its job advances. The sessions hand it to the old `shiftwork_*` names, which read nothing.
  */
-const REAL_CHECKPOINT = join(repoRoot, 'tools', 'shiftwork', 'example-codefix-checkpoint.json');
+const REAL_CHECKPOINT = join(repoRoot, 'tools', 'conformance', 'fixtures', 'shiftwork-examples', 'example-codefix-checkpoint.json');
 
 /**
  * `docs/eventlog.md`'s switch and its default location, named here rather than spelled twice.
@@ -73,26 +68,17 @@ const EVENT_LOG_ENV = 'BANTAMKIT_EVENT_LOG';
 const EVENT_LOG_RELATIVE = ['events', 'mcp.jsonl'];
 
 /**
- * The one sentence on this wire that names a command for the OPERATOR to run, and the two
- * spellings of it.
+ * The one sentence on this wire that names a command for the OPERATOR to run.
  *
  * `index-budget-low` tells whoever is reading the degraded report how to get the index back
- * under its budget. `mcpserver.py` spells that `python -m bantamkit.memory compact`;
- * `runtime-ts/src/mcp/status.ts` spells it `bantamkit-memory compact`, because a pure-npm
- * install has neither the interpreter nor the `bantamkit.memory` module, and an npm install
- * of `bantamkit-mcp` DOES put `bantamkit-memory` on PATH. There is no third spelling either
- * side could print and mean, which is why this is ruled rather than fixed. Same reasoning,
- * same two literals and the same substitution direction as
- * `tools/conformance/suites/memorycli.mjs`, which compares the CLIs those names invoke.
- *
- * A ruling proves the two sides DIFFER and nothing else. So the substitution below is what
- * keeps every other byte of the sentence compared, and the three cases at the bottom of this
- * file pin the sentences themselves: RULED raw, UNRULED after the substitution, and the
- * backticked command on each side against the literal that install actually provides.
+ * under its budget, and both runtimes spell it `bantamkit-memory compact`: the npm `bin` and
+ * the console script `runtime-py/pyproject.toml` declares (J103-A1). Until J103-A1 the
+ * reference spelled `python -m bantamkit.memory compact`, this suite substituted that into the
+ * port's spelling on the reference side (`refMask`) and ruled the raw sentence. That was a
+ * packaging choice, not a platform fact; with one command there is no substitution and the
+ * sentence is compared as it left each process, here and in every session that carries it.
  */
-const PY_MEMORY_PROG = 'python -m bantamkit.memory';
-const NODE_MEMORY_PROG = 'bantamkit-memory';
-const substituteMemoryProg = (text) => text.split(PY_MEMORY_PROG).join(NODE_MEMORY_PROG);
+const MEMORY_PROG = 'bantamkit-memory';
 
 /** The `index-budget-low` sentence's opening words, which no other sentence on the wire uses. */
 const REMEDY_HEAD = 'the memory index is ';
@@ -150,10 +136,61 @@ const callTool = (id, name_, args) => rpc(id, 'tools/call', { name: name_, argum
 
 // ------------------------------------------------------------------------- the Node side
 
+/**
+ * #316: what an `ends` session writes last, its stdin closed with it, and the answers it is owed: the
+ * ids, sorted, and `null` with its code. The last line of the third and the fourth has no line end.
+ */
+const END_SAVE = (id, word) =>
+  callTool(id, 'memory_save', { type: 'user', name: `ends-${word}`, description: word, body: `${word} is kept.` });
+const ENDS = [
+  ['one call', `${END_SAVE(10, 'lantern')}\n`, ['10']],
+  [
+    'twenty calls at once',
+    ['amber', 'birch', 'cedar', 'dune', 'elm', 'fern', 'grove', 'heath', 'iris', 'jade', 'kelp', 'lotus', 'maple', 'nettle', 'olive', 'pine', 'quince', 'reed', 'sage', 'thyme']
+      .map((word, i) => `${END_SAVE(10 + i, word)}\n`)
+      .join(''),
+    Array.from({ length: 20 }, (_, i) => `${10 + i}`),
+  ],
+  ['a last line without its end', `${END_SAVE(10, 'harbor')}\n${END_SAVE(11, 'willow')}`, ['10', '11']],
+  ['the middle of a line', `${END_SAVE(10, 'copper')}\n${END_SAVE(11, 'velvet').slice(0, 60)}`, ['10', 'null -32700']],
+  [
+    'a cancellation of nothing',
+    `${rpc(10, 'ping')}\n{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":77}}\n${rpc(11, 'ping')}\n`,
+    ['10', '11'],
+  ],
+];
 /** job66/J66-3: how long a `hangup` session's server gets to leave on its own (`wire_ref.py` too). */
 const HANGUP_GRACE_MS = 20_000;
 /** job66/J66-3: how long a `burst` waits for its frames before moving on (`wire_ref.py` too). */
 const BURST_WAIT_MS = 10_000;
+/**
+ * M6 (#316 J103-AY, J103-AR M6): `[line, answer]` for each frame of the `m6-depth` session, the
+ * answer as `id:code` (`id:result` for a result, `id:tool-error` for a tool's error). The
+ * reference's SDK reads a frame with pydantic-core's parser, which refuses a value inside more than
+ * 200 containers; it then answers JSON it could not read `-32600`, and the port does the same since
+ * J103-AY (it read such a frame before). Past `PARSE_JSON_DEPTH` (512) a line is not read on either
+ * side: `-32700` (the reference's `json.loads` recursed to CPython's limit and ended the server near
+ * 9,990). A tool argument STRING nested past 512 stays the string on both (Node kept it past its
+ * stack and the reference unwrapped it to CPython's limit), so the validation error names a string.
+ */
+const M6_NEST = (n) => '['.repeat(n) + ']'.repeat(n);
+const M6_DEPTH_LINES = [
+  // `params._meta.x` nested n inside the three objects of the frame: n + 3 containers in all
+  // (the innermost `[]` of n = 198 sits at level 201 and is empty, which pydantic-core still reads)
+  ...[[197, 'result'], [198, 'result'], [199, -32600], [509, -32600], [510, -32700], [9995, -32700], [20000, -32700]].map(
+    ([n, code], i) => [`{"jsonrpc":"2.0","id":${300 + i},"method":"ping","params":{"_meta":{"x":${M6_NEST(n)}}}}`, code === 'result' ? `${300 + i}:result` : `null:${code}`],
+  ),
+  // a bare nest: 201 `[]` deep is JSON the SDK reads (not a message), 202 is JSON it cannot read
+  [M6_NEST(201), 'null:-32600'],
+  [M6_NEST(202), 'null:-32600'],
+  [M6_NEST(600), 'null:-32700'],
+  // a tool argument nested in the frame (three objects around it) and one spelled as a string
+  [`{"jsonrpc":"2.0","id":320,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(196)}}}}`, '320:tool-error'],
+  [`{"jsonrpc":"2.0","id":321,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(197)}}}}`, '321:tool-error'],
+  [`{"jsonrpc":"2.0","id":322,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(199)}}}}`, 'null:-32600'],
+  ...[511, 512, 513, 9995].map((n, i) => [JSON.stringify({ jsonrpc: '2.0', id: 330 + i, method: 'tools/call', params: { name: 'memory_recall', arguments: { query: 'x', k: M6_NEST(n) } } }), `${330 + i}:tool-error`]),
+];
+
 /**
  * job66/J66-3 (#148): `[line, code]` for each malformed frame of the `j66-3-malformed` session.
  * Every one of these the SDKs used to DROP with no answer at all. Each is now answered `-32700`
@@ -175,6 +212,9 @@ const J66_3_MALFORMED = [
   // neither side answers the ping. NaN inside params: pydantic reads it, JSON does not.
   ['{"jsonrpc":"2.0","id":3,"method":"ping","params":{"_meta":{"x":"\\ud800"}}}', -32600],
   ['{"jsonrpc":"2.0","id":4,"method":"ping","params":{"_meta":{"x":NaN}}}', -32700],
+  // CPython refuses an integer of more than 4,300 digits; a byte order mark alone is no blank line.
+  ['{"jsonrpc":"2.0","id":9,"method":"ping","params":{"a":' + '1'.repeat(4301) + '}}', -32700],
+  ['\ufeff', -32700],
 ];
 
 /**
@@ -247,7 +287,7 @@ export function runNode(spec) {
         pendingCount = null;
         resume();
       }
-      if ([...wanted].every((id) => seen.has(id))) child.stdin.end();
+      if (!spec.ends && [...wanted].every((id) => seen.has(id))) child.stdin.end();
     });
     child.stderr.on('data', (chunk) => {
       err += chunk.toString('utf8');
@@ -265,6 +305,11 @@ export function runNode(spec) {
     void (async () => {
       for (const [index, line] of spec.lines.entries()) {
         if (child.exitCode !== null) break;
+        // An `ends` session writes its last entry as it is, and closes stdin with it (#316).
+        if (spec.ends && index === spec.lines.length - 1) {
+          child.stdin.end(line);
+          return;
+        }
         let id = null;
         try {
           const parsed = JSON.parse(line);
@@ -403,7 +448,23 @@ export async function run(ctx) {
     }
   };
 
-  const cursorUnit = JSON.parse(readFileSync(REAL_CHECKPOINT, 'utf8')).plan.cursor;
+  // The workflow job a session opens in its own cwd (`project`, rebuilt before each side), and
+  // its path from there. The facts floors are 1, so no machine's load holds a unit back.
+  const JOB_STATE = '.workflow/jobs/wire.json';
+  const JOB_DRAFT = {
+    job: { id: 'wire', goal: 'the wire suite — ทดสอบ 😀' },
+    units: [{ id: 'U1', title: 'one' }, { id: 'U2', title: 'two', depends_on: ['U1'] }],
+    config: { min_free_memory_bytes: 1, min_idle_cpu_percent: 1 },
+  };
+  const COMPLETE = {
+    state: JOB_STATE,
+    unit: 'U1',
+    verdict: 'done',
+    handoff: { notes: 'the wire suite wrote this — ทดสอบ', lessons: [], nothing: [] },
+    usage: { model: 'm', basis: 'actual', tokens: 1000, duration_ms: 5 },
+  };
+  // Every time a tool writes or answers is the wall clock's; nothing else of a workflow answer is.
+  const maskTimes = (text) => (text ?? '').replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>');
 
   // job66/J66-4 (#147): `[method, params]` the method's schema refuses, on both SDKs. Each is
   // answered `-32602 Invalid request parameters` with `data: ""` by both servers; the port
@@ -663,11 +724,11 @@ export async function run(ctx) {
     { cwd: rfPlain, env: rfEnv },
   );
 
-  // #204 (job69 J69-6): `shiftwork_status`'s `search` through both MCP argument layers. The
+  // #204 (job69 J69-6): `workflow_status`'s `search` through both MCP argument layers. The
   // job archive is planted ONCE, before either side runs (nothing here writes it); the cold
   // index it is synced into lives under the redirected `HOME`, which `setup()` wipes between
   // the sides. id 2 is today's reply, 3 a hit, 4 an empty query, 5 `null` (today's reply),
-  // 6 a refused int, 7 a missing checkpoint, 8 a Thai query.
+  // 6 a refused int, 7 a missing job, 8 a Thai query.
   const swRoot = join(scratch, 'sw-search');
   mkdirSync(join(swRoot, '.shiftwork', 'archive'), { recursive: true });
   const swCheckpoint = join(swRoot, '.shiftwork', 'checkpoint-wire.json');
@@ -685,20 +746,36 @@ export async function run(ctx) {
     ),
   );
   add(
-    'shiftwork-search',
+    'workflow-search',
     [
       INIT(),
       INITIALIZED,
-      callTool(2, 'shiftwork_status', { checkpoint: swCheckpoint }),
-      callTool(3, 'shiftwork_status', { checkpoint: swCheckpoint, search: 'wire release' }),
-      callTool(4, 'shiftwork_status', { checkpoint: swCheckpoint, search: '' }),
-      callTool(5, 'shiftwork_status', { checkpoint: swCheckpoint, search: null }),
-      callTool(6, 'shiftwork_status', { checkpoint: swCheckpoint, search: 5 }),
-      callTool(7, 'shiftwork_status', { checkpoint: missing, search: 'wire' }),
-      callTool(8, 'shiftwork_status', { checkpoint: swCheckpoint, search: 'ไทย' }),
+      callTool(2, 'workflow_status', { repo: swRoot }),
+      callTool(3, 'workflow_status', { repo: swRoot, search: 'wire release' }),
+      callTool(4, 'workflow_status', { repo: swRoot, search: '' }),
+      callTool(5, 'workflow_status', { repo: swRoot, search: null }),
+      callTool(6, 'workflow_status', { repo: swRoot, search: 5 }),
+      callTool(7, 'workflow_status', { state: missing, search: 'wire' }),
+      callTool(8, 'workflow_status', { repo: swRoot, search: 'ไทย' }),
     ],
     { env: { ...baseEnv, BANTAMKIT_INDEX_DIR: join(home, 'index') } },
   );
+
+  // J87-1F (#316): a `__proto__` KEY in a request is an own key, as `json.loads` makes it.
+  // `pyjson.toJs` once assigned it, which set the prototype instead, so `work_plan` (whose
+  // nodes reach the planner through `toJs`) read `depends_on`/`id` THROUGH it: id 2 planned
+  // `a` after `b` (python: one batch), id 3 planned a node with no id of its own (python:
+  // `Error executing tool work_plan: 'id'`). The request lines are spelled by hand because
+  // `JSON.stringify` of an object literal would not carry a `__proto__` key at all.
+  const protoPlan = (id, nodes) =>
+    `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"work_plan","arguments":{"nodes":${nodes}}}}`;
+  add('pyjson-proto-key', [
+    INIT(),
+    INITIALIZED,
+    protoPlan(2, '[{"id": "a", "__proto__": {"depends_on": ["b"]}}, {"id": "b"}]'),
+    protoPlan(3, '[{"__proto__": {"id": "ghost"}}]'),
+    protoPlan(4, '[{"id": "a", "__proto__": 5}, {"id": "__proto__"}]'),
+  ]);
 
   // PRODUCTION SHAPE: no `--store`, so `Memory.layered` runs and recall lines carry `[project] `.
   sessions.push({
@@ -763,48 +840,25 @@ export async function run(ctx) {
     callTool(7, 'validate_json', { output: '{"a": {"b": [1, 2]}}', schema: { type: 'object', properties: { a: { type: 'object', properties: { b: { type: 'array', items: { type: 'string' } } } } } } }),
   ]);
 
-  add('shiftwork', [
-    INIT(),
-    INITIALIZED,
-    callTool(2, 'shiftwork_status', { checkpoint: checkpoint }),
-    callTool(3, 'shiftwork_clock_in', { checkpoint: checkpoint }),
-    callTool(4, 'shiftwork_status', { checkpoint: missing }),
-    callTool(5, 'shiftwork_clock_in', { checkpoint: missing }),
-    callTool(6, 'shiftwork_clock_out', { checkpoint: checkpoint, unit_id: 'NOPE', status: 'done', handoff_patch: {}, history_entry: { unit: 'NOPE', outcome: 'x' } }),
-    // The float is written by hand: `JSON.stringify` would emit `5` and the whole case is
-    // about the literal surviving from the request line to the `.log.jsonl`.
-    callTool(7, 'shiftwork_clock_out', {
-      checkpoint,
-      unit_id: cursorUnit,
-      status: 'done',
-      handoff_patch: { next_action: 'the wire suite wrote this — ทดสอบ' },
-      // THE NUMERIC CORPUS RIDES IN `history_entry`, not in `accounting`, and that is the
-      // point: `accounting` only ever reaches the `.log.jsonl`, while `history_entry` is
-      // echoed back by `shiftwork_status` as `last_history` and therefore lands in
-      // `structuredContent` — the one place a float has to survive OUTBOUND as well as
-      // inbound. `1e-5` and `1e-6` straddle serde's decimal/scientific boundary, `1e+300`
-      // and `-0.0` and 2^53+1 are the other three shapes `JSON.stringify` gets wrong.
-      history_entry: {
-        unit: cursorUnit,
-        outcome: 'done',
-        duration_min: 5.0,
-        ratio: 0.5,
-        tiny: 1e-5,
-        tinier: 1e-6,
-        huge: 1e300,
-        negzero: -0.0,
-        big: 9007199254740993,
-        nested: { seen: [1.0, 2.5, 100.0] },
-      },
-      accounting: { tokens: 1000, duration_min: 5.0, ratio: 0.5, big: 9007199254740993 },
-    })
-      .replace(/"duration_min":5,/g, '"duration_min":5.0,')
-      .replace(/"big":9007199254740992/g, '"big":9007199254740993')
-      .replace('"negzero":0', '"negzero":-0.0')
-      .replace('"seen":[1,2.5,100]', '"seen":[1.0,2.5,100.0]'),
-    callTool(8, 'shiftwork_status', { checkpoint: checkpoint }),
-    callTool(9, 'shiftwork_clock_in', { checkpoint: checkpoint }),
-  ]);
+  add(
+    'workflow',
+    [
+      INIT(),
+      INITIALIZED,
+      callTool(2, 'workflow_draft', JOB_DRAFT),
+      callTool(3, 'workflow_draft', { ...JOB_DRAFT, write: true }),
+      callTool(4, 'workflow_plan', { state: JOB_STATE }),
+      callTool(5, 'workflow_next', { state: JOB_STATE }),
+      callTool(6, 'workflow_complete', { ...COMPLETE, unit: 'NOPE' }),
+      callTool(12, 'workflow_complete', { ...COMPLETE, run: 2 }),
+      callTool(7, 'workflow_complete', { ...COMPLETE, run: 1 }),
+      callTool(8, 'workflow_status', { state: JOB_STATE }),
+      callTool(9, 'workflow_change', { state: JOB_STATE, op: 'agree', args: { text: 'small units' } }),
+      callTool(10, 'workflow_status', { state: missing }),
+      callTool(11, 'workflow_next', { state: missing }),
+    ],
+    { mask: maskTimes },
+  );
 
   add('argument-refusals', [
     INIT(),
@@ -829,14 +883,17 @@ export async function run(ctx) {
     callTool(19, 'memory_save', { type: 'project', name: 'n', description: 'd', body: 'b', links: [1, 'ok', null, 2.5] }),
     callTool(20, 'validate_json', { output: 1, schema: [] }),
     callTool(21, 'validate_json', { output: '{}', schema: 'notadict' }),
-    callTool(22, 'shiftwork_clock_out', { checkpoint: '/x', unit_id: 'A', status: 'd', handoff_patch: null, history_entry: {} }),
-    callTool(23, 'shiftwork_clock_out', { checkpoint: '/x', unit_id: 'A', status: 'd', handoff_patch: {}, history_entry: {}, accounting: 5 }),
+    callTool(22, 'workflow_complete', { state: '/x', unit: 'A', verdict: 'd', handoff: null, usage: {} }),
+    callTool(23, 'workflow_complete', { state: '/x', unit: 'A', verdict: 'done', handoff: { notes: 'n' }, usage: 5 }),
     // Over 50 UTF-8 bytes of `repr`, which is where pydantic truncates.
     callTool(24, 'memory_recall', { query: { a: 'b'.repeat(43) } }),
     callTool(25, 'memory_recall', { query: ['ก'.repeat(30)] }),
     callTool(26, 'memory_recall', { query: { 'ก': 'ข'.repeat(40) } }),
     callTool(27, 'memory_recall', { query: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] }),
     callTool(28, 'memory_recall', { query: 'a', extra: 1 }),
+    ...[0, -1, 1.5, 'x', '2', true, null, [1]].map((run, i) =>
+      callTool(29 + i, 'workflow_complete', { state: '/x', unit: 'A', run, verdict: 'done', handoff: { notes: 'n' }, usage: {} }),
+    ),
   ]);
 
   add('unknown-tools', [
@@ -858,6 +915,22 @@ export async function run(ctx) {
     rpc(5, 'nosuch/method'),
   ]);
 
+  // J105-PT42 (F23): what `runtime-ts/src/mcp/lineage.ts` decides for both servers, before
+  // `initialize` and after it. Pinned per side in the `lineage` block.
+  const ENVELOPE = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } };
+  add('lineage', [
+    rpc(2, 'nosuch/method'),
+    INIT('2024-10-07'),
+    INITIALIZED,
+    rpc(3, 'logging/setLevel', { level: 5 }),
+    rpc(4, 'prompts/get', { name: 'skill_propose', arguments: { zz: '1', action: 'show', extra: 'x' } }),
+    rpc(5, 'prompts/get', { name: 'bantamkit_status', arguments: { detail: 'x' } }),
+    callTool(6, 'work_plan', { nodes: [] }).replace('"params":{', '"params":{"task":{"ttl":5},'),
+    rpc(7, 'tools/list', ENVELOPE),
+    rpc(8, 'server/discover', ENVELOPE),
+    INIT('2025-03-26').replace('"id":1,', '"id":9,').replace('"capabilities":{}', '"capabilities":{"roots":{"listChanged":"yes"}}'),
+  ]);
+
   add('bad-params', [INIT(), INITIALIZED, rpc(2, 'tools/call', { name: 'memory_recall', arguments: 'notanobject' })]);
 
   // job66/J66-3 (#146, #148, #181): the frames themselves. A `burst` directive writes several
@@ -874,12 +947,17 @@ export async function run(ctx) {
     // pydantic union, so nothing is answered; a blank line is skipped. Zero frames expected,
     // and the ping behind them proves nothing slipped out before it.
     burst(0, ['{"jsonrpc":"2.0","id":null,"method":"ping"}', '{"jsonrpc":"2.0","id":1.0,"method":"ping"}', '{"jsonrpc":"2.0","id":true,"method":"ping"}', '']),
+    // An error whose code pydantic's lax int reads is an answer to nobody, not a malformed frame.
+    burst(0, ['"\\u00a01"', '"\\f1"', '"0__1"', `"${'1'.repeat(330)}"`, '1'.repeat(330)].map((code) => `{"jsonrpc":"2.0","id":1,"error":{"code":${code},"message":"why"}}`)),
     // A member pydantic has no field for is ignored there and `params: null` is no params;
     // both are answered, not refused.
     '{"jsonrpc":"2.0","id":10,"method":"ping","extra":1}',
     '{"jsonrpc":"2.0","id":11,"method":"ping","params":null}',
     rpc(12, 'ping'),
   ], { compareInBlock: true });
+  // M6 (#316 J103-AY, J103-AR M6): frames and tool arguments nested deep. Each line is its own
+  // burst of one answer, so the session is lock-step and an answer with `id: null` is waited for.
+  add('m6-depth', [INIT(), INITIALIZED, ...M6_DEPTH_LINES.map(([line]) => burst(1, [line])), rpc(99, 'ping')], { compareInBlock: true });
   // #148: an integer id past 2^53 is answered, and echoed EXACTLY — including on the path
   // where the port splices an exact result in. Compared by the per-id loop as raw bytes too.
   add('j66-3-bigid', [
@@ -902,6 +980,8 @@ export async function run(ctx) {
     INITIALIZED,
     callTool(9, 'validate_json', { output: JSON.stringify({ x: 'y'.repeat(3 << 20) }), schema: { properties: { x: { maxLength: 1 } } } }),
   ], { compareInBlock: true, hangup: true });
+  // #316: what was read before the end of stdin is carried out and answered.
+  for (const [name, text] of ENDS) add(`ends-${name}`, [INIT(), INITIALIZED, text], { compareInBlock: true, ends: true });
 
   // job66/J66-4 (#147, #178, #180): the refusals made before a handler runs. All compared by
   // the per-id loop (bytes too) AND pinned per side against a literal in the j66-4 block.
@@ -917,8 +997,8 @@ export async function run(ctx) {
     rpc(43, 'ping', { _meta: { progressToken: true } }),
     rpc(44, 'ping', { _meta: { progressToken: 2 } }),
   ]);
-  // #178: nothing but `ping` before `initialize`; `-32601` for a method nobody serves is the
-  // `unknown-methods` ruling's business, so none is asked here.
+  // #178: nothing but `ping` before `initialize`; `-32601` for a method nobody serves is
+  // `lineage`'s business, so none is asked here.
   add('j66-4-preinit', [
     ...J66_4_PREINIT.map(([method, params], i) => rpc(2 + i, method, params)),
     rpc(20, 'ping'),
@@ -952,16 +1032,6 @@ export async function run(ctx) {
     memory_save: { type: 'project', name: 'j67-unknown-args', description: 'an unknown key refused', body: 'b', bogus: 1 },
     memory_recall: { query: 'a', bogus: 1 },
     validate_json: { output: '{}', schema: { type: 'object' }, bogus: 1 },
-    shiftwork_clock_in: { checkpoint, bogus: 1 },
-    shiftwork_clock_out: {
-      checkpoint,
-      unit_id: cursorUnit,
-      status: 'done',
-      handoff_patch: {},
-      history_entry: { unit: cursorUnit, outcome: 'never written' },
-      bogus: 1,
-    },
-    shiftwork_status: { checkpoint, bogus: 1 },
     build_identity: { bogus: 1 },
     bantamkit_status: { bogus: 1 },
     memory_compact: { reserve: 0, bogus: 1 },
@@ -969,18 +1039,29 @@ export async function run(ctx) {
     memory_dream: { dry_run: true, bogus: 1 },
     token_ledger: { root: docs, bogus: 1 },
     work_plan: { nodes: [], bogus: 1 },
-    shiftwork_plan: { checkpoint, bogus: 1 },
-    memory_queries: { bogus: 1 }, // #207 amendment 3: the fifteenth tool
-    shiftwork_draft: { job: {}, tickets: [], repo: {}, bogus: 1 }, // #226: the sixteenth
+    memory_queries: { bogus: 1 }, // #207 amendment 3
+    workflow_draft: { ...JOB_DRAFT, write: true, bogus: 1 },
+    workflow_plan: { state: JOB_STATE, bogus: 1 },
+    workflow_next: { state: JOB_STATE, bogus: 1 },
+    workflow_complete: { ...COMPLETE, bogus: 1 },
+    workflow_status: { state: JOB_STATE, bogus: 1 },
+    workflow_change: { state: JOB_STATE, op: 'close', args: {}, bogus: 1 },
+  };
+  // #375: the old names take any arguments and answer their new name; nothing else runs.
+  const RENAMED = {
+    shiftwork_clock_in: 'workflow_next',
+    shiftwork_clock_out: 'workflow_complete',
+    shiftwork_plan: 'workflow_plan',
+    shiftwork_status: 'workflow_status',
+    shiftwork_draft: 'workflow_draft',
   };
   add('j67-1-unknown-args', [
     INIT(),
     INITIALIZED,
     ...Object.entries(J67_1_CALLS).map(([tool, args], i) => callTool(10 + i, tool, args)),
-    // Nothing was done: the refused save left no fact to recall, and the refused `done`
-    // clock_out left the cursor where it was (served, it would have advanced it).
+    // Nothing was done: the refused save left no fact to recall, and the refused draft wrote no job.
     callTool(30, 'memory_recall', { query: 'j67-unknown-args an unknown key refused' }),
-    callTool(31, 'shiftwork_status', { checkpoint }),
+    callTool(31, 'workflow_status', {}),
     // The FIRST unknown key in arrival order is named.
     callTool(32, 'memory_recall', { query: 'a', zz: 1, aa: 2 }),
     // An unknown key outranks a type error on a known one...
@@ -995,7 +1076,8 @@ export async function run(ctx) {
     callTool(37, 'memory_recall', { Query: 'a' }),
     callTool(38, 'memory_recall', { query: 'a', constructor: 1 }),
     // The unitId trap the issue names.
-    callTool(39, 'shiftwork_clock_in', { checkpoint, unitId: cursorUnit }),
+    callTool(39, 'workflow_next', { state: JOB_STATE, unitId: 'U1' }),
+    ...Object.keys(RENAMED).map((old, i) => callTool(50 + i, old, { checkpoint, bogus: 1, write: true })),
   ]);
 
   // job67/J67-2 (#182): every served tool's `title` and `annotations`, with the event log off
@@ -1003,7 +1085,7 @@ export async function run(ctx) {
   // both sessions must advertise the asset's hints unchanged.
   // (#198, user ruling 2026-10-15): `prompts/get` with a name no prompt has is -32602 with
   // the sentence and `data: null` on both sides. Compared by the per-id loop (raw bytes too
-  // for the prompt frames; `tools/list` is canonical there, its key order being ruled) AND
+  // for every frame) AND
   // pinned per side against the literals in the j67-2 block below.
   add('j67-2-annotations', [
     INIT(),
@@ -1038,17 +1120,10 @@ export async function run(ctx) {
    * masked and every other byte of both reports is compared. A SECOND mask would not be a
    * fix: it would mean something is diverging that the contract says should not.
    *
-   * AND ONE SUBSTITUTION, ON THE REFERENCE SIDE OF `status-degraded` ONLY. The
-   * `index-budget-low` remedy names a command for the operator to RUN, and the two installs
-   * provide different ones: `python -m bantamkit.memory compact` where there is an
-   * interpreter and a `bantamkit.memory` module, `bantamkit-memory compact` where there is
-   * an npm `bin`. Ruled in `docs/porting.md`; `substituteMemoryProg` below is what lets the
-   * rest of the sentence — the two byte counts, the wording, the footer it rides in and the
-   * count of places it appears — still be compared as bytes. It is a `refMask` and NOT a
-   * `mask`: applied to the reference only, so a Node report that regressed to spelling
-   * `python -m …` would go red on these frames rather than be normalised into agreement.
-   * `status-active` deliberately does NOT carry it — a remedy that leaked into a HEALTHY
-   * report should fail this suite, not be substituted inside it.
+   * NO SUBSTITUTION. The `index-budget-low` remedy names `bantamkit-memory compact` on both
+   * runtimes (J103-A1), so the problem list and the footer are compared as they left the
+   * process. Before J103-A1 the reference's `python -m bantamkit.memory compact` was
+   * substituted on the reference side (`refMask`) and the raw sentence was ruled.
    *
    * THE STRADDLE IS ONE BYTE OF BUDGET WIDE, and both sides of it are driven. One
    * `memory_save` writes a 46-byte `index.md`; 46 * 100 = 4600, so at a 51-byte budget
@@ -1060,7 +1135,7 @@ export async function run(ctx) {
    *
    * The tool calls that follow are the two RESULT KINDS the footer reaches differently: prose
    * (`memory_save`, `memory_recall`) takes `reply + "\n\n" + notice`, and structured
-   * (`validate_json`, `shiftwork_status`) takes a `bantamkit_degraded` key, last. `build_identity`
+   * (`validate_json`, `workflow_status`) takes a `bantamkit_degraded` key, last. `build_identity`
    * is the third structured tool and is deliberately NOT here — its reply is ruled
    * un-comparable, so the footer on it is pinned by `runtime-ts/test/server.test.mjs` instead.
    */
@@ -1072,7 +1147,7 @@ export async function run(ctx) {
     rpc(4, 'prompts/get', { name: 'bantamkit_status' }),
     callTool(5, 'memory_recall', { query: 'probe' }),
     callTool(6, 'validate_json', { output: '{}', schema: { type: 'object' } }),
-    callTool(7, 'shiftwork_status', { checkpoint: checkpoint }),
+    callTool(7, 'workflow_status', {}),
   ];
   const maskBuild = (text) => text.replace(/build sha256:[0-9a-f]{64}/g, 'build sha256:<masked>');
   add('status-active', STATUS_LINES, {
@@ -1082,7 +1157,6 @@ export async function run(ctx) {
   add('status-degraded', STATUS_LINES, {
     argv: ['--store', store, '--index-budget', '51'],
     mask: maskBuild,
-    refMask: substituteMemoryProg,
   });
 
   /**
@@ -1122,9 +1196,10 @@ export async function run(ctx) {
       callTool(7, 'memory_recall', { query: 'nothing like this exists' }),
       callTool(8, 'validate_json', { output: '{"a": 1}', schema: { type: 'object' } }),
       callTool(9, 'validate_json', { output: 'not json at all', schema: { type: 'object' } }),
-      callTool(10, 'shiftwork_status', { checkpoint: checkpoint }),
-      callTool(11, 'shiftwork_status', { checkpoint: missing }),
-      callTool(12, 'shiftwork_clock_in', { checkpoint: checkpoint }),
+      callTool(10, 'workflow_draft', { ...JOB_DRAFT, write: true }),
+      callTool(11, 'workflow_status', { state: missing }),
+      callTool(12, 'workflow_next', { state: JOB_STATE }),
+      callTool(13, 'shiftwork_status', { checkpoint }),
     ],
   });
 
@@ -1276,9 +1351,8 @@ export async function run(ctx) {
    * feedback facts left in the index and two project facts still standing, so the loop is seen
    * to have STOPPED at the target rather than run out of candidates.
    *
-   * ONE MASK AND ONE SUBSTITUTION, both the same as `status-degraded`'s and for the same
-   * reasons: `build sha256:` fingerprints two different trees, and the remedy sentence names
-   * the command THIS install provides.
+   * ONE MASK, the same as `status-degraded`'s and for the same reason: `build sha256:`
+   * fingerprints two different trees. The remedy sentence is compared raw (J103-A1).
    */
   const bandDesc = (word, n) => `${word} ${word.repeat(40)}`.slice(0, n);
   const BAND_FEEDBACK = ['alfa', 'bravo', 'coral', 'delta', 'ember', 'falcon', 'gamma'];
@@ -1304,7 +1378,6 @@ export async function run(ctx) {
   ], {
     argv: ['--store', store, '--index-budget', '1101'],
     mask: maskBuild,
-    refMask: substituteMemoryProg,
   });
 
   /**
@@ -1496,9 +1569,9 @@ export async function run(ctx) {
     callTool(26, 'skill_audit', { root: SKILL_CACHE, check: 'null' }),
     callTool(27, 'skill_audit', { root: SKILL_CACHE, usage: '{"solo-check": "x"}' }),
     callTool(28, 'token_ledger', { root: SKILL_CACHE, model: '[1]' }),
-    callTool(29, 'shiftwork_clock_out', { checkpoint: missing, unit_id: 'A', status: 'done', handoff_patch: '{"a": 1}', history_entry: '{"unit": "A"}' }),
-    callTool(30, 'shiftwork_clock_out', { checkpoint: missing, unit_id: 'A', status: 'done', handoff_patch: {}, history_entry: {}, accounting: 'null' }),
-    callTool(31, 'shiftwork_clock_in', { checkpoint: missing, unit_id: '["A"]' }),
+    callTool(29, 'workflow_complete', { state: missing, unit: 'A', verdict: 'done', handoff: '{"notes": "n"}', usage: '{"model": "m", "basis": "unknown"}' }),
+    callTool(30, 'workflow_complete', { state: missing, unit: 'A', verdict: 'done', handoff: { notes: 'n' }, usage: 'null' }),
+    callTool(31, 'workflow_next', { state: missing, units: '["A"]' }),
   ], { argv: ['--store', jsonArgStore] });
 
   /**
@@ -1559,9 +1632,9 @@ export async function run(ctx) {
       ...Array.from({ length: 6 }, (_, i) => writeLine(join(store, 'facts', `f${i}.md`), factBytes(`f${i}`, `fact number ${i} here`))),
       callTool(3, 'memory_save', { type: 'project', name: 'x', description: 'x', body: 'x' }),
     ],
-    // `refMask`: the footer names each install's own compaction command, the ruled
-    // `index-budget-low` difference `status-degraded` documents; the literals below pin both.
-    { argv: ['--store', store, '--index-budget', '100'], refMask: substituteMemoryProg },
+    // The footer names `bantamkit-memory compact` on both runtimes (J103-A1); the literals
+    // below pin it per side.
+    { argv: ['--store', store, '--index-budget', '100'] },
   );
 
   // job66/J66-5 (#124): `skill_audit` and `token_ledger` answer ONE JSON document, and stay one
@@ -1579,7 +1652,7 @@ export async function run(ctx) {
     callTool(5, 'token_ledger', { root: '' }),
   ];
   add('j66-5-json-healthy', J66_5_LINES, { argv: ['--store', store, '--index-budget', '52'] });
-  add('j66-5-json-degraded', J66_5_LINES, { argv: ['--store', store, '--index-budget', '51'], refMask: substituteMemoryProg });
+  add('j66-5-json-degraded', J66_5_LINES, { argv: ['--store', store, '--index-budget', '51'] });
 
   // ---------------------------------------------------------------------- run them both
 
@@ -1597,10 +1670,8 @@ export async function run(ctx) {
     // of it that IS comparable. What this session exists for is its event-log record, which
     // is compared byte for byte in the `eventlog` block.
     'eventlog-identity',
-    'unknown-methods',
     // 'bad-params' WAS here: ruled as "SDK lineage, no seam" until job66/J66-4 (#147) found
     // the seam; its frames are now compared verbatim like any other session's.
-    'negotiate-2024-10-07',
   ]);
 
   /**
@@ -1638,8 +1709,7 @@ export async function run(ctx) {
   function captureArtifacts() {
     const eventlog = join(store, ...EVENT_LOG_RELATIVE);
     return {
-      checkpoint: existsSync(checkpoint) ? readFileSync(checkpoint, 'utf8') : null,
-      log: existsSync(`${checkpoint}.log.jsonl`) ? readFileSync(`${checkpoint}.log.jsonl`, 'utf8') : null,
+      job: existsSync(join(project, JOB_STATE)) ? readFileSync(join(project, JOB_STATE), 'utf8') : null,
       // Read for EVERY session, not only the one that asked for a log: a session that did
       // not set the variable and wrote a file anyway is the defect the default exists to
       // prevent, and it is only visible if the file is looked for unconditionally.
@@ -1781,8 +1851,8 @@ export async function run(ctx) {
      * A `mask` hides a value neither side can be held to. A `refMask` rewrites the reference
      * into the port's spelling of a RULED difference, so that everything around it stays a
      * byte comparison — and, because it runs on one side only, so that the port drifting INTO
-     * the reference's spelling still fails. Only `status-degraded` sets one today: the
-     * `index-budget-low` remedy names a command, and the two installs provide different ones.
+     * the reference's spelling still fails. No session sets one since J103-A1 (the
+     * `index-budget-low` remedy was the last, and both runtimes now name `bantamkit-memory`).
      */
     const refMask = spec.refMask ?? ((text) => text);
     const maskRef = (text) => refMask(mask(spellVersionForNpm(text)));
@@ -1803,11 +1873,10 @@ export async function run(ctx) {
     // AND THE RAW LINE, for every frame the port builds itself. The canonicaliser above
     // deliberately drops key order and re-indents, which is right for "can a client tell
     // them apart" and wrong for "are these the same bytes" — a compact separator or a
-    // reordered envelope would pass it. `initialize` is excluded and is the ONE ruled
-    // order difference; everything else is compared as it left the process.
+    // reordered envelope would pass it. No frame is left out since J105-PT42: `lineage.ts`
+    // orders the two results whose key order the SDKs used to decide.
     const rawOf = (map) =>
       [...map]
-        .filter(([id, line]) => id !== '1' && !line.includes('"inputSchema"'))
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([, line]) => line)
         .join('\n');
@@ -1853,6 +1922,20 @@ export async function run(ctx) {
       });
     }
 
+    // M6: side to side, the whole frames; then each side's ids and codes against the literal, and
+    // the validation error of a string argument past 512 (it names a string, not a list).
+    const m6 = results.get('m6-depth');
+    cases.push({ name: 'm6: frames and tool arguments nested deep, every answer in order — side to side', kind: 'json', expected: after(m6.python), actual: after(m6.node) });
+    const m6View = (frame) => {
+      const f = JSON.parse(frame);
+      return `${f.id}:${f.error ? f.error.code : f.result?.isError ? 'tool-error' : 'result'}`;
+    };
+    const m6Kinds = (side) => after(side).map(m6View);
+    for (const [label, key] of [['the reference', 'python'], ['the port', 'node']]) {
+      cases.push({ name: `m6: ${label} answers each deep frame as the depth rule says (literal)`, kind: 'json', expected: [...M6_DEPTH_LINES.map(([, a]) => a), '99:result'], actual: m6Kinds(m6[key]) });
+      const k = after(m6[key]).map((f) => JSON.parse(f)).filter((f) => f.id >= 330 && f.id <= 333).map((f) => /input_type=(\w+)/.exec(f.result.content[0].text)?.[1]);
+      cases.push({ name: `m6: ${label} keeps a string argument nested past 512 a string (literal)`, kind: 'json', expected: ['list', 'list', 'str', 'str'], actual: k });
+    }
     const bigid = results.get('j66-3-bigid');
     const bigidExpected = ['123456789012345678901234567890', '-9007199254740993', '9007199254740993', '"req-é"'];
     for (const [label, key] of [['the reference', 'python'], ['the port', 'node']]) {
@@ -1904,6 +1987,34 @@ export async function run(ctx) {
         kind: 'json',
         expected: { exit: 0, stderr: '' },
         actual: leaving(hangup[key]),
+      });
+    }
+  }
+
+  // --------------------------------------- #316: the end of stdin right behind the requests
+
+  for (const [name, , answered] of ENDS) {
+    const ended = results.get(`ends-${name}`);
+    const after = (side) => side.frames.slice(1);
+    const verdict = (side) => ({
+      exit: side.exit,
+      stderr: side.stderr,
+      frames: after(side).map(canonical).sort(),
+    });
+    cases.push({ name: `ends: ${name}, side to side, order aside`, kind: 'json', expected: verdict(ended.python), actual: verdict(ended.node) });
+    for (const [label, key] of [['the reference', 'python'], ['the port', 'node']]) {
+      cases.push({
+        name: `ends: ${name}, ${label} answers what it read and leaves (literal)`,
+        kind: 'json',
+        expected: { exit: 0, stderr: '', answered },
+        actual: {
+          exit: ended[key].exit,
+          stderr: ended[key].stderr,
+          answered: after(ended[key])
+            .map((line) => JSON.parse(line))
+            .map(({ id, error }) => (error === undefined ? `${id}` : `${id} ${error.code}`))
+            .sort(),
+        },
       });
     }
   }
@@ -2055,13 +2166,24 @@ export async function run(ctx) {
         });
       });
       cases.push({
-        name: `j67-1: #133 ${label}: the refused save wrote nothing and the refused clock_out moved nothing (literal)`,
+        name: `j67-1: #133 ${label}: the refused save wrote nothing and the refused draft wrote no job (literal)`,
         kind: 'json',
-        expected: { recall: 'no memories to search: nothing is saved in any layer bound here.', cursor: cursorUnit },
+        expected: { recall: 'no memories to search: nothing is saved in any layer bound here.', jobs: [] },
         actual: {
           recall: toolTextOf(side, 30)?.split(' The project store ')[0] ?? 'missing',
-          cursor: frameOf(side, 31)?.result?.structuredContent?.cursor ?? 'missing',
+          jobs: frameOf(side, 31)?.result?.structuredContent?.jobs ?? 'missing',
         },
+      });
+      Object.entries(RENAMED).forEach(([old, now], i) => {
+        cases.push({
+          name: `#375 ${label}: ${old} takes any arguments and answers ${now} (literal)`,
+          kind: 'json',
+          expected: {
+            result: 'error',
+            reason: `${old} is now ${now}; convert an open checkpoint once with workflow_draft {"from": "<checkpoint>", "write": true}`,
+          },
+          actual: frameOf(side, 50 + i)?.result?.structuredContent ?? 'missing',
+        });
       });
       cases.push({
         name: `j67-1: #133 ${label}: first unknown key in arrival order, before a type error, after a lone surrogate (literal)`,
@@ -2076,7 +2198,7 @@ export async function run(ctx) {
           refusal('memory_recall', '_meta'),
           refusal('memory_recall', 'Query'),
           refusal('memory_recall', 'constructor'),
-          refusal('shiftwork_clock_in', 'unitId'),
+          refusal('workflow_next', 'unitId'),
         ],
         actual: [32, 33, 34, 36, 37, 38, 39].map((id) => resultOf(side, id)),
       });
@@ -2087,10 +2209,12 @@ export async function run(ctx) {
         actual: frameOf(side, 35)?.result?.isError ?? 'missing',
       });
     }
+    // The old names alone advertise an open schema: they take whatever an old caller sends.
+    const closedness = Object.fromEntries([...tools.map((t) => [t, false]), ...Object.keys(RENAMED).map((t) => [t, true])]);
     cases.push({
-      name: 'j67-1: #133 every served inputSchema advertises additionalProperties false, on each side (literal)',
+      name: 'j67-1: #133 every served inputSchema advertises additionalProperties false but the old names, on each side (literal)',
       kind: 'json',
-      expected: { python: Object.fromEntries(tools.map((t) => [t, false])), node: Object.fromEntries(tools.map((t) => [t, false])) },
+      expected: { python: closedness, node: closedness },
       actual: { python: looseOf(pyAds), node: looseOf(nodeAds) },
     });
   }
@@ -2114,9 +2238,9 @@ export async function run(ctx) {
       memory_save: ['Save a memory', { destructiveHint: true, openWorldHint: false, readOnlyHint: false }],
       memory_recall: ['Recall memories', { openWorldHint: false, readOnlyHint: false }],
       validate_json: ['Validate JSON against a schema', RO],
-      shiftwork_clock_in: ['Shift work: clock in', { destructiveHint: false, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
-      shiftwork_clock_out: ['Shift work: clock out', { destructiveHint: true, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
-      shiftwork_status: ['Shift work: status', RO],
+      shiftwork_clock_in: ['Renamed: workflow_next', RO],
+      shiftwork_clock_out: ['Renamed: workflow_complete', RO],
+      shiftwork_status: ['Renamed: workflow_status', RO],
       build_identity: ['Build identity', RO],
       bantamkit_status: ['bantamkit status', RO],
       memory_compact: ['Compact the memory store', { destructiveHint: true, openWorldHint: false, readOnlyHint: false }],
@@ -2124,11 +2248,17 @@ export async function run(ctx) {
       memory_dream: ['Dream: consolidate the memory store', { destructiveHint: true, openWorldHint: false, readOnlyHint: false }],
       token_ledger: ['Token ledger', RO],
       work_plan: ['Work plan: batch a dependency graph', RO],
-      shiftwork_plan: ['Shift work: plan', RO],
+      shiftwork_plan: ['Renamed: workflow_plan', RO],
       // #207 amendment 3: the fifteenth tool writes the queries sidecar, never a fact.
       memory_queries: ['Likely-prompt queries for saved facts', { destructiveHint: false, openWorldHint: false, readOnlyHint: false }],
-      // #226: writes only with write: true, and never overwrites a job.
-      shiftwork_draft: ['Shift work: draft', { destructiveHint: false, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
+      shiftwork_draft: ['Renamed: workflow_draft', RO],
+      // #375: the six workflow tools. A draft writes only with write: true and never overwrites.
+      workflow_draft: ['Open a job', { destructiveHint: false, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
+      workflow_plan: ['See what could start', RO],
+      workflow_next: ['Start units', { destructiveHint: true, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
+      workflow_complete: ['Record a finished unit', { destructiveHint: true, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
+      workflow_status: ['Report on a job', RO],
+      workflow_change: ['Change a job', { destructiveHint: true, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
     };
     const advertised = (side) =>
       Object.fromEntries((frameOf(side, 2)?.result?.tools ?? []).map((t) => [t.name, [t.title ?? 'absent', t.annotations ?? 'absent']]));
@@ -2216,76 +2346,60 @@ export async function run(ctx) {
    * either half of this sentence drift to anything at all, as long as the other half stayed
    * different — and the drifting half is the one an operator is told to TYPE. So:
    *
-   *   `remedy-lines-raw`  RULED. The sentences as they left the two processes, as a LIST, so
-   *                       a runtime that moved the report's copy and forgot the footer's is a
-   *                       different list. It goes red as a STALE RULING the moment the two
-   *                       sides agree — which is what makes "the port copied the reference's
-   *                       command back" a failure rather than a silent regression.
-   *   `remedy-lines`      UNRULED, the same two lists after `substituteMemoryProg`. Everything
-   *                       that is NOT the prog — the byte counts, the wording, the footer's
-   *                       own tail, the number of places the sentence appears — must match.
-   *                       Changing EITHER side's sentence alone reddens here.
-   *   `remedy-commands`   UNRULED, the backticked command each side prints against the literal
-   *                       that install provides. This is the case that says which spelling is
-   *                       RIGHT: the two above would both stay green if the two runtimes swapped
-   *                       their sentences, and a Node report naming `python -m …` is precisely
-   *                       the defect this whole row exists to close.
+   *   `remedy-lines`      The sentences as they left the two processes, as a LIST, so a
+   *                       runtime that moved the report's copy and forgot the footer's is a
+   *                       different list. Until J103-A1 this was RULED raw and compared again
+   *                       after a prog substitution; one command, so one enforced case.
+   *   `remedy-commands`   The backticked command each side prints against the literal
+   *                       `bantamkit-memory compact` on BOTH sides. A differential stays green if
+   *                       both runtimes drift together; this literal does not.
    *
    * `runtime-ts/test/server.test.mjs` holds the other half of `remedy-commands` — that
    * `bantamkit-memory` is a `bin` `package.json` actually ships — and
-   * `runtime-py/tests/test_status_surface.py` holds the reference's. A conformance suite can
-   * say the two sentences name different commands; only those two can say the commands exist.
+   * `runtime-py/tests/test_status_surface.py` holds the reference's (the console script in
+   * `pyproject.toml`). A conformance suite can say what the sentences name; only those two can
+   * say the command exists.
    */
   {
     const { python, node } = results.get('status-degraded');
     const pySentences = remedySentences(python.frames);
     const nodeSentences = remedySentences(node.frames);
     cases.push({
-      name: 'status-degraded: the remedy lines, raw',
+      name: 'status-degraded: the remedy lines',
       kind: 'json',
       expected: pySentences,
-      actual: nodeSentences,
-      ruling:
-        'the index remedy names a command for the operator to RUN, and the two installs ' +
-        'provide different ones: `python -m bantamkit.memory compact` needs an interpreter ' +
-        'and the `bantamkit.memory` module, `bantamkit-memory compact` is the npm bin. ' +
-        'docs/porting.md, "the index-budget-low remedy".',
-    });
-    cases.push({
-      name: 'status-degraded: the remedy lines, after the one substitution',
-      kind: 'json',
-      expected: pySentences.map(substituteMemoryProg),
       actual: nodeSentences,
     });
     cases.push({
       name: 'status-degraded: the command each side tells the operator to type',
       kind: 'json',
-      expected: { python: [`${PY_MEMORY_PROG} compact`], node: [`${NODE_MEMORY_PROG} compact`] },
+      expected: { python: [`${MEMORY_PROG} compact`], node: [`${MEMORY_PROG} compact`] },
       actual: { python: remedyCommands(pySentences), node: remedyCommands(nodeSentences) },
     });
     notes.push(`the Node index remedy: ${JSON.stringify(remedyCommands(nodeSentences))}`);
   }
 
-  // -------------------------------------------------------- the files clock_out writes
+  // -------------------------------------------------------- the job file the tools write
 
   {
-    const { python, node } = results.get('shiftwork');
+    const { python, node } = results.get('workflow');
     cases.push({
-      name: 'shiftwork: the rewritten checkpoint, byte for byte',
+      name: 'workflow: the job file, byte for byte but the times',
       kind: 'bytes',
-      expected: python.checkpoint,
-      actual: node.checkpoint,
+      expected: maskTimes(python.job),
+      actual: maskTimes(node.job),
     });
-    // `ts` is `time.time()` at call time and cannot agree across two processes; everything
-    // else on the line — including the `5.0` and the 2^53+1 integer — must.
-    const maskTs = (text) => (text ?? '').replace(/"ts": "[^"]*"/g, '"ts": "<masked>"');
-    cases.push({
-      name: 'shiftwork: the accounting line, with only `ts` masked',
-      kind: 'bytes',
-      expected: maskTs(python.log),
-      actual: maskTs(node.log),
-    });
-    notes.push(`accounting line (node): ${maskTs(node.log).trim()}`);
+    // Two empty files are equal: each side must have recorded the finished unit.
+    for (const [label, side] of [['python', python], ['node', node]]) {
+      let status;
+      try {
+        const doc = JSON.parse(side.job);
+        status = [doc.items.U1.status, doc.items.U2.status];
+      } catch (e) {
+        status = `no job file to read: ${e.message}`;
+      }
+      cases.push({ name: `workflow: the job file holds the finished unit (literal) — ${label}`, kind: 'json', expected: ['done', 'todo'], actual: status });
+    }
   }
 
   // ------------------------------------------------- the event log both runtimes write
@@ -2548,7 +2662,7 @@ export async function run(ctx) {
     notes.push(`event log: ${outcomesOf(node.eventlog).length} records, identical but for \`ts\``);
   }
 
-  // ----------------------------------------------- the roster: sixteen tools, pinned per side
+  // ----------------------------------------------- the roster, pinned per side
 
   /**
    * The advertisement session's `tools/list` is compared canonically above (`advertisement:
@@ -2567,7 +2681,8 @@ export async function run(ctx) {
    * behind `token_ledger` — a different fourteen, and the order of those last two is
    * contract, not alphabetising: `runtime-py/tests/data/served-tool-surface.json` pins it as
    * a golden too. It is FIFTEEN as of #207 amendment 3 (job72), which APPENDED `memory_queries`
-   * behind `shiftwork_plan` on both servers. The count alone would not have noticed the swap, which is why the names in
+   * behind `shiftwork_plan` on both servers. It is TWENTY-TWO as of #375, which appended the six
+   * `workflow_*` tools behind `shiftwork_draft`. The count alone would not have noticed the swap, which is why the names in
    * order are the literal and the count is a separate case beside it. A tool re-added on ONE
    * side fails `advertisement: id 2` and the literal; a tool re-added on BOTH fails only the
    * literal, which is why it exists.
@@ -2590,6 +2705,12 @@ export async function run(ctx) {
       'shiftwork_plan',
       'memory_queries',
       'shiftwork_draft',
+      'workflow_draft',
+      'workflow_plan',
+      'workflow_next',
+      'workflow_complete',
+      'workflow_status',
+      'workflow_change',
     ];
     const RETIRED = ['bantamkit_read', 'repo_map'];
     const { python, node } = results.get('advertisement');
@@ -2600,15 +2721,15 @@ export async function run(ctx) {
     });
     cases.push({ name: 'roster: the tool names, in order, side to side', kind: 'json', expected: toolNames(python), actual: toolNames(node) });
     cases.push({
-      name: 'roster: the sixteen served tool names, in order, as a literal on each side',
+      name: 'roster: the twenty-two served tool names, in order, as a literal on each side',
       kind: 'json',
       expected: { python: ROSTER, node: ROSTER },
       actual: { python: toolNames(python), node: toolNames(node) },
     });
     cases.push({
-      name: 'roster: sixteen tools, and neither repo_map nor bantamkit_read among them, on each side',
+      name: 'roster: twenty-two tools, and neither repo_map nor bantamkit_read among them, on each side',
       kind: 'json',
-      expected: { python: { count: 16, retired: [] }, node: { count: 16, retired: [] } },
+      expected: { python: { count: 22, retired: [] }, node: { count: 22, retired: [] } },
       actual: { python: rosterOf(python), node: rosterOf(node) },
     });
   }
@@ -2722,6 +2843,39 @@ export async function run(ctx) {
     // reports PEP 440 and the port semver, so the reference's answer is mapped with
     // `publish.sh`'s mapping first. `pep440ToSemver` passes a STABLE version through unchanged,
     // so a stable tree is still compared byte for byte; `suites/version.mjs` pins both arms.
+    /**
+     * `compiled` (#316 G4, J90-P8): which build of the generated modules is running. The
+     * Python release ships a mypyc platform wheel and a pure wheel from the same `.py` files,
+     * so `build_id` is one value for both and this field is what tells them apart; Node has no
+     * compiled build and answers the same field in the same shape. The VALUES differ by what
+     * each runtime is, inside the `identity` session this suite already rules un-comparable as
+     * a whole; what both must agree on is the shape, and that is compared here unruled. Each
+     * side is then held to its own allowed values, because two sides that both dropped the
+     * field, or both answered `{unavailable}`, would agree on any shape test.
+     */
+    const COMPILED_SHAPE = /^[a-z][a-z ]* \(.+\)$/;
+    const compiledShape = (id) =>
+      `${typeof id.compiled} ${COMPILED_SHAPE.test(String(id.compiled))} ` +
+      `listed-unavailable=${(id.unavailable ?? []).includes('compiled')}`;
+    cases.push({
+      name: 'build_identity: both answer compiled as one `<kind> (<detail>)` string',
+      kind: 'string',
+      expected: compiledShape(py),
+      actual: compiledShape(nd),
+    });
+    cases.push({
+      name: 'build_identity: compiled names a build the reference can be — the reference',
+      kind: 'string',
+      expected: 'true',
+      actual: `${/^(none|mypyc) \(\d+ compiled, \d+ interpreted\)$/.test(String(py.compiled))}`,
+    });
+    cases.push({
+      name: 'build_identity: compiled says not applicable — the port',
+      kind: 'string',
+      expected: 'not applicable (the Node runtime runs JavaScript; it has no compiled build)',
+      actual: String(nd.compiled),
+    });
+    notes.push(`identity: compiled — reference ${JSON.stringify(py.compiled)}, port ${JSON.stringify(nd.compiled)}`);
     cases.push({
       name: 'build_identity: version agrees',
       kind: 'string',
@@ -2970,10 +3124,9 @@ export async function run(ctx) {
     );
     notes.push(
       'status: ONE mask over both reports — `build sha256:<64 hex>`, the value docs/porting.md ' +
-        'already rules divergent — and, on `status-degraded` only, ONE substitution on the ' +
-        'REFERENCE side: `python -m bantamkit.memory` -> `bantamkit-memory` in the ' +
-        'index-budget-low remedy, also ruled. Every other byte of the report, the prompt and ' +
-        'the footer is compared as it left the process.',
+        'already rules divergent — and no substitution: the index-budget-low remedy names ' +
+        '`bantamkit-memory compact` on both runtimes since J103-A1. Every other byte of the ' +
+        'report, the prompt and the footer is compared as it left the process.',
     );
   }
 
@@ -3171,21 +3324,21 @@ export async function run(ctx) {
     }
   }
 
-  // #204 (job69 J69-6): `shiftwork_status(search)` PER SIDE — a differential is blind to both
+  // #204 (job69 J69-6): `workflow_status(search)` PER SIDE — a differential is blind to both
   // MCP layers dropping the argument at once.
   for (const [label, side] of [['the reference', 'python'], ['the port', 'node']]) {
-    const sc = (id) => frameOf(results.get('shiftwork-search')[side], id)?.result?.structuredContent ?? null;
+    const sc = (id) => frameOf(results.get('workflow-search')[side], id)?.result?.structuredContent ?? null;
     const hit = [{ job: 'wirejob', file: '.shiftwork/briefs-wirejob/U1.md', line: 2 }];
     cases.push({
-      name: `#204 shiftwork_status search: PINNED PER SIDE: absent and null are today's reply, a query lists archived lines — ${label}`,
+      name: `#204 workflow_status search: PINNED PER SIDE: absent and null are today's reply, a query lists archived lines — ${label}`,
       kind: 'json',
       expected: { absent: false, hit, empty: [], null: false, thai: hit },
       actual: {
-        absent: sc(2) === null ? 'missing' : 'search' in sc(2),
-        hit: sc(3)?.search ?? 'missing',
-        empty: sc(4)?.search ?? 'missing',
-        null: sc(5) === null ? 'missing' : 'search' in sc(5),
-        thai: sc(8)?.search ?? 'missing',
+        absent: sc(2) === null ? 'missing' : 'matches' in sc(2),
+        hit: sc(3)?.matches ?? 'missing',
+        empty: sc(4)?.matches ?? 'missing',
+        null: sc(5) === null ? 'missing' : 'matches' in sc(5),
+        thai: sc(8)?.matches ?? 'missing',
       },
     });
   }
@@ -3452,27 +3605,67 @@ export async function run(ctx) {
     );
   }
 
-  // --------------------------------------------------- the SDK-lineage rulings, in full
+  // ------------------------------------------------ the SDK lineages, one answer (J105-PT42)
 
+  /**
+   * Four `ruling:` cases stood here until J105-PT42 (F23): the `data` of an unknown method, the
+   * version 2024-10-07, and the key order of `tools/list` and of `initialize`. `lineage.ts` now
+   * decides all four for both servers. The sessions are compared frame by frame above; here each
+   * side is held to a literal, so an SDK bump that moves one names the side.
+   */
   {
-    const { python, node } = results.get('unknown-methods');
-    const errorsOf = (side) =>
-      framesOf(side)
-        .filter((f) => f.error)
-        .sort((a, b) => a.id - b.id)
-        .map((f) => f.error);
-    cases.push({
-      name: 'unknown method: the reference names the method in `data`, the TS SDK sends none',
-      kind: 'json',
-      expected: errorsOf(python),
-      actual: errorsOf(node),
-      ruling:
-        'RULED DIFFERENT — SDK lineage, not reachable from this package. Both answer -32601 ' +
-        '"Method not found". `mcp` 2.3.0 attaches `data: "<method>"`; the TS SDK 1.32.2 builds ' +
-        'that response inside `Protocol._onrequest` before any handler exists, so there is no ' +
-        'seam to add the field from. Registering a handler per method would only move the ' +
-        'problem to the next unregistered method, which is unbounded.',
-    });
+    const refused = (id, code, message, data) =>
+      `{"jsonrpc":"2.0","id":${id},"error":{"code":${code},"message":"${message}"${data === undefined ? '' : `,"data":${JSON.stringify(data)}`}}}`;
+    const era =
+      'this connection serves the handshake protocol era; requests carrying the 2026-07-28 envelope are not accepted on it';
+    for (const [label, side] of Object.entries(results.get('lineage'))) {
+      const lines = byId(side.frames);
+      cases.push({
+        name: `lineage: the refusals against literals — ${label}`,
+        kind: 'json',
+        expected: [
+          refused(2, -32601, 'Method not found', 'nosuch/method'),
+          refused(3, -32601, 'Method not found', 'logging/setLevel'),
+          refused(4, -32602, 'Unknown argument for prompt skill_propose: extra, zz', null),
+          refused(5, -32602, 'Unknown argument for prompt bantamkit_status: detail', null),
+          refused(7, -32600, era),
+          refused(8, -32600, era),
+          refused(9, -32602, 'Invalid request parameters', ''),
+        ],
+        actual: ['2', '3', '4', '5', '7', '8', '9'].map((id) => lines.get(id) ?? null),
+      });
+      cases.push({
+        name: `lineage: a call with a \`task\` is answered as if it had none — ${label}`,
+        kind: 'json',
+        expected: false,
+        actual: frameOf(side, 6)?.result?.isError ?? null,
+      });
+      const first = frameOf(side, 1)?.result ?? {};
+      cases.push({
+        name: `lineage: 2024-10-07 is answered with 2025-11-25, keys sorted — ${label}`,
+        kind: 'json',
+        expected: ['2025-11-25', ['capabilities', 'instructions', 'protocolVersion', 'serverInfo']],
+        actual: [first.protocolVersion, Object.keys(first)],
+      });
+      const tools = frameOf(results.get('advertisement')[label], 2)?.result?.tools ?? [];
+      const schemaKeys = ['$schema', 'properties', 'required', 'type'];
+      cases.push({
+        name: `lineage: tools/list, a tool's keys sorted and its schema's named members first — ${label}`,
+        kind: 'json',
+        expected: [true, []],
+        actual: [
+          tools.length > 0,
+          tools
+            .filter((tool) => {
+              const keys = Object.keys(tool);
+              const schema = Object.keys(tool.inputSchema);
+              const named = schemaKeys.filter((key) => schema.includes(key));
+              return keys.join() !== [...keys].sort().join() || schema.slice(0, named.length).join() !== named.join();
+            })
+            .map((tool) => tool.name),
+        ],
+      });
+    }
   }
 
   {
@@ -3492,78 +3685,12 @@ export async function run(ctx) {
   }
 
   {
-    const { python, node } = results.get('negotiate-2024-10-07');
-    const versionOf = (side) => frameOf(side, 1)?.result?.protocolVersion;
+    const both = ['2024-10-07', '2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28', '1999-01-01'];
     cases.push({
-      name: 'protocol negotiation: 2024-10-07 is supported by the TS SDK and not by the Python one',
-      kind: 'string',
-      expected: versionOf(python),
-      actual: versionOf(node),
-      ruling:
-        'RULED DIFFERENT — SDK lineage. `mcp` 2.0.0 supports {2024-11-05, 2025-03-26, ' +
-        '2025-06-18, 2025-11-25} and falls back to 2025-11-25; the TS SDK also supports ' +
-        '2024-10-07 and echoes it. Measured over all seven requested versions: the two agree on ' +
-        'six and differ on this one. Narrowing the TS SDK\'s supported set is not reachable from ' +
-        'the public API, and refusing a version the SDK can actually speak would make this ' +
-        'server worse than either reference.',
-    });
-    const both = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28', '1999-01-01'];
-    cases.push({
-      name: 'protocol negotiation: the other six agree, fallback included',
+      name: 'protocol negotiation: all seven agree, fallback included',
       kind: 'json',
       expected: both.map((v) => versionOfSession(results, `negotiate-${v}`, 'python')),
       actual: both.map((v) => versionOfSession(results, `negotiate-${v}`, 'node')),
-    });
-  }
-
-  // `tools/list` is the second payload whose key order is not the port's to choose — not
-  // because the port does not build it (it does, out of the manifests) but because the
-  // REFERENCE does not emit it in manifest order.
-  {
-    const { python, node } = results.get('advertisement');
-    const listFrame = (side) => side.frames.find((f) => f.includes('"inputSchema"'));
-    cases.push({
-      name: 'tools/list: the reference reorders keys the port emits in manifest order',
-      kind: 'bytes',
-      expected: listFrame(python),
-      actual: listFrame(node),
-      ruling:
-        'RULED DIFFERENT — key order only, inside `mcp` 2.0.0\'s outbound serializer, and the ' +
-        'CONTENT is proven identical by the `advertisement: id 2` case above, which sorts keys ' +
-        'and passes. Measured, three levels: the tool entry arrives as `annotations, description, ' +
-        'inputSchema, name, outputSchema, title` (sorted; the first and last since #182) where the pydantic model dumps `name, title, ' +
-        'description, inputSchema, ...`; `memory_save` and `memory_recall` arrive with ' +
-        '`inputSchema` as `properties, required, type` where their manifests say `type, ' +
-        'required, properties`; `memory_compact` arrives as `properties, type` where its ' +
-        'manifest says `type, properties`; and the other six, whose manifests already read ' +
-        '`properties, [required,] type[, title]` (`bantamkit_status` and `build_identity` have ' +
-        'no `required`; since job78 `bantamkit_status` takes one optional argument, `detail`), arrive unchanged. `Tool.input_schema` is a plain ' +
-        '`dict[str, Any]` and `ListToolsResult(...).model_dump_json(by_alias=True, ' +
-        'exclude_unset=True)` was measured to PRESERVE manifest order, so the reordering is ' +
-        'downstream of the model and has no seam this package can reach. The port serves the ' +
-        'manifest bytes as written, which is the answer that is defensible from here.',
-    });
-  }
-
-  // The `initialize` result is the one payload BOTH servers build inside their SDK, so it is
-  // the one place key order is not the port's to choose.
-  {
-    const { python, node } = results.get('handshake');
-    const keysOf = (side) => Object.keys(JSON.parse(side.frames.find((f) => f.includes('"serverInfo"'))).result);
-    cases.push({
-      name: 'initialize: the result key ORDER is the SDK\'s, and the two disagree',
-      kind: 'json',
-      expected: keysOf(python),
-      actual: keysOf(node),
-      ruling:
-        'RULED DIFFERENT — SDK lineage, and invisible to any conforming client. `mcp` 2.0.0 ' +
-        'dumps its pydantic model alphabetically (capabilities, instructions, protocolVersion, ' +
-        'serverInfo); the TS SDK builds an object literal (protocolVersion, capabilities, ' +
-        'serverInfo, instructions) inside `Server._oninitialize`, which this package does not ' +
-        'call. The CONTENT is compared and must match — see the `handshake: frames` case, which ' +
-        'sorts keys — so only the order is ruled. Every payload the port builds itself ' +
-        '(`tools/list`, `resources/templates/list`, every tool result, the JSON-RPC envelope) ' +
-        'is emitted in the reference\'s order instead of the SDK\'s.',
     });
   }
 
@@ -3600,17 +3727,16 @@ export async function run(ctx) {
     };
     const py = texts(python, over.python);
     const nd = texts(node, over.node);
-    // The footer names each install's own compaction command (the ruled `index-budget-low`
-    // difference above); everything else in it is pinned, the command per side.
+    // The footer names `bantamkit-memory compact` on both runtimes (J103-A1); pinned per side.
     const footer = (command) =>
       `the memory index is 279 bytes of a 100-byte budget, so it is full and every save is refused until it is compacted — archive or shorten facts with \`${command}\`. Call \`bantamkit_status\` for the full report.`;
     cases.push(
       // Two copies, both in the refused save's frame: a budget refusal is a NORMAL `str`
       // reply, so the footer is in `content[0].text` and again in `structuredContent.result`.
       { name: 'j65-9: PINNED PER SIDE (#155 #156 #160 #185 #186 #119) — the reference', kind: 'json',
-        expected: { ...expected, overBudgetFooter: Array(2).fill(footer('python -m bantamkit.memory compact')) }, actual: py },
+        expected: { ...expected, overBudgetFooter: Array(2).fill(footer(`${MEMORY_PROG} compact`)) }, actual: py },
       { name: 'j65-9: PINNED PER SIDE (#155 #156 #160 #185 #186 #119) — the port', kind: 'json',
-        expected: { ...expected, overBudgetFooter: Array(2).fill(footer('bantamkit-memory compact')) }, actual: nd },
+        expected: { ...expected, overBudgetFooter: Array(2).fill(footer(`${MEMORY_PROG} compact`)) }, actual: nd },
     );
   }
 

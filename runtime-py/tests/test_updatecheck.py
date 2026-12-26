@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 
 from bantamkit import selfupdate, updatecheck
+from bantamkit._generated import updatesignal
 from bantamkit.updatecheck import (
     SOURCE_ABSENT,
     SOURCE_RECORD,
@@ -136,18 +137,33 @@ def test_running_behind_the_index_says_run_update_and_reconnect(home):
     assert status.state == STATE_AVAILABLE
     assert status.line == (
         "update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run "
-        f"`\"{sys.executable}\" -P -m bantamkit.mcpserver --update`, then reconnect the host."
+        f"`{updatecheck.update_command()}`, then reconnect the host."
     )
 
 
-def test_the_update_command_is_this_interpreter_quoted():
+def test_the_update_command_is_this_interpreter_quoted(monkeypatch, tmp_path):
     """job66/#171: the bare `bantamkit-mcp --update` is on nobody's PATH under a GUI host.
 
     The command names THIS interpreter, absolute and double-quoted, so it runs with
     `PATH=/usr/bin:/bin`; an explicit `command` replaces it, which is how the conformance suite
     compares the two runtimes' sentences.
     """
-    assert updatecheck.update_command() == f'"{sys.executable}" -P -m bantamkit.mcpserver --update'
+    root = str(Path(updatecheck.__file__).parents[1])
+    monkeypatch.delenv("PYTHONHOME", raising=False)
+    for value, flags in (
+        (None, "-E -P"),
+        (f"{tmp_path}{os.pathsep}", "-E -P"),
+        (f"{tmp_path}{os.pathsep}{root}", "-P"),
+    ):
+        if value is None:
+            monkeypatch.delenv("PYTHONPATH", raising=False)
+        else:
+            monkeypatch.setenv("PYTHONPATH", value)
+        command = f'"{sys.executable}" {flags} -m bantamkit.mcpserver --update'
+        assert updatecheck.update_command() == command
+    monkeypatch.setenv("PYTHONHOME", sys.prefix)
+    assert " -P -m " in updatecheck.update_command()
+    assert " -E " not in updatecheck.update_command()
     assert Path(sys.executable).is_absolute()
     status = updatecheck.decide(
         "0.35.1",
@@ -192,6 +208,104 @@ def test_the_ten_ordering_that_a_string_compare_gets_backwards(home):
     assert updatecheck.update_status("0.9.0").state == STATE_AVAILABLE
     write_record(home, record(pypi="0.9.0"))
     assert updatecheck.update_status("0.10.0").state == STATE_AHEAD
+
+
+def test_version_parts_compare_as_the_owner_ruled_v1_to_v4():
+    """V1-V4 of J97-1, ruled 2026-12-10 (J97-L). A part of ASCII digits only is a number (V2 and
+    V3 as Node: a superscript raised `ValueError` and `٣` / `𝟗` were numbers until J97-L), read
+    exactly (V1); text orders by code point (V4)."""
+    compare = selfupdate.compare_versions
+    assert compare("1.\u00b2", "1.2") == 1
+    assert compare("1.\u0663", "1.3") == 1
+    assert compare("1.\U0001d7d7", "1.9") == 1
+    assert compare("1.\u00b2", "1.\u00b2") == 0
+    assert compare("99999999999999999999", "100000000000000000000") == -1
+    assert compare("9007199254740993", "9007199254740992") == 1
+    assert compare("1.\uffff", "1.\U0001f600") == -1
+
+
+def test_a_record_holding_nan_or_nested_past_the_limit_is_unreadable_and_nothing_raises(home):
+    """U1 (as Node: `NaN` / `Infinity` were read until J97-L) and U4 (neither raises: a record
+    nested past 9,997 levels raised `RecursionError` until J97-L), ruled 2026-12-10. U7 (#316
+    J103-A3): the limit is the one fixed `PARSE_JSON_DEPTH` (512), so a record 513 levels deep
+    (`x` nested 512) is unreadable where 9,996 was read until J103-A3."""
+    entry = '"pypi":{"latest":"0.36.0","checked_at":"2026-09-19T21:04:11Z"}'
+    for constant in ("NaN", "Infinity", "-Infinity"):
+        write_record(home, f'{{{entry},"x":{constant}}}')
+        assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, constant
+    write_record(home, f'{{{entry},"x":1e400}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    write_record(home, f'{{{entry},"x":{"[" * 511}{"]" * 511}}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    for depth in (512, 9000, 9997, 200_000):
+        write_record(home, f'{{{entry},"x":{"[" * depth}{"]" * depth}}}')
+        assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, depth
+    write_record(home, f'{{{entry},"x":"{"[" * 20_000}"}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+
+
+def _parser_spy(monkeypatch, answer):
+    """The record parser U4 guards (`stdlib312.json_loads`, as the adapter reaches it), replaced
+    by `answer`; each call's recursion limit is kept in the returned list."""
+    from bantamkit import stdlib312
+
+    limits: list[int] = []
+
+    def spy(text, **kw):
+        limits.append(sys.getrecursionlimit())
+        return answer(text, **kw)
+
+    monkeypatch.setattr(stdlib312, "json_loads", spy)
+    return limits
+
+
+def test_u4_a_record_past_the_limit_is_never_parsed(home, monkeypatch):
+    """U4's prescan, pinned on its own (J97-X): a record nested past the limit is `unreadable`
+    before the parser sees it. The parser here would read it, so without the prescan this is
+    `current` on every CPython. U7 (#316 J103-A3): the limit is `PARSE_JSON_DEPTH` (512), so a
+    record 513 levels deep is the first one refused (9,998 until J103-A3)."""
+    calls = _parser_spy(monkeypatch, lambda text, **kw: json.loads(record()))
+    deep = 512
+    write_record(home, f'{{"x":{"[" * deep}{"]" * deep}}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE
+    assert calls == []
+    write_record(home, f'{{"x":{"[" * (deep - 1)}{"]" * (deep - 1)}}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    assert len(calls) == 1
+
+
+def test_u4_a_parser_recursion_error_is_unreadable(home, monkeypatch):
+    """U4's handler, pinned on its own (J97-X): a `RecursionError` from the parser is `unreadable`
+    and nothing raises, whatever this interpreter's own parser would reach."""
+
+    def deep(text, **kw):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    calls = _parser_spy(monkeypatch, deep)
+    write_record(home, record())
+    assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE
+    assert len(calls) == 1
+
+
+def test_u4_the_record_is_parsed_at_the_callers_recursion_limit(home, monkeypatch):
+    """U4 without moving the limit (J97-X, S1): the parser runs at the limit the caller set, and
+    the limit is the same afterwards."""
+    calls = _parser_spy(monkeypatch, json.loads)
+    before = sys.getrecursionlimit()
+    write_record(home, record())
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    assert calls == [before]
+    assert sys.getrecursionlimit() == before
+
+
+def test_a_record_string_is_trimmed_of_the_whitespace_both_runtimes_strip(home):
+    """U2 (as Node: U+001C-001F and U+0085 were stripped until J97-L) and U3 (as Python: U+FEFF
+    is kept), ruled 2026-12-10."""
+    write_record(home, record(pypi="\u3000 0.36.0\u2028"))
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    for pad in ("\ufeff", "\x85", "\x1c", "\x1f"):
+        write_record(home, record(pypi=f"{pad}0.36.0"))
+        assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, repr(pad)
 
 
 def test_padding_makes_an_unpadded_release_agree(home):
@@ -297,7 +411,7 @@ def write_bytes_record(home: Path, raw: bytes) -> Path:
             "0.36.0",
             STATE_AVAILABLE,
             "update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run "
-            f"`\"{sys.executable}\" -P -m bantamkit.mcpserver --update`, then reconnect the host.",
+            f"`{updatecheck.update_command()}`, then reconnect the host.",
         ),
         (
             "0.35.1",
@@ -603,6 +717,28 @@ def test_the_record_path_hangs_off_home_and_not_the_cwd(home, tmp_path, monkeypa
     assert updatecheck.record_path() == path
 
 
+def _plain_imports(tree: ast.AST) -> set[str]:
+    """Every `import x` in a generated module but the one its header writes, `import
+    crabpot_runtime as _js_package` (the version and hash check of the runtime)."""
+    return {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if (alias.name, alias.asname) != ("crabpot_runtime", "_js_package")
+    }
+
+
+@pytest.mark.parametrize(
+    "plant",
+    ["import socket", "import os", "import socket as _js_package", "import crabpot_runtime"],
+)
+def test_the_generated_import_gate_reddens_on_a_planted_import(plant):
+    source = (SRC.parent / "_generated" / "updatecheck.py").read_text(encoding="utf-8")
+    assert not _plain_imports(ast.parse(source))
+    assert _plain_imports(ast.parse(f"{source}\n{plant}\n"))
+
+
 def test_the_source_writes_nothing_and_reaches_no_network():
     """Off the PARSED source, not off a sentence in a docstring.
 
@@ -622,9 +758,17 @@ def test_the_source_writes_nothing_and_reaches_no_network():
     network = {"urllib", "urllib.request", "urllib.error", "http", "http.client", "socket",
                "ssl", "requests", "httpx", "subprocess"}
     assert not (imported & network), imported & network
-    # `bantamkit._launch`: `update_command()` names this Python. Not a network module.
-    assert imported == {"__future__", "json", "re", "dataclasses", "pathlib", "typing",
-                        "bantamkit._launch", "bantamkit.selfupdate"}
+    # `sys` since job66/#171: `update_command()` reads `sys.executable`. Not a network module.
+    # `bantamkit.stdlib312` since J90-P8F: `json.loads` with CPython 3.12's error sentence on every
+    # interpreter. Standard library only (`json`, `os`, `pathlib`, `re`, `stat`, `sys`, `errno`).
+    # J97-2 (#316 G9): the generated reader, its runtime and the generated comparator, in place of
+    # `bantamkit.selfupdate` (the import cycle is gone); the generated modules are walked below.
+    # `os`: which flags the command carries is read from `PYTHONPATH`.
+    # `importlib.util`: where a package the server needs would be loaded from (`find_spec`).
+    assert imported == {"__future__", "os", "sys", "dataclasses", "pathlib", "typing",
+                        "importlib.util",
+                        "bantamkit.stdlib312", "bantamkit._generated",
+                        "crabpot_runtime", "bantamkit._generated.versioncmp"}
 
     called: set[str] = set()
     for node in ast.walk(tree):
@@ -638,6 +782,33 @@ def test_the_source_writes_nothing_and_reaches_no_network():
                "unlink", "open", "urlopen", "__import__", "import_module"}
     assert not (called & writing), called & writing
 
+    # J97-2: the generated reader and comparator import only the crabpot runtime, the adapter module
+    # and each other, and call nothing that writes; what they reach through the adapter module is
+    # the seams' Python halves (`uc_*`), each walked the same way.
+    generated = SRC.parent / "_generated"
+    for name in ("updatecheck.py", "versioncmp.py", "versionseams.py"):
+        tree = ast.parse((generated / name).read_text(encoding="utf-8"))
+        modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert modules <= {"crabpot_runtime", "_crabpot_adapters", "versioncmp", "versionseams",
+                           "jsondepth"}, (
+            name, modules)
+        assert not _plain_imports(tree), (name, _plain_imports(tree))
+        reached = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        adapters = {r for r in reached if r.startswith(("uc_", "UC_"))}
+        assert adapters <= {"uc_parse_record_text", "uc_read_record_text", "uc_update_command",
+                            "UC_RECORD_KEY"}, adapters
+        assert not (reached & writing), (name, reached & writing)
+    halves = ast.parse((generated / "_crabpot_adapters.py").read_text(encoding="utf-8"))
+    for node in halves.body:
+        if isinstance(node, ast.FunctionDef) and (
+            node.name.startswith("uc_")
+        ):
+            calls = {getattr(c.func, "attr", getattr(c.func, "id", None))
+                     for c in ast.walk(node) if isinstance(c, ast.Call)}
+            assert not (calls & writing), (node.name, calls & writing)
+            local = {a.name for n in ast.walk(node) if isinstance(n, ast.Import) for a in n.names}
+            assert not (local & network), (node.name, local & network)
+
 
 def test_the_states_are_five_and_named():
     assert updatecheck.STATES == (
@@ -648,3 +819,63 @@ def test_the_states_are_five_and_named():
         STATE_UNREADABLE,
     )
     assert len(set(updatecheck.STATES)) == 5
+
+
+# --- direct calls the generated decision reads through the shim (#316 G9, J97-2) -----------
+
+
+def test_a_direct_decide_reads_the_record_as_the_hand_written_module_did(tmp_path):
+    """`decide` and `load_record` called with what no JSON text holds answer as e2aabb5f's
+    hand-written module did (and v0.40.0's): `record.get(key)` for any hashable key, an entry that
+    is not a dict is no entry, a `float` command rendered by `str.format`, a path through `Path`.
+    The generated code reads JS values; the shim hands it these as the hand-written module read
+    them (J97-2's edge sweep: 1,877 calls, identical on v0.40.0, e2aabb5f and the shim)."""
+    good = {"checked_at": "2026-09-19", "pypi": {"latest": "0.36.0"}}
+    unreadable = updatecheck.UpdateStatus(STATE_UNREADABLE, updatecheck.UPDATE_UNREADABLE)
+    for entry in (("0.36.0",), {"0.36.0"}, object()):
+        record = {"pypi": entry, "checked_at": "2026-09-19"}
+        assert updatecheck.decide("0.35.1", "record", record, "pypi", "C") == unreadable
+    assert updatecheck.decide("0.35.1", "record", good, ("pypi",), "C") == unreadable
+    with pytest.raises(TypeError, match="unhashable type: 'list'"):
+        updatecheck.decide("0.35.1", "record", good, ["pypi"], "C")
+    assert updatecheck.decide("0.35.1", "absent", good, ["pypi"], "C").state == STATE_NEVER
+    by_int = {1: {"latest": "0.36.0", "checked_at": "2026-09-19"}, "checked_at": "2026-09-19"}
+    assert updatecheck.decide("0.35.1", "record", by_int, 1, "C").state == STATE_AVAILABLE
+    inherited = {"toString": {"latest": "0.36.0"}, "constructor": {"latest": "1.0"},
+                 "checked_at": "2026-09-19"}
+    assert updatecheck.decide("0.35.1", "record", inherited, "constructor", "C").line == (
+        "update: bantamkit-mcp 0.35.1 is running; the package index has 1.0 — run `C`, "
+        "then reconnect the host."
+    )
+    assert updatecheck.decide("0.35.1", "record", [good], "pypi", "C") == unreadable
+    assert "run `1.0`," in updatecheck.decide("0.1", "record", good, "pypi", 1.0).line
+    (tmp_path / "rec.json").write_text(json.dumps(good), encoding="utf-8")
+    assert updatecheck.load_record(f"{tmp_path / 'rec.json'}/") == (SOURCE_RECORD, good)
+    assert updatecheck.load_record("") == ("unreadable", None)
+
+
+@pytest.mark.parametrize(
+    ("stamp", "fresh"),
+    [
+        ("2026-12-26T01:00:00Z", True),
+        ("2026-12-26T01:00:00.123Z", True),
+        ("2026-12-24T01:00:00Z", False),
+        ("2026-12-26T08:00:00+0700", False),
+        ("2026-12-26T08:00:00+07:00", False),
+        ("2026-12-26 01:00:00 UTC", False),
+        ("2026-12-26", False),
+        ("2026-12-26T01:00:00z", False),
+        (" 2026-12-26T01:00:00Z", False),
+        ("2026-12-26T01:00:00Z\n", False),
+        ("2026-13-45T99:99:99Z", False),
+        ("2027-02-30T00:00:00Z", False),
+        ("2026-12-26T24:00:00Z", False),
+        ("", False),
+        (1798246800000, False),
+        (None, False),
+    ],
+)
+def test_a_stamp_no_writer_makes_is_due_and_raises_nothing(stamp, fresh):
+    """The same rows as `updatecheck.test.mjs`."""
+    now = 1798250400000  # 2026-12-26T02:00:00Z
+    assert updatesignal._fresh({"checked_at": stamp}, "pypi", now) is fresh

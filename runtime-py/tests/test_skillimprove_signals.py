@@ -202,12 +202,13 @@ def test_reject_drops_a_waiting_tune(tmp_path):
 AFTER = "2026-10-27T13:00:00.000Z"
 
 
-def missed(n: int) -> dict:
+def missed(n: int, source: str = "session") -> dict:
     ev = [
         {"id": f"s{i}{i}{i}{i}aaaa#1", "ok": True, "prompt": "fix the lexer tokens", "ts": AFTER}
         for i in range(1, n + 1)
     ]
-    return {"clusters": [record(evidence=ev, keywords=["k1", "lexer", "tokens", "absent"])]}
+    rec = record(evidence=ev, keywords=["k1", "lexer", "tokens", "absent"])
+    return {"clusters": [{**rec, "source": source}]}
 
 
 def test_one_miss_never_widens_two_do(tmp_path):
@@ -224,6 +225,14 @@ def test_one_miss_never_widens_two_do(tmp_path):
     meta = sf.parse_skill(skill(home2)).metadata
     assert meta["bantamkit-keywords"] == "k1,lexer,tokens"
     assert state["skills"]["sk-one"]["tune"]["kinds"] == ["widen"]
+
+
+def test_two_misses_of_a_cluster_of_job_units_only_propose_the_wider_triggers(tmp_path):
+    installed(tmp_path)
+    before = skill(tmp_path)
+    events, _ = step(tmp_path, doc=missed(2, "shiftwork"))
+    assert events == ["proposed a change to sk-one", "waiting on a drafter to tune sk-one"]
+    assert skill(tmp_path) == before
 
 
 def test_a_session_that_injected_or_used_the_skill_is_no_miss(tmp_path):

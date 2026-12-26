@@ -61,6 +61,17 @@
  * and `dist/` deleted, `tsc -p tsconfig.json` emitted NOTHING — zero `.js` files, no `dist/`
  * at all, exit 0. A build that silently produces no output is a worse version of the very
  * defect this file exists to close, so the build stays a full one.
+ *
+ * WHAT THE BUILD EMITS (#317). `npm run build` calls tsc twice: the JavaScript without comments,
+ * then the declarations with theirs, which an editor shows to whoever imports the package. Half
+ * of every packed `.js` was comments: the tarball went from 1,205,907 to 728,947 bytes, and the
+ * code is the same once comments are out of both. A minifier was measured and left out: no
+ * whitespace saves another 45 kB and short names 43 kB more, for one more build dependency, code
+ * nobody can read, and stack traces that all point at line 1. Tests and conformance run this
+ * same output, so what is tested is what ships.
+ *
+ * The build ends with `prune-declarations.mjs`: of the declarations, only those `index.d.ts` leads
+ * to are kept, because `exports` lets an importer reach no other.
  */
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';

@@ -28,6 +28,7 @@
  * and `slice` want — and every index that reaches a MESSAGE is converted on the way out.
  */
 import { cmpCodepoint, pyFloatRepr, pyRepr as pyReprString } from './memory/pyfs.js';
+import { PARSE_JSON_DEPTH } from './jsondepth.js';
 
 // `pyFloatRepr` lives beside `pyRepr` in `pyfs.ts` — the two are one question (how does
 // CPython spell a value in a sentence) and `memory/pyyaml.ts` needs the float half to
@@ -107,10 +108,31 @@ export function toJs(value: PyValue): unknown {
     case 'list':
       return value.v.map(toJs);
     case 'dict': {
+      // An OWN data property per key, `__proto__` included, as `json.loads` makes it (J87-1F):
+      // `out[k] = …` with k `__proto__` would set the prototype instead, so `in` and a read of
+      // any key the object did not hold would see through to the decoded value.
       const out: Record<string, unknown> = {};
-      for (const [k, v] of value.v) out[k] = toJs(v);
+      for (const [k, v] of value.v) {
+        if (k === '__proto__') {
+          Object.defineProperty(out, k, { value: toJs(v), writable: true, enumerable: true, configurable: true });
+        } else {
+          out[k] = toJs(v);
+        }
+      }
       return out;
     }
+  }
+}
+
+/**
+ * Python's `dict.update(source)` over plain objects `toJs` made (J87-1G): every own key of
+ * `source` becomes an own data property of `target`, `__proto__` included. `Object.assign`
+ * writes with [[Set]], so a `__proto__` key would set the prototype of `target` instead and
+ * the key would be gone from it.
+ */
+export function assignOwn(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(source)) {
+    Object.defineProperty(target, k, { value: v, writable: true, enumerable: true, configurable: true });
   }
 }
 
@@ -232,6 +254,32 @@ function encodeFloat(x: number): string {
   return pyFloatRepr(x);
 }
 
+/**
+ * `dumpJson(fromJs(value), options)`, where `floatKey`, when `value` is a plain object holding a
+ * number under it, is written as a float even when it is integral (Python's `4.0`, which
+ * `fromJs` would write as `4`). The hot index's one serialisation (`hotindex.dumpIndex`, its
+ * `avgdl`), moved here from hotindex.ts unchanged (#316 G4, J90-2) so the generated Python
+ * dumps through one adapter (`json.dumps` of the value as `fromJs` reads it) and never builds
+ * the tagged tree.
+ */
+export function dumpJsValue(value: unknown, options: DumpOptions = {}, floatKey?: string): string {
+  if (
+    floatKey !== undefined &&
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !(value instanceof Map)
+  ) {
+    const obj = value as Record<string, unknown>;
+    if (floatKey in obj && typeof obj[floatKey] === 'number') {
+      const out = fromJs(obj);
+      if (out.t === 'dict') out.v.set(floatKey, { t: 'float', v: obj[floatKey] });
+      return dumpJson(out, options);
+    }
+  }
+  return dumpJson(fromJs(value), options);
+}
+
 export function dumpJson(value: PyValue, options: DumpOptions = {}): string {
   const indent = options.indent ?? null;
   const sortKeys = options.sortKeys ?? false;
@@ -280,7 +328,12 @@ export function dumpJson(value: PyValue, options: DumpOptions = {}): string {
 
 // ------------------------------------------------------------------------- the decoder
 
-/** `json.JSONDecodeError`. `message` is what `str(e)` gives, which is what the model reads. */
+/**
+ * `json.JSONDecodeError`. `message` is what `str(e)` gives, which is what the model reads; `name`
+ * is CPython's class name, `JSONDecodeError` (#316 G11, J103-DM; it was `PyJSONDecodeError`, and
+ * the asset loaders renamed it `SyntaxError`), so an error printed as `<name>: <message>` reads as
+ * the Python package's.
+ */
 export class PyJSONDecodeError extends Error {
   readonly msg: string;
   readonly pos: number;
@@ -299,7 +352,7 @@ export class PyJSONDecodeError extends Error {
       }
     }
     super(`${msg}: line ${lines} column ${pos - lastNewline} (char ${pos})`);
-    this.name = 'PyJSONDecodeError';
+    this.name = 'JSONDecodeError';
     this.msg = msg;
     this.pos = pos;
     this.lineno = lines;
@@ -313,6 +366,54 @@ export class PyValueError extends Error {
     super(message);
     this.name = 'PyValueError';
   }
+}
+
+/**
+ * CPython's builtin `ValueError`, as `contract.ts` raises and catches it (#316 G11, J103-D6, C10):
+ * `extract_json`'s `no JSON object found in output`, and (J103-DX, F3) the one CPython's decoder
+ * raises for an int token past `sys.int_max_str_digits`. An `[[adapter]]` error-class row of
+ * `contractseams` (which re-exports it) whose Python half IS the builtin `ValueError`; here a
+ * `PyValueError` (npm's class, so `instanceof PyValueError` still holds) whose `name` is the
+ * builtin's, `ValueError`. Defined here so the decoder below can raise it.
+ */
+export class PyBuiltinValueError extends PyValueError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ValueError';
+  }
+}
+
+/**
+ * CPython's default `sys.int_max_str_digits` (3.11+): `json.loads` / `raw_decode` refuse an int token
+ * of more digits with a builtin `ValueError`, at that token (J103-DX, F3; `mcp/pyargs.ts` and
+ * `docseams.ts` apply the same number). Not forced: a port applies the rule or drops it, and the
+ * Python package cannot drop it (an int that wide has no `str()` / `repr()` either, and a library
+ * must not move the process-wide limit), so the decoders that stand for CPython's apply it:
+ * `rawDecode`, `parseJsonPlainHostDepth` and `parseJsonIntLimited`. The other readers of this
+ * module keep reading such an int (their own rows; not moved here). A process that sets
+ * `PYTHONINTMAXSTRDIGITS` or calls `sys.set_int_max_str_digits` moves Python's limit, not this one.
+ */
+const PY_INT_MAX_STR_DIGITS = 4300;
+/** The limit the scanner applies now: 0 for none (every reader but the three above). */
+let intDigitLimit = 0;
+
+/** `read()` with the scanner refusing an int token past CPython's default limit, as `json` does. */
+function withIntDigitLimit<T>(read: () => T): T {
+  const was = intDigitLimit;
+  intDigitLimit = PY_INT_MAX_STR_DIGITS;
+  try {
+    return read();
+  } finally {
+    intDigitLimit = was;
+  }
+}
+
+/** CPython's `ValueError` for an int token of `digits` digits past the limit (`Objects/longobject.c`). */
+function intDigitsRefusal(digits: number): PyBuiltinValueError {
+  return new PyBuiltinValueError(
+    `Exceeds the limit (${PY_INT_MAX_STR_DIGITS} digits) for integer string conversion: value has ` +
+      `${digits} digits; use sys.set_int_max_str_digits() to increase the limit`,
+  );
 }
 
 const WS = ' \t\n\r';
@@ -435,6 +536,10 @@ function scanOnce(s: string, idx: number): [PyValue, number] {
     if (frac || exp) {
       return [{ t: 'float', v: Number(`${integer}${frac ?? ''}${exp ?? ''}`) }, NUMBER_RE.lastIndex];
     }
+    if (intDigitLimit > 0) {
+      const digits = integer.length - (integer.startsWith('-') ? 1 : 0);
+      if (digits > intDigitLimit) throw intDigitsRefusal(digits);
+    }
     return [{ t: 'int', v: BigInt(integer) }, NUMBER_RE.lastIndex];
   }
   if (nextchar === 'N' && s.slice(idx, idx + 3) === 'NaN') return [{ t: 'float', v: NaN }, idx + 3];
@@ -538,11 +643,12 @@ function scanArray(s: string, start: number): [PyValue, number] {
  * `JSONDecoder().raw_decode(s, idx)` — decode ONE value and return it with the offset just
  * past it. Trailing text is not an error here; that is the whole reason `extract_json` uses
  * this and not `json.loads`. Note there is no leading-whitespace skip: `raw_decode` has
- * none either, and `extract_json` always enters on a `{` or a `[`.
+ * none either, and `extract_json` always enters on a `{` or a `[`. An int token past 4,300 digits is
+ * CPython's `ValueError` at that token (J103-DX, F3), as `raw_decode` raises it.
  */
 export function rawDecode(s: string, idx = 0): [PyValue, number] {
   try {
-    const [value, end] = scanOnce(s, idx);
+    const [value, end] = withIntDigitLimit(() => scanOnce(s, idx));
     // Python's `end` counts CODEPOINTS. Converting here rather than threading a codepoint
     // index through the scanner keeps the hot path on UTF-16 slices, which is what the
     // regexes want, and pays one linear pass only on success.
@@ -564,8 +670,67 @@ export function rawDecode(s: string, idx = 0): [PyValue, number] {
  * and `read_text` KEEPS the U+FEFF (`utf-8-sig` is the codec that strips it), so a
  * BOM-prefixed checkpoint is refused by the reference and must be refused here. N8 measured
  * this port parsing one and then WRITING to it.
+ *
+ * AT MOST `PARSE_JSON_DEPTH` (512) DEEP (#316 J103-A3, F11): the depth its adapter, and so the
+ * generated Python, reads on every CPython. A text that opens an array or object 513 deep, where
+ * the text before that opener is well-formed and wants a value there, throws the RangeError
+ * `Maximum call stack size exceeded` this recursive descent throws past its stack (1,562 cold),
+ * found by `jsonTooDeep` before the descent starts, as the adapter's `_json_too_deep` finds it, so
+ * the descent's frames are those of `parseJsonHostDepth`. Before, this read to its stack and the
+ * band between the two was a ruled difference (J89-5d/5e). The hand-written readers whose Python
+ * half is `json.loads` itself read through `parseJsonHostDepth`, which keeps the stack's depth.
  */
 export function parseJson(s: string): PyValue {
+  if (jsonTooDeep(s)) throw new RangeError('Maximum call stack size exceeded');
+  return parseWhole(s);
+}
+
+/**
+ * Whether reading `text` without a depth limit would open an array or object
+ * `PARSE_JSON_DEPTH + 1` deep (#316 J103-A3): the adapter's `_json_too_deep`, ported. The text
+ * must be well-formed up to that opener, which is where a descent with `PARSE_JSON_DEPTH` levels
+ * stops; a text malformed before it is not too deep, and keeps its own refusal. Never recurses
+ * past `PARSE_JSON_DEPTH`: the prefix read is at most that deep.
+ */
+function jsonTooDeep(text: string): boolean {
+  let openers = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x5b || c === 0x7b) openers += 1;
+  }
+  if (openers <= PARSE_JSON_DEPTH) return false;
+  let level = 0;
+  let cut = -1;
+  for (let i = 0; i < text.length && cut < 0; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x22) {
+      // a string, to its closing quote or the end (`"(?:[^"\\]+|\\.)*"?`)
+      for (i += 1; i < text.length; i += 1) {
+        const d = text.charCodeAt(i);
+        if (d === 0x5c) i += 1;
+        else if (d === 0x22) break;
+      }
+    } else if (c === 0x5b || c === 0x7b) {
+      level += 1;
+      if (level > PARSE_JSON_DEPTH) cut = i;
+    } else if (c === 0x5d || c === 0x7d) {
+      level -= 1;
+      if (level < 0) return false;
+    }
+  }
+  if (cut < 0) return false;
+  // The opener at `cut` is reached exactly when the text before it is a well-formed prefix that
+  // wants a value there: reading that prefix stops at its end with `Expecting value`.
+  const prefix = text.slice(0, cut);
+  try {
+    parseWhole(prefix);
+  } catch (e) {
+    return e instanceof PyJSONDecodeError && e.msg === 'Expecting value' && e.pos === [...prefix].length;
+  }
+  return false;
+}
+
+function parseWhole(s: string): PyValue {
   if (s.startsWith('\ufeff')) {
     throw new PyJSONDecodeError('Unexpected UTF-8 BOM (decode using utf-8-sig)', s, 0);
   }
@@ -574,6 +739,165 @@ export function parseJson(s: string): PyValue {
   const rest = skipWs(s, end);
   if (rest !== s.length) throw new PyJSONDecodeError('Extra data', s, rest);
   return value;
+}
+
+/**
+ * `json.loads` read to the host's own depth: `parseJson` without `PARSE_JSON_DEPTH`, bounded only
+ * by this stack, as `json.loads` is by CPython's (#316 G5, J93-4). The shift-work reader's (its
+ * adapter is that plain `json.loads`): the checkpoint is refused past `PARSE_JSON_DEPTH` before
+ * this reads it (J103-A3), and a ledger line reads to the host's depth on both sides. Since #316
+ * J103-A3 it is also the read of every hand-written module whose Python half calls `json.loads`
+ * itself (`client`, `contract`, the MCP transport and argument model, `hostinstallseams`,
+ * `mcpreportseams`), so the 512 of `parseJson` moved none of their answers. Since #316 J103-AY
+ * (J103-AR M6) every one of those callers refuses a text nested past `PARSE_JSON_DEPTH` before it
+ * calls this (`nestedDeeperThan`, each in its own words: `nestedTooDeeply`, a skipped line, a
+ * string kept, `-32700`), so no caller reads to either host's depth; `hostinstallseams` keeps its
+ * own ruled limit (D12, 988).
+ */
+export function parseJsonHostDepth(s: string): PyValue {
+  return parseWhole(s);
+}
+
+/**
+ * `json.loads(s)` with CPython's int-digit limit (J103-DX, F3): `parseJson`, an int token past 4,300
+ * digits refused at that token with CPython's `ValueError` (`PyBuiltinValueError`). `schema_error`'s
+ * whole-text read (`contractseams.pyJsonLoads`) reads through it.
+ */
+export function parseJsonIntLimited(s: string): PyValue {
+  return withIntDigitLimit(() => parseJson(s));
+}
+
+/**
+ * `json.loads(s)` as plain data, read to the host's own depth (#316 G11, J103-D7):
+ * `plainValue(parseJsonHostDepth(s))`. Its refusals are `parseJsonHostDepth`'s, and an int token
+ * past 4,300 digits is CPython's `ValueError` (J103-DX, F3: `json.loads` refuses it). The generated
+ * Python answers it with one adapter call, `json.loads` itself (an int past 2**53 a BigInt), which
+ * never builds the tagged tree. Node reads with `JSON.parse` where that cannot answer otherwise:
+ * a text holding no run of 16 digits (so no int token is past 2**53: 15 digits are below it) and
+ * no int token `-0` (an int 0 to CPython, -0 to `JSON.parse`), which `JSON.parse` accepts (it
+ * refuses `NaN`, `Infinity`, a BOM and every text CPython's strict decoder refuses, and accepts
+ * the same numbers, escapes and whitespace, a repeated key keeping its first place and its last
+ * value, `__proto__` an own key), nested at most `PLAIN_DEPTH` deep (`JSON.parse` reads past the
+ * stack the tagged reader recurses on). Anything else takes the tagged reader.
+ */
+export function parseJsonPlainHostDepth(s: string): unknown {
+  if (!SIXTEEN_DIGITS.test(s) && !INT_MINUS_ZERO.test(s)) {
+    let value: unknown;
+    let read = true;
+    try {
+      value = JSON.parse(s);
+    } catch {
+      read = false;
+    }
+    if (read && nestedWithin(value, PLAIN_DEPTH)) return value;
+  }
+  return plainValue(withIntDigitLimit(() => parseJsonHostDepth(s)));
+}
+
+const SIXTEEN_DIGITS = /[0-9]{16}/;
+// An int token `-0`: after what may precede a value (the text's start, JSON whitespace, `[`, `:`, `,`;
+// `\s` is wider, which costs only the tagged read), and not a float's (`-0.0`, `-0e0`).
+const INT_MINUS_ZERO = /(?:^|[\s[:,])-0(?![.eE])/;
+const PLAIN_DEPTH = 256;
+
+/** Every array or object in `value` at most `limit` levels deep (the outermost is level 1). */
+function nestedWithin(value: unknown, limit: number): boolean {
+  const items: unknown[] = [value];
+  const depths: number[] = [1];
+  while (items.length > 0) {
+    const item = items.pop();
+    const depth = depths.pop()!;
+    if (typeof item === 'object' && item !== null) {
+      if (depth > limit) return false;
+      for (const held of Object.values(item)) {
+        items.push(held);
+        depths.push(depth + 1);
+      }
+    }
+  }
+  return true;
+}
+
+/** 2**53: the widest int a double holds exactly at both ends, as `_js_num` and the J99-1 tags count it. */
+const EXACT = 9007199254740992n;
+
+/**
+ * A `PyValue` as plain data (`assets.ts`'s `plain` until J103-D7 moved it here): a list an array, a
+ * dict a plain object (`Object.fromEntries`: an own data property per key, `__proto__` included, in
+ * the dict's order), an int a number when a double holds it exactly and the `bigint` past 2**53, a
+ * float a number (`NaN` and the infinities included), `null` null, a str or a bool its value.
+ *
+ * Breadth first, without recursion: `json.loads` reads deeper than either runtime's stack allows a
+ * recursive walk (CPython 3.12 to ~9,994 levels), and a document it read must not then be refused
+ * here. Each node's children follow each other in `nodes`, from `first[i]`; they are lowered before
+ * their parent because `nodes` is walked backwards.
+ */
+export function plainValue(doc: PyValue): unknown {
+  const nodes: PyValue[] = [doc];
+  const first: number[] = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    first.push(nodes.length);
+    if (node.t === 'list') {
+      for (const item of node.v) nodes.push(item);
+    } else if (node.t === 'dict') {
+      for (const item of node.v.values()) nodes.push(item);
+    }
+  }
+  const out: unknown[] = [];
+  for (let i = 0; i < nodes.length; i += 1) out.push(null);
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const node = nodes[i]!;
+    const at = first[i]!;
+    if (node.t === 'list') {
+      const items: unknown[] = [];
+      for (let j = 0; j < node.v.length; j += 1) items.push(out[at + j]);
+      out[i] = items;
+    } else if (node.t === 'dict') {
+      const pairs: [string, unknown][] = [];
+      for (const key of node.v.keys()) pairs.push([key, out[at + pairs.length]]);
+      out[i] = Object.fromEntries(pairs);
+    } else if (node.t === 'int') {
+      out[i] = node.v >= -EXACT && node.v <= EXACT ? Number(node.v) : node.v;
+    } else if (node.t === 'null') {
+      out[i] = null;
+    } else {
+      out[i] = node.v;
+    }
+  }
+  return out[0];
+}
+
+/** What `parseJsonJs` answers: the document as `toJs` lowers it, and the top level's tags. */
+export interface PyJsDocument {
+  /** `parseJson(s).t`. */
+  t: PyValue['t'];
+  /** For a dict document, each value's `t` by key in the dict's order; else empty. */
+  tags: Map<string, PyValue['t']>;
+  /** `toJs(parseJson(s))`. */
+  value: unknown;
+}
+
+/**
+ * `toJs(parseJson(s))`, with the tag of the document and of each value of a dict document: what
+ * a reader needs that checks its top level's Python types (an `int`, not a `float` or a `bool`)
+ * and then wants the data (#316 G6, J94-4P). Its refusals are `parseJson`'s. The generated Python
+ * answers it with one adapter call that does not build the tagged tree below the top level.
+ */
+export function parseJsonJs(s: string): PyJsDocument {
+  const py = parseJson(s);
+  const tags = new Map<string, PyValue['t']>();
+  if (py.t === 'dict') for (const [k, v] of py.v) tags.set(k, v.t);
+  return { t: py.t, tags, value: toJs(py) };
+}
+
+/**
+ * `dumpJson(fromJs(value), options)` (#316 G6, J94-4P): one adapter call in the generated
+ * Python, which lifts the value straight to what `json.dumps` is handed and never builds the
+ * tagged tree (a value that lift does not take goes the `fromJs` way, its answer or refusal).
+ */
+export function dumpJsonJs(value: unknown, options: DumpOptions = {}): string {
+  return dumpJson(fromJs(value), options);
 }
 
 /** `raw_decode` without the codepoint conversion, for callers that slice with the offset. */

@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"84947c53dcd2158ee87773cbb504ab74c2a81b85e501e7adf0c403bbfb07858c","functions":[
+{"qualname":"SequenceMatcher","line":58,"text":null},
+{"qualname":"_format_range_unified","line":277,"text":null,"name":"formatRangeUnified","length":2},
+{"qualname":"unified_diff_lines","line":286,"text":null,"name":"unifiedDiffLines","length":2}
+]}

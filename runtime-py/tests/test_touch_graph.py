@@ -13,7 +13,6 @@ import pytest
 from bantamkit.memory.native import NativeStore
 from bantamkit.memory.store import MemoryStore
 from bantamkit.storage.hotindex import HotIndex
-from bantamkit.touch import graph as graph_mod
 from bantamkit.touch.graph import WEAK_TS_MAX, TouchGraph, build_strong, build_weak
 from bantamkit.touch.log import TouchLog
 from bantamkit.touch.refs import FileSet
@@ -130,11 +129,9 @@ def test_a_touch_line_rebuilds_weak_only(bed, monkeypatch):
     g = TouchGraph(bed["home"], bed["repo"])
     first = g.load(bed["layers"])
     assert first is not None
-
-    def boom(_repo):
-        raise AssertionError("ls_files called on a weak-only change")
-
-    monkeypatch.setattr(graph_mod, "ls_files", boom)
+    # J95-5: the body is generated, so the shim holds no `ls_files` to replace. With no git on
+    # PATH a strong rebuild answers None (`ls_files` fails); a weak-only one reads no git.
+    monkeypatch.setenv("PATH", "")
     log = TouchLog(bed["home"], bed["repo"].id)
     log.append_touch("s", 1, "edit", "src/a.py", ts="2026-10-16T00:00:01Z")
     log.append_use("s", 2, "names-a", "recall_hit", ts="2026-10-16T00:00:02Z")

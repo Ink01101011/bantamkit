@@ -74,6 +74,26 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pep440ToSemver } from './version.mjs';
 import { runNode } from './wire.mjs';
 
+/**
+ * J94-RF (#316 G6, migration row 63): `surface_key` over findings whose fields are whole floats,
+ * `-0.0`, `NaN` and a float in `skills`. A float cannot cross the harness's JSON as a float (`2.0`
+ * arrives as the int `2`), so each is sent as `{"$f": text}` and lifted on each side with
+ * Python's `float(text)` / JS `Number(text)`. Python answers as Node prints numbers (Q4, Q6).
+ */
+const SURFACE_KEY_FLOATS = [
+  { skills: ['a'], kind: { $f: '1.0' }, detail: { $f: '2.0' } },
+  { skills: ['a'], kind: { $f: '-0.0' }, detail: { $f: 'nan' } },
+  { skills: [{ $f: '1.0' }, 'b'], kind: 'k', detail: 'd' },
+];
+const liftFloats = (v) =>
+  Array.isArray(v)
+    ? v.map(liftFloats)
+    : v !== null && typeof v === 'object'
+      ? '$f' in v
+        ? Number(v.$f)
+        : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, liftFloats(x)]))
+      : v;
+
 export const name = 'skill-host';
 export const summary = 'skill audit host adapters: roots, enabled plugins, versions, 30-day Skill and typed-command counts';
 
@@ -401,6 +421,7 @@ function buildBed(base, label) {
   if (label === 'report-full' || label === 'claude-full') {
     ops.push({ op: 'resurface', home, tag: 'resurface' }, { op: 'daily', home, cwd: cwdAbs, now: LATER, tag: 'daily carries surfaced' });
   }
+  if (label === 'report-full') ops.push({ op: 'surfacekey', findings: SURFACE_KEY_FLOATS, tag: 'surface_key of whole floats' });
   ops.push(
     put('not json'),
     { op: 'status', home, env: on, tag: 'status corrupt' },
@@ -488,7 +509,11 @@ export async function run(ctx) {
   const { parseNow } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retention.js')).href);
   const R = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'skillreport.js')).href);
   const { scanRoots } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'skillaudit.js')).href);
-  const RT = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retention.js')).href);
+  // J90-3: `childMain` lives in `retentionmain.js` (the async half retention.ts cannot hold, #316 G4).
+  const RT = {
+    ...(await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retention.js')).href)),
+    ...(await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'storage', 'retentionmain.js')).href)),
+  };
   const withEnv = (env, fn) => {
     const saved = Object.fromEntries(Object.keys(env ?? {}).map((k) => [k, process.env[k]]));
     try {
@@ -575,6 +600,7 @@ export async function run(ctx) {
       const got = withEnv(op.env, () => Array.from({ length: op.calls }, () => R.sessionLine(op.home)));
       return dumpIndex({ lines: got, file: readOr(R.statePath(op.home)) });
     }
+    if (op.op === 'surfacekey') return dumpIndex({ keys: op.findings.map((f) => R.surfaceKey(liftFloats(f))) });
     const now = parseNow(op.now);
     if (op.op === 'usage') return dumpIndex(H.countSkillUsage(op.projects, now, H.USAGE_DAYS, op.known === null ? null : new Set(op.known)).summary());
     if (op.op === 'record' || op.op === 'render') {
@@ -758,6 +784,7 @@ export async function run(ctx) {
     const keys = r.findings.map((f) => `${f.kind}\t${f.skills.join(',')}\t${f.detail}`).sort(cmpCp);
     return keys.length > 0 && JSON.stringify(r.surfaced) === JSON.stringify(keys) && r.ts === LATER;
   });
+  literal('J94-RF: surface_key prints whole floats, -0.0 and NaN as JavaScript does (row 63)', { keys: ['1\ta\t2', '0\ta\tNaN', 'k\t1,b\td'] }, T('report-full', 'surface_key of whole floats'));
   literal('claude-full: a corrupt record is unreadable', 'skill audit: the last record is unreadable; the next run recomputes it', T('claude-full', 'status corrupt'));
   literal('claude-full: a wrong version is unreadable', 'skill audit: the last record is unreadable; the next run recomputes it', T('claude-full', 'status wrong version'));
   literal('claude-full: an error record (version 1.0 reads as 1)', 'skill audit: off; last ran 2026-10-16T00:00:00.000Z; no report — the gather failed', T('claude-full', 'status error record, audit off'));
@@ -1005,9 +1032,14 @@ export async function run(ctx) {
     return [e?.code ?? null, e?.message ?? null];
   });
   // AMENDED job73 C12 (#206 Task 11): 2 -> 3 prompts.
-  wireLiteral('status line 3 counts 3 prompts', 'serving 16 tools, 3 prompts, 2 resource templates', (s) => (W('claude-full', 6)(s)?.result?.content?.[0]?.text ?? '').split('\n')[2] ?? null);
+  wireLiteral('status line 3 counts 3 prompts', 'serving 22 tools, 3 prompts, 2 resource templates', (s) => (W('claude-full', 6)(s)?.result?.content?.[0]?.text ?? '').split('\n')[2] ?? null);
   wireLiteral('claude-full: settings.json byte-identical after the prompt ran (K2)', 'byte-identical', (s) => wire['claude-full'].kept[s]);
 
   notes.push(`${BEDS.length} beds, both runtimes, over identical paths under ${join(ctx.scratch, 'skill-host')}`);
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-host');
+  cases.push(...j94.cases);
+  notes.push(j94.note);
   return { cases, notes };
 }

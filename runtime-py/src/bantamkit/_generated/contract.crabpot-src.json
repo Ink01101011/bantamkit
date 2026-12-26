@@ -1,0 +1,8 @@
+{"crabpot_function_sources":1,"source_sha256":"505cdb8041558b4449b0899cd44b49f69c243819c8a15c16f30fe57070971d9f","functions":[
+{"qualname":"_unfenced","line":42,"text":null,"name":"unfenced","length":1},
+{"qualname":"extract_json","line":62,"text":null,"name":"extractJson","length":1},
+{"qualname":"extract_json_source","line":87,"text":null,"name":"extractJsonSource","length":1},
+{"qualname":"schema_error","line":149,"text":null,"name":"schemaError","length":2},
+{"qualname":"_clip_detail","line":199,"text":null,"name":"clipDetail","length":2},
+{"qualname":"_is_py_value","line":208,"text":null,"name":"isPyValue","length":1}
+]}

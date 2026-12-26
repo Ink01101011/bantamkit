@@ -10,12 +10,16 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { isOsError } from './oserror.js';
+import { assignOwn } from './pyjson.js';
 import { cmpCodepoint, pyRepr } from './pysem.js';
+import { renameSync } from './osfs.js';
 import { auditRoots } from './skillaudit.js';
-import { readState, rewriteDirAtomic, SKILL_FILE, SkillFileError, updateState, writeDirAtomic } from './skillfile.js';
+import { leadsOut, readState, rewriteDirAtomic, SKILL_FILE, SkillFileError, skillsRoot, stayInProject, updateState, writeDirAtomic } from './skillfile.js';
 import type { SkillsState } from './skillfile.js';
 import { Gathered, HOST_CLAUDE_CODE, selectAdapter } from './skillhost.js';
-import { autoEnabled, InstallError, iso } from './skillinstall.js';
+import { autoEnabled, editedByHand, InstallError, iso } from './skillinstallcore.js';
+import { backedOut, codeOf, noted, sweepLeft, whyOf } from './skillleft.js';
 import { parseNow } from './storage/retention.js';
 
 export const PROMOTE_USES = 3;
@@ -36,10 +40,7 @@ type Rec = Record<string, unknown>;
 export type Symlink = (target: string, link: string) => void;
 
 export class PromoteError extends SkillFileError {
-  constructor(message: string) {
-    super(message);
-    this.name = 'PromoteError';
-  }
+  override name = 'PromoteError';
 }
 
 export interface PromoteResult {
@@ -55,6 +56,10 @@ export interface PromoteOptions {
 
 const isObj = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o: Rec, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
+/** J94-8: the record keys `link` and `at` read through a binding: crabpot takes `r.link` / `r['at']`
+ * for the JS method of that name (J86-R, J94-5's `labelOf`); the same own-property read. */
+const LINK = 'link';
+const AT = 'at';
 
 function int(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER ? v : null;
@@ -91,7 +96,10 @@ const lstat = (p: string): fs.Stats | null => {
     return null;
   }
 };
-const isLink = (p: string): boolean => lstat(p)?.isSymbolicLink() ?? false;
+const isLink = (p: string): boolean => {
+  const st = lstat(p);
+  return st !== null && st.isSymbolicLink();
+};
 const isDir = (p: string): boolean => {
   try {
     return fs.statSync(p).isDirectory();
@@ -169,16 +177,10 @@ const isPromoted = (entry: Rec): boolean => {
 function ours(link: string, source: string, entry: Rec): boolean {
   if (isLink(link)) return real(link) === real(source);
   const rec = record(entry);
-  return isDir(link) && rec !== null && rec['mode'] === MODE_COPY && rec['link'] === link;
+  return isDir(link) && rec !== null && rec['mode'] === MODE_COPY && rec[LINK] === link;
 }
 
-/** The errno name of an OS error (`EEXIST`), `EUNKNOWN` without one: Python's `_code`. */
-export const codeOf = (e: unknown): string => {
-  const c = (e as { code?: unknown } | null)?.code;
-  return typeof c === 'string' && c !== '' ? c : 'EUNKNOWN';
-};
-
-export const isOsError = (e: unknown): boolean => e instanceof Error && typeof (e as { code?: unknown }).code === 'string';
+export { codeOf, isOsError };
 
 function rootsOf(gathered: Gathered, home: string, cwd: string | null): [string, string][] {
   const roots: [string, string][] = gathered.roots.filter(([label]) => label === 'plugins').map(([l, p]) => [l, p]);
@@ -224,7 +226,63 @@ function entryOf(home: string, name: string): Rec | null {
   return isObj(entry) && typeof entry['path'] === 'string' ? entry : null;
 }
 
-/** A native link for one installed skill, or the sentence saying why not. */
+/** The text of the link a promotion makes at `link`. */
+const linkText = (link: string, source: string): string => path.relative(path.dirname(link), source);
+
+/** Whether `link` is a link just as a promotion makes it. */
+function asMade(link: string, source: string): boolean {
+  return isLink(link) && fs.readlinkSync(link) === linkText(link, source);
+}
+
+/** `rec` written as the promotion of `name`; false when the state has no such skill. */
+function list(home: string, name: string, rec: Rec): boolean {
+  let listed = false;
+  updateState(home, (state: SkillsState) => {
+    const live = own(state.skills as Rec, name);
+    if (isObj(live)) {
+      live['promoted'] = rec;
+      delete live['promote_refused'];
+      listed = true;
+    }
+  });
+  return listed;
+}
+
+/** The link of a promotion removed, unless its folder leads out of the project. */
+function removeLink(link: string): void {
+  stayInProject(link);
+  fs.unlinkSync(link);
+}
+
+/** What a promotion made at `link` taken away again (`copied`: the hash of the copy it made, null for a
+ * link); what is left of it, null when nothing. What somebody else put there since stays. */
+function takeBack(home: string, name: string, link: string, source: string, copied: string | null): string | null {
+  try {
+    if (copied === null) {
+      if (asMade(link, source)) removeLink(link);
+    } else if (isDir(link) && !isLink(link)) {
+      if (treeHash(link) !== copied) return `the copy at ${link} stays: it was changed after it was made`;
+      noted(home, name, link, () => removeDir(link));
+    }
+    return null;
+  } catch (e) {
+    return `the ${copied === null ? 'link' : 'copy'} at ${link} is still there: ${whyOf(e)}`;
+  }
+}
+
+/** The link of a skill that is gone removed, when it is just as a promotion makes it: a promotion killed
+ * before it was listed left it. Best effort. */
+export function dropDangling(source: string): void {
+  const link = linkPath(source);
+  try {
+    if (lstat(source) === null && asMade(link, source)) removeLink(link);
+  } catch {
+    /* it points nowhere */
+  }
+}
+
+/** A native link for one installed skill, or the sentence saying why not. A promotion that fails takes
+ * back what it made; one killed before it was listed is listed by the next (#316 J105-PT88). */
 export function promote(
   name: string,
   home: string,
@@ -242,8 +300,10 @@ export function promote(
   const gathered = opts.gathered ?? selectAdapter(home).gather(home, cwd, nowMs);
   if (gathered.host !== HOST_CLAUDE_CODE) return refuse('promotion is Claude Code only; this host has no skill directory');
   const link = linkPath(source);
+  sweepLeft(home, name);
   if (lstat(link) !== null) {
     if (ours(link, source, entry)) {
+      if (!isPromoted(entry) && asMade(link, source)) list(home, name, { at: now, link, mode: MODE_SYMLINK });
       const mode = record(entry)?.['mode'];
       return { ok: true, mode: mode === MODE_COPY ? MODE_COPY : MODE_SYMLINK, reason: `${name} is already promoted` };
     }
@@ -254,25 +314,35 @@ export function promote(
   if (total > limit) {
     return refuse(`promoting ${name} would take the catalogue to ${total} bytes, over the budget of ${limit}`);
   }
+  const why = leadsOut(link);
+  if (why !== null) return refuse(why);
   fs.mkdirSync(path.dirname(link), { recursive: true });
   const rec: Rec = { at: now, link };
+  let copied: string | null = null;
   try {
-    (opts.symlink ?? defaultSymlink)(path.relative(path.dirname(link), source), link);
+    const symlink = opts.symlink ?? defaultSymlink;
+    symlink(linkText(link, source), link);
     rec['mode'] = MODE_SYMLINK;
   } catch (e) {
     if (!isOsError(e)) throw e;
     if (!NO_RIGHT.includes(codeOf(e))) return refuse(`could not link ${link}: ${codeOf(e)}`);
-    writeDirAtomic(link, files(source));
+    const got = files(source);
+    copied = filesHash(got);
+    noted(home, name, link, () => writeDirAtomic(link, got));
     rec['mode'] = MODE_COPY;
-    rec['tree_sha256'] = treeHash(link);
+    rec['tree_sha256'] = copied;
   }
-  updateState(home, (state: SkillsState) => {
-    const live = own(state.skills as Rec, name);
-    if (isObj(live)) {
-      live['promoted'] = rec;
-      delete live['promote_refused'];
-    }
-  });
+  let listed: boolean;
+  try {
+    listed = list(home, name, rec);
+  } catch (e) {
+    throw backedOut(e, takeBack(home, name, link, source, copied));
+  }
+  if (!listed) {
+    // removed while it was being promoted
+    const left = takeBack(home, name, link, source, copied);
+    return refuse(`no skill named ${pyRepr(name)} is installed${left === null ? '' : `; ${left}`}`);
+  }
   return { ok: true, mode: rec['mode'] as string, reason: `promoted skill ${name}` };
 }
 
@@ -287,9 +357,10 @@ export function recordRefusal(home: string, name: string, now: string, reason: s
 let counter = 0;
 
 function removeDir(target: string): void {
+  stayInProject(target);
   counter += 1;
   const aside = `${target}.old-${process.pid}-${counter}`;
-  fs.renameSync(target, aside);
+  renameSync(target, aside);
   try {
     fs.rmSync(aside, { recursive: true, force: true });
   } catch {
@@ -302,14 +373,19 @@ function removeDir(target: string): void {
  * reference's `refresh_copy` is the description. Null when there is nothing to say (no copy,
  * or refreshed); the sentence when the copy was left as it is.
  */
-export function refreshCopy(name: string, home: string): string | null {
+export function refreshCopy(
+  name: string,
+  home: string,
+  rewrite: typeof rewriteDirAtomic = rewriteDirAtomic,
+): string | null {
   const entry = entryOf(home, name);
   if (entry === null) return null;
   const rec = record(entry);
-  if (rec === null || rec['mode'] !== MODE_COPY || typeof rec['link'] !== 'string') return null;
+  if (rec === null || rec['mode'] !== MODE_COPY || typeof rec[LINK] !== 'string') return null;
   const source = entry['path'] as string;
   if (!isFile(path.join(source, SKILL_FILE))) return null;
-  const link = rec['link'];
+  const link = rec[LINK];
+  sweepLeft(home, name);
   const got = files(source);
   const want = filesHash(got);
   const have = isDir(link) && !isLink(link) ? treeHash(link) : null;
@@ -318,7 +394,7 @@ export function refreshCopy(name: string, home: string): string | null {
   }
   if (have !== want) {
     try {
-      rewriteDirAtomic(link, got);
+      noted(home, name, link, () => rewrite(link, got));
     } catch (e) {
       if (e instanceof SkillFileError) return `could not refresh the promoted copy at ${link}: ${e.message}`;
       if (!isOsError(e)) throw e;
@@ -329,7 +405,7 @@ export function refreshCopy(name: string, home: string): string | null {
   updateState(home, (state: SkillsState) => {
     const live = own(state.skills as Rec, name);
     const r = isObj(live) ? record(live) : null;
-    if (r !== null && r['mode'] === MODE_COPY && r['link'] === link) r['tree_sha256'] = want;
+    if (r !== null && r['mode'] === MODE_COPY && r[LINK] === link) r['tree_sha256'] = want;
   });
   return null;
 }
@@ -341,14 +417,14 @@ export function demote(name: string, home: string): string {
   if (!isPromoted(entry)) throw new PromoteError(`skill ${name} is not promoted`);
   const source = entry['path'] as string;
   const rec = record(entry) ?? {};
-  const link = typeof rec['link'] === 'string' ? rec['link'] : linkPath(source);
+  const link = typeof rec[LINK] === 'string' ? rec[LINK] : linkPath(source);
   const changed = `${link} was changed after promotion; remove it yourself or keep it`;
   if (isLink(link)) {
     if (real(link) !== real(source)) throw new PromoteError(changed);
-    fs.unlinkSync(link);
+    removeLink(link);
   } else if (lstat(link) !== null) {
     if (rec['mode'] !== MODE_COPY || !isDir(link) || treeHash(link) !== rec['tree_sha256']) throw new PromoteError(changed);
-    removeDir(link);
+    noted(home, name, link, () => removeDir(link));
   }
   updateState(home, (state: SkillsState) => {
     const live = own(state.skills as Rec, name);
@@ -362,13 +438,20 @@ export function demote(name: string, home: string): string {
 
 function refusedToday(entry: Rec, today: string): boolean {
   const r = own(entry, 'promote_refused');
-  if (!isObj(r) || typeof r['at'] !== 'string') return false;
+  if (!isObj(r) || typeof r[AT] !== 'string') return false;
   try {
-    return iso(msOf(r['at'])).slice(0, 10) === today;
+    return iso(msOf(r[AT])).slice(0, 10) === today;
   } catch (e) {
     if (e instanceof SkillFileError) return false;
     throw e;
   }
+}
+
+/** The skill is in the user's own folder, or a project holds it as bantamkit wrote it. Any other text in
+ * a project came with the project: a person can promote it, the daily run does not. */
+function asInstalled(home: string, entry: Rec): boolean {
+  const source = entry['path'];
+  return typeof source !== 'string' || path.dirname(source) === skillsRoot(home) || editedByHand(entry) !== true;
 }
 
 /**
@@ -396,7 +479,8 @@ export function promoteStep(
     .sort(cmpCodepoint)
     .filter((n) => {
       const e = skills[n];
-      return isObj(e) && !isPromoted(e) && (int(own(uses, n)) ?? 0) >= PROMOTE_USES && !refusedToday(e, today);
+      if (!isObj(e) || isPromoted(e) || (int(own(uses, n)) ?? 0) < PROMOTE_USES || refusedToday(e, today)) return false;
+      return asInstalled(home, e);
     });
   if (due.length === 0) return [];
   const gathered = opts.gathered ?? selectAdapter(home).gather(home, cwd, nowMs);
@@ -411,6 +495,6 @@ export function promoteStep(
   }
   const fresh = readState(home);
   for (const k of Object.keys(state)) delete state[k];
-  Object.assign(state, fresh);
+  assignOwn(state, fresh); // not Object.assign: a `__proto__` key stays a key (J87-1G)
   return events;
 }

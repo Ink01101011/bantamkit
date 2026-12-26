@@ -260,3 +260,34 @@ def test_hook_outside_a_repo_says_nothing(tmp_path):
     ctx, rec = _session_start(home, cwd, "startup")
     assert "[bantamkit touch]" not in ctx
     assert rec["touchBytes"] == 0
+
+
+def test_g7_4_direct_call_answers_are_node_s():
+    """Owner ruling G7-4 (2026-12-10, J98-1): the four direct-call answers that moved to Node's in
+    G7 stay Node's (`--suite touch-summary` `J95-1B … (G7-4, ruled Node)` holds both runtimes).
+    v0.40 answered 'just now', ValueError, TypeError and ['Src/a.ts', 'b']."""
+    from bantamkit.touch.context import window
+
+    assert age_text(float("nan")) == "NaN d ago"
+    assert age_text(float("inf")) == "Infinity d ago"
+    assert cap_bytes("abc", float("nan")) == ""
+    stamp = "2026-11-01T00:00:00Z"
+    rows = [
+        {"ts": stamp, "session": "s0", "seq": 2**60, "op": "edit", "path": "Src/a.ts"},
+        {"ts": stamp, "session": "s0", "seq": 2**60 - 1, "op": "edit", "path": "b"},
+    ]
+    assert window(rows, 2**60) == []
+
+
+def test_g7_3_relpath_of_a_dangling_symlink_is_node_s(tmp_path):
+    """Owner ruling G7-3 (2026-12-10, J98-1): `relpath` of a dangling symlink inside the repository
+    answers its name, as Node does (`--suite touch-refs` `J95-1B relPath/a dangling symlink in the
+    repository (G7-3, ruled Node)`); v0.40 answered None."""
+    from bantamkit.touch.repo import relpath
+
+    (tmp_path / ".git" / "refs" / "heads").mkdir(parents=True)
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (tmp_path / "dangle").symlink_to(tmp_path / "nowhere")
+    found = find_repo(str(tmp_path))
+    assert found is not None
+    assert relpath(found, str(tmp_path / "dangle")) == "dangle"

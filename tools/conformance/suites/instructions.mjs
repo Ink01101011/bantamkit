@@ -25,19 +25,19 @@
  *
  *   (a) every name resolves — a tool, parameter or flag named inside an emitted string must
  *       exist on the surface it points at. Rows 6 (`memory_recall` "with the name"), 40
- *       (`run compact()`), 46 (the `file_graph` tool), 51 (accounting `duration`), and 58 (the operator
+ *       (`run compact()`), 46 (the `file_graph` tool), 51 (the usage keys), and 58 (the operator
  *       CLI's unlistable-`archive/` refusal spelling `compact()` — F2's find in job60, not on N1's list).
  *   (b) validated sub-schemas are served — where a call is validated against a shape the
  *       served `inputSchema` does not express, that shape must be in the served schema, and a
- *       call in the served shape must not be refused. Rows 28, 29, 30, 31, and N3's
- *       `handoff_patch`-required row (56 here).
- *   (c) modal sentences get a case whose FAILING shape was written first. Row 27 ("it never
- *       refuses"), row 32 ("Required").
+ *       call in the served shape must not be refused: the smallest `workflow_complete` call the
+ *       schema allows, every verdict it lists, and a `handoff` as closed as it says.
+ *   (c) modal sentences get a case whose FAILING shape was written first: `done` "is refused
+ *       with open_questions", "call it once per run", "error: nothing was written".
  *   (d) CLAUDE.md's backticked commands run from a throwaway worktree and exit 0, after the
  *       prerequisites the file itself states, in document order. Rows 48 and 49.
  *   (e) advertised-actionable is accepted — a value one tool advertises as actionable must be
- *       accepted by the tool that acts on it, or the advertisement must say which. N3's
- *       plan-vs-cursor row (57 here).
+ *       accepted by the tool that acts on it: what `workflow_plan` calls ready, `workflow_next`
+ *       starts.
  *
  * THE FAILING SHAPE IS ON RECORD. `.shiftwork/notes-job60/F1-baseline.txt` is this suite's
  * output at 56772d8 with no row fixed. A suite first seen green proves nothing
@@ -46,7 +46,7 @@
  * HOW A SENTENCE IS PARSED. Clause (a) reads prose, so it has a grammar, and the grammar is
  * small and written down in `namesIn()` below: `mcp__bantamkit__X`, `X()`, "the `X` tool",
  * "with the P" after a tool reference, a JSON key after a tool reference, and the
- * parenthesised list after the word "accounting". Each case's `actual` is the list of names
+ * parenthesised list after the word "usage". Each case's `actual` is the list of names
  * that did NOT resolve, so a reviewer sees what was parsed, not a boolean.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -66,24 +66,34 @@ const HOOK = join(repoRoot, 'tools', 'hooks', 'bantamkit-hook.mjs');
 const ASSETS = join(repoRoot, 'assets');
 const TOOL_FILES_ON_DISK = join(ASSETS, 'tools');
 const SKILL_FILES_ON_DISK = join(ASSETS, 'skills');
-const CHECKPOINT_SCHEMA = join(ASSETS, 'schemas', 'shiftwork-checkpoint.json');
-const TEMPLATE = join(repoRoot, 'tools', 'shiftwork', 'example-codefix-checkpoint.json');
 const REPO_CLAUDE_MD = join(repoRoot, 'CLAUDE.md');
 /**
  * The user-level file is read when it exists, because it is delivered to every session on the
- * machine that runs this gate — row 51 was found there. `BANTAMKIT_INSTRUCTIONS_USER_CLAUDE_MD`
- * names another path, or, set empty, turns the check off. A runner with no such file gets a
- * note, not a failure.
+ * machine that runs this gate — row 51 was found there: instructions that name a tool parameter
+ * no server takes. It is the operator's own file and no part of this repository, so what it says
+ * is a NOTE, never a case. `BANTAMKIT_INSTRUCTIONS_USER_CLAUDE_MD` names another path, or, set
+ * empty, turns the note off. The operator's home, not the run's scratch HOME (#339): run.mjs
+ * hands it down in `BANTAMKIT_CONFORMANCE_OPERATOR_HOME`.
  */
 const USER_CLAUDE_MD =
   process.env.BANTAMKIT_INSTRUCTIONS_USER_CLAUDE_MD !== undefined
     ? process.env.BANTAMKIT_INSTRUCTIONS_USER_CLAUDE_MD
-    : join(homedir(), '.claude', 'CLAUDE.md');
+    : join(process.env.BANTAMKIT_CONFORMANCE_OPERATOR_HOME || homedir(), '.claude', 'CLAUDE.md');
 
 const SIDES = ['py', 'node'];
 const SESSION_TIMEOUT_MS = 60_000;
 /** One CLAUDE.md command in the throwaway worktree. `npm ci && npm run build` is the slow one. */
 const COMMAND_TIMEOUT_MS = 600_000;
+
+/** The packages `tools/crabpot/pin.json` names whose sources are not where `regen.py` reads them. */
+function absentSources() {
+  const pins = JSON.parse(readFileSync(join(repoRoot, 'tools', 'crabpot', 'pin.json'), 'utf8')).packages ?? {};
+  const home = process.env.BANTAMKIT_CONFORMANCE_OPERATOR_HOME || homedir();
+  const store = process.env.CRABPOT_SOURCES || join(home, '.cache', 'bantamkit-offline', 'sources');
+  return Object.entries(pins)
+    .filter(([name, pin]) => !existsSync(join(store, `${name}-${pin.rev}`)))
+    .map(([name]) => name);
+}
 
 // ------------------------------------------------------------------- request composition
 
@@ -103,7 +113,7 @@ const callTool = (id, name_, args) => rpc(id, 'tools/call', { name: name_, argum
 /**
  * Drive ONE server over stdio: lock-step, one request at a time, stdin held open until every
  * id has answered. Both facts are measured, not chosen (`ref/wire_ref.py` has the numbers): a
- * pipelined batch is answered concurrently, so a `clock_out` sent behind another could be
+ * pipelined batch is answered concurrently, so a write sent behind another could be
  * answered about the wrong state; and a closed stdin drops in-flight responses while every
  * side effect still lands — a driver that wrote 13 requests and closed got 8 answers.
  *
@@ -214,7 +224,7 @@ function outcome(s, id) {
     .join('');
   return { ok: !result.isError, text, structured: result.structuredContent };
 }
-/** The dict a shiftwork tool returns, read from `structuredContent` or parsed from the text. */
+/** The dict a workflow tool returns, read from `structuredContent` or parsed from the text. */
 function dictOf(s, id) {
   const o = outcome(s, id);
   if (o.structured && typeof o.structured === 'object') return o.structured;
@@ -229,8 +239,8 @@ function dictOf(s, id) {
  * scratch path in `input_value=`, which would make two runs of this suite differ on a path.
  */
 const brief = (text) => String(text ?? '').split('\n').slice(0, 2).join(' | ').slice(0, 300);
-/** `accepted` or the refusal sentence — the two answers a clock_out can give. */
-const verdict = (d) => (d.result === 'error' ? `refused: ${brief(d.reason)}` : 'accepted');
+/** `accepted` or the refusal sentence — the two answers a write can give. */
+const verdict = (d) => (d.result === 'error' ? `refused: ${brief(d.reason ?? (d.refused ?? []).join('; '))}` : 'accepted');
 
 // --------------------------------------------------------------------- clause (a) grammar
 
@@ -247,8 +257,8 @@ const verdict = (d) => (d.result === 'error' ? `refused: ${brief(d.reason)}` : '
  *                                              assets/tools but is not served (row 46)
  *   R4  after a tool reference: "with [the] P" or `{"P"` → P is a property of X's inputSchema
  *                                              (row 6)
- *   R5  "accounting (A, B, and the C …)"     → each of A, B, C is a property of the served
- *                                              `shiftwork_clock_out.accounting` object (row 51)
+ *   R5  "usage (A, B, and the C …)"          → each of A, B, C is a property of the served
+ *                                              `workflow_complete.usage` object (row 51)
  */
 function namesIn(text, surface) {
   const unresolved = [];
@@ -277,17 +287,23 @@ function namesIn(text, surface) {
     const properties = served[tool].inputSchema?.properties ?? {};
     if (!Object.prototype.hasOwnProperty.call(properties, param)) unresolved.push(`parameter:${tool}.${param}`);
   }
-  // R5: the accounting keys CLAUDE.md spells out.
-  const accounting = surface.accountingProperties;
-  for (const m of text.matchAll(/\baccounting\s*\(([^)]*)\)/g)) {
-    const inner = m[1].split(/\s[—–]\s/)[0];
-    for (const fragment of inner.split(/,|\band\b/)) {
-      const word = /^\s*(?:the\s+)?([a-z_]\w*)/.exec(fragment)?.[1];
-      if (!word) continue;
-      if (!Object.prototype.hasOwnProperty.call(accounting, word)) unresolved.push(`parameter:shiftwork_clock_out.accounting.${word}`);
-    }
+  // R5: the usage keys CLAUDE.md spells out.
+  for (const word of usageKeys(text)) {
+    if (!Object.prototype.hasOwnProperty.call(surface.usageProperties, word)) unresolved.push(`parameter:workflow_complete.usage.${word}`);
   }
   return unresolved;
+}
+
+/** The keys R5 reads: the parenthesised list after "usage", up to a dash. */
+function usageKeys(text) {
+  const keys = [];
+  for (const m of text.matchAll(/\busage\s*\(([^)]*)\)/g)) {
+    for (const fragment of m[1].split(/\s[—–]\s/)[0].split(/,|\band\b/)) {
+      const word = /^\s*(?:the\s+)?([a-z_]\w*)/.exec(fragment)?.[1];
+      if (word) keys.push(word);
+    }
+  }
+  return keys;
 }
 
 /** The parameter R4 read for one tool — the name the sentence tells the model to pass. */
@@ -322,14 +338,14 @@ function minimalObject(schema) {
 
 // -------------------------------------------------------------------------- fixtures
 
-function copyTemplate(dir, tag, mutate) {
-  const path = join(dir, `${tag}.json`);
-  const doc = JSON.parse(readFileSync(TEMPLATE, 'utf8'));
-  if (mutate) mutate(doc);
-  writeFileSync(path, `${JSON.stringify(doc, null, 2)}\n`);
-  rmSync(`${path}.log.jsonl`, { force: true });
-  return path;
-}
+/** A job of `units` for `workflow_draft`; the facts floors are 1 so no machine holds a unit back. */
+const draftOf = (id, units) => ({
+  job: { id, goal: 'instructions probe' },
+  units,
+  config: { min_free_memory_bytes: 1, min_idle_cpu_percent: 1 },
+  write: true,
+});
+const stateOf = (id) => `.workflow/jobs/${id}.json`;
 
 /** Run one hook event and hand back what it emitted on stdout, parsed. */
 function hook(event, env) {
@@ -351,7 +367,8 @@ function hook(event, env) {
 
 /** Every string inside a JSON value, joined — a tool's description and every property's. */
 /**
- * Row 58's surface: the operator CLI (`python -m bantamkit.memory` / `bantamkit-memory`) run
+ * Row 58's surface: the operator CLI (`bantamkit-memory` on both runtimes; the Python side is
+ * spawned as `python -m bantamkit.memory`, the same `main` under the same prog, J103-A1) run
  * as `status` over a store whose `archive/` exists and cannot be listed. `archived()` has no
  * MCP caller on either side (grep `mcpserver.py` and `mcp/server.ts`), so the CLI is the only
  * process that ever prints this sentence, and a model that runs the CLI in a shell is the
@@ -402,7 +419,6 @@ export async function run(ctx) {
   ];
   const push = (name_, expected, actual, kind = 'json') => cases.push({ name: name_, kind, expected, actual });
 
-  const checkpointSchema = JSON.parse(readFileSync(CHECKPOINT_SCHEMA, 'utf8'));
   const onDiskToolNames = readdirSync(TOOL_FILES_ON_DISK)
     .filter((f) => f.endsWith('.json'))
     .map((f) => f.slice(0, -5));
@@ -452,8 +468,7 @@ export async function run(ctx) {
       const contents = frame?.result?.contents;
       skills[n] = Array.isArray(contents) ? contents.map((c) => c.text ?? '').join('') : null; // null = not served
     });
-    const clockOut = tools.shiftwork_clock_out ?? { inputSchema: { properties: {} } };
-    const accountingObject = (clockOut.inputSchema.properties.accounting?.anyOf ?? []).find((a) => a.type === 'object') ?? {};
+    const complete = tools.workflow_complete ?? { description: '', inputSchema: { properties: {} } };
     const surface = {
       side,
       env,
@@ -461,9 +476,8 @@ export async function run(ctx) {
       tools,
       retired,
       skills,
-      accountingProperties: accountingObject.properties ?? {},
-      accountingObject,
-      clockOut,
+      usageProperties: complete.inputSchema.properties?.usage?.properties ?? {},
+      complete,
       hook: {},
     };
 
@@ -604,111 +618,111 @@ export async function run(ctx) {
 
     // Row 51: both CLAUDE.md files spell the accounting keys.
     push(N('a', 'row51', 'repo-claude-md-names-only-served-parameters'), [], namesIn(repoClaudeMd, S));
-    if (userClaudeMd !== null) push(N('a', 'row51', 'user-claude-md-names-only-served-parameters'), [], namesIn(userClaudeMd, S));
-    // …and the literal call CLAUDE.md describes must be accepted (a roles-free checkpoint, so only the shape is judged).
-    const keysNamed = (() => {
-      const m = /\baccounting\s*\(([^)]*)\)/.exec(repoClaudeMd);
-      if (!m) return [];
-      return m[1]
-        .split(/\s[—–]\s/)[0]
-        .split(/,|\band\b/)
-        .map((f) => /^\s*(?:the\s+)?([a-z_]\w*)/.exec(f)?.[1])
-        .filter(Boolean);
-    })();
-    const accountingAsWritten = Object.fromEntries(keysNamed.map((k) => [k, k === 'model' ? 'claude-x' : 1]));
-
-    // -------------------------------------------------------------- (b) sub-schemas served
-    const served = S.clockOut.inputSchema.properties;
-    const cp = checkpointSchema.properties;
-    const historyItems = cp.history.items;
-    const handoff = cp.handoff;
-    const statusEnum = cp.plan.properties.units.items.properties.status.enum;
-    const sortedKeys = (o) => Object.keys(o ?? {}).sort();
-
-    push(N('b', 'row28', 'history_entry-served-schema-requires-what-the-writer-requires'), [...historyItems.required].sort(), [...(served.history_entry?.required ?? [])].sort());
+    const unserved = userClaudeMd === null ? [] : namesIn(userClaudeMd, S);
+    if (unserved.length > 0)
+      notes.push(`${side}: the user-level CLAUDE.md (not of this repository) names what is not served: ${unserved.join(', ')}`);
+    // …the file must spell some (a parse that finds none passes the line above empty), every key
+    // the served `usage` requires must be named by the file or the tool's description, and the
+    // literal call the file describes, plus those required keys, must be accepted.
+    const served = S.complete.inputSchema.properties ?? {};
+    const usageRequired = served.usage?.required ?? [];
+    const keysNamed = usageKeys(repoClaudeMd);
+    push(N('a', 'row51', 'repo-claude-md-spells-usage-keys'), ['duration_ms', 'model', 'tokens'], [...keysNamed].sort());
     push(
-      N('b', 'row29', 'handoff_patch-served-schema-is-as-closed-as-the-writer'),
-      { additionalProperties: handoff.additionalProperties, keys: sortedKeys(handoff.properties) },
-      { additionalProperties: served.handoff_patch?.additionalProperties ?? true, keys: sortedKeys(served.handoff_patch?.properties) },
+      N('a', 'row51', 'every-required-usage-key-is-named'),
+      [],
+      usageRequired.filter((k) => !keysNamed.includes(k) && !new RegExp(`\\b${k}\\b`).test(S.complete.description ?? '')),
     );
-    push(N('b', 'row30', 'status-served-enum-is-the-writer-enum'), statusEnum, served.status?.enum ?? []);
-    const unitIdText = `${served.unit_id?.description ?? ''} ${S.clockOut.description ?? ''}`;
-    push(
-      N('b', 'row31', 'cursor-precondition-stated-in-served-text'),
-      'a served sentence names both unit_id and the cursor',
-      sentenceWith(unitIdText, 'unit_id', 'cursor') ? 'a served sentence names both unit_id and the cursor' : 'no served sentence says unit_id must be the cursor unit',
-      'string',
-    );
+    const usageOf = (keys) => Object.fromEntries(keys.map((k) => [k, k === 'model' ? 'claude-x' : k === 'basis' ? 'actual' : 1]));
 
-    // The calls in the SERVED shape. One session, one fresh checkpoint copy per call.
-    const dir = join(root, `checkpoints-${side}`);
-    mkdirSync(dir, { recursive: true });
-    const base = { status: 'done', handoff_patch: {}, history_entry: { unit: 'CF1', outcome: 'ok' } };
-    const shapes = {
-      row28: { ...base, history_entry: minimalObject(served.history_entry) },
-      row29: {
-        ...base,
-        handoff_patch: served.handoff_patch?.additionalProperties === false ? minimalObject(served.handoff_patch) : { instructions_probe_key: 'x' },
-      },
-      row30: { ...base, status: served.status?.enum?.length ? served.status.enum[served.status.enum.length - 1] : 'finished' },
-      row56: (() => {
-        const { handoff_patch: _omitted, ...rest } = base;
-        return rest;
-      })(),
-      row32: { ...base }, // no accounting at all
-      row51: { ...base, accounting: accountingAsWritten },
+    // -------------------------------------------------------------- (b) the served shape is accepted
+    // One job of one unit per call, so each probe starts from the same state.
+    const bed = join(root, `jobs-${side}`);
+    mkdirSync(bed, { recursive: true });
+    const verdicts = served.verdict?.enum ?? [];
+    const smallest = {
+      state: null,
+      unit: 'U1',
+      handoff: minimalObject(served.handoff),
+      // `unknown` needs no figure, so the verdict probes test the verdict alone; the smallest
+      // usage the SCHEMA allows is its own probe below.
+      usage: { ...minimalObject(served.usage), basis: 'unknown' },
     };
-    const paths = Object.fromEntries(Object.keys(shapes).map((k) => [k, copyTemplate(dir, k)]));
-    const width2 = copyTemplate(dir, 'row57-plan', (doc) => {
-      doc.plan.units[1].depends_on = [];
-    });
-    const sClock = await session(ctx, side, {
-      name: 'clock-out-shapes',
+    const handoffFor = (v) => (v === 'escalate' ? { ...smallest.handoff, open_questions: ['which way?'] } : smallest.handoff);
+    const probes = [
+      ...verdicts.map((v) => [`verdict-${v}`, { verdict: v, handoff: handoffFor(v) }]),
+      ['schema-usage', { verdict: 'done', usage: minimalObject(served.usage) }],
+      ['claude-md', { verdict: 'done', usage: usageOf([...new Set([...keysNamed, ...usageRequired])]) }],
+    ];
+    const sShapes = await session(ctx, side, {
+      name: 'complete-shapes',
       env: S.env,
+      cwd: bed,
       lines: [
         INIT,
         INITIALIZED,
-        ...Object.entries(shapes).map(([k, args], i) => callTool(2 + i, 'shiftwork_clock_out', { checkpoint: paths[k], unit_id: 'CF1', ...args })),
-        callTool(20, 'shiftwork_plan', { checkpoint: width2 }),
+        ...probes.flatMap(([id, args], i) => [
+          callTool(100 + i, 'workflow_draft', draftOf(id, [{ id: 'U1', title: 'one' }])),
+          callTool(200 + i, 'workflow_next', { state: stateOf(id) }),
+          callTool(300 + i, 'workflow_complete', { ...smallest, state: stateOf(id), ...args }),
+        ]),
       ],
     });
-    const answers = Object.fromEntries(Object.keys(shapes).map((k, i) => [k, dictOf(sClock, 2 + i)]));
-
-    push(N('b', 'row28', 'history_entry-in-served-shape-is-accepted'), 'accepted', verdict(answers.row28), 'string');
-    push(N('b', 'row29', 'handoff_patch-in-served-shape-is-accepted'), 'accepted', verdict(answers.row29), 'string');
-    push(N('b', 'row30', 'status-in-served-shape-is-accepted'), 'accepted', verdict(answers.row30), 'string');
-    const requiredList = S.clockOut.inputSchema.required ?? [];
-    const handoffRequiredDisclosed = sentenceWith(S.clockOut.description ?? '', 'handoff_patch', /\brequired\b/i);
-    push(
-      N('b', 'row56', 'handoff_patch-optional-as-described-or-described-as-required'),
-      'accepted without handoff_patch, or the description says it is required',
-      requiredList.includes('handoff_patch')
-        ? handoffRequiredDisclosed
-          ? 'accepted without handoff_patch, or the description says it is required'
-          : `the served schema requires handoff_patch and the description never says so; omitting it: ${verdict(answers.row56)}`
-        : verdict(answers.row56) === 'accepted'
-          ? 'accepted without handoff_patch, or the description says it is required'
-          : verdict(answers.row56),
-      'string',
-    );
-    push(N('a', 'row51', 'accounting-as-claude-md-spells-it-is-accepted'), 'accepted', verdict(answers.row51), 'string');
+    push(N('b', 'row30', 'the-served-verdicts-were-probed'), true, verdicts.length >= 2);
+    probes.forEach(([id], i) => {
+      const before = `${verdict(dictOf(sShapes, 100 + i))}, ${dictOf(sShapes, 200 + i).result}`;
+      const answer = before === 'accepted, started' ? verdict(dictOf(sShapes, 300 + i)) : `no running unit: ${before}`;
+      const named = {
+        'claude-md': N('a', 'row51', 'usage-as-claude-md-spells-it-is-accepted'),
+        'schema-usage': N('b', 'row30', 'the-smallest-served-usage-is-accepted'),
+      };
+      const at = named[id] ?? N('b', 'row30', `smallest-served-call-with-${id}-is-accepted`);
+      push(at, 'accepted', answer, 'string');
+    });
 
     // -------------------------------------------------------------- (c) modal sentences
-    const claimsNever = /never refuses/.test(S.clockOut.description ?? '');
-    const refusals = ['row28', 'row29', 'row30', 'row56'].map((k) => verdict(answers[k])).filter((v) => v !== 'accepted');
-    push(
-      N('c', 'row27', 'it-never-refuses'),
-      claimsNever ? [] : ['the description makes no unconditional promise'],
-      claimsNever ? refusals : ['the description makes no unconditional promise'],
-    );
-    const tokensDesc = `${S.accountingProperties.tokens?.description ?? ''} ${S.accountingProperties.duration_ms?.description ?? ''}`;
-    const claimsRequired = /\bRequired\b/.test(tokensDesc) && !requiredList.includes('accounting');
-    push(
-      N('c', 'row32', 'accounting-Required-means-omitting-it-is-refused'),
-      claimsRequired ? 'refused' : 'the schema no longer says Required, or accounting is required at the top',
-      claimsRequired ? (verdict(answers.row32) === 'accepted' ? 'accepted (logged with no tokens and no duration)' : 'refused') : 'the schema no longer says Required, or accounting is required at the top',
-      'string',
-    );
+    // Three calls that must each be refused and write nothing, then the good one twice.
+    const desc = S.complete.description ?? '';
+    const once = join(root, `once-${side}`);
+    mkdirSync(once, { recursive: true });
+    const good = { ...smallest, state: stateOf('once'), verdict: 'done' };
+    const opened = await session(ctx, side, {
+      name: 'complete-open',
+      env: S.env,
+      cwd: once,
+      lines: [INIT, INITIALIZED, callTool(2, 'workflow_draft', draftOf('once', [{ id: 'U1', title: 'one' }])), callTool(3, 'workflow_next', { state: stateOf('once') })],
+    });
+    const jobBytes = () => (existsSync(join(once, stateOf('once'))) ? readFileSync(join(once, stateOf('once')), 'utf8') : 'no job file');
+    const beforeRefusals = jobBytes();
+    const { usage: _noUsage, ...withoutUsage } = good;
+    const bad = {
+      'done-with-open_questions': { ...good, handoff: { ...good.handoff, open_questions: ['which way?'] } },
+      'handoff-with-an-unknown-key': { ...good, handoff: { ...good.handoff, instructions_probe_key: 'x' } },
+      'no-usage': withoutUsage,
+    };
+    const sBad = await session(ctx, side, {
+      name: 'complete-refusals',
+      env: S.env,
+      cwd: once,
+      lines: [INIT, INITIALIZED, ...Object.values(bad).map((args, i) => callTool(2 + i, 'workflow_complete', args))],
+    });
+    push(N('c', 'once', 'a-unit-was-running'), 'started', String(dictOf(opened, 3).result), 'string');
+    push(N('b', 'row29', 'handoff-served-closed'), false, served.handoff?.additionalProperties ?? true);
+    push(N('c', 'done-refused', 'the-description-says-it'), true, /done is refused with open_questions/.test(desc));
+    Object.keys(bad).forEach((what, i) => {
+      const d = dictOf(sBad, 2 + i);
+      push(N('c', 'refusal', `${what}-is-refused`), 'refused', d.result === 'error' || !outcome(sBad, 2 + i).ok ? 'refused' : `accepted: ${d.result}`, 'string');
+    });
+    push(N('c', 'error', 'refused-calls-write-nothing'), beforeRefusals, jobBytes(), 'string');
+    const sGood = await session(ctx, side, {
+      name: 'complete-twice',
+      env: S.env,
+      cwd: once,
+      lines: [INIT, INITIALIZED, callTool(2, 'workflow_complete', good), callTool(3, 'workflow_complete', good)],
+    });
+    push(N('c', 'once', 'the-description-says-once-per-run'), true, /call it once per run/.test(desc));
+    push(N('c', 'once', 'the-first-call-records'), 'accepted', verdict(dictOf(sGood, 2)), 'string');
+    push(N('c', 'once', 'the-second-call-is-refused'), 'error', String(dictOf(sGood, 3).result), 'string');
 
     // Job64, J64-4: the served `memory_recall` description makes two claims about the surface
     // — "never fewer than the store default of 3 when that many match" (RB-P1's floor, which
@@ -745,7 +759,8 @@ export async function run(ctx) {
     }
     // The same for the result side: a tool whose answer is a JSON object (not a `result`
     // string) serves the keys it answers with, each described, so the prose need not.
-    for (const toolName of ['shiftwork_status', 'shiftwork_plan', 'shiftwork_clock_in', 'shiftwork_clock_out', 'work_plan', 'validate_json', 'memory_queries']) {
+    const workflowTools = ['draft', 'plan', 'next', 'complete', 'status', 'change'].map((op) => `workflow_${op}`);
+    for (const toolName of [...workflowTools, 'work_plan', 'validate_json', 'memory_queries']) {
       const out = S.tools[toolName]?.outputSchema ?? {};
       push(
         N('d', 'tdqs', `${toolName}-output-schema-names-its-keys`),
@@ -807,31 +822,28 @@ export async function run(ctx) {
     push(N('c', 'j64', 'an-exact-name-answers-that-fact-alone-as-the-description-says'), ['[project] [floor-probe-b]'], heads(6));
 
     // -------------------------------------------------------------- (e) advertised-actionable
-    const plan = dictOf(sClock, 20);
-    const ready = Array.isArray(plan.ready) ? plan.ready : [];
-    const others = ready.filter((id) => id !== plan.cursor);
-    const planDesc = S.tools.shiftwork_plan?.description ?? '';
-    const readyDisclosed = sentenceWith(planDesc, /`?ready`?/, /\bclock/i);
-    let clockRefusals = [];
-    if (others.length) {
-      const copies = others.map((id) => copyTemplate(dir, `row57-${id}`, (doc) => { doc.plan.units[1].depends_on = []; }));
-      const sE = await session(ctx, side, {
-        name: 'plan-ready-clock-out',
-        env: S.env,
-        lines: [
-          INIT,
-          INITIALIZED,
-          ...others.map((id, i) => callTool(2 + i, 'shiftwork_clock_out', { checkpoint: copies[i], unit_id: id, ...base, history_entry: { unit: id, outcome: 'ok' } })),
-        ],
-      });
-      clockRefusals = others.map((id, i) => `${id}: ${verdict(dictOf(sE, 2 + i))}`).filter((v) => !v.endsWith(': accepted'));
-    }
-    push(
-      N('e', 'row57', `plan-ready-${JSON.stringify(ready)}-is-clockable-or-the-description-says-not`),
-      readyDisclosed ? [`disclosed: ${readyDisclosed}`] : [],
-      readyDisclosed ? [`disclosed: ${readyDisclosed}`] : clockRefusals,
-    );
-    if (!others.length) notes.push(`${side}: shiftwork_plan advertised no unit beyond the cursor on the width-2 checkpoint (ready=${JSON.stringify(ready)}); clause (e) had nothing to clock`);
+    const pair = join(root, `pair-${side}`);
+    mkdirSync(pair, { recursive: true });
+    const sPlan = await session(ctx, side, {
+      name: 'plan-ready',
+      env: S.env,
+      cwd: pair,
+      lines: [
+        INIT,
+        INITIALIZED,
+        callTool(2, 'workflow_draft', draftOf('pair', [{ id: 'U1', title: 'one' }, { id: 'U2', title: 'two' }])),
+        callTool(3, 'workflow_plan', { state: stateOf('pair') }),
+      ],
+    });
+    const ready = dictOf(sPlan, 3).ready ?? [];
+    push(N('e', 'row57', 'plan-calls-two-units-ready'), ['U1', 'U2'], ready);
+    const sNext = await session(ctx, side, {
+      name: 'next-takes-ready',
+      env: S.env,
+      cwd: pair,
+      lines: [INIT, INITIALIZED, callTool(2, 'workflow_next', { state: stateOf('pair'), units: ready, max: ready.length || 1 })],
+    });
+    push(N('e', 'row57', 'next-starts-what-plan-called-ready'), ready, (dictOf(sNext, 2).briefs ?? []).map((b) => b.unit));
 
     // -------------------------------------------------------------- (a) sweeps: every other delivered string
     push(N('a', 'sweep', 'instructions-block'), [], namesIn(S.instructions, S));
@@ -871,10 +883,88 @@ export async function run(ctx) {
     push(N('a', 'q207', 'memory-queries-skill-names-memory_queries-and-memory_save.queries'), [], resolves);
   }
 
+  // ============================================================ (e) #339 the leak guard's operator-home handoff
+
+  // `run.mjs` captures the operator's home and watches it for new names (the leak guard). An
+  // exported BANTAMKIT_CONFORMANCE_OPERATOR_HOME must not move that watch unless the run is nested
+  // (its own HOME is the scratch home the outer run exported). The probe copies run.mjs next to one
+  // suite that writes a ledger under a home, and mutes the copy's HOME override so the write lands
+  // in the HOME the run STARTED with, the way J92-R's mutation did. Under the pre-fix logic the
+  // stale variable made the guard watch an empty directory: exit 0 and a leaked file.
+  {
+    const probeRoot = join(ctx.scratch, 'instructions-guard');
+    const confDir = join(probeRoot, 'tools', 'conformance');
+    mkdirSync(join(confDir, 'suites'), { recursive: true });
+    const src = readFileSync(join(here, 'run.mjs'), 'utf8');
+    const muted = src.replace('process.env.HOME = scratchHome;', '').replace('process.env.USERPROFILE = scratchHome;', '');
+    writeFileSync(join(confDir, 'run.mjs'), muted);
+    writeFileSync(
+      join(confDir, 'suites', 'leakprobe.mjs'),
+      `import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+export const name = 'leakprobe';
+export const summary = 'writes one usage ledger under the home named by LEAK_VAR';
+export async function run() {
+  const dir = join(process.env[process.env.LEAK_VAR], '.bantamkit', 'usage');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'leak-probe.jsonl'), '{}\\n');
+  return { cases: [], notes: [] };
+}
+`,
+    );
+    const mk = (n) => {
+      const d = join(probeRoot, n);
+      mkdirSync(d, { recursive: true });
+      return d;
+    };
+    const probe = (what, env) => {
+      const r = spawnSync(process.execPath, [join(confDir, 'run.mjs'), '--suite', 'leakprobe', '--python', ctx.python], {
+        cwd: probeRoot,
+        env: { ...process.env, ...env },
+        encoding: 'utf8',
+        timeout: 120_000,
+      });
+      push(`e/guard-handoff/${what}`, 'exit 1 with the leak report', `exit ${r.status}${/OPERATOR HOME LEAK/.test(r.stderr ?? '') ? ' with the leak report' : ''}`, 'string');
+    };
+    const started = mk('started-home');
+    probe('leak-into-the-started-home-is-caught', { HOME: started, USERPROFILE: started, LEAK_VAR: 'HOME' });
+    const nativeHome = mk('native-home');
+    const otherHome = mk('other-home');
+    probe('native-home-precedence', {
+      HOME: process.platform === 'win32' ? otherHome : nativeHome,
+      USERPROFILE: process.platform === 'win32' ? nativeHome : otherHome,
+      LEAK_VAR: process.platform === 'win32' ? 'USERPROFILE' : 'HOME',
+    });
+    const started2 = mk('started-home-2');
+    probe('stale-exported-operator-home-does-not-blind-the-guard', {
+      HOME: started2,
+      USERPROFILE: started2,
+      LEAK_VAR: 'HOME',
+      BANTAMKIT_CONFORMANCE_OPERATOR_HOME: mk('stale-empty-home'),
+    });
+    const outerScratch = mk('outer-scratch-home');
+    probe('nested-run-honours-the-handed-down-operator-home', {
+      HOME: outerScratch,
+      USERPROFILE: outerScratch,
+      BANTAMKIT_CONFORMANCE_SCRATCH_HOME: outerScratch,
+      BANTAMKIT_CONFORMANCE_OPERATOR_HOME: mk('operator-handed-down'),
+      LEAK_VAR: 'BANTAMKIT_CONFORMANCE_OPERATOR_HOME',
+    });
+  }
+
   // ============================================================ (d) CLAUDE.md commands, from a throwaway worktree
 
+  // Several of the commands install or generate from the pinned package sources, which an offline
+  // machine holds only after `tools/crabpot/provision.sh`. Without them the clause says so and
+  // runs nothing; `BANTAMKIT_CONFORMANCE_REQUIRE_SOURCES` (on in CI unless set to 0) makes their
+  // absence a failure instead, so that a gate cannot skip the clause silently.
+  const absent = absentSources();
+  const asked = (process.env.BANTAMKIT_CONFORMANCE_REQUIRE_SOURCES ?? process.env.CI ?? '').trim().toLowerCase();
   if (process.platform === 'win32') {
     notes.push('clause (d) skipped on win32: the CLAUDE.md commands are POSIX shell lines');
+  } else if (absent.length > 0) {
+    notes.push(`clause (d) skipped: no offline sources of ${absent.join(', ')} (tools/crabpot/provision.sh puts them there)`);
+    if (!['', '0', 'false'].includes(asked)) push('d/claude-md/offline-sources-are-present', [], absent);
   } else {
     const commands = [...repoClaudeMd.matchAll(/`([^`\n]+)`/g)]
       .map((m) => m[1])
@@ -889,7 +979,7 @@ export async function run(ctx) {
         // been committed yet is the one this clause exists to test.
         const changed = spawnSync('git', ['ls-files', '--modified', '--others', '--exclude-standard', '-z'], { cwd: repoRoot, encoding: 'utf8' }).stdout.split('\0').filter(Boolean);
         for (const rel of changed) {
-          if (/^(runtime-ts\/(node_modules|dist)|\.venv|\.shiftwork|\.claude)\//.test(rel)) continue;
+          if (/^(runtime-ts\/(node_modules|dist)|\.venv|\.shiftwork|\.claude)(\/|$)/.test(rel)) continue;
           const src = join(repoRoot, rel);
           if (!existsSync(src)) continue;
           mkdirSync(dirname(join(wt, rel)), { recursive: true });

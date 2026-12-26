@@ -13,8 +13,8 @@
  * would cost an operator disk and buy nothing. What the host cannot see is the outcome
  * decided INSIDE a component and then flattened into one reply string it reports as
  * "completed successfully": a `memory_save` that deduped, a `memory_save` the budget
- * refused, a `shiftwork_clock_in` that answered `escalate`, a `memory_recall` that came
- * back empty and WHY.
+ * refused, a `shiftwork_clock_in` that answered `escalate`, a `workflow_next` that answered
+ * `waiting`, a `memory_recall` that came back empty and WHY.
  *
  * THE PROPERTY THAT MAKES THIS NON-VACUOUS: **an `outcome` value is a value the code
  * already computed as a decision — never a match against the reply text.**
@@ -32,9 +32,10 @@
  *   one stray write breaks the wire suite. Nothing in this module names `process.stdout`,
  *   `process.stderr` or `console`.
  * * **Metadata only.** Never a tool argument's value, never a memory body, never a
- *   validated output, never a query, never a document row. Ten of the sixteen tools take
+ *   validated output, never a query, never a document row. Eleven of the 22 tools take
  *   an unbounded string and among those `skill_audit`'s `root`, `token_ledger`'s `root` and
- *   `prices` and the five shift-work tools' `checkpoint` are absolute paths
+ *   `prices`, the five shift-work tools' `checkpoint` and the workflow tools' `state`, `repo` and
+ *   `from` are absolute paths
  *   (`bantamkit_read`'s `path` and `repo_map`'s `root` and `focus` were two more until both
  *   tools left the roster — job50 I5, 2026-09-12 — and their DORMANT handlers still record
  *   the same way; `work_plan` and `memory_queries` are NOT among the nine: `nodes` and
@@ -58,7 +59,7 @@
  * in this module, and hiding it would leave the log silently empty forever with nothing to
  * notice — the failure mode a diagnostic can least afford.
  */
-import { mkdirSync, renameSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, renameSync, statSync } from './osfs.js';
 
 import { cmpCodepoint, osErrorClassName, pyExists, pyIsDir, PyOSError, pyJoin, pyName, pyParent } from './memory/pyfs.js';
 import { bantamkitDirFor, ensureBantamkitGitignore } from './memory/store.js';
@@ -92,6 +93,21 @@ export const SCHEMA_VERSION = 1;
 
 const OFF = new Set(['', '0', 'off', 'false', 'no']);
 const ON = new Set(['1', 'on', 'true', 'yes']);
+const NON_ASCII = /[^\x00-\x7f]/;
+
+/**
+ * The switch's spelling, lowercased for `OFF` / `ON`. Every token there is ASCII, and the one
+ * non-ASCII code point whose lowercase is ASCII is U+212A KELVIN SIGN, to `k`, which no token
+ * holds (measured over every code point on Node 26.13; U+0130 lowercases to `i` + U+0307). So a
+ * spelling with a non-ASCII code point matches no token, lowercased or not, and is left as it is:
+ * Node's answer is the one `toLowerCase` gave, and the generated Python never consults a Unicode
+ * table its CPython may not share. (J88-RF F2: U+03A3 or U+1C89 raised there, while crabpot's
+ * `toLowerCase()` still refused them; since J89-7b it lowers any text as Node does, so the guard
+ * no longer averts a crash, and it stays because it changes no answer.)
+ */
+function switchKey(token: string): string {
+  return NON_ASCII.test(token) ? token : token.toLowerCase();
+}
 
 /** What a `detail` object is allowed to hold: a number, a bool, or a closed-set token. */
 export type DetailValue = number | boolean | string;
@@ -158,8 +174,14 @@ function recordObject(
   outcome: string,
   detail: Readonly<Record<string, DetailValue>>,
 ): Record<string, unknown> {
-  const sorted: Record<string, DetailValue> = {};
-  for (const key of Object.keys(detail).sort(cmpCodepoint)) sorted[key] = detail[key]!;
+  // `Object.fromEntries` defines each key as an OWN data property (J88-1F, #316 G2). The
+  // assignment it replaces, `sorted[key] = ...`, is a [[Set]]: on `__proto__` it set the
+  // prototype and the key never reached the line, where Python's dict writes it.
+  const sorted: Record<string, DetailValue> = Object.fromEntries(
+    Object.keys(detail)
+      .sort(cmpCodepoint)
+      .map((key) => [key, detail[key]!]),
+  );
   return { v: SCHEMA_VERSION, ts: formatTimestamp(epochMs), tool, outcome, detail: sorted };
 }
 
@@ -192,8 +214,8 @@ export function defaultPath(storeRoot: string): string {
 export function resolvePath(storeRoot: string, raw: string | undefined | null): string | null {
   if (raw === undefined || raw === null) return null;
   const token = raw.trim();
-  if (OFF.has(token.toLowerCase())) return null;
-  if (ON.has(token.toLowerCase())) return defaultPath(storeRoot);
+  if (OFF.has(switchKey(token))) return null;
+  if (ON.has(switchKey(token))) return defaultPath(storeRoot);
   return token;
 }
 
@@ -252,7 +274,7 @@ export class EventLog {
     clock: () => number = defaultClock,
   ): EventLog {
     const raw = env[EVENT_LOG_ENV];
-    const inStore = raw !== undefined && raw !== null && ON.has(raw.trim().toLowerCase());
+    const inStore = raw !== undefined && raw !== null && ON.has(switchKey(raw.trim()));
     return new EventLog(resolvePath(storeRoot, raw), CAP_BYTES, clock, inStore ? storeRoot : null);
   }
 
@@ -320,6 +342,11 @@ export class EventLog {
     // job65/#154: `pyIsDir` raises for EACCES exactly as `Path.is_dir()` does, and that lands
     // in `record`'s catch as a lost record — the same verdict the reference reaches.
     if (this.requiresDir !== null && !pyIsDir(this.requiresDir)) return;
+    // The file in the store is written only as a file of the store: a link there, or at its
+    // directory, leads to a file that is not ours. A path the operator gave is taken as it is.
+    if (this.requiresDir !== null && (isLink(pyParent(path)) || isLink(path))) {
+      throw Object.assign(new Error('the event log is a link'), { code: 'ELOOP' });
+    }
     // AUDIT FINDING (J51-1, mirrored from `runtime-py/src/bantamkit/eventlog.py`): the
     // `mkdirSync` below can bring a whole `.bantamkit` directory into existence on its own
     // -- `BANTAMKIT_EVENT_LOG=on` with a project store that was never saved to reaches here
@@ -355,7 +382,8 @@ export class EventLog {
     if (size && size + payload.length > this.capBytes) {
       renameSync(path, `${path}.1`);
     }
-    if (!new LogSegment(path).append(obj)) {
+    // The checks above are of a moment ago: the write itself takes no link either.
+    if (!new LogSegment(path).append(obj, this.requiresDir !== null)) {
       // A system error by shape (a string `code`), so `record` counts it as a lost record.
       throw Object.assign(new Error('the record could not be appended'), { code: 'EIO' });
     }
@@ -387,6 +415,15 @@ function typeNameOf(error: unknown): string {
     return 'Object';
   }
   return 'thrown';
+}
+
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch (e) {
+    if (!isSystemError(e)) throw e;
+    return false;
+  }
 }
 
 /** The `OSError` class, as Node spells it: a system error carries a string `code`. */

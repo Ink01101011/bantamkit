@@ -37,6 +37,7 @@ COPIES the two live fact files into temp stores and never opens the live roots f
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 from datetime import date, timedelta
@@ -45,6 +46,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from bantamkit._generated import atomicwrite
+from bantamkit._generated import store as store_core
 from bantamkit.memory.component import Memory
 from bantamkit.memory.dream import (
     SUPERSEDED_HEADING,
@@ -57,7 +60,13 @@ from bantamkit.memory.dream import (
     merge_links,
     split_blocks,
 )
-from bantamkit.memory.store import DUPLICATE_JACCARD, MemoryStore, _jaccard, tokens
+from bantamkit.memory.store import (
+    DUPLICATE_JACCARD,
+    MemoryStore,
+    MemoryValidationError,
+    _jaccard,
+    tokens,
+)
 
 # ---------------------------------------------------------------- fixture construction
 
@@ -651,6 +660,24 @@ def test_a_pair_whose_profile_copy_is_already_archived_is_refused_not_overwritte
     assert [fact.name for fact in profile._facts()] == ["shared-ruling"]
 
 
+def test_a_pass_that_left_every_fact_alone_does_not_say_there_was_nothing(tmp_path: Path) -> None:
+    """#316 J105-PT112: the reply opened with "nothing to consolidate" above the refusals."""
+    project, profile = _stores(tmp_path)
+    _write(project.root, "shared-ruling", description="one ruling", body="here")
+    _write(profile.root, "shared-ruling", description="one ruling", body="here")
+    (profile.root / "archive" / "shared-ruling.md").write_text("older", encoding="utf-8")
+    memory = Memory(project.root)
+    memory._layers.append(("profile", profile, False))
+    first, *rest = memory.dream(dry_run=False).split("\n")
+    assert first == (
+        f"nothing was consolidated: 1 fact(s) of {project.root} and {profile.root} were left "
+        "alone, each named below with the reason."
+    )
+    assert any("shared-ruling" in line and "refusing to overwrite" in line for line in rest)
+    (profile.root / "facts" / "shared-ruling.md").unlink()
+    assert memory.dream(dry_run=False).startswith("nothing to consolidate: ")
+
+
 # ---------------------------------------------------------------- preview, budget, diff
 
 
@@ -970,3 +997,192 @@ def test_the_survivor_keeps_the_union_of_both_keyword_lists(
     assert project._fact_path("shared-ruling").read_text(encoding="utf-8").count(
         "keywords:\n- ปล่อย\n- deploy\n- Deploy\n- ship\npriority: high\nowner: kk\nteam: core\n"
     ) == 1
+
+
+def test_an_emoji_changes_no_match_and_an_astral_letter_still_blocks_one() -> None:
+    """The scans read an astral character as two BMP characters of its kind (`dreamre.ts`).
+
+    The premise: an emoji is to the patterns what any non-word character is, and the body that
+    comes back keeps it; an astral LETTER or DIGIT is still a `\\w`, so it still ends no word.
+    """
+    body = "😀today🎉 recently😀 2😀days ago"
+    out, hits, unresolved = absolutise(body, "2026-09-06", "n", "project")
+
+    assert out == "😀today (2026-09-06)🎉 recently😀 2😀days ago"
+    assert [h.term for h in hits] == ["today"]
+    assert [h.term for h in unresolved] == ["recently"]
+    for body in ("𝐀today", "today𠀋", "𝟙today", "recently𝐀"):
+        assert absolutise(body, "2026-09-06", "n", "project") == (body, [], [])
+    out, hits, _ = absolutise("𝟛 days ago 𠀋 2026 today", "2026-09-06", "n", "project")
+    assert out == "𝟛 days ago (2026-09-03) 𠀋 2026 today (2026-09-06)"
+    assert [h.term for h in hits] == ["𝟛 days ago", "today"]
+
+
+def _between_plan_and_writes(monkeypatch: pytest.MonkeyPatch, store: MemoryStore, act) -> None:
+    """Run `act` once the plan is made, before the first write: when `dream` takes this lock."""
+    real = store._core.internals
+
+    def internals(*_):
+        members = dict(real())
+        locked = members["locked"]
+        members["locked"] = lambda body, *_: (act(), locked(body))[1]
+        return members
+
+    monkeypatch.setattr(store._core, "internals", internals, raising=False)
+
+
+@pytest.mark.parametrize("edited", ["project", "profile"])
+def test_a_fact_edited_after_the_plan_is_left_alone_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: str
+) -> None:
+    project, profile = _stores(tmp_path)
+    for name in ("changes", "stays"):
+        for root in (project.root, profile.root):
+            _write(root, name, description=f"rule {name}", body="Seen today.", mtime="2026-08-27")
+    path = {"project": project, "profile": profile}[edited].root / "facts" / "changes.md"
+
+    def edit() -> None:
+        path.write_text(path.read_text(encoding="utf-8") + "and more\n", encoding="utf-8")
+
+    _between_plan_and_writes(monkeypatch, project, edit)
+    result = dream(project, profile, dry_run=False)
+
+    assert path.read_text(encoding="utf-8").endswith("Seen today.\nand more\n")
+    assert (profile.root / "facts" / "changes.md").exists()
+    assert profile.archived() == ["stays"]
+    assert result.applied is True
+    assert (result.consumed, result.rewritten) == (("stays",), ("stays",))
+    assert [m.name for m in result.merged] == ["stays"]
+    assert [h.name for h in result.absolutised] == ["stays"]
+    said = f"{path} changed after this pass read it; it is left as it is — run again"
+    assert result.refused == (("changes", said),)
+    assert "(2026-08-27)" in (project.root / "facts" / "stays.md").read_text(encoding="utf-8")
+
+
+def test_when_every_fact_changed_nothing_is_applied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, profile = _stores(tmp_path)
+    path = _write(project.root, "gone", description="a rule", body="today", mtime="2026-08-27")
+    _between_plan_and_writes(monkeypatch, project, path.unlink)
+    result = dream(project, profile, dry_run=False)
+    assert (result.applied, result.changes, result.index_after) == (False, 0, result.index_before)
+    assert [name for name, _ in result.refused] == ["gone"]
+    assert not path.exists()
+
+
+def test_the_archive_move_replaces_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy lands after the last look at the destination: `link` is patched to put it there."""
+    project, profile = _stores(tmp_path)
+    for root in (project.root, profile.root):
+        _write(root, "twin", description="one", body="same", mtime="2026-08-27")
+    destination = profile.root / "archive" / "twin.md"
+    real = atomicwrite.link_sync
+
+    def link(source, target, *_):
+        destination.write_text("earlier", encoding="utf-8")
+        return real(source, target)
+
+    monkeypatch.setattr(atomicwrite, "link_sync", link)
+    result = dream(project, profile, dry_run=False)
+    assert destination.read_text(encoding="utf-8") == "earlier"
+    assert (profile.root / "facts" / "twin.md").exists()
+    assert result.consumed == ()
+    assert result.refused[0][1].startswith(f"{destination} already exists; refusing to overwrite")
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_without_hard_links_the_archive_move_still_replaces_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taken: bool
+) -> None:
+    project, profile = _stores(tmp_path)
+    for root in (project.root, profile.root):
+        _write(root, "twin", description="one", body="same", mtime="2026-08-27")
+    destination = profile.root / "archive" / "twin.md"
+
+    def link(*_):
+        if taken:
+            destination.write_text("earlier", encoding="utf-8")
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(atomicwrite, "link_sync", link)
+    result = dream(project, profile, dry_run=False)
+    assert result.consumed == (() if taken else ("twin",))
+    assert (profile.root / "facts" / "twin.md").exists() is taken
+    assert ("same" in destination.read_text(encoding="utf-8")) is not taken
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("spelling", ["same", "dots", "link", "facts link"])
+def test_two_stores_over_one_directory_are_refused(
+    tmp_path: Path, spelling: str, dry_run: bool
+) -> None:
+    root = tmp_path / "store"
+    path = _write(root, "only", description="the one copy", body="today", mtime="2026-08-27")
+    other = tmp_path / "other"
+    if spelling == "link":
+        other.symlink_to(root, target_is_directory=True)
+    elif spelling == "facts link":
+        other.mkdir()
+        (other / "facts").symlink_to(root / "facts", target_is_directory=True)
+    else:
+        other = {"same": root, "dots": tmp_path / "store" / "facts" / ".."}[spelling]
+    before = path.read_bytes()
+    with pytest.raises(MemoryValidationError, match="are one directory, where every fact would"):
+        dream(MemoryStore(root), MemoryStore(other), dry_run=dry_run)
+    assert path.read_bytes() == before
+
+
+def test_another_case_of_the_same_directory_is_refused_where_the_disk_folds_case(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "store"
+    _write(root, "only", description="the one copy", body="today", mtime="2026-08-27")
+    if not (tmp_path / "STORE").exists():
+        pytest.skip("this disk tells the two spellings apart")
+    with pytest.raises(MemoryValidationError, match="are one directory"):
+        dream(MemoryStore(root), MemoryStore(tmp_path / "STORE"), dry_run=False)
+
+
+def test_every_writer_of_a_store_holds_its_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, profile = _stores(tmp_path)
+    locks = [s.root / "store.lock" for s in (project, profile)]
+    seen: list[list[bool]] = []
+    for module, name in ((store_core, "py_write_text_atomic"), (store_core, "py_replace")):
+        real = getattr(module, name)
+        monkeypatch.setattr(
+            module,
+            name,
+            lambda *a, real=real: (seen.append([p.exists() for p in locks]), real(*a))[1],
+        )
+    held = [True, False]
+    project.save("project", "alpha", "the first rule", "one")
+    project.archive("alpha")
+    project.restore("alpha")
+    project.compact(reserve=10**9)
+    assert seen and all(row == held for row in seen)
+    seen.clear()
+    for root in (project.root, profile.root):
+        _write(root, "twin", description="one", body="same", mtime="2026-08-27")
+    dream(project, profile, dry_run=False)
+    assert seen and all(row == [True, True] for row in seen)
+    assert not any(p.exists() for p in locks)
+
+
+def test_a_fact_under_another_facts_file_name_costs_that_file_nothing(tmp_path: Path) -> None:
+    """`a.md` names itself `b`, `b.md` names itself `a`: writing `b` would lose `a`."""
+    project, profile = _stores(tmp_path)
+    b = _write(project.root, "b", description="held as b", body="today", mtime="2026-08-27")
+    b.rename(tmp_path / "b.md")
+    a = _write(project.root, "a", description="held as a", body="keep me", mtime="2026-08-27")
+    a.rename(b)
+    (tmp_path / "b.md").rename(a)
+    result = dream(project, profile, dry_run=False)
+    assert "keep me" in b.read_text(encoding="utf-8")
+    assert result.applied is False
+    said = f"the fact 'b' was read from {a}, not from {b}; "
+    assert result.refused == (("b", said + "both are left as they are — rename one"),)

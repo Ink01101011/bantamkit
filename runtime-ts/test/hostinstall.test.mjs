@@ -13,7 +13,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
@@ -23,7 +23,7 @@ const CMD = '/opt/bantamkit/bin/bantamkit-mcp';
 
 /** Run `body` with HOME pointed at a fresh scratch directory, then put the world back. */
 async function withHome(body) {
-  const root = mkdtempSync(join(tmpdir(), 'bk-hostinstall-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-hostinstall-')));
   const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.HOME = root;
   process.env.USERPROFILE = root;
@@ -410,17 +410,33 @@ test('the default shape is currentInstall()’s, and this tree is a checkout', a
   });
 });
 
-test('an install shape that cannot be derived is a refusal, not a guessed command', async () => {
+test('an install shape that cannot be derived inside an npx cache is a refusal, not a guessed command', async () => {
   const { Undetermined } = await import('../dist/mcp/identity.js');
   await withHome(async (h) => {
     const shape = () => {
-      throw new Undetermined('this install records its origin as git+https://example/x');
+      throw new Undetermined('this install records its origin as git+https://example/x', true);
     };
     assert.throws(
       () => h.installSelf('cursor', false, { shape, installer: mustNotInstall }),
       (e) => e instanceof h.InstallError && e.message.includes('git+https://example/x'),
     );
     assert.ok(!existsSync(h.hostConfigPath('cursor')));
+  });
+});
+
+// #316 J103-AY (J103-AR (3e)): outside an npx cache the command is this build's own `cli.js`,
+// which needs no origin, so the entry is written as the reference writes it from a git install.
+test('an install shape that cannot be derived outside an npx cache still writes this build', async () => {
+  const { Undetermined } = await import('../dist/mcp/identity.js');
+  await withHome(async (h) => {
+    const shape = () => {
+      throw new Undetermined('this install records its origin as git+https://example/x');
+    };
+    h.installSelf('cursor', false, { shape, installer: mustNotInstall });
+    assert.deepEqual(readJson(h.hostConfigPath('cursor')).mcpServers.bantamkit, {
+      command: process.execPath,
+      args: [OWN_CLI],
+    });
   });
 });
 
@@ -450,7 +466,7 @@ test('the claude arm hands `claude mcp add` the same absolute pair', { skip: pro
 });
 
 test('--install on the real CLI records the absolute node and this tree’s cli.js, never npx', () => {
-  const root = mkdtempSync(join(tmpdir(), 'bk-hostinstall-cli-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-hostinstall-cli-')));
   try {
     const r = spawnSync(process.execPath, [OWN_CLI, '--install', 'cursor'], {
       input: '',
@@ -912,5 +928,124 @@ test('#138: a second same-day write never overwrites the earlier backup', async 
     assert.deepEqual(readFileSync(join(dirname(path), names[1])), afterFirst);
     assert.ok(`${first}\n`.includes(`  backup : ${path}.backup-${stamp}\n`), first);
     assert.ok(second.includes(`  backup : ${path}.backup-${stamp}.1`), second);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The owner's rulings of 2026-12-10 (#316 G9, J97-L): one answer on both runtimes for each of
+// D1-D13 (D14, the OS text inside a refusal, stays each runtime's own). These are the answers
+// Node moved to, and the ones it already gave that the Python package moved to.
+
+const seedConfig = (h, bytes) => {
+  const path = h.hostConfigPath('cursor');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, bytes);
+  return path;
+};
+
+test('a host file that is not UTF-8 is refused and left as it was (D2, D3)', async () => {
+  await withHome(async (h, root) => {
+    for (const bytes of [Buffer.from('{"mcpServers": {"o": {"command": "caf\xe9"}}}\n', 'latin1'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('{}', 'utf16le')])]) {
+      const path = seedConfig(h, bytes);
+      assert.throws(() => h.install('cursor', CMD, []), { message: `${path} is not UTF-8, so this refuses to touch it` });
+      assert.deepEqual(readFileSync(path), bytes);
+      assert.deepEqual(backupsIn(path), []);
+    }
+    const settings = h.claudeSettingsPath();
+    mkdirSync(dirname(settings), { recursive: true });
+    writeFileSync(settings, Buffer.from('{"model": "caf\xe9"}\n', 'latin1'));
+    assert.throws(() => h.installHooks({ yes: true }), { message: `${settings} is not UTF-8, so this refuses to touch it` });
+    assert.throws(() => h.removeHooks({ yes: true }), { message: `${settings} is not UTF-8, so this refuses to touch it` });
+    void root;
+  });
+});
+
+test('a file holding only a BOM is refused; only shared whitespace makes a file empty (D4, D5)', async () => {
+  await withHome(async (h) => {
+    let path = seedConfig(h, '﻿');
+    assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM`) });
+    for (const only of ['\x1c', '\u0085']) {
+      path = seedConfig(h, only);
+      assert.throws(() => h.install('cursor', CMD, []), /is not valid JSON, so this refuses to touch it: Expecting value \(line 1, column 1\)/);
+    }
+    path = seedConfig(h, '  　\n');
+    assert.match(h.install('cursor', CMD, []), /installed bantamkit into cursor/);
+  });
+});
+
+test('a string holding U+2028 keeps its spaces in a file indented by four (D8)', async () => {
+  await withHome(async (h) => {
+    const path = seedConfig(h, '{\n    "mcpServers": {\n        "o": {"command": "a\\u2028    b\\u2029  c"}\n    }\n}\n');
+    h.install('cursor', CMD, []);
+    assert.equal(readJson(path).mcpServers.o.command, 'a     b   c');
+  });
+});
+
+test('a file nested past 988 levels is refused, and nothing throws past it (D12)', async () => {
+  await withHome(async (h) => {
+    const nested = (n) => `{"x": ${'['.repeat(n - 1)}${']'.repeat(n - 1)}}`;
+    let path = seedConfig(h, nested(988));
+    assert.match(h.install('cursor', CMD, [], true), /installed bantamkit into cursor/);
+    for (const n of [989, 5000, 100000]) {
+      path = seedConfig(h, nested(n));
+      assert.throws(() => h.install('cursor', CMD, [], true), { message: `${path} is nested too deeply (more than 988 levels), so this refuses to touch it` });
+    }
+  });
+});
+
+test('a directory that cannot be searched is unreadable, a parent that is a file unwritable (D11, D13)', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  await withHome(async (h) => {
+    const path = seedConfig(h, '{"mcpServers": {}}\n');
+    spawnSync('/bin/chmod', ['000', dirname(path)]);
+    try {
+      // J103-A2: CPython's `str(OSError)` on both runtimes (it was libuv's `EACCES: ...` here).
+      assert.throws(() => h.install('cursor', CMD, []), { message: `cannot read ${path}: [Errno 13] Permission denied: '${path}'` });
+    } finally {
+      spawnSync('/bin/chmod', ['755', dirname(path)]);
+    }
+    rmSync(dirname(path), { recursive: true, force: true });
+    writeFileSync(dirname(path), 'a file');
+    assert.throws(() => h.install('cursor', CMD, []), { message: `cannot write ${path}: [Errno 17] File exists: '${dirname(path)}'` });
+  });
+});
+
+test('a command that is not a string or args that are not a list are one TypeError (F8, J103-A2)', async () => {
+  await withHome(async (h) => {
+    const sentence = 'install takes the command as a string and its args as a list';
+    for (const [host, command, args] of [['cursor', '/b', null], ['cursor', null, []], ['cursor', '/b', 'ab'], ['claude', '/b', undefined]]) {
+      assert.throws(() => h.install(host, command, args), (e) => e.constructor === TypeError && e.message === sentence);
+    }
+    assert.throws(() => h.install('nope', null, null), { message: /^unknown host 'nope'/ });
+  });
+});
+
+test('a claude on PATH that cannot be run is not on PATH (D10)', { skip: process.platform === 'win32' }, async () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-noexec-')));
+  const previous = process.env.PATH;
+  try {
+    writeFileSync(join(dir, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+    process.env.PATH = dir;
+    const { install } = await import('../dist/hostinstall.js');
+    assert.throws(() => install('claude', CMD, []), { message: /^the `claude` command is not on PATH, so this cannot register with Claude Code\./ });
+  } finally {
+    process.env.PATH = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// #316 J103-A5: the commands an older npm release wrote for the launcher running now. None: v0.29.0
+// to v0.33.x wrote `npx -y bantamkit-mcp` (other ARGS, so the ordinary "different settings"
+// refusal), and v0.34.0 on wrote `<process.execPath> <dist/cli.js>`, this release's own spelling.
+// The Python package's list is the base interpreter of its venv (J97-L); `install` replaces such an
+// entry without `--force`. Here an entry that differs only in its command is still refused.
+test('no older npm release wrote another command for this launcher, so nothing is migrated', async () => {
+  const seams = await import('../dist/hostinstallseams.js');
+  assert.deepEqual(seams.olderCommands(), []);
+  await withHome(async (hostinstall, root) => {
+    const path = join(root, '.cursor', 'mcp.json');
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ mcpServers: { bantamkit: { command: '/usr/bin/node', args: [CMD] } } }));
+    assert.throws(() => hostinstall.install('cursor', process.execPath, [CMD]), /different settings/);
+    assert.doesNotMatch(hostinstall.install('cursor', process.execPath, [CMD], true), /upgrade:/);
   });
 });

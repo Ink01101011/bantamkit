@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import shlex
 import sys
@@ -32,7 +33,9 @@ import pytest
 # `cli` suite exists to catch, and this one has its own four-row red-proof next door.
 from test_install_shape import _names_reached_by
 
+import bantamkit
 from bantamkit import selfupdate, updatecheck
+from bantamkit._generated import selfupdatecore as core
 from bantamkit.selfupdate import Origin, UpdateRefused, compare_versions, update
 
 SRC = Path(selfupdate.__file__)
@@ -181,7 +184,13 @@ def test_the_index_being_behind_is_decided_numerically_not_alphabetically():
         ("0.9.0", "0.10.0", -1, "numeric, not alphabetic"),
         ("0.10.0", "0.9.0", 1, "and the same in reverse"),
         ("1.0.0", "0.99.99", 1, "the major component dominates"),
-        ("0.31.0", "0.31.0rc1", -1, "a non-numeric component sorts after every number"),
+        ("0.31.0", "0.31.0rc1", 1, "a release is above its release candidate (PEP 440)"),
+        ("0.31.0rc1", "0.31.0", -1, "and the candidate below its release"),
+        ("1.0.0a1", "1.0.0b1", -1, "alpha before beta"),
+        ("1.0.0b1", "1.0.0rc1", -1, "beta before the release candidate"),
+        ("1.0.0rc9", "1.0.0rc10", -1, "the pre-release number is a number"),
+        ("1.0.0-rc.1", "1.0.0", -1, "npm's spelling of a release candidate"),
+        ("1.0.0rc1", "1.0.0-rc.1", 0, "one pre-release, two registry spellings"),
     ],
 )
 def test_compare_versions_orders_the_pairs_the_sentences_depend_on(
@@ -189,12 +198,10 @@ def test_compare_versions_orders_the_pairs_the_sentences_depend_on(
 ):
     """The comparator, pinned pair by pair, because three sentences branch on its sign.
 
-    The last row is the documented WRONG answer by PEP 440 — a release candidate is not
-    newer than its release — and it is pinned rather than fixed. `_version_key`'s docstring
-    carries the reason: bantamkit has never published a prerelease to either registry, and
-    implementing PEP 440 would be a second and much larger thing for `runtime-ts` to
-    reproduce exactly. What this row buys is that both runtimes are wrong in the SAME
-    direction, which is a thing a conformance case can compare and a reader can check.
+    The pre-release rows are PEP 440's order (#316 J103-A5): `aN` < `bN` < `rcN` < the release,
+    and semver's `-rc.N` the same. Until then both runtimes read `rc1` as a text part above every
+    number, so `0.31.0` sorted below `0.31.0rc1` (pinned here as the same wrong on both), and an
+    update check would have offered a release candidate to a user of its release.
     """
     assert compare_versions(installed, latest) == expected, why
 
@@ -296,7 +303,7 @@ SHAPELESS = ("local-file", "linked", "checkout", "ephemeral")
 
 #: The article each shape word takes, TYPED rather than computed by the function under test:
 #: "a ephemeral install" shipped in every release up to 0.35.7 (#177), and an expectation
-#: built from `_article` would have been green over it.
+#: built from `article` would have been green over it.
 ARTICLES = {"local-file": "a", "linked": "a", "checkout": "a", "ephemeral": "an"}
 
 
@@ -464,7 +471,7 @@ def test_a_timeout_is_its_own_refusal_and_names_the_number_of_seconds():
 
     `10.0` here and `10` on the Node side would be a one-character divergence in a sentence
     that is otherwise identical, and a one-character divergence costs a `docs/porting.md`
-    row and a ruling for nothing. `_seconds` is what keeps it from costing that.
+    row and a ruling for nothing. `seconds` is what keeps it from costing that.
     """
     def slow(url: str, timeout: float) -> str:
         raise TimeoutError("timed out")
@@ -517,71 +524,42 @@ NETWORK_FREE = {
     "index_command",
     "installed_version",
     "_pip_failure_reason",
-    "_article",
+    "_index_failure",
     "upgrade_command",
     "run_installer",
-    "_version_key",
-    "compare_versions",
+    "run_update",
     "update",
-    "_seconds",
 }
-#: What the offline half of this module may touch. `fetch_index` is deliberately absent:
-#: it is the one function allowed to reach `urllib`, and it is checked separately below.
+#: What the offline half of this module may touch. `fetch_index` is named because it is the
+#: default `update` hands to the walk; what it reaches itself is checked separately below.
 ALLOWED = {
-    # The record writer's imports and the module it reaches for the path and the key. Every
-    # one of them is offline: `bantamkit.updatecheck` opens one file and asks nobody anything
-    # (its own source is gated against writing AND against the network next door), and
-    # `tempfile`/`os`/`datetime` are the temp-file-and-rename this writes through. Named here
-    # rather than exempted, so the gate still reddens on anything else that appears.
-    "bantamkit.updatecheck",
-    "datetime",
-    "os",
-    "tempfile",
-    "UTC",
-    "STAMP",
-    "record_update",
+    # Offline: `updatecheck` opens one file and asks nobody anything (its own source is gated next
+    # door), and the walk is gated by `test_the_generated_decision_and_its_seams_reach_no_network`.
+    "updatecheck",
+    "_g",
+    "_gitsafe",
+    "_updatesignal",
+    "Path",
+    "_JS_UNDEFINED",
+    "_PUBLISHED",
+    "_VERSION_PATH",
     "Callable",
     "DEFAULT_TIMEOUT_SECONDS",
     "DISTRIBUTION",
-    "NOT_A_VERSION",
-    "NOT_INSTALLED",
-    "NO_INSTALLED_VERSION",
-    "NO_RECORDED_ROUTE",
-    "_article",
-    "_pip_failure_reason",
-    "index_command",
-    "installed_version",
-    "importlib",
-    "NOT_JSON",
-    "NO_OUTPUT",
-    "NO_VERSION_FIELD",
-    "NO_ROUTE",
     "Origin",
-    "PRINTED",
-    "PROGRAM",
     "ROUTES",
-    "RESTART",
-    "TIMED_OUT",
-    "UNREACHABLE",
-    "UPDATED",
-    "UPDATING",
-    "UP_TO_DATE",
-    "AHEAD",
-    "COMPARISON",
-    "COMMAND_FAILED",
-    "UpdateRefused",
-    "_seconds",
-    "_version_key",
-    "child_env",
+    "_index_failure",
+    "_pip_failure_reason",
     "compare_versions",
     "fetch_index",
-    "interpreter",
-    "json",
+    "importlib",
+    "index_command",
+    "installed_version",
     "latest_from_index_payload",
     "run_installer",
-    "shlex",
     "subprocess",
     "sys",
+    "update",
     "upgrade_command",
 }
 
@@ -652,6 +630,118 @@ def test_this_gate_reddens_when_the_network_moves_into_the_offline_half():
         {"compare_versions"},
     ) - ALLOWED, "the gate reddened on a comment, and the next person will delete it"
 
+#: The network, by module root: what neither the generated walk nor a seam's Python half may import
+#: or name (`subprocess` is the installer's and the index's spawner, both hand-written and gated
+#: above; the walk and its seams spawn nothing).
+NETWORK_ROOTS = {
+    "urllib", "http", "socket", "ssl", "requests", "httpx", "subprocess", "asyncio",
+}
+#: Calls that reach a module by name, or the network, without an `import` statement.
+NETWORK_CALLS = {"__import__", "import_module", "urlopen", "create_connection", "getaddrinfo"}
+#: The host functions the generated walk reaches: the index answer's parser
+#: (`runtime-ts/src/selfupdateseams.ts`) and what the record writer asks of `node:fs`.
+SU_SEAMS = {
+    "su_parse_index_text",
+    "close_sync", "open_sync", "path_dirname", "path_join", "process_pid", "random_bytes",
+    "read_file_sync", "rename_sync", "stat_sync", "uc_parse_record_text", "unlink_sync",
+    "write_file_sync",
+}
+#: The generated modules it imports: the depth limit, the lock, the quoting, the record's reader,
+#: the order.
+SU_MODULES = {"jsondepth", "lock", "shellwords", "updatecheck", "versioncmp", "versionseams"}
+
+
+def _network_reached(tree: ast.AST) -> set[str]:
+    """Every import, name, attribute or call in `tree` that reaches the network or a module by
+    name: a module of `NETWORK_ROOTS` imported (at any level) or named, or a `NETWORK_CALLS`
+    call."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names if a.name.split(".")[0] in NETWORK_ROOTS}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] in NETWORK_ROOTS:
+                found.add(node.module)
+        elif isinstance(node, ast.Name) and node.id in NETWORK_ROOTS | NETWORK_CALLS:
+            found.add(node.id)
+        elif isinstance(node, ast.Attribute) and node.attr in NETWORK_ROOTS | NETWORK_CALLS:
+            found.add(node.attr)
+    return found
+
+
+def _decision_network(core: str, adapters: str) -> set[str]:
+    """What the generated `--update` walk reaches of the network: its own source
+    (`_generated/selfupdatecore.py`, which may import only the crabpot runtime, the adapter module
+    and `SU_MODULES`) and the Python half of every host function it imports."""
+    tree = ast.parse(core)
+    modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    escaped = modules - {"crabpot_runtime", "_crabpot_adapters"} - SU_MODULES
+    # The one plain `import` allowed is the header's runtime check.
+    escaped |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
+                if (a.name, a.asname) != ("crabpot_runtime", "_js_package")}
+    reached = _network_reached(tree) | escaped
+    seams = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+             and n.module == "_crabpot_adapters" for a in n.names}
+    assert seams == SU_SEAMS, (
+        "the decision's seams changed and this gate does not cover them: "
+        f"{sorted(seams ^ SU_SEAMS)}"
+    )
+    body = ast.parse(adapters).body
+    halves = {n.name: n for n in body if isinstance(n, ast.FunctionDef)}
+    # A constant seam is an assignment, walked as one (`PARSE_JSON_DEPTH = _PARSE_JSON_DEPTH`).
+    halves |= {t.id: n for n in body if isinstance(n, ast.Assign) for t in n.targets
+               if isinstance(t, ast.Name) and t.id not in halves}
+    for name in sorted(seams):
+        reached |= {f"{name}: {r}" for r in _network_reached(halves[name])}
+    return reached
+
+
+def test_the_generated_decision_and_its_seams_reach_no_network():
+    """J97-X (S4): the walk is generated (`_generated/selfupdatecore.py`), so the gate above, which
+    walks this module only, does not see it. Walked here as `test_updatecheck.py` walks its
+    generated reader: no network module imported or named, no module reached by name, at any level
+    of the walk or of a host function's Python half. The index is asked by an argument, `ask`."""
+    generated = SRC.parent / "_generated"
+    core = (generated / "selfupdatecore.py").read_text(encoding="utf-8")
+    adapters = (generated / "_crabpot_adapters.py").read_text(encoding="utf-8")
+    assert _decision_network(core, adapters) == set()
+
+
+@pytest.mark.parametrize(
+    ("where", "plant"),
+    [
+        ("update_walk", "    import urllib.request\n    urllib.request.urlopen('https://x/')\n"),
+        ("write_record", "    import socket\n    socket.create_connection(('x', 443))\n"),
+        ("write_file_sync", "    import socket\n    socket.create_connection(('x', 443))\n"),
+        (
+            "su_parse_index_text",
+            "    __import__('urllib.request').request.urlopen('https://pypi.org/')\n",
+        ),
+        ("update_walk", "    import socket\n"),
+        ("update_walk", "    import os\n"),
+    ],
+)
+def test_the_decision_gate_reddens_on_a_planted_network_call(where, plant):
+    """The S4 gate, watched failing: a network call planted at the top of the generated walk, of its
+    record writer, and of a host function's Python half."""
+    generated = SRC.parent / "_generated"
+    core = (generated / "selfupdatecore.py").read_text(encoding="utf-8")
+    adapters = (generated / "_crabpot_adapters.py").read_text(encoding="utf-8")
+
+    def planted(source: str) -> str:
+        lines = source.split("\n")
+        at = next(i for i, line in enumerate(lines) if line.startswith(f"def {where}("))
+        while not lines[at].rstrip().endswith(":"):
+            at += 1
+        return "\n".join([*lines[: at + 1], *plant.rstrip("\n").split("\n"), *lines[at + 1 :]])
+
+    if where in {"update_walk", "write_record"}:
+        core = planted(core)
+    else:
+        adapters = planted(adapters)
+    assert _decision_network(core, adapters), f"a network call planted in {where} went unseen"
+
+
 
 def test_only_the_update_flag_reaches_this_module_from_the_server():
     """Nothing on a host's path may reach a network call. Structural, over `mcpserver`'s AST.
@@ -669,11 +759,14 @@ def test_only_the_update_flag_reaches_this_module_from_the_server():
 
     source = Path(mcpserver.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
+    # `selfupdate` is a name of the module that is imported where it is used.
+    named = {*vars(mcpserver), *mcpserver._LATE}
+    ours = {"selfupdate", "bantamkit.selfupdate"}
     reaching = sorted(
         node.name
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        if "selfupdate" in _names_reached_by(source, {node.name}, set(vars(mcpserver)))
+        if ours & _names_reached_by(source, {node.name}, named)
     )
 
     assert reaching == ["_run_update"], f"functions reaching selfupdate: {reaching}"
@@ -684,10 +777,10 @@ def test_only_the_update_flag_reaches_this_module_from_the_server():
 
 def test_update_defaults_off_so_a_bare_invocation_still_serves():
     """The production invocation passes no arguments. It must not go to a registry."""
-    from bantamkit.mcpserver import _parse_args
+    from bantamkit._generated.servecommand import parse_args
 
-    assert _parse_args([]).update is False
-    assert _parse_args(["--update"]).update is True
+    assert parse_args([])["update"] is False
+    assert parse_args(["--update"])["update"] is True
 
 
 def test_the_flag_writes_the_report_to_stdout_and_exits_zero(monkeypatch, capsysbinary):
@@ -697,7 +790,7 @@ def test_the_flag_writes_the_report_to_stdout_and_exits_zero(monkeypatch, capsys
     monkeypatch.setattr(mcpserver, "current_install", lambda: mcpserver.Install("registry"))
     monkeypatch.setattr(mcpserver.selfupdate, "update", lambda *a, **k: "a\nb")
 
-    mcpserver._run_update()
+    assert mcpserver._run_update() == 0
 
     captured = capsysbinary.readouterr()
     assert captured.out == b"a\nb\n"
@@ -718,10 +811,7 @@ def test_a_refusal_goes_to_stderr_with_the_error_prefix_and_exits_one(monkeypatc
     monkeypatch.setattr(mcpserver, "current_install", lambda: mcpserver.Install("checkout"))
     monkeypatch.setattr(mcpserver.selfupdate, "update", refuse)
 
-    with pytest.raises(SystemExit) as caught:
-        mcpserver._run_update()
-
-    assert caught.value.code == 1
+    assert mcpserver._run_update() == 1
     captured = capsysbinary.readouterr()
     assert captured.out == b""
     assert captured.err == b"error: nope, and here is why\n"
@@ -743,10 +833,7 @@ def test_an_underivable_install_shape_refuses_and_quotes_the_reason(monkeypatch,
         mcpserver.selfupdate, "update", lambda *a, **k: pytest.fail("reached the index anyway")
     )
 
-    with pytest.raises(SystemExit) as caught:
-        mcpserver._run_update()
-
-    assert caught.value.code == 1
+    assert mcpserver._run_update() == 1
     assert capsysbinary.readouterr().err == (
         b"error: --update could not tell how this install was made, so it will not guess an "
         b"update route: its origin is a git URL\n"
@@ -772,12 +859,12 @@ def test_the_shape_handed_to_selfupdate_is_the_one_the_installed_detector_derive
         lambda installed, origin, **_k: seen.append((installed, origin)) or "ok",
     )
 
-    mcpserver._run_update()
+    assert mcpserver._run_update() == 0
 
     (installed, origin) = seen[0]
     assert installed == mcpserver._version()
     assert origin.shape == "checkout"
-    assert Path(origin.source) == Path(mcpserver.bantamkit.__file__).resolve().parent
+    assert Path(origin.source) == Path(bantamkit.__file__).resolve().parent
 
 
 def test_the_flag_returns_before_a_store_or_a_transport_could_exist(monkeypatch):
@@ -793,15 +880,15 @@ def test_the_flag_returns_before_a_store_or_a_transport_could_exist(monkeypatch)
         raise AssertionError("--update reached the server path")
 
     monkeypatch.setattr(sys, "argv", ["bantamkit-mcp", "--update"])
-    monkeypatch.setattr(mcpserver, "_run_update", lambda: None)
-    monkeypatch.setattr(mcpserver, "_build_memory", boom)
+    monkeypatch.setattr(mcpserver, "_run_update", lambda: 0)
+    monkeypatch.setattr(mcpserver._mcp_command, "build_memory", boom)
     monkeypatch.setattr(mcpserver, "build_server", boom)
     monkeypatch.setattr(mcpserver.asyncio, "run", boom)
 
     mcpserver.main()  # returns; does not raise SystemExit, so the exit code is 0
 
 
-def test_update_is_in_the_generated_help_without_moving_the_pinned_first_line(monkeypatch):
+def test_update_is_in_the_generated_help_without_moving_the_pinned_first_line():
     """The flag is discoverable, and the line three other nodes pin is byte-identical.
 
     `test_assets_root_appears_in_the_generated_help_in_the_documented_position`,
@@ -810,10 +897,10 @@ def test_update_is_in_the_generated_help_without_moving_the_pinned_first_line(mo
     turned a differential suite into a re-baselining one, which is what this pins — the
     flag being present is the cheap half of the assertion, and the first line is the rest.
     """
-    from bantamkit.mcpserver import _build_parser
+    from bantamkit._generated.pyargparse import format_help
+    from bantamkit._generated.servecommand import PARSER
 
-    monkeypatch.setenv("COLUMNS", "80")
-    text = _build_parser().format_help()
+    text = format_help(PARSER, 78)
 
     assert text.splitlines()[0] == (
         "usage: bantamkit-mcp [-h] [--assets-root] [--k K] [--index-budget BYTES]"
@@ -1042,6 +1129,49 @@ def test_an_unreadable_record_is_replaced_rather_than_merged_into(record_home):
     assert updatecheck.update_status("0.31.0").state == "current"
 
 
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="needs a file its owner cannot read"
+)
+def test_a_record_whose_bytes_cannot_be_read_is_left_alone(record_home):
+    """It may hold the other registry's answer, which a record of one entry would lose."""
+    path = record_home / ".bantamkit" / "update-check.json"
+    held = '{"npm":{"latest":"3.0.0","checked_at":"2026-01-02T00:00:00Z"}}'
+    path.write_text(held, encoding="utf-8")
+    path.chmod(0)
+    said = _write_record()
+    path.chmod(0o600)
+    assert said is False
+    assert path.read_text(encoding="utf-8") == held
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def test_bytes_that_are_not_utf8_cost_the_other_entry_nothing(record_home):
+    path = record_home / ".bantamkit" / "update-check.json"
+    path.write_bytes(b'{"npm":{"latest":"3.0.0","package":"\xff"}}')
+    assert _write_record() is True
+    assert _read_record(record_home)["npm"]["latest"] == "3.0.0"
+    assert _read_record(record_home)["pypi"]["latest"] == "0.31.0"
+
+
+def test_the_record_is_read_and_replaced_under_one_lock(record_home, monkeypatch):
+    path = record_home / ".bantamkit" / "update-check.json"
+    lock = path.with_name(path.name + ".lock")
+    seen = []
+    for name in ("load_record", "rename_sync"):
+        real = getattr(core, name)
+        monkeypatch.setattr(
+            core, name, lambda *a, real=real: (seen.append(lock.exists()), real(*a))[1]
+        )
+    assert _write_record() is True
+    assert seen == [True, True]
+    assert not lock.exists()
+
+
+def _write_record():
+    published = {"field": "distribution", "name": "bantamkit"}
+    return core.write_record("0.31.0", published, updatecheck.record_path().__fspath__())
+
+
 def test_the_record_is_these_bytes(record_home):
     """The written shape, pinned — so `runtime-ts` can be pinned to the same one.
 
@@ -1199,7 +1329,6 @@ def test_the_article_follows_the_shape_word(shape, article):
             f"There is no recorded update route for {article} {shape} install, so --update will "
             "not guess one."
         )
-    assert selfupdate._article(shape) == article
 
 
 # --- the index, asked of pip (J65-19, #135) -----------------------------------------------

@@ -4,7 +4,7 @@
  * THE PROPERTY: over the same trap fixture, the two runtimes delete, fold, rotate, archive and
  * refuse exactly the same files, leave byte-identical trees behind (archives compared AFTER
  * decompression: the compressed bytes differ between zlib builds, as `storage-log` rules), build
- * the same job cold index, answer `shiftwork_status(search)` the same, and honour the once-a-day
+ * the same job cold index, answer the archive search behind `workflow_status` the same, and honour the once-a-day
  * TTL and `BANTAMKIT_RETENTION=off` the same.
  *
  * `tree` hashes every file, a `.gz` one after decompression.
@@ -27,6 +27,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSyn
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { j90, j90Cases } from '../lib/storage_j90.mjs';
 
 export const name = 'storage-retention';
 export const summary = 'Retention: prune, fold, rotate, archive closed jobs, verify before delete, TTL, opt-out, search';
@@ -107,7 +108,9 @@ function trapFiles() {
     [`${sw}/briefs-open/U1.md`, B('open brief release notes\n'), 30],
     // closed 8 days ago: archived, then deleted (a non-UTF-8 file is bundled as base64)
     [`${sw}/checkpoint-closed8.json`, cp('closed eight release', 'done', 'dropped'), 8],
-    [`${sw}/checkpoint-closed8.json.log.jsonl`, B('{"brief":"U1"}\n'), 8],
+    // J93-2 (#316 G5): the ledger also holds what `json.loads` keeps and `JSON.parse` would not
+    // (a float `1.0`, an integer past 2**53); the archive carries its bytes, never its numbers.
+    [`${sw}/checkpoint-closed8.json.log.jsonl`, B(CLOSED8_LEDGER), 8],
     [`${sw}/briefs-closed8/U1.md`, B('brief ไทย release notes\r\nsecond line\n'), 8],
     [`${sw}/notes-closed8/sub/U1.md`, B('note: release tag measured\nrelease notes again\n'), 9],
     [`${sw}/notes-closed8/bin.dat`, Buffer.from([0xff, 0xfe, 0x00, 0x72, 0x61, 0x77]), 8],
@@ -133,6 +136,10 @@ function trapFiles() {
     ['b/.shiftwork/archive', B('a file where the archive dir goes\n'), 8],
   ];
 }
+
+/** J93-2: the closed job's ledger, with numbers only `json.loads` reads exactly. */
+const CLOSED8_LEDGER =
+  '{"brief":"U1"}\n{"event":"frozen","ts":"x","base_sha":1.0,"harness":[1,2.0]}\n{"unit":"U1","tokens":99999999999999999999,"duration_ms":1.0}\n';
 
 const op = (o, extra = {}) => ({ op: o, ...extra });
 const FILES = [
@@ -250,7 +257,7 @@ function treeOf(base) {
         if (r.startsWith('idx/') || n.endsWith('.lock')) continue;
         let data = readFileSync(p);
         if (n.endsWith('.gz')) {
-          // compared AFTER decompression: zlib builds differ (storage-log's ruling)
+          // compared AFTER decompression: zlib builds differ (R4-gzip, storage-log's ruling)
           try {
             data = gunzipSync(data);
           } catch {
@@ -285,7 +292,7 @@ function readOrNull(p) {
 }
 
 function runNode(mods, bed) {
-  const { retention, shiftwork, toJs } = mods;
+  const { retention } = mods;
   const saved = { r: process.env.BANTAMKIT_RETENTION, i: process.env.BANTAMKIT_INDEX_DIR };
   process.env.BANTAMKIT_INDEX_DIR = bed.index_dir;
   try {
@@ -323,7 +330,7 @@ function runNode(mods, bed) {
           break;
         }
         case 'search':
-          out.push(toJs(shiftwork.status(join(bed.base, o.rel), o.q)));
+          out.push(retention.searchArchived(join(bed.base, o.rel), o.q, bed.home));
           break;
         case 'child': {
           retention.childMain([bed.roots[0], bed.home], o.now);
@@ -348,7 +355,7 @@ function runNode(mods, bed) {
             mtime_ns: '0',
             size: 1,
           };
-          cold.add(new Map([['ghost', doc]]));
+          cold.addDocs(new Map([['ghost', doc]]));
           out.push(null);
           break;
         }
@@ -394,9 +401,8 @@ function mask(value, base) {
 export async function run(ctx) {
   const dist = (p) => pathToFileURL(join(ctx.runtimeTs, 'dist', ...p.split('/'))).href;
   const mods = {
-    retention: await import(dist('storage/retention.js')),
-    shiftwork: await import(dist('shiftwork.js')),
-    toJs: (await import(dist('pyjson.js'))).toJs,
+    // J90-3: `childMain` lives in `retentionmain.js` (the async half retention.ts cannot hold, #316 G4).
+    retention: { ...(await import(dist('storage/retention.js'))), ...(await import(dist('storage/retentionmain.js'))) },
   };
   const beds = { py: [], node: [] };
   SCENARIOS.forEach((s, i) => {
@@ -486,7 +492,7 @@ export async function run(ctx) {
   const empty = { archived: [], compacted: [], deleted: [], folded: [], refused: [], rotated: [] };
   cases.push(...literal('LITERAL: opt-out answers an empty report', empty, P(2, optRun), N(2, optRun)));
   const search = at(0, (o) => o.op === 'search');
-  const hits = (v) => (v && typeof v === 'object' ? v.search : v);
+  const hits = (v) => v;
   cases.push(
     ...literal(
       'LITERAL: search finds every line holding all the words, archived jobs only',
@@ -499,6 +505,10 @@ export async function run(ctx) {
     ),
   );
   // A fold that ran is non-vacuous only if the boundary rows went the right way; spelled out.
+  // J93-2: the archived ledger is the ledger's text, byte for byte, on both sides.
+  const closed8 = at(0, (o) => o.op === 'file' && o.rel === 'a/.shiftwork/archive/closed8.json.gz');
+  const ledgerOf = (b64) => (b64 === null ? null : JSON.parse(Buffer.from(b64, 'base64').toString('utf8'))['.shiftwork/checkpoint-closed8.json.log.jsonl'] ?? null);
+  cases.push(...literal('LITERAL: J93-2 the archived ledger keeps 1.0, [1, 2.0] and 99999999999999999999 as written', CLOSED8_LEDGER, ledgerOf(P(0, closed8)), ledgerOf(N(0, closed8))));
   const hookLog = at(0, (o) => o.op === 'file', 0);
   const lines = (b64) => (b64 === null ? null : Buffer.from(b64, 'base64').toString('utf8').split('\n'));
   cases.push(
@@ -541,5 +551,8 @@ export async function run(ctx) {
       keys(nd.beds[linkIdx][linkFile]),
     ),
   );
+  // J90-1 (#316 G4 prep): coverage this suite lacked, and the inputs the hand-written runtimes
+  // disagreed on, settled by J90-1F to agree or ruled (lib/storage_j90.mjs).
+  cases.push(...j90Cases('retention', await j90(ctx, 'retention')));
   return { cases, notes: [`${SCENARIOS.length} scripted scenarios, ${SCENARIOS.reduce((n, s) => n + s.ops.length, 0)} ops per side`] };
 }

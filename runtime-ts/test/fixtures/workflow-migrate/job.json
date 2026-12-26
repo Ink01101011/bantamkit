@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "job": {
+    "id": "job7",
+    "goal": "faster recall",
+    "done_definition": "npm test is green",
+    "constraints": [
+      "Node 20 and later"
+    ],
+    "roles": {
+      "implementer": [
+        "model-m"
+      ],
+      "reviewer": [
+        "model-l"
+      ]
+    },
+    "agreements": [
+      "one commit per unit"
+    ],
+    "budget": {
+      "tokens": 1000000,
+      "units": 40,
+      "wallclock_ms": 36000000
+    }
+  },
+  "plan": {
+    "cursor": "C",
+    "units": [
+      {
+        "id": "A",
+        "title": "index the store",
+        "brief_path": "briefs/A.md",
+        "status": "done",
+        "role": "implementer",
+        "depends_on": [],
+        "verify": "npm test",
+        "touches": [
+          "src/index.ts"
+        ],
+        "commits": [
+          "1a2b3c4"
+        ],
+        "attempts": [
+          {
+            "status": "todo",
+            "outcome": "half of the index",
+            "notes": "the reader is left"
+          },
+          {
+            "status": "done",
+            "outcome": "index built",
+            "notes": "see bench.txt",
+            "produced": [
+              {
+                "kind": "commit",
+                "ref": "1a2b3c4"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "R",
+        "title": "review the index",
+        "brief_path": "briefs/R.md",
+        "status": "done",
+        "role": "reviewer",
+        "depends_on": [
+          "A"
+        ],
+        "verify": "npm test",
+        "reviews": [
+          "A"
+        ],
+        "attempts": [
+          {
+            "status": "done",
+            "outcome": "no findings"
+          }
+        ]
+      },
+      {
+        "id": "X",
+        "title": "old cache",
+        "brief_path": "briefs/X.md",
+        "status": "dropped",
+        "role": "implementer",
+        "depends_on": [
+          "A"
+        ],
+        "verify": "npm test",
+        "reviews": [
+          "A"
+        ]
+      },
+      {
+        "id": "C",
+        "title": "use the index",
+        "brief_path": "briefs/C.md",
+        "status": "in_progress",
+        "role": "implementer",
+        "depends_on": [
+          "A",
+          "X"
+        ],
+        "verify": "npm test",
+        "touches": [
+          "src/recall.ts",
+          ""
+        ]
+      },
+      {
+        "id": "D",
+        "title": "write the notes",
+        "brief_path": "briefs/D.md",
+        "status": "blocked",
+        "role": "implementer",
+        "depends_on": [
+          "C"
+        ],
+        "verify": "npm test",
+        "attempts": [
+          {
+            "status": "blocked",
+            "outcome": "stopped",
+            "notes": "waits for the wording"
+          }
+        ]
+      },
+      {
+        "id": "E",
+        "title": "tag the release",
+        "brief_path": "briefs/E.md",
+        "status": "todo",
+        "role": "implementer",
+        "depends_on": [
+          "C",
+          "D"
+        ],
+        "verify": "npm test",
+        "irreversible": "tag",
+        "prove": "npm pack --dry-run"
+      }
+    ]
+  },
+  "state": {
+    "repo": {
+      "branch": "feat/recall",
+      "head_sha": "1a2b3c4",
+      "dirty": false
+    },
+    "artifacts": [
+      {
+        "path": "docs/spec.md",
+        "role": "spec"
+      }
+    ],
+    "external": [
+      {
+        "kind": "ci",
+        "ref": "run 12",
+        "status": "running",
+        "until_cmd": "exit 1"
+      },
+      {
+        "kind": "pr",
+        "ref": "#4",
+        "status": "merged"
+      }
+    ]
+  },
+  "history": [
+    {
+      "unit": "A",
+      "outcome": "index built"
+    },
+    {
+      "unit": "R",
+      "outcome": "no findings"
+    }
+  ],
+  "retro": [
+    {
+      "trigger": "A",
+      "patch_applied_to": "job.agreements",
+      "adopted": [
+        "one commit per unit"
+      ],
+      "retired": []
+    }
+  ],
+  "handoff": {
+    "next_action": "finish C",
+    "open_questions": [
+      "Which name for the flag?",
+      {
+        "q": "Is the mirror up?",
+        "kind": "relay",
+        "probe": "curl -sf localhost"
+      }
+    ],
+    "do_not": [
+      "touch the old cache"
+    ],
+    "notes": "bench: 12 ms"
+  }
+}

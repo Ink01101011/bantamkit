@@ -6,7 +6,8 @@ runs in order in ONE bed; `home` and `cwd` name directories under it. Any string
 hold `<bed>`, replaced by the bed's path before the op runs; every path in an answer is masked
 back to `<bed>`.
 
-    {"op": "put", "home", "rel", "text"}                      -> {}
+    {"op": "put", "home", "rel", "text" | "b64" | "dir": true} -> {}
+    {"op": "set", "home", "rel", "at": [key...], "value"}     -> {}   (one value of a JSON file)
     {"op": "render", "home", "cwd", "action", "target", "level", "now", "sampler"}
         -> {"text", "calls", "tree"}
     {"op": "line", "home", "env"?}                            -> {"line", "tree"}
@@ -14,8 +15,8 @@ back to `<bed>`.
     {"op": "event_item", "event"}                             -> {"item"}
     {"op": "constants"}                                       -> [...]
 
-`sampler` is null (the client declared no sampling) or `{"answer": str | null}`: the stub
-answers that text (null: no text, which the drafter counts unreachable), and `calls` is the
+`sampler` is null (the client declared no sampling), `{"raise": true}` (the stub raises) or
+`{"answer": <any>}`: the stub answers that value (null: no text, which the drafter counts unreachable), and `calls` is the
 SHA-256 of `system NUL user` of every request it was sent. `env` is the value of
 `BANTAMKIT_SKILL_AUDIT` for that op (absent or null: unset). `tree` is every entry under the
 op's home: a file with its text, a directory as `<path>/`, a symlink as `<path> -> <target>`.
@@ -25,6 +26,7 @@ op's home: a file with its text, a directory as `<path>/`, a symlink as `<path> 
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -102,17 +104,34 @@ def run(op: dict, bed: str):
     home = os.path.join(bed, op["home"])
     if kind == "put":
         p = Path(home) / op["rel"]
+        if op.get("dir"):
+            p.mkdir(parents=True, exist_ok=True)
+            return {}
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(op["text"].encode("utf-8"))
+        p.write_bytes(base64.b64decode(op["b64"]) if "b64" in op else op["text"].encode("utf-8"))
+        return {}
+    if kind == "set":
+        p = Path(home) / op["rel"]
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        at = doc
+        for key in op["at"][:-1]:
+            at = at[key]
+        at[op["at"][-1]] = op["value"]
+        p.write_text(
+            json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
         return {}
     if kind == "render":
         calls: list[str] = []
         sampler = None
         if op.get("sampler") is not None:
             answer = op["sampler"].get("answer")
+            raise_ = op["sampler"].get("raise") is True
 
             def sampler(system: str, user: str) -> str | None:
                 calls.append(hashlib.sha256(f"{system}\0{user}".encode()).hexdigest())
+                if raise_:
+                    raise RuntimeError("sampler raised")
                 return answer
 
         cwd = os.path.join(bed, op["cwd"])
@@ -137,12 +156,12 @@ def run(op: dict, bed: str):
 
 
 def main() -> None:
-    payload = json.loads(sys.stdin.read())
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     bed = payload["bed"]
     results = []
     for op in payload["ops"]:
         results.append(mask(run(sub(op, bed), bed), bed))
-    sys.stdout.write(json.dumps({"results": results}, ensure_ascii=False))
+    sys.stdout.write(json.dumps({"results": results}))
 
 
 if __name__ == "__main__":

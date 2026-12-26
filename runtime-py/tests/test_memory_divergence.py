@@ -13,24 +13,27 @@ import string
 from pathlib import Path
 
 import pytest
+from _writer_env import (
+    ACCOUNTED_WRITER_ENV,
+    NOT_STORE_LEVERS,
+    env_names_in_source,
+    resolver_honours_env,
+    unaccounted_writer_env,
+    writer_source_files,
+    writer_store_env_names,
+)
 
 from bantamkit.memory.divergence import (
     ABSENT,
-    ACCOUNTED_WRITER_ENV,
     PRESENT,
     UNREADABLE,
     DivergenceReport,
     bantamkit_store_availability,
     bantamkit_store_root,
     compare_stores,
-    env_names_in_source,
     native_store_root,
     read_store,
-    resolver_honours_env,
     store_availability,
-    unaccounted_writer_env,
-    writer_source_files,
-    writer_store_env_names,
 )
 from bantamkit.memory.layers import MEMORY_DIR_ENV
 from bantamkit.memory.store import MemoryValidationError
@@ -745,7 +748,7 @@ def test_no_environment_variable_moves_the_writers_store_behind_this_resolvers_b
         "To clear this red you must do BOTH of:\n"
         "  1. teach bantamkit_store_root() the same precedence the writer uses -- reuse\n"
         "     the writer's own resolver rather than restating its rules here; and\n"
-        "  2. add the name to ACCOUNTED_WRITER_ENV in memory/divergence.py.\n"
+        "  2. add the name to ACCOUNTED_WRITER_ENV in runtime-py/tests/_writer_env.py.\n"
         "Doing only (2) trades this red for the one in "
         "test_every_registered_environment_variable_measurably_moves_this_resolver."
     )
@@ -799,3 +802,53 @@ def test_every_registered_environment_variable_measurably_moves_this_resolver(tm
             f"bantamkit_store_root() honours, and it does not honour it. A register that "
             f"can be satisfied by editing the register is decoration."
         )
+
+
+def test_every_name_ruled_out_as_a_store_lever_moves_neither_resolver(tmp_path, monkeypatch):
+    """The third node (#316 G6, J94-6): `NOT_STORE_LEVERS` cannot silence the population guard.
+
+    Each name in it is one the scan still finds (an entry left behind is red), is not also
+    registered as a lever, and MEASURABLY moves neither `bantamkit_store_root()` nor the writer's
+    own `resolve_project_store()`: set to a real directory, both answer what they answer unset.
+    """
+    from bantamkit.memory.layers import resolve_project_store
+
+    assert NOT_STORE_LEVERS, "an empty exclusion list makes this node vacuous: delete it instead"
+    population = writer_store_env_names()
+    for name in sorted(NOT_STORE_LEVERS):
+        assert name in population, f"{name} is excluded but no writer module spells it any more"
+        assert name not in ACCOUNTED_WRITER_ENV
+        assert resolver_honours_env(name, tmp_path) is False
+        monkeypatch.delenv(name, raising=False)
+        before = resolve_project_store(tmp_path)
+        monkeypatch.setenv(name, str(tmp_path))
+        after = resolve_project_store(tmp_path)
+        monkeypatch.delenv(name)
+        assert (after.path, after.origin, after.state) == (before.path, before.origin, before.state)
+
+
+# ---- the instrument reads a fact file as the store does (J103-BX, J103-BR m2) ----
+
+
+def test_a_fact_file_is_split_and_read_as_the_store_reads_it(tmp_path):
+    """WAS `text.split("---\\n", 2)` and PyYAML: a description the store saved ending in `---`
+    was refused (`no 'type' at the top level`), a link `x---` turned the body into
+    `---\\n\\nb`, and an anchor the store refuses was read. NOW `split_fact_text` and the
+    package's codec, so this instrument and the store agree on every file."""
+    from bantamkit.memory.divergence import parse_fact
+    from bantamkit.memory.store import MemoryStore
+
+    store = MemoryStore(tmp_path / "bk")
+    store.save("project", "dash", "a subject---", "b")
+    store.save("project", "deep", "d", "b", ["x---"])
+    dash = parse_fact(tmp_path / "bk" / "facts" / "dash.md")
+    assert (dash.description, dash.body) == ("a subject---", "b")
+    assert parse_fact(tmp_path / "bk" / "facts" / "deep.md").body == "b"
+
+    anchor = tmp_path / "anchor.md"
+    anchor.write_text(
+        "---\nname: a\ndescription: &x d\ntype: project\n---\n\nb\n", encoding="utf-8"
+    )
+    refused = r'^malformed fact file .*anchor\.md: "&" starts an anchor'
+    with pytest.raises(MemoryValidationError, match=refused):
+        parse_fact(anchor)

@@ -189,9 +189,7 @@ def test_the_hook_reads_the_native_layer_from_the_transcript_branch(tmp_path):
 
 
 def test_the_mcp_server_takes_branch_two_only(tmp_path, monkeypatch):
-    from argparse import Namespace
-
-    from bantamkit.mcpserver import _build_memory
+    from bantamkit._mcp_command import build_memory
 
     home = tmp_path / "home"
     native = tmp_path / "auto"
@@ -202,9 +200,9 @@ def test_the_mcp_server_takes_branch_two_only(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.delenv("CLAUDE_COWORK_MEMORY_PATH_OVERRIDE", raising=False)
-    args = Namespace(k=3, index_budget=8000, store=None, start=str(tmp_path))
+    options = {"k": 3, "indexBudget": 8000, "store": None, "start": str(tmp_path)}
     # No MEMORY.md: the candidate is refused, so there is no layer.
-    assert [label for label, _, _ in _build_memory(args)._layers][-1] != "native"
+    assert [label for label, _, _ in build_memory(options)._layers][-1] != "native"
     (native / "MEMORY.md").write_text("# Memory index\n", encoding="utf-8")
-    mem = _build_memory(args)
+    mem = build_memory(options)
     assert mem._layers[-1][0] == "native" and mem._layers[-1][1].root == native

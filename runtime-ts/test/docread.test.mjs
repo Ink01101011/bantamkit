@@ -8,10 +8,7 @@
  *   by the Python reference (the command is in the R3 commit message). The first test
  *   below lays every fixture down, runs `extract` on each, and deep-compares the result
  *   — kind, parts, rows, omissions as `as_dict()`, `text_bytes`, or the refusal sentence
- *   — with that line. Six fixtures are the DELIBERATE divergence (pdf, doc, rtf: kinds the
- *   Node half identifies but does not read) and are asserted separately, against the Node
- *   sentence AND against the fact that the Python line differs — a ruling proves the two
- *   still differ, so the test has to hold both halves.
+ *   — with that line. The PDF fixtures are compared like the rest (J105-PT71).
  * * The `page()` literals are `docread.page(...)` outputs printed by the same Python
  *   (`page_py.py` in the commit message), including the multibyte cut: 2,000 × `ä` under a
  *   3,071-byte ceiling is 1,535 characters kept and 930 bytes reported.
@@ -22,11 +19,13 @@
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import * as nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { after, test } from 'node:test';
 import { execFileSync } from 'node:child_process';
+import { crc32, deflateSync } from 'node:zlib';
 
 import { checkedInFixtures, docxBytes, writeFixtures, xlsxBytes, zipBytes } from './docread-fixtures.mjs';
 
@@ -48,13 +47,16 @@ const {
   decodeCharset,
   decodeQuotedPrintable,
   decodeUu,
+  TEXTUTIL,
   extract,
+  extractTextutil,
   htmlRows,
   page,
   parseXml,
   pyCodecModule,
   pyRepr,
   sniff,
+  textutilPath,
   unescape,
   utf8Scan,
 } = docread;
@@ -104,84 +106,28 @@ function dump(path) {
   };
 }
 
-// The rulings: what the port answers where the reference answers something else. pdf, doc
-// and rtf are kinds this half identifies and refuses where the reference reads them; bzip2
-// and lzma are zip members the reference decompresses through stdlib modules Node core does
-// not have (job43 G2); rfc2231 is a `charset*0=`/`charset*1=` continuation the reference's
-// `policy.default` header parser joins and this port's `getParam` does not (G2, left to G3
-// to rule) — BOTH read the file, and the row differs by the one byte the charset decides.
-const DIVERGENT = new Map([
-  [
-    'bzip2.docx',
-    'bzip2.docx is a zip but its word/document.xml uses compression method 12 (bzip2), which the Node server cannot decompress (the Python server reads it); see docs/porting.md',
-  ],
-  [
-    'lzma.docx',
-    'lzma.docx is a zip but its word/document.xml uses compression method 14 (lzma), which the Node server cannot decompress (the Python server reads it); see docs/porting.md',
-  ],
-  // job44 U17. The bzip2 member M1 left unfixtured, now carrying a DATE format. Neither side
-  // refuses and both read the same row — the divergence is the DISCLOSURE: the reference
-  // decompresses `xl/styles.xml` through `bz2`, sees `yyyy-mm-dd` at the style A1 uses, and
-  // emits the `number-format` omission; `dateFormats` here catches the method-12 refusal as an
-  // unreadable OPTIONAL member and answers no formats, so the omission list is empty. The
-  // sibling `deflate-date-styles.xlsx` is the control and is NOT in this map: the same styles
-  // behind method 8 make both sides emit the omission, which is what says the fixture can show
-  // a difference at all.
-  [
-    'bzip2-date-styles.xlsx',
-    {
-      kind: 'xlsx',
-      text_bytes: 8,
-      parts: [{ name: 'Sales', index: 0, row_count: 1, text_bytes: 8, rows: ['46235\tok'], omissions: [] }],
-      omissions: [],
-    },
-  ],
-  [
-    'rfc2231-charset.eml',
-    {
-      kind: 'mhtml',
-      text_bytes: 14,
-      parts: [{ name: 'document', index: 0, row_count: 1, text_bytes: 14, rows: ['caf\ufffd au lait'], omissions: [] }],
-      omissions: [],
-    },
-  ],
-  [
-    'doc.pdf',
-    'cannot read doc.pdf: it is a PDF document (PDF-1.7), 15 bytes on disk. pdf is not readable by the Node server yet (the Python server reads it); see docs/porting.md',
-  ],
-  [
-    'sheet.xlsx.pdf',
-    'cannot read sheet.xlsx.pdf: it is a PDF document (PDF-1.4), 10 bytes on disk. pdf is not readable by the Node server yet (the Python server reads it); see docs/porting.md',
-  ],
-  [
-    'named.xlsx',
-    'cannot read named.xlsx: it is a PDF document (PDF-1.4), 10 bytes on disk; its name says .xlsx, which its bytes do not. pdf is not readable by the Node server yet (the Python server reads it); see docs/porting.md',
-  ],
-  [
-    'real.doc',
-    'cannot read real.doc: it is an OLE2 compound file (the pre-2007 Office binary), 520 bytes on disk. doc is read through /usr/bin/textutil by the Python server and not by the Node server; see docs/porting.md',
-  ],
-  [
-    'sheet.xls',
-    'cannot read sheet.xls: it is an OLE2 compound file (the pre-2007 Office binary), 12 bytes on disk. doc is read through /usr/bin/textutil by the Python server and not by the Node server; see docs/porting.md',
-  ],
-  [
-    'note.rtf',
-    'cannot read note.rtf: it is an RTF document, 18 bytes on disk. rtf is read through /usr/bin/textutil by the Python server and not by the Node server; see docs/porting.md',
-  ],
+// The recorded lines for these three are `textutil`'s host's. Without it both runtimes refuse by
+// one sentence, which is what such a host is held to.
+const CONVERTED = new Map([
+  ['real.doc', 'an OLE2 compound file (the pre-2007 Office binary)'],
+  ['sheet.xls', 'an OLE2 compound file (the pre-2007 Office binary)'],
+  ['note.rtf', 'an RTF document'],
 ]);
+const notOnHost = (name, what, exe) =>
+  `cannot read ${name}: it is ${what}, which this reader converts with ${exe} — and ${exe} is not on this host`;
 
 // Both sides RAISE, in the same words: the reference's `_read`/`_parse` catch only what they
-// word, and an XML declaration naming no codec (`LookupError`) escapes on both. A corrupt
-// deflate stream (`zlib.error`) and a stream that ends early (`BadZipFile` off the CRC) were
-// here until review round 3; `_read` now words both as the damaged-member sentence.
-const RAISED = new Map([['bogus-encoding.docx', 'LookupError']]);
+// word. A corrupt deflate stream (`zlib.error`) and a stream that ends early (`BadZipFile` off
+// the CRC) were here until review round 3; `_read` now words both as the damaged-member
+// sentence. An XML declaration naming no codec (`bogus-encoding.docx`, `LookupError`) was here
+// until #316 J103-AY (J103-AR M3): both now refuse it in one sentence naming the label.
+const RAISED = new Map();
 
 test('every fixture the reference reads or refuses gets the same bytes from the port', () => {
   assert.equal(expected.size, Object.keys(paths).length, 'one Python line per fixture');
   let compared = 0;
   for (const [name, path] of Object.entries(paths)) {
-    if (DIVERGENT.has(name) || RAISED.has(name)) continue;
+    if (RAISED.has(name)) continue;
     const want = { ...expected.get(name) };
     delete want.fixture;
     // `{dir}/` AND NOT `{dir}`, because the separator in the template belongs to the platform
@@ -195,10 +141,14 @@ test('every fixture the reference reads or refuses gets the same bytes from the 
     // other purpose — but a blanket replace would silently corrupt the first message that
     // carried a mime type, so this stays narrow.
     if (want.message) want.message = want.message.replaceAll('{dir}/', dir + sep).replaceAll('{dir}', dir);
-    assert.deepEqual(dump(path), want, name);
+    if (CONVERTED.has(name) && textutilPath() === null) {
+      assert.deepEqual(dump(path), { error: 'DocumentReadError', message: notOnHost(name, CONVERTED.get(name), TEXTUTIL) }, name);
+    } else {
+      assert.deepEqual(dump(path), want, name);
+    }
     compared += 1;
   }
-  assert.equal(compared, expected.size - DIVERGENT.size - RAISED.size);
+  assert.equal(compared, expected.size - RAISED.size);
 });
 
 test('what the reference lets escape, the port lets escape: the same class name and the same words', () => {
@@ -209,23 +159,51 @@ test('what the reference lets escape, the port lets escape: the same class name 
   }
 });
 
-test('the rulings: sniff agrees on the kind, the port answers its own sentence, and the reference answers something else', () => {
-  for (const [name, want] of DIVERGENT) {
-    const kind = sniff(paths[name]).kind;
-    const python = expected.get(name);
-    const got = dump(paths[name]);
-    if (typeof want === 'string') {
-      assert.ok(['pdf', 'doc', 'rtf', 'docx'].includes(kind), `${name} sniffs as ${kind}`);
-      assert.deepEqual(got, { error: 'DocumentReadError', message: want }, name);
-    } else {
-      // The read-both ruling: the same shape around the one row that differs.
-      assert.deepEqual(got, want, name);
-      assert.equal(python.kind, got.kind);
-      assert.equal(python.parts.length, got.parts.length);
-    }
-    const { fixture: _, ...reference } = python;
-    assert.notDeepEqual(reference, got, `${name}: the reference answers something else, which is what the ruling records`);
-  }
+test('without textutil, doc and rtf are refused by name, through the path constant', () => {
+  const missing = join(dir, 'no-such-textutil');
+  assert.equal(textutilPath(missing), null);
+  assert.throws(() => extractTextutil(paths['note.rtf'], 'rtf', missing), {
+    name: 'DocumentReadError',
+    message: notOnHost('note.rtf', 'an RTF document', missing),
+  });
+});
+
+test('a textutil that fails is reported in the words of the Python runtime', { skip: process.platform === 'win32' }, () => {
+  const run = (name, body, timeout) => {
+    const exe = join(dir, name);
+    writeFileSync(exe, body);
+    chmodSync(exe, 0o755);
+    return [exe, () => extractTextutil(paths['note.rtf'], 'rtf', exe, TEXT_MAX_BYTES, timeout)];
+  };
+  const refused = (name, body, tail, timeout = 60) => {
+    const [exe, call] = run(name, body, timeout);
+    assert.throws(call, { name: 'DocumentReadError', message: `cannot read note.rtf: ${tail(exe)}` });
+  };
+  const sh = '#!/bin/sh\n';
+  refused('tu-exit', `${sh}exit 3\n`, (exe) => `${exe} refused it: exit status 3`);
+  refused('tu-said', `${sh}echo first >&2; echo ' last ' >&2; exit 1\n`, (exe) => `${exe} refused it:  last`);
+  refused('tu-signal', `${sh}kill -9 $$\n`, (exe) => `${exe} refused it: exit status -9`);
+  refused(
+    'tu-slow',
+    `${sh}exec sleep 5\n`,
+    (exe) => `${exe} failed to run: Command '['${exe}', '-info', '${paths['note.rtf']}']' timed out after 1 seconds`,
+    1,
+  );
+  refused(
+    'tu-interpreter',
+    '#!/nonexistent/x\n',
+    (exe) => `${exe} failed to run: [Errno 2] No such file or directory: '${exe}'`,
+  );
+  // Past `spawnSync`'s default 1 MiB buffer, then capped by the ceiling handed in.
+  const [exe, call] = run(
+    'tu-big',
+    `${sh}if [ "$1" = -info ]; then echo 'Type: rich text format'; else head -c 2000000 /dev/zero | tr '\\0' a; fi\n`,
+    60,
+  );
+  assert.equal(call().parts[0].rows[0].length, 2000000);
+  assert.deepEqual(extractTextutil(paths['note.rtf'], 'rtf', exe, 5).omissions.map((o) => o.asDict()), [
+    { subject: 'size-cap', count: 1999995, size: 1999995, where: [], what: `2000000 bytes ${exe} produced; this reader reads 5`, facts: {} },
+  ]);
 });
 
 test('the checked-in G1 fixtures are read from runtime-py/tests/data/docread, not rebuilt', () => {
@@ -315,6 +293,12 @@ test('a row of 300,000 cells is one line of 300,000 fields, not a call-stack ove
   assert.equal(doc.textBytes, 2288889);
 });
 
+test('html_rows: the text of silent markup is not the document\'s', () => {
+  for (const tag of ['script', 'style', 'template', 'noscript']) {
+    assert.deepEqual(htmlRows(`<p>a<${tag}>b</${tag}>c</p>`), ['a c'], tag);
+  }
+});
+
 test('html_rows: the 4301-digit cap applies to text and attribute values, never to CDATA content (H2)', () => {
   // Every expected value: `docread.html_rows(markup)` on the reference, H1's parser.
   const big = '&#' + '1'.repeat(4301) + ';';
@@ -331,7 +315,7 @@ test('html_rows: the 4301-digit cap applies to text and attribute values, never 
 
 test('decodeCharset answers the codec registry\'s bytes, row for row of charset-table.json (H2)', () => {
   // 40 labels x bytes `80 D0 E9 A4 FF`, `errors="replace"`, written by the registry itself
-  // (`docread_fixtures.charset_table`); `LookupError` is the `_decoded_body` fallback, UTF-8.
+  // (`docread_fixtures.charset_table`); `LookupError` is the `_decoded_payload` fallback, UTF-8.
   const table = JSON.parse(readFileSync(paths['charset-table.json'], 'utf8'));
   const bytes = new Uint8Array([0x80, 0xd0, 0xe9, 0xa4, 0xff]);
   assert.equal(Object.keys(table).length, 40);
@@ -537,6 +521,36 @@ test('the XML walk refuses every reference expat refuses, and expands every one 
   assert.equal(parseXml(Buffer.from('<a x="1 &amp; 2"/>')).get('x'), '1 & 2');
 });
 
+test('ATTLIST defaults of the internal subset are applied as expat applies them', () => {
+  // Each expected value is `ET.fromstring`'s (CPython 3.12.13, expat 2.6.3) on the same document.
+  const read = (subset) => parseXml(Buffer.from(`<!DOCTYPE r [${subset}]><r><c/></r>`));
+  const attrs = (subset, body, head) => {
+    const el = parseXml(Buffer.from(`${head ?? ''}<!DOCTYPE r [${subset}]>${body ?? '<r><c/></r>'}`)).children[0];
+    return ['t', 'u', '{n}t'].map((name) => el.get(name) ?? null);
+  };
+  assert.deepEqual(attrs('<!ATTLIST c t CDATA "s">'), ['s', null, null]);
+  assert.deepEqual(attrs('<!ATTLIST c t CDATA #FIXED "f" u (a|b) #IMPLIED>'), ['f', null, null]);
+  assert.deepEqual(attrs('<!ATTLIST c t CDATA "1" t CDATA "2">'), ['1', null, null]);
+  assert.deepEqual(attrs('<!ATTLIST c t NMTOKEN "  a   b  ">'), ['a b', null, null]);
+  assert.deepEqual(attrs('<!ATTLIST c t CDATA " a\n\tb&#10;">'), [' a  b\n', null, null]);
+  assert.deepEqual(attrs('<!ENTITY e "v"><!ATTLIST c t CDATA "&e;">'), ['v', null, null]);
+  assert.deepEqual(attrs('<!ATTLIST c t NMTOKEN #IMPLIED>', '<r><c t=" a   b "/></r>'), ['a b', null, null]);
+  assert.deepEqual(attrs('<!ATTLIST c t CDATA "d">', '<r><c t="set"/></r>'), ['set', null, null]);
+  assert.deepEqual(attrs('<!ATTLIST c xmlns:p CDATA "n" p:t CDATA "1">'), [null, null, '1']);
+  assert.deepEqual(attrs('%x;<!ATTLIST c t CDATA "s">'), [null, null, null]);
+  assert.deepEqual(attrs('%x;<!ATTLIST c t CDATA "s">', undefined, '<?xml version="1.0" standalone="yes"?>'), ['s', null, null]);
+  for (const [subset, message] of [
+    ['<!ATTLIST c t CDATA "&later;">', 'undefined entity'],
+    ['<!ATTLIST c t CDATA "<">', 'not well-formed (invalid token)'],
+    ['<!ATTLIST c t CDATA>', 'syntax error'],
+    ['<!ATTLIST c t CDATA"1">', 'not well-formed (invalid token)'],
+    ['<!ATTLIST c t CDATA %p;>', 'illegal parameter entity reference'],
+    ['<!ATTLIST c xmlns:p CDATA "">', 'must not undeclare prefix'],
+  ]) {
+    assert.throws(() => read(subset), (err) => err.message.startsWith(message), subset);
+  }
+});
+
 test('the stat target and the displayed name are Path(p) and Path(p).name', () => {
   // `Path('')` is `.`, the cwd — a directory; `statSync('')` is ENOENT. Measured (F3):
   // `. is a directory, not a document` there, `no such file: .` here.
@@ -546,16 +560,13 @@ test('the stat target and the displayed name are Path(p) and Path(p).name', () =
   assert.deepEqual(dump(paths['nosuffix'] + '/.'), dump(paths['nosuffix']));
   assert.throws(() => extract(join(dir, 'missing', 'b', '.')), { message: `no such file: ${join(dir, 'missing', 'b')}` });
   assert.throws(() => extract(paths['sheet.xls'] + '/.'), {
-    message: /^cannot read sheet\.xls: it is an OLE2 compound file/,
+    message: /^cannot read sheet\.xls: /,
   });
 });
 
-test('a device file is sniffed by what read() returns, not by st_size', { skip: !existsSync('/dev/zero') }, () => {
-  // The reference reads 4096 zero bytes off `/dev/zero`; `st_size` is 0. Measured (F3): the
-  // port said `an empty file (0 bytes)` and the reference said what follows.
+test('a device file is not opened: reading it may not end', { skip: !existsSync('/dev/zero') }, () => {
   assert.throws(() => extract('/dev/zero'), {
-    message:
-      "cannot read zero: it is not a recognised container; it starts with b'\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00', 0 bytes on disk. this reader reads text, xlsx, docx, pdf, html and mhtml directly, and doc and rtf through /usr/bin/textutil",
+    message: '/dev/zero is not a regular file, so this reader does not open it',
   });
 });
 
@@ -810,47 +821,51 @@ test('iso-2022-jp and its variants decode through the escape-aware decoder (H1)'
   );
 });
 
-test('the stateful codecs ICU has no decoder for keep the no-decoder path (H1)', () => {
-  // `hz`, `iso2022_kr` and `utf_7` are the WHATWG "replacement" encoding — ICU answers a
-  // single U+FFFD for any non-empty input, which is neither CPython's answer nor a useful
-  // one — so they stay on the UTF-8 fallback `decodeCharset` documents for a module this
-  // port has no decoder for. MEASURED: on these bytes CPython's own `hz` and `utf_7` answer
-  // the ASCII passthrough, so the port is byte-identical to the reference for both.
-  const buf = Buffer.from('1b244224332473244b2441244f1b2842', 'hex');
-  const passthrough = '\x1b$B$3$s$K$A$O\x1b(B';
-  assert.equal(decodeCharset(buf, 'hz'), passthrough);
-  assert.equal(decodeCharset(buf, 'utf-7'), passthrough);
-  assert.equal(decodeCharset(buf, 'iso-2022-kr'), passthrough);
+test('hz, utf-7 and iso-2022-kr decode as CPython decodes them (J105-PT51)', () => {
+  assert.equal(decodeCharset(Buffer.from('~{:O::~}', 'latin1'), 'hz'), '合汉');
+  assert.equal(decodeCharset(Buffer.from('caf+AOk- done', 'latin1'), 'utf-7'), 'café done');
+  assert.equal(decodeCharset(Buffer.from('1b2429430e3d220f', 'hex'), 'iso-2022-kr'), '숱');
+});
+
+test('johab, cp950 and the JIS X 0213 codecs decode as CPython decodes them (J105-PT51)', () => {
+  // Each answer is `bytes.fromhex(hex).decode(label, 'replace')` on CPython 3.12.
+  for (const [label, hex, text] of [
+    ['johab', '8861dad4d9316a', '가ㅤ\u3000j'],
+    ['cp950', 'a3e1a145f9d6ff', '€‧碁\ufffd'],
+    ['euc_jis_2004', 'a4f7a2b2a1c08ffdbb', 'か゚～＼鬜'],
+    ['euc_jisx0213', 'aea18ffdbb', '\ufffd鬝'],
+    ['shift_jis_2004', '5c7e815f81b0a1', '¥‾\\~｡'],
+    ['shift_jisx0213', '879f41fc5a81', '\ufffdA鬝\ufffd'],
+  ]) {
+    assert.equal(decodeCharset(Buffer.from(hex, 'hex'), label), text, label);
+  }
 });
 
 // ---- M1: a member read TOLERANTLY costs that member, never the document -----------------
 
-test('an optional member this port cannot decompress does not refuse the document (M1)', () => {
-  // Found independently by I1 (from the reference) and I2 (from here). `ZipReader.read`
-  // answers methods 12 and 14 with a `DocumentReadError` — the ruled bzip2/lzma sentence —
-  // and `isUnreadableOptional` did not name that class, so the refusal escaped the tolerant
-  // read of `xl/styles.xml` and refused the WHOLE workbook. MEASURED before the fix, on
-  // this fixture: `DocumentReadError: bzip2-optional-styles.xlsx is a zip but its
-  // xl/styles.xml uses compression method 12 (bzip2), which the Node server cannot
-  // decompress (the Python server reads it); see docs/porting.md` — no manifest, no parts.
-  //
-  // The reference reads the whole workbook here: its `zipfile` decompresses the styles
-  // through the stdlib `bz2`. What `docs/porting.md`'s bzip2 row rules is a REQUIRED member,
-  // where the two runtimes genuinely answer different things; it has no optional-member
-  // fixture, so this divergence was unruled AND unpinned. No cell in this fixture is
-  // date-styled, so what `styles.xml` would have said changes nothing and the two runtimes
-  // answer the same bytes — the docread suite compares them live.
-  const doc = extract(paths['bzip2-optional-styles.xlsx']);
-  assert.equal(doc.kind, 'xlsx');
-  assert.deepEqual(doc.parts.map((p) => [p.name, [...p.rows]]), [['Sales', ['ok']]]);
-  assert.deepEqual(omitted(doc.parts[0]), []);
-  // The SAME method on a REQUIRED member is still the ruling, word for word.
-  assert.throws(() => extract(paths['bzip2.docx']), {
-    name: 'DocumentReadError',
-    message:
-      'bzip2.docx is a zip but its word/document.xml uses compression method 12 (bzip2), ' +
-      'which the Node server cannot decompress (the Python server reads it); see docs/porting.md',
-  });
+test('bzip2 and lzma members are read, required and optional (J105-PT51)', () => {
+  const rows = (name) => extract(paths[name]).parts.map((p) => [p.name, [...p.rows]]);
+  assert.deepEqual(rows('bzip2.docx'), [['document', ['hello']]]);
+  assert.deepEqual(rows('lzma.docx'), [['document', ['hello']]]);
+  assert.deepEqual(rows('bzip2-optional-styles.xlsx'), [['Sales', ['ok']]]);
+  assert.deepEqual(extract(paths['bzip2-date-styles.xlsx']).parts[0].omissions.map((o) => o.asDict().what), ['yyyy-mm-dd']);
+});
+
+test('a damaged bzip2 or lzma member fails as the reference fails it (J105-PT51)', () => {
+  // The data of the one bzip2 / lzma member is overwritten from its eleventh byte on:
+  // `bz2` raises a plain `OSError`, `lzma` an `LZMAError`; both are the damaged member.
+  for (const [name, why] of [
+    ['bzip2.docx', 'Invalid data stream'],
+    ['lzma.docx', 'Corrupt input data'],
+  ]) {
+    const message = `damaged-${name} is a zip but its word/document.xml is damaged (${why}), so this reader cannot read it`;
+    const bytes = Buffer.from(readFileSync(paths[name]));
+    const at = bytes.indexOf('word/document.xml') + 'word/document.xml'.length;
+    bytes.fill(0xff, at + 14, at + 30);
+    const bad = join(dir, `damaged-${name}`);
+    writeFileSync(bad, bytes);
+    assert.throws(() => extract(bad), { name: 'DocumentReadError', message }, name);
+  }
 });
 
 
@@ -1255,8 +1270,9 @@ test('a member that declares less than it holds cannot slip past the gate (v rou
   // and `Bad CRC-32`. MEASURED here BEFORE this fix, on the identical bytes: `ZipReader.read`
   // returned all 19,600,112, the CRC passed (it covers the real content), and `extract`
   // rendered 400,000 rows with no omission — the declared-size gate walked past by one 4-byte
-  // edit. `maxOutputLength` is that clamp with a hard stop instead of a truncation, and the
-  // sentence is the CRC check's own, which is what the reference prints for this file.
+  // edit. `maxOutputLength` is that clamp with a hard stop instead of a truncation. A stream
+  // past 16 MiB as well is refused by that name on both runtimes (J105-PT106); a smaller one
+  // is cut and its CRC fails.
   const path = join(dir, 'lie.xlsx');
   const raw = xlsxBytes([['S', 'worksheets/sheet1.xml', inlineRows(400_000)]], { deflate: true });
   const member = Buffer.from('xl/worksheets/sheet1.xml', 'utf8');
@@ -1272,13 +1288,13 @@ test('a member that declares less than it holds cannot slip past the gate (v rou
   assert.ok(10 < docread.ZIP_MEMBER_MAX_BYTES); // the declared-size gate lets this through
   assert.throws(() => zf.read('xl/worksheets/sheet1.xml'), {
     name: 'BadZipFile',
-    message: "Bad CRC-32 for file 'xl/worksheets/sheet1.xml'",
+    message: "File 'xl/worksheets/sheet1.xml' declares 10 bytes and unpacks to more than 16777216",
   });
   assert.throws(() => extract(path), {
     name: 'DocumentReadError',
     message:
-      "lie.xlsx is a zip but its xl/worksheets/sheet1.xml is damaged (Bad CRC-32 for file " +
-      "'xl/worksheets/sheet1.xml'), so this reader cannot read it",
+      "lie.xlsx is a zip but its xl/worksheets/sheet1.xml is damaged (File 'xl/worksheets/sheet1.xml' " +
+      'declares 10 bytes and unpacks to more than 16777216), so this reader cannot read it',
   });
 });
 
@@ -1373,4 +1389,256 @@ test('a refusal with nothing behind it is the sentence it always was (w round 2)
   for (const fixture of ['blank.html', 'noboundary.mht']) {
     assert.equal(dump(paths[fixture]).message, expected.get(fixture).message);
   }
+});
+
+// J105-PT100: every sentence below is CPython 3.12's `zipfile`'s own, measured on these bytes.
+test('a damaged directory is answered as zipfile answers it', async () => {
+  const { zipShapes } = await import('./docread-fixtures.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'bk-zipshapes-'));
+  const answer = (name, bytes) => {
+    writeFileSync(join(dir, name), bytes);
+    try {
+      return docread.extract(join(dir, name)).parts[0].rows.join('\n');
+    } catch (err) {
+      return `${err.name}: ${err.message}`;
+    }
+  };
+  try {
+    const got = Object.fromEntries(Object.entries(zipShapes()).map(([name, bytes]) => [name, answer(name, bytes)]));
+    const damaged = (name, why) =>
+      `DocumentReadError: ${name} is a zip but its xl/workbook.xml is damaged (${why}), so this reader cannot read it`;
+    assert.equal(got['overlapped.xlsx'], damaged('overlapped.xlsx', "Overlapped entries: 'xl/workbook.xml' (possible zip bomb)"));
+    assert.equal(got['entry-count-lies.xlsx'], 'ok');
+    assert.match(got['truncated-directory.xlsx'], /a truncated or damaged zip archive/);
+    assert.equal(got['version-64.xlsx'], 'NotImplementedError: zip file version 6.4');
+    assert.match(got['patched-data.xlsx'], /uses compressed patched data \(flag bit 5\), which this reader cannot decompress/);
+    assert.equal(got['header-past-end.xlsx'], damaged('header-past-end.xlsx', 'Truncated file header'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the lazy decoders are asked for by the names their modules hold', async () => {
+  const seams = await import(new URL('docseams.js', dist));
+  for (const [module, mine, theirs] of [
+    ['bytecodecseams.js', 'LAZY_BYTE_CODECS', 'BYTE_CODECS'],
+    ['cjkseams.js', 'LAZY_CJK_CODECS', 'CJK_CODECS'],
+    ['statefulcharsets.js', 'LAZY_STATEFUL_CODECS', 'STATEFUL_CODECS'],
+  ]) {
+    const loaded = await import(new URL(module, dist));
+    assert.deepEqual([...seams[mine]].sort(), [...loaded[theirs]].sort(), module);
+  }
+});
+
+test('the decoders load with and without require() of an ES module', () => {
+  const script =
+    `const s = await import(${JSON.stringify(new URL('docseams.js', dist).href)});\n` +
+    `console.log(s.decodeCharset(Buffer.from('82b1', 'hex'), 'cp932') + s.decodeCharset(Buffer.from('+AOk-'), 'utf-7'));`;
+  const flags = process.features.require_module ? [[], ['--no-experimental-require-module']] : [[]];
+  for (const flag of flags) {
+    const out = execFileSync(process.execPath, [...flag, '--input-type=module', '-e', script], { encoding: 'utf8' });
+    assert.equal(out.trim(), 'こé', flag.join(' '));
+  }
+});
+
+// ------------------------------------------------------------------------------------ pdf
+
+/** A PDF of one page per content stream, each naming `/F1`; scanned, so no xref table. */
+function pdfBytes(streams, font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') {
+  const kids = streams.map((_, i) => `${10 + 2 * i} 0 R`).join(' ');
+  const objects = [`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj`, `2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${streams.length} >>\nendobj`];
+  objects.push(`3 0 obj\n${font}\nendobj`);
+  streams.forEach((stream, i) => {
+    objects.push(`${10 + 2 * i} 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 3 0 R >> >> /Contents ${11 + 2 * i} 0 R >>\nendobj`);
+    objects.push(`${11 + 2 * i} 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj`);
+  });
+  return Buffer.from(`%PDF-1.4\n${objects.join('\n')}\n%%EOF\n`, 'latin1');
+}
+
+const shows = (text) => `BT /F1 12 Tf 72 700 Td (${text}) Tj ET`;
+
+function writePdf(name, bytes) {
+  const path = join(dir, name);
+  writeFileSync(path, bytes);
+  return path;
+}
+
+test('pdf: one part a page, and a page with no row says why', () => {
+  const doc = extract(writePdf('two.pdf', pdfBytes([shows('Hello'), shows('   ')])));
+  assert.equal(doc.kind, 'pdf');
+  assert.deepEqual(doc.parts.map((p) => [p.name, p.index, [...p.rows]]), [['page 1', 0, ['Hello']], ['page 2', 1, []]]);
+  assert.deepEqual(doc.parts[1].omissions.map((o) => o.asDict()), [
+    {
+      subject: docread.OMIT_UNREAD_PAGE,
+      count: 1,
+      size: 0,
+      where: [],
+      what: 'show_ops=1 vouched=3 unmapped=0 images=0 image_bytes=0',
+      facts: { show_ops: 1, vouched: 3, unmapped: 0, images: 0, image_bytes: 0 },
+    },
+  ]);
+});
+
+test('pdf: the omission subjects are docread\'s constants', () => {
+  const inline = 'BI /W 1 /H 1 /CS /G /BPC 8 ID x EI';
+  const media = extract(writePdf('media.pdf', pdfBytes([`${shows('a')} ${inline}`])));
+  assert.deepEqual(media.parts[0].omissions.map((o) => o.subject), [docread.OMIT_MEDIA]);
+  const font = '<< /Type /Font /Subtype /Type0 /BaseFont /Sub /Encoding /Identity-H >>';
+  assert.throws(() => extract(writePdf('unmapped.pdf', pdfBytes([shows('abcdef')], font))), /3 character code\(s\) through font\(s\) with no \/ToUnicode map \(Sub\)/);
+  const two = pdfBytes([shows('abcd'), 'BT /F2 12 Tf (ok) Tj ET'], font).toString('latin1');
+  const helvetica = '/Font << /F1 3 0 R /F2 << /Subtype /Type1 /BaseFont /Helvetica >> >>';
+  const part = extract(writePdf('mixed.pdf', Buffer.from(two.replaceAll('/Font << /F1 3 0 R >>', helvetica), 'latin1'))).parts[0];
+  assert.deepEqual(part.omissions.map((o) => o.subject), [docread.OMIT_UNMAPPED, docread.OMIT_UNREAD_PAGE]);
+});
+
+test('pdf: the refusal says which reason, or the reader\'s own words, and names what broke it', () => {
+  const said = (name, bytes) => {
+    try {
+      extract(writePdf(name, bytes));
+    } catch (err) {
+      assert.ok(err instanceof DocumentReadError, name);
+      return err.message;
+    }
+    throw new Error(`${name} was read`);
+  };
+  assert.match(said('scan.pdf', pdfBytes([''])), /it is a PDF document \(PDF-1\.4\), \d+ bytes on disk\. its 1 page\(s\) carry no text-showing operator at all and draw 0 image\(s\): it is a scan\./);
+  assert.match(said('blank.pdf', pdfBytes([shows('  ')])), /produced 2 character\(s\), every one of them whitespace/);
+  assert.match(said('locked.pdf', Buffer.from('%PDF-1.4\ntrailer\n<< /Encrypt << /Filter /Standard >> >>\n', 'latin1')), /ENCRYPTED PDF \(\/Encrypt, security handler \/Standard\)/);
+  const bad = Buffer.from(pdfBytes([shows('a')]).toString('latin1').replace(/<< \/Length \d+ >>/, '<< /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns -1 >> >>'), 'latin1');
+  const flate = Buffer.from(bad.toString('latin1').replace(shows('a'), deflateSync(Buffer.from('x')).toString('latin1')), 'latin1');
+  assert.match(said('negative.pdf', flate), /its PDF structure broke this reader — ValueError: negative count\. That is a defect/);
+});
+
+test('pdf: the reader loads with the first PDF, with and without require() of an ES module', () => {
+  const path = writePdf('lazy.pdf', pdfBytes([shows('Hello')]));
+  const script =
+    `import * as module from 'node:module';\n` +
+    `const seen = [];\n` +
+    `module.registerHooks?.({ resolve: (s, c, next) => (seen.push(s), next(s, c)) });\n` +
+    `const d = await import(${JSON.stringify(new URL('docread.js', dist).href)});\n` +
+    `const before = module.registerHooks ? seen.some((s) => s.includes('pdfread')) : 'not seen';\n` +
+    `console.log(before, d.extract(${JSON.stringify(path)}).parts[0].rows[0]);`;
+  const modern = process.features.require_module;
+  for (const flag of modern ? [[], ['--no-experimental-require-module']] : [[]]) {
+    const out = execFileSync(process.execPath, [...flag, '--input-type=module', '-e', script], { encoding: 'utf8' });
+    // Without require() of an ES module the arm loads at import, as the decoders do.
+    // A Node without `registerHooks` (20) cannot be asked when: there the text alone is held.
+    const early = 'registerHooks' in nodeModule ? !modern || flag.length > 0 : 'not seen';
+    assert.equal(out.trim(), `${early} Hello`, flag.join(' '));
+  }
+});
+
+// ---- J105-PT106: the reader review's findings --------------------------------------------
+
+const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const wordDoc = (body) => `<w:document xmlns:w="${W_NS}"><w:body>${body}</w:body></w:document>`;
+const pt106Dir = mkdtempSync(join(tmpdir(), 'bk-pt106-'));
+after(() => rmSync(pt106Dir, { recursive: true, force: true }));
+const written = (name, bytes) => {
+  const path = join(pt106Dir, name);
+  writeFileSync(path, bytes);
+  return path;
+};
+const zipped = (name, members) => written(name, zipBytes(members, { deflate: true }));
+
+test('an optional member past the ceiling is not opened', () => {
+  const pad = ' '.repeat(docread.ZIP_MEMBER_MAX_BYTES);
+  const doc = extract(
+    zipped('big-rels.docx', [
+      ['word/document.xml', wordDoc('<w:p><w:r><w:t>one</w:t></w:r></w:p>')],
+      ['word/_rels/document.xml.rels', `<Relationships><Relationship Target="media/a.png"/>${pad}</Relationships>`],
+      ['word/media/a.png', 'x'],
+    ]),
+  );
+  assert.deepEqual(doc.parts[0].omissions, []);
+  assert.equal(doc.omissions.length, 1);
+  const styles = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs><xf numFmtId="14"/></cellXfs>${pad}</styleSheet>`;
+  const sheet = written('big-styles.xlsx', xlsxBytes([['S', 'worksheets/a.xml', '<row r="1"><c r="A1" s="0"><v>7</v></c></row>']], { extra: { 'xl/styles.xml': styles }, deflate: true }));
+  assert.deepEqual(extract(sheet).parts[0].omissions, []);
+});
+
+const nestedDocx = (name, depth, inner) =>
+  zipped(name, [['word/document.xml', wordDoc('<w:p>'.repeat(depth) + inner + '</w:p>'.repeat(depth))]]);
+
+test('nested paragraphs cannot copy one text without bound, nor walk it in quadratic time', () => {
+  const doc = extract(nestedDocx('nested.docx', 256, `<w:r><w:t>${'X'.repeat(70000)}</w:t></w:r>`));
+  assert.ok(doc.textBytes <= 16 * 1024 * 1024 + 70256);
+  assert.deepEqual(
+    doc.omissions.map((o) => [o.subject, o.count]),
+    [['size-cap', 16]],
+  );
+  const deep = extract(nestedDocx('deep.docx', 20000, '<w:r><w:t>x</w:t></w:r>'));
+  assert.equal(deep.omissions[0].count, 20000 - deep.parts[0].rows.length);
+  assert.ok(deep.parts[0].rows.length > 0 && deep.parts[0].rows.length < 20000);
+});
+
+test('a text box keeps the rows Word structure gives', () => {
+  const box = '<w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent>';
+  const doc = extract(zipped('box.docx', [['word/document.xml', wordDoc(`<w:p><w:r><w:t>anchor </w:t></w:r><w:r><w:pict>${box}</w:pict></w:r></w:p>`)]]));
+  assert.deepEqual([...doc.parts[0].rows], ['anchor box', 'box']);
+  assert.deepEqual(doc.omissions, []);
+});
+
+test('the last column holds for cells without a reference', () => {
+  const body = `<row r="1">${'<c/>'.repeat(16384)}<c><v>7</v></c></row>`;
+  const part = extract(written('wide-fallback.xlsx', xlsxBytes([['S', 'worksheets/a.xml', body]], { deflate: true }))).parts[0];
+  assert.ok(part.rows[0].endsWith('\t7'));
+  assert.deepEqual(part.omissions.map((o) => [o.subject, o.count, [...o.where]]), [['unplaced-cell', 1, ['XFE']]]);
+});
+
+/** `bytes` with the member's sizes and CRC rewritten in both headers, so it declares `text` and no more. */
+function declaring(bytes, text) {
+  const out = Buffer.from(bytes);
+  const central = out.indexOf('PK\x01\x02', 0, 'latin1');
+  for (const [crc, size] of [[14, 22], [central + 16, central + 24]]) {
+    out.writeUInt32LE(crc32(Buffer.from(text)), crc);
+    out.writeUInt32LE(Buffer.byteLength(text), size);
+  }
+  return out;
+}
+
+const said = (name, bytes) => {
+  try {
+    return extract(written(name, bytes)).parts[0].rows.join('\n');
+  } catch (err) {
+    return `${err.name}: ${err.message}`;
+  }
+};
+
+test('a member that unpacks far past what it declares is refused by that name', () => {
+  const xml = wordDoc('<w:p><w:r><w:t>one</w:t></w:r></w:p>');
+  const long = zipBytes([['word/document.xml', xml + ' '.repeat(docread.ZIP_MEMBER_MAX_BYTES)]], { deflate: true });
+  assert.equal(
+    said('short.docx', declaring(long, xml)),
+    `DocumentReadError: short.docx is a zip but its word/document.xml is damaged (File 'word/document.xml' declares ${xml.length} bytes and unpacks to more than 16777216), so this reader cannot read it`,
+  );
+  const near = zipBytes([['word/document.xml', xml + ' '.repeat(1000)]], { deflate: true });
+  assert.equal(said('near.docx', declaring(near, xml)), 'one');
+});
+
+test('patched data and strong encryption are named, and not the compression method', () => {
+  const xml = wordDoc('<w:p><w:r><w:t>one</w:t></w:r></w:p>');
+  for (const [flag, feature] of [[0x20, 'compressed patched data (flag bit 5)'], [0x41, 'strong encryption (flag bit 6)']]) {
+    const bytes = Buffer.from(zipBytes([['word/document.xml', xml]], { deflate: true }));
+    bytes[bytes.indexOf('PK\x01\x02', 0, 'latin1') + 8] |= flag;
+    bytes[6] |= flag;
+    const name = `flag${flag}.docx`;
+    assert.equal(said(name, bytes), `DocumentReadError: ${name} is a zip but its word/document.xml uses ${feature}, which this reader cannot decompress`);
+  }
+});
+
+test('an XML declaration is read whole, however long', () => {
+  const space = ' '.repeat(1030);
+  for (const version of ['1.0', '2.0']) {
+    const xml = `<?xml${space}version="${version}"?>${wordDoc('<w:p><w:r><w:t>one</w:t></w:r></w:p>')}`;
+    assert.equal(said(`decl${version}.docx`, zipBytes([['word/document.xml', xml]])), 'one');
+  }
+});
+
+test('the overrun ceiling is exact', () => {
+  const xml = wordDoc('<w:p><w:r><w:t>one</w:t></w:r></w:p>');
+  const padded = (n) => declaring(zipBytes([['word/document.xml', xml + ' '.repeat(n)]], { deflate: true }), xml);
+  const room = docread.ZIP_MEMBER_MAX_BYTES - Buffer.byteLength(xml);
+  assert.equal(said('at.docx', padded(room)), 'one');
+  for (const past of [1, 2, 3]) assert.match(said(`past${past}.docx`, padded(room + past)), /unpacks to more than 16777216/);
 });

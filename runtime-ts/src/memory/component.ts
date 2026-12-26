@@ -6,11 +6,8 @@
  * these are what an agent acts on when its memory appears empty, and job37 exists because
  * "empty" and "unreadable" were once the same answer. A one-word difference is a defect.
  *
- * WHAT IS DELIBERATELY MISSING. `setup()` and `batch()`, the only two consumers of `Agent`.
- * The prep probe traced a real stdio server through the tools and both resource templates:
- * neither is reachable from the MCP surface. They are absent rather than stubbed so that
- * nobody reads a stub and believes the batch scope exists here. If a tool ever calls one,
- * that is a refutation of the trace and wants reporting, not a quiet addition.
+ * THE AGENT'S HALF. `setup()` and `batch()` serve an embedding agent loop, not the MCP
+ * surface. `setup` is written against `AgentHost`, the three calls it makes of an agent.
  *
  * WHAT USED TO BE MISSING AND NO LONGER IS. `compact()` was on that list, with the note that
  * its store half was not ported either. The store half landed first (`MemoryStore.compact`,
@@ -25,7 +22,6 @@
  * lines carry a `[project] ` tag that the `--store` form never emits. A port validated
  * against only one of them ships a string the deployment never produces.
  */
-import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { BantamError } from '../errors.js';
@@ -33,34 +29,43 @@ import type { Fact } from './factfile.js';
 import { pyStrip } from './factfile.js';
 import {
   countFacts,
+  heldGrants,
   loadGrants,
   MEMORY_DIR_ENV,
   PROJECT_STORE,
   resolveProjectStore,
   type StoreBinding,
 } from './layers.js';
-import { pyHome, pyIsDir, pyJoin, pyName, pyParent, pyResolve, PyOSError, PyUnicodeDecodeError } from './pyfs.js';
+import { pyHome, pyIsDir, pyJoin, pyName, pyParent, pyRealpath, pyResolve, PyOSError, PyUnicodeDecodeError } from './pyfs.js';
 import { homedir } from 'node:os';
 import { NATIVE_LAYER, NativeStore } from './native.js';
-import { type Offer, SKILL_LAYER, SkillStore, skillRoots, triggersEnabled } from './skills.js';
-import { frame } from '../replynative.js';
-import { tokenizeLabel } from '../skilllabel.js';
+import { fireOn, isSkillStore, type Offer, SKILL_LAYER, SkillStore, skillRoots, triggersEnabled } from './skills.js';
 import { BM25F, QueryScorer, queryTerms, type Scorer, stale, weightOf } from './retrieval.js';
-import * as queriesMod from './queries.js';
+// Named, not `* as queriesMod` (#316 G3 U4, J89-6): crabpot compiles named imports only.
+import {
+  BODY_EXCERPT,
+  checkQueries,
+  factSha,
+  layerTerms,
+  LIST_LIMIT,
+  readSidecar,
+  type Row,
+  SidecarWriteError,
+  sidecarPath,
+  WRITE_FAILED,
+  writeEntries,
+} from './queries.js';
 import { loadSkill } from '../assets.js';
-import { cmpCodepoint } from '../pysem.js';
+import { cmpCodepoint, pyLower, pyRepr } from '../pysem.js';
 import { type TouchContext, viaEnabled, viaLabel, viaPick } from '../touch/context.js';
-import { TouchGraph } from '../touch/graph.js';
-import { TouchLog } from '../touch/log.js';
-import * as recallFileMod from '../touch/recallfile.js';
-import { FileSet, shortestSuffix } from '../touch/refs.js';
-import { findRepo, lsFiles } from '../touch/repo.js';
+import { fileLinks, QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE } from '../touch/recallfile.js';
 import {
   allNames,
   DEFAULT_INDEX_BUDGET,
   MemoryBudgetExceeded,
   MemoryStore,
-  MemoryValidationError,
+  type MemoryStoreOptions,
+  MemoryValidationError, refusedByStore,
   MIN_RATIO_RANGE,
   pickHits,
   emptyPool,
@@ -69,11 +74,12 @@ import {
   pyText,
   RECALL_MIN_SCORE_RATIO,
   type SkippedFact,
-  utcNow,
 } from './store.js';
 import { UsageLedger } from './usage.js';
-import { dream as runDream, formatFixed3, SUPERSEDED_HEADING } from './dream.js';
+import { dream, SUPERSEDED_HEADING } from './dream.js';
+import { formatFixed3 } from './dreamre.js';
 import type { DreamResult } from './dream.js';
+import { oneLine, quoted } from '../textutil.js';
 
 // THE NAME SHAPE (job64, J64-4), spelled once here and once in the reference: a recall query,
 // after `pyStrip` (Python's `str.strip()`), that the store's own `NAME_RE` would accept as a
@@ -96,12 +102,25 @@ type SkippedInLayer = { layer: string; file: string; reason: string };
 /** `memory_queries`' refusal: the shape `work_plan` refuses with (the reference's `_refused`). */
 const refused = (reason: string): Record<string, unknown> => ({ result: 'error', reason });
 
+/** `PROJECT_STORE`, copied by `map` so crabpot can prove it an array (it spreads it into `pyJoin`). */
+const STORE_PARTS: readonly string[] = PROJECT_STORE.map((part) => part);
+
+/** The KIND of a layer label: `extra:<name>` -> `extra`; `label.split(':', 1)[0]`. */
+const layerKind = (label: string): string => label.split(':')[0]!;
+
+/** A touch context's weights (`TouchContext.weights`), read off a destructure: `weights` is also
+ * `UsageLedger`'s method name, and crabpot reads a property by that name only so (J89-6). */
+function contextWeights(context: TouchContext): ReadonlyMap<string, number> {
+  const { weights } = context;
+  return weights;
+}
+
 /** A failure the save's best-effort sidecar write absorbs: the reference's `(BantamError, OSError, UnicodeError)`. */
 const sidecarFailure = (e: unknown): boolean =>
   e instanceof BantamError ||
   e instanceof PyOSError ||
   e instanceof PyUnicodeDecodeError ||
-  e instanceof queriesMod.SidecarWriteError;
+  e instanceof SidecarWriteError;
 
 /**
  * The closing paragraph of a recall that left fact files out (job65/#119), or `''`: the
@@ -115,7 +134,7 @@ function skippedNote(skipped: readonly SkippedInLayer[], rest = 'every other fac
   return (
     `\n\n${count} ${noun} could not be read and ${count === 1 ? 'was' : 'were'} skipped; ` +
     `${rest}:\n` +
-    skipped.map((s) => `[${s.layer}] ${s.reason}`).join('\n')
+    skipped.map((s) => oneLine(`[${s.layer}] ${s.reason}`)).join('\n')
   );
 }
 
@@ -135,7 +154,7 @@ export function normalizeName<T>(name: T): T {
   // lowercases to `ας` in both runtimes and a per-codepoint fold would have been the thing
   // that differed. MEASURED — the case `normalize_name over the strip and lowercase
   // boundary` compares thirteen spellings, `ΣΟΦΟΣ` among them.
-  return pyStrip(name).toLowerCase().replace(/_/g, '-').replace(/ /g, '-') as unknown as T;
+  return pyLower(pyStrip(name)).replace(/_/g, '-').replace(/ /g, '-') as unknown as T;
 }
 
 /**
@@ -146,7 +165,7 @@ export function normalizeName<T>(name: T): T {
  * was recommending is also the machine-wide layer.
  */
 export function profileStore(): string {
-  return pyJoin(pyHome(), ...PROJECT_STORE);
+  return pyJoin(pyHome(), ...STORE_PARTS);
 }
 
 /**
@@ -191,8 +210,14 @@ export function profileStore(): string {
  * and that cannot be the same directory as one that does.
  */
 function sameDirectory(a: string, b: string): boolean {
+  // AMENDED 2026-11-15 (#316 G3, J89-1F): `pyRealpath`, the port of `os.path.realpath` itself,
+  // in place of `realpathSync.native`. It pops `..` in the kernel's order too (it IS
+  // `posixpath._joinrealpath`), and it follows a DANGLING symlink to its target text and keeps
+  // the caller's spelling of a case-folded name, as the reference does, where the native call
+  // threw on the first and answered the filesystem's spelling on the second. The fallback stays
+  // the reference's `except OSError`; on POSIX `pyRealpath` raises only if the cwd is gone.
   try {
-    return realpathSync.native(a) === realpathSync.native(b);
+    return pyRealpath(a) === pyRealpath(b);
   } catch {
     return resolve(a) === resolve(b);
   }
@@ -208,21 +233,59 @@ export interface MemoryOptions {
   k?: number;
   indexBudget?: number;
   /**
-   * The clock, frozen. `Memory` in the reference takes no such argument — the store it wraps
-   * does, and the conformance harness freezes every layer's `_today` after construction.
-   * This is the same seam, reachable without touching a private field; the default is the
-   * store's own `date.today()`, so nothing about a real run changes.
-   */
-  today?: () => string;
-  /** The usage ledger's clock (#199), frozen the same way; the default is UTC now. */
-  now?: () => string;
-  /**
    * Claude Code's auto-memory directory AS THE CALLER RESOLVED IT (#199 J68-11, user ruling
    * A+B) — the hook through all three branches of RULING Q1.2, the MCP server through the
    * first two — or absent/`null`, and then there is no such layer. `layered` appends it LAST
    * and read-only (`NativeStore`). The reference's `native` argument.
    */
   native?: string | null;
+  /** What `Memory` builds its layers with; each one left out takes the default (#316 PT22). */
+  factories?: MemoryFactories;
+}
+
+/**
+ * The three things `Memory` builds or asks for by itself, for a caller that configures them
+ * (the Python surface hands in its own store and ledger classes).
+ */
+export interface MemoryFactories {
+  /** A store layer, the writable project one included; the default is `new MemoryStore`. */
+  makeStore?: (root: string, options: MemoryStoreOptions) => MemoryStore;
+  /**
+   * The usage ledger of the project store; the default is `new UsageLedger`. Declared
+   * `unknown` so the published `.d.ts` names no `UsageLedger` (job66/#144).
+   */
+  makeLedger?: (home: string, root: string) => unknown;
+  /** The profile store's directory; the default is `profileStore()`. */
+  profileStore?: () => string;
+}
+
+function newStore(factories: MemoryFactories, root: string, options: MemoryStoreOptions): MemoryStore {
+  return factories.makeStore !== undefined ? factories.makeStore(root, options) : new MemoryStore(root, options);
+}
+
+function profileRootOf(factories: MemoryFactories): string {
+  return factories.profileStore !== undefined ? factories.profileStore() : profileStore();
+}
+
+/**
+ * The test seams `Memory` reads beside its options (#316 J103-A3, J102-C row 7): NOT part of
+ * the public options, and not exported from `index.ts`. `Memory` in the reference takes no such
+ * argument — the store it wraps does, and the conformance harness freezes every layer's `_today`
+ * after construction; Python's `Memory(...)` has neither keyword. A test (an untyped caller, or
+ * one that names this type from `dist/memory/component.js`) passes them in the same options
+ * object it always did, so nothing a caller sees moves; only the declared public surface lost
+ * them.
+ */
+export interface MemoryClocks extends MemoryOptions {
+  /** The clock, frozen; the default is the store's own `date.today()`. */
+  today?: () => string;
+  /** The usage ledger's clock (#199), frozen the same way; the default is UTC now. */
+  now?: () => string;
+}
+
+/** The seams of `options`, read where `Memory` builds its stores (`MemoryClocks`). */
+function clocksOf(options: MemoryOptions): MemoryClocks {
+  return options as MemoryClocks;
 }
 
 /** The read-only layers that are not bantamkit stores (`_READ_ONLY` in the reference). */
@@ -231,7 +294,7 @@ type LayerStore = MemoryStore | ReadOnlyStore;
 type Layer = [label: string, store: LayerStore, writable: boolean];
 
 function isReadOnly(store: LayerStore): store is ReadOnlyStore {
-  return store instanceof NativeStore || store instanceof SkillStore;
+  return store instanceof NativeStore || isSkillStore(store);
 }
 
 /**
@@ -242,7 +305,7 @@ function isReadOnly(store: LayerStore): store is ReadOnlyStore {
  * skill dropped from the pool never fires either.
  */
 function lendsShadow(store: LayerStore): boolean {
-  return !isReadOnly(store) || store instanceof SkillStore;
+  return !isReadOnly(store) || isSkillStore(store);
 }
 
 /** A layer's fact count: `facts/*.md` for a bantamkit store, the listing for a read-only one. */
@@ -265,6 +328,28 @@ function countOf(store: LayerStore): number {
  * `status`, or which `catch` arm matched. `reply` is the unchanged string `save()` has
  * always returned; nothing reads it.
  */
+/** What `setup` registers: the three tools' handlers and the scope a tool batch runs in. */
+export interface ToolHandlers {
+  save: unknown;
+  recall: unknown;
+  compact: unknown;
+  batch: unknown;
+}
+
+/** The three calls `setup` makes of an agent. */
+export interface AgentHost {
+  /** `name` is a tool of the asset pack; the host loads its definition. */
+  registerTool(name: string, handler: unknown): void;
+  /** `scope` runs one batch of tool calls handed to it. */
+  addBatchScope(scope: unknown): void;
+  addSystem(text: string): void;
+}
+
+/** What `layeredForEval` says of an engine it does not have. */
+export function unknownEngine(engine: string): string {
+  return `unknown engine: ${pyRepr(engine)}`;
+}
+
 export interface SaveOutcome {
   readonly reply: string;
   readonly status: string;
@@ -397,8 +482,11 @@ export class Memory {
    */
   repaired = 0;
 
+  private readonly factories: MemoryFactories;
+
   constructor(store: string, options: MemoryOptions = {}, binding: StoreBinding | null = null) {
     const k = options.k ?? 3;
+    this.factories = options.factories ?? {};
     // `create: false`, AND IT IS THE WHOLE OF THE cwd-`/` FIX. This was the last eager layer —
     // grants and the profile store have always been lazy — so a cwd that no directory can be
     // created under was a STARTUP CRASH: every GUI MCP host launches its child with cwd `/`,
@@ -422,12 +510,12 @@ export class Memory {
     //
     // The reference is `component.py`'s `Memory.__init__` (job48, J48-1); this is the same
     // change in the same place, and the two sentences below are spelled byte for byte.
-    this.store = new MemoryStore(store, {
+    this.store = newStore(this.factories, store, {
       indexBudget: options.indexBudget ?? DEFAULT_INDEX_BUDGET,
       k,
       create: false,
-      ...(options.today ? { today: options.today } : {}),
-      ...(options.now ? { now: options.now } : {}),
+      ...(clocksOf(options).today ? { today: clocksOf(options).today } : {}),
+      ...(clocksOf(options).now ? { now: clocksOf(options).now } : {}),
     });
     this.k = k;
     this.layers = [['project', this.store, true]];
@@ -454,12 +542,15 @@ export class Memory {
     const mem = new Memory(binding.path, options, binding);
     mem.showLayers = true;
     const k = options.k ?? 3;
-    const today = options.today;
-    const now = options.now;
-    for (const grant of loadGrants(binding.path)) {
+    const today = clocksOf(options).today;
+    const now = clocksOf(options).now;
+    const grants = loadGrants(binding.path);
+    const held = heldGrants(binding.path, grants);
+    for (const grant of grants) {
+      if (held.includes(grant)) continue;
       mem.layers.push([
         `extra:${layerLabel(grant)}`,
-        new MemoryStore(grant, { k, create: false, ...(today ? { today } : {}), ...(now ? { now } : {}) }),
+        newStore(mem.factories, grant, { k, create: false, ...(today ? { today } : {}), ...(now ? { now } : {}) }),
         false,
       ]);
     }
@@ -470,11 +561,11 @@ export class Memory {
     // into itself, and the "profile copy" that was archived was the same file. It
     // archived 20 of 20 of the user's real facts on 2026-09-10. Such a session has one
     // layer, and `dreamOutcome` already has a true thing to say about that.
-    const profileRoot = profileStore();
+    const profileRoot = profileRootOf(mem.factories);
     if (!sameDirectory(profileRoot, binding.path)) {
       mem.layers.push([
         'profile',
-        new MemoryStore(profileRoot, { k, create: false, ...(today ? { today } : {}), ...(now ? { now } : {}) }),
+        newStore(mem.factories, profileRoot, { k, create: false, ...(today ? { today } : {}), ...(now ? { now } : {}) }),
         false,
       ]);
     }
@@ -505,7 +596,7 @@ export class Memory {
    */
   private bindPendingSkills(): void {
     if (this.pendingSkills.some((r) => pyIsDir(r))) {
-      const native = this.layers.findIndex(([label]) => label === NATIVE_LAYER);
+      const native = this.layerAt(NATIVE_LAYER);
       this.layers.splice(native < 0 ? this.layers.length : native, 0, [SKILL_LAYER, new SkillStore(this.pendingSkills), false]);
       this.pendingSkills = [];
     }
@@ -518,10 +609,93 @@ export class Memory {
 
   /** The labels, in order. `_layers` is private in the reference too; this is for the tests. */
   layerLabels(): string[] {
-    return this.layers.map(([label]) => label);
+    return this.layers.map((layer) => layer[0]);
+  }
+
+  /** The index of the first layer labelled `label`, or -1 (`findIndex` on the label). */
+  private layerAt(label: string): number {
+    for (let i = 0; i < this.layers.length; i += 1) if (this.layers[i]![0] === label) return i;
+    return -1;
   }
 
   /** The reply the model reads. Unchanged, and still the tool's advertised return. */
+  // ------------------------------------------- the agent's tools and its batch scope
+
+  /** Register the memory tools, the batch scope and the memory skill with `agent`. */
+  setup(agent: AgentHost, handlers: ToolHandlers | null = null): void {
+    const h = handlers ?? this.handlers();
+    agent.registerTool('memory_save', h.save);
+    agent.registerTool('memory_recall', h.recall);
+    // Bound here so the refused-budget reply is TRUE on this surface too: it tells the model to
+    // call `memory_compact`.
+    agent.registerTool('memory_compact', h.compact);
+    agent.addBatchScope(h.batch);
+    agent.addSystem(loadSkill('memory'));
+  }
+
+  private handlers(): ToolHandlers {
+    return {
+      save: (
+        type: string,
+        name: string,
+        description: string,
+        body: string,
+        links: readonly string[] | null = null,
+        keywords: readonly string[] | null = null,
+        queries: readonly string[] | null = null,
+        outcome: string | null = null,
+        status: string | null = null,
+      ): string => this.save(type, name, description, body, links, keywords, queries, outcome, status),
+      recall: (
+        query: string | null = null,
+        k: number | null = null,
+        minRatio: number = RECALL_MIN_SCORE_RATIO,
+        includeArchived: boolean | null = null,
+        file: string | null = null,
+        outcome: string | null = null,
+      ): string => this.recall(query, k, minRatio, includeArchived, file, outcome),
+      compact: (reserve: number | null = null): string => this.compact(reserve),
+      batch: <T>(call: () => T): T => this.batch(call),
+    };
+  }
+
+  /**
+   * Run `call`, one assistant turn's tool calls, with every writable layer's facts pinned
+   * (`MemoryStore.enterSnapshot`), and let go in reverse order, also when it throws. Only
+   * writable layers: a read-only one cannot be written by `save`, and pinning it would move a
+   * corrupt layer's error from `recall`, where it is skipped, to the batch boundary.
+   * `call` is synchronous: the pin is gone when `batch` returns.
+   */
+  batch<T>(call: () => T): T {
+    const held = this.enterBatch();
+    try {
+      return call();
+    } finally {
+      this.leaveBatch(held);
+    }
+  }
+
+  /** `batch`'s entry, for a scope that is not a callback: hand the answer to `leaveBatch`. */
+  enterBatch(): Array<[MemoryStore, Fact[] | null]> {
+    const held: Array<[MemoryStore, Fact[] | null]> = [];
+    try {
+      for (const [, store, writable] of this.layers) {
+        if (writable && store instanceof MemoryStore) held.push([store, store.enterSnapshot()]);
+      }
+    } catch (e) {
+      this.leaveBatch(held);
+      throw e;
+    }
+    return held;
+  }
+
+  leaveBatch(held: ReadonlyArray<[MemoryStore, Fact[] | null]>): void {
+    for (let i = held.length - 1; i >= 0; i -= 1) {
+      const [store, previous] = held[i]!;
+      store.leaveSnapshot(previous);
+    }
+  }
+
   save(
     type: string,
     name: string,
@@ -565,7 +739,7 @@ export class Memory {
     const normalizedLinks = (links ?? []).map((link) => normalizeName(link));
     let result;
     try {
-      if (queries !== null) queriesMod.checkQueries(queries);
+      if (queries !== null) checkQueries(queries);
       // A SPELLING IS NOT A NAME (job65/#156): a name that had to be bent never lands ON
       // ANOTHER FACT. "Deploy Command" used to replace `deploy-command` silently; now, when
       // the bent name is a fact already, the answer is the duplicate nudge naming it and
@@ -617,18 +791,19 @@ export class Memory {
     }
     // The `save` event carries the keywords (#199 D5): read-repair restores them from it when a
     // 0.35.x runtime rewrites the file without the field. Best-effort (#123).
-    this.usage().append(result.name as string, 'save', this.store.now(), [...(keywords ?? [])]);
+    const { now } = this.store;
+    this.ledger().append(result.name as string, 'save', now(), [...(keywords ?? [])]);
     let tail = '';
     if (queries !== null) {
       try {
         const saved = result.name as string;
         const fact = this.store.lookup(saved, false, []);
-        const sha = queriesMod.factSha(fact !== null ? fact.source : null);
-        const side = queriesMod.sidecarPath(pyHome(), this.store.root);
-        queriesMod.writeEntries(side, new Map([[saved, queries.length > 0 ? [[...queries], sha] as const : null]]));
+        const sha = factSha(fact !== null ? fact.source : null);
+        const side = sidecarPath(pyHome(), this.store.root);
+        writeEntries(side, new Map([[saved, queries.length > 0 ? [[...queries], sha] as const : null]]));
       } catch (e) {
         if (!sidecarFailure(e)) throw e;
-        tail = ` (queries not written: ${queriesMod.WRITE_FAILED})`;
+        tail = ` (queries not written: ${WRITE_FAILED})`;
       }
     }
     return { reply: `saved '${result.name}'${note}${tail}`, status: 'saved' };
@@ -641,9 +816,13 @@ export class Memory {
    * seeded runs sent `k: 1`, and honouring it truncated recall to the single best-scoring
    * fact. The floor is the operator's configured default, not a constant, so a consumer who
    * really wants top-1 says so once at construction.
+   *
+   * `query` defaults to `null` as Python's does (#316 J103-A3, J102-C row 8): a `recall()` with
+   * no arguments is the `RECALL_NEEDS_QUERY_OR_FILE` refusal on both runtimes, where an untyped
+   * JS caller used to reach `pyStrip(undefined)`'s TypeError.
    */
   recall(
-    query: string | null,
+    query: string | null = null,
     k: number | null = null,
     minRatio = RECALL_MIN_SCORE_RATIO,
     includeArchived: boolean | null = null,
@@ -652,7 +831,7 @@ export class Memory {
   ): string {
     // `file` (#200): the server handler's three branches, in its order (the reference's `recall`).
     if (file !== null) return this.recallFile(file, k, query).reply;
-    if (query === null) throw new MemoryValidationError(recallFileMod.RECALL_NEEDS_QUERY_OR_FILE);
+    if (query === null) throw refusedByStore(RECALL_NEEDS_QUERY_OR_FILE);
     return this.recallOutcome(query, k, minRatio, true, includeArchived === true, null, null, outcome).reply;
   }
 
@@ -727,7 +906,7 @@ export class Memory {
     outcome: string | null = null,
   ): RecallOutcome {
     // `not 0.0 <= min_ratio <= 1.0`: NaN fails the same chain on both sides.
-    if (!(minRatio >= 0 && minRatio <= 1)) throw new MemoryValidationError(MIN_RATIO_RANGE);
+    if (!(minRatio >= 0 && minRatio <= 1)) throw refusedByStore(MIN_RATIO_RANGE);
     this.bindPendingSkills();
     const budget = k === null ? this.k : Math.max(k, this.k);
     const name = pyStrip(query);
@@ -780,10 +959,10 @@ export class Memory {
     if (via !== null) shown.push([via[0], via[1], false, via[2]]);
     if (fired !== null) shown.push([fired[0], fired[1], false, '']);
     return {
-      reply: lead + shown.map(([label, fact, old, tail]) => `${this.header(label, fact, old)}${tail}\n${fact.body}`).join('\n\n') + note,
+      reply: lead + shown.map(([label, fact, old, tail]) => `${this.header(label, fact, old)}${oneLine(tail)}\n${quoted(fact.body)}`).join('\n\n') + note,
       status: 'answered',
-      source: shown[0]![0].split(':', 1)[0]!,
-      headers: shown.map(([label, fact, old, tail]) => this.header(label, fact, old) + tail),
+      source: layerKind(shown[0]![0]),
+      headers: shown.map(([label, fact, old, tail]) => this.header(label, fact, old) + oneLine(tail)),
       via: via === null ? null : via[3],
       fired: fired === null ? null : (fired[1].name as string),
       ...counts,
@@ -805,10 +984,10 @@ export class Memory {
    * layer could not be read leaves no offer, and nothing fires.
    */
   private fire(query: string, shown: ReadonlySet<string>): [string, Fact] | null {
-    const at = this.layers.findIndex(([label]) => label === SKILL_LAYER);
+    const at = this.layerAt(SKILL_LAYER);
     if (at < 0 || this.offer === null || !triggersEnabled()) return null;
     const label = this.layers[at]![0];
-    const fact = SkillStore.fire(tokenizeLabel(frame(query)), shown, this.offer);
+    const fact = fireOn(query, shown, this.offer);
     return fact === null ? null : [label, fact];
   }
 
@@ -826,35 +1005,19 @@ export class Memory {
    */
   recallFile(file: string, k: number | null = null, query: string | null = null): RecallOutcome {
     this.bindPendingSkills();
-    const rf = recallFileMod;
     const budget = k === null ? this.k : Math.max(k, this.k);
-    const ignored = query === null ? '' : `\n${rf.QUERY_IGNORED}`;
+    const ignored = query === null ? '' : `\n${QUERY_IGNORED}`;
     const base = { budget, layers: this.layers.length, reached: 0, returned: 0, candidates: 0 };
     const said = (text: string): RecallOutcome => {
       const at = text.indexOf('\n');
       const reply = at < 0 ? text + ignored : text.slice(0, at) + ignored + text.slice(at);
       return { reply, status: 'none', source: null, unreadable: 0, lookup: null, skipped: [], headers: [], via: null, ...base };
     };
-    let cwd: string | null;
-    try {
-      cwd = process.cwd();
-    } catch {
-      cwd = null;
-    }
-    const repo = cwd === null ? null : findRepo(cwd);
-    if (repo === null) return said(rf.FILE_NOT_IN_REPO);
-    const home = pyHome();
-    const loaded = new TouchGraph(home, repo).load(this.layerStores());
-    const graph = loaded ?? { files: lsFiles(repo) ?? [], strong: {}, weak: {} };
-    const fs = new FileSet(graph.files.filter((f): f is string => typeof f === 'string'));
-    const want = rf.normalizeFile(file);
-    const found = fs.matches(want);
-    if (found.length === 0) return said(rf.fill(rf.FILE_UNKNOWN, { file: want }));
-    if (found.length > 1) return said(rf.ambiguous(want, found, fs));
-    const p = found[0]!;
-    const suffix = shortestSuffix(p, fs);
-    const history = rf.historyLine(repo, p, new TouchLog(home, repo.id).read(), suffix);
-    const names = rf.linkedNames(graph, p, utcNow());
+    // The repository, the touch graph and git: `fileLinks` (touch/recallfile.ts), moved there
+    // statement for statement (#316 G3 U4, J89-6).
+    const links = fileLinks(file, this.layerStores());
+    if (links.said !== null) return said(links.said);
+    const { history, names } = links;
     const shown: Array<[string, Fact]> = [];
     for (const n of names) {
       if (shown.length >= budget) break;
@@ -874,12 +1037,12 @@ export class Memory {
     }
     base.reached = this.layers.length;
     base.candidates = names.length;
-    if (shown.length === 0) return said(`${history}\n\n${rf.fill(rf.FILE_NO_FACTS, { suffix })}`);
+    if (shown.length === 0) return said(links.none);
     base.returned = shown.length;
     return {
       reply: history + ignored + '\n\n' + shown.map(([label, fact]) => this.format(label, fact)).join('\n\n'),
       status: 'answered',
-      source: shown[0]![0].split(':', 1)[0]!,
+      source: layerKind(shown[0]![0]),
       unreadable: 0,
       lookup: null,
       skipped: [],
@@ -955,7 +1118,7 @@ export class Memory {
     // Each layer's queries as tokenized rows (J72-30): from the derived cache beside the hot
     // index when it is the sidecar's, else from the sidecar itself.
     const home = pyHome();
-    const sides = this.layers.map(([, store]) => queriesMod.layerTerms(home, store.root));
+    const sides = this.layers.map((layer) => layerTerms(home, layer[1].root));
     const everyRow = sides.some((side) => side.size > 0);
     const q = queryTerms(head === null ? query : head);
     const stores: LayerStore[] = [];
@@ -992,7 +1155,7 @@ export class Memory {
           pools.push(pool);
         }
         // the walk just read every SKILL.md: `fire` reuses it (#302)
-        if (store instanceof SkillStore) this.offer = store.offer();
+        if (isSkillStore(store)) this.offer = store.offer();
       } catch (e) {
         if (!readable(e)) throw e;
         if (writable) throw e; // the project layer failing is a real error, as in v1
@@ -1019,14 +1182,16 @@ export class Memory {
         return emptyPool();
       }
     };
-    const ledger = this.usage();
-    const now = this.store.now();
+    const ledger = this.ledger();
+    const { now: clock } = this.store;
+    const now = clock();
     let scorer: Scorer = BM25F;
-    let rows: ((i: number, p: Pool) => Array<queriesMod.Row | null>) | null = null;
+    let rows: ((i: number, p: Pool) => Array<Row | null>) | null = null;
     if (everyRow) {
       scorer = new QueryScorer(query);
-      rows = (i, p) => p.names.map((n) => sides[i]!.get(n) ?? null);
+      rows = (i: number, p: Pool) => p.names.map((n) => sides[i]!.get(n) ?? null);
     }
+    const weights = context === null ? null : contextWeights(context);
     const hits = pickHits(
       stores,
       pools,
@@ -1036,14 +1201,15 @@ export class Memory {
       () => ledger.weights(now),
       repool,
       true,
-      context?.weights ?? null,
+      weights,
       scorer,
       rows,
     );
     const skipped: SkippedInLayer[] = [];
-    this.layers.forEach(([label], i) => {
+    for (let i = 0; i < this.layers.length; i += 1) {
+      const label = this.layers[i]![0];
       for (const s of left[i]!) skipped.push({ layer: label, ...s });
-    });
+    }
     const picked = hits.map(([i, fact]): [string, Fact] => [this.layers[i]![0], fact]);
     return { picked, reached, unreadable, candidates, skipped };
   }
@@ -1054,15 +1220,18 @@ export class Memory {
    * layer. The reference's `usage`; private here so the published `.d.ts` names no
    * `UsageLedger` (job66/#144: its types reach `Buffer`).
    */
-  private usage(): UsageLedger {
+  private ledger(): UsageLedger {
+    const make = this.factories.makeLedger;
+    if (make !== undefined) return make(homedir(), this.layers[0]![1].root) as UsageLedger;
     return new UsageLedger(homedir(), this.layers[0]![1].root);
   }
 
   /** One `kind` event per fact, best-effort (#123). */
   private use(facts: readonly Fact[], kind: 'recall_hit' | 'body_read'): void {
-    const ledger = this.usage();
-    const now = this.store.now();
-    for (const fact of facts) if (typeof fact.name === 'string') ledger.append(fact.name, kind, now);
+    const ledger = this.ledger();
+    const { now: clock } = this.store;
+    const now = clock();
+    ledger.appendUses(facts.map((fact) => fact.name).filter((name) => typeof name === 'string'), kind, now);
   }
 
   /**
@@ -1073,9 +1242,12 @@ export class Memory {
   private repair(picked: ReadonlyArray<readonly [string, Fact]>): void {
     const writable = new Map<string, MemoryStore>();
     for (const [label, store, w] of this.layers) if (w && store instanceof MemoryStore) writable.set(label, store);
-    if (!picked.some(([label]) => writable.has(label))) return;
-    const ledger = this.usage();
-    const now = this.store.now();
+    // The ledger is made for a fact `MemoryStore.repair` may write only: one with an old stamp, or
+    // without keywords, which the ledger may hold.
+    if (!picked.some(([label, fact]) => writable.has(label) && (fact.last_recalled !== null || !fact.keywords?.length))) return;
+    const ledger = this.ledger();
+    const { now: clock } = this.store;
+    const now = clock();
     for (const [label, fact] of picked) {
       const store = writable.get(label);
       try {
@@ -1088,7 +1260,7 @@ export class Memory {
 
   /** `[path, lines, skipped]` of this memory's usage ledger, for `bantamkit_status`. */
   usageCensus(): [path: string, lines: number, skipped: number] {
-    const ledger = this.usage();
+    const ledger = this.ledger();
     const [lines, skipped] = ledger.census();
     return [ledger.path, lines, skipped];
   }
@@ -1103,11 +1275,12 @@ export class Memory {
     engine = 'v2',
     native: string | null = null,
     skills: readonly string[] | null = null,
+    factories: MemoryFactories = {},
   ): Memory {
-    if (engine !== 'v2') throw new Error(`unknown engine: ${JSON.stringify(engine)}`);
-    const mem = new Memory(project);
+    if (engine !== 'v2') throw new Error(unknownEngine(engine));
+    const mem = new Memory(project, { factories });
     mem.showLayers = true;
-    mem.layers.push(['profile', new MemoryStore(profile, { k: mem.k, create: false }), false]);
+    mem.layers.push(['profile', newStore(factories, profile, { k: mem.k, create: false }), false]);
     mem.addSkills(skills ?? []);
     mem.addNative(native);
     return mem;
@@ -1137,7 +1310,8 @@ export class Memory {
   private namedFacts(): Array<[number, string, LayerStore, string[]]> {
     const out: Array<[number, string, LayerStore, string[]]> = [];
     const seen = new Set<string>();
-    this.layers.forEach(([label, store, writable], i) => {
+    for (let i = 0; i < this.layers.length; i += 1) {
+      const [label, store, writable] = this.layers[i]!;
       let names: string[];
       try {
         const pool = isReadOnly(store) ? store.pool([], [], new Set(seen)) : store.pool([], []);
@@ -1145,11 +1319,11 @@ export class Memory {
       } catch (e) {
         if (!(e instanceof BantamError || e instanceof PyOSError || e instanceof PyUnicodeDecodeError)) throw e;
         if (writable) throw e;
-        return;
+        continue;
       }
       for (const n of names) seen.add(n);
       out.push([i, label, store, names]);
-    });
+    }
     return out;
   }
 
@@ -1158,7 +1332,7 @@ export class Memory {
     const home = pyHome();
     const out: Array<[number, string]> = [];
     for (const [i, , store, names] of walk) {
-      const side = queriesMod.readSidecar(queriesMod.sidecarPath(home, store.root));
+      const side = readSidecar(sidecarPath(home, store.root));
       for (const n of names) if (!side.has(n)) out.push([i, n]);
     }
     return out;
@@ -1181,7 +1355,7 @@ export class Memory {
    * writing theirs. A name whose fact cannot be read is passed over and is not counted in
    * `remaining`. The reference's `queries_missing`.
    */
-  queriesMissing(limit: number = queriesMod.LIST_LIMIT): Record<string, unknown> {
+  queriesMissing(limit: number = LIST_LIMIT): Record<string, unknown> {
     this.bindPendingSkills();
     const missing = this.missingOf(this.namedFacts());
     let remaining = missing.length;
@@ -1198,7 +1372,7 @@ export class Memory {
         layer: label,
         name,
         description: pyText(fact.description),
-        body: Array.from(pyText(fact.body)).slice(0, queriesMod.BODY_EXCERPT).join(''),
+        body: [...pyText(fact.body)].slice(0, BODY_EXCERPT).join(''),
       });
     }
     return { result: 'missing', facts, remaining, instructions: loadSkill('memory-queries') };
@@ -1259,21 +1433,21 @@ export class Memory {
       }
       let queries: string[];
       try {
-        queries = queriesMod.checkQueries(obj['queries']);
+        queries = checkQueries(obj['queries']);
       } catch (e) {
         if (e instanceof MemoryValidationError) return refused(`facts[${i}]: ${e.message}`);
         throw e;
       }
       if (!plan.has(at)) plan.set(at, new Map());
-      plan.get(at)!.set(name, queries.length > 0 ? [[...queries], queriesMod.factSha(fact.source)] : null);
+      plan.get(at)!.set(name, queries.length > 0 ? [[...queries], factSha(fact.source)] : null);
     }
     const home = pyHome();
     for (const [at, entries] of plan) {
       try {
-        queriesMod.writeEntries(queriesMod.sidecarPath(home, this.layers[at]![1].root), entries);
+        writeEntries(sidecarPath(home, this.layers[at]![1].root), entries);
       } catch (e) {
-        if (!(e instanceof queriesMod.SidecarWriteError || e instanceof PyOSError)) throw e;
-        return refused(queriesMod.WRITE_FAILED);
+        if (!(e instanceof SidecarWriteError || e instanceof PyOSError)) throw e;
+        return refused(WRITE_FAILED);
       }
     }
     const remaining = this.missingOf(this.namedFacts()).length;
@@ -1347,7 +1521,7 @@ export class Memory {
         return {
           reply: this.format(label, fact) + skippedNote(skipped),
           status: 'answered',
-          source: label.split(':', 1)[0]!,
+          source: layerKind(label),
           budget,
           layers: this.layers.length,
           reached,
@@ -1388,20 +1562,23 @@ export class Memory {
    */
   compactOutcome(reserve: number | null = null): CompactOutcome {
     const result = this.store.compact(reserve);
+    // Read into a local: `archived` is also `MemoryStore`'s method name, and crabpot reads a
+    // property by that name only off a destructure (#316 G3 U4, J89-6).
+    const { archived } = result;
     let reply: string;
     let status: string;
-    if (result.archived.length === 0) {
+    if (archived.length === 0) {
       reply =
         `nothing archived: the index is ${result.indexAfter} bytes against a ` +
         `${result.budget}-byte budget, already at or under the ` +
         `${result.target}-byte compaction target.`;
       status = 'nothing-archived';
     } else {
-      const lost = result.archived
-        .map((fact) => `- ${fact.name} (${fact.type}) — ${fact.description}`)
+      const lost = archived
+        .map((fact) => oneLine(`- ${fact.name} (${fact.type}) — ${fact.description}`))
         .join('\n');
       reply =
-        `archived ${result.archived.length} memories; the index went from ` +
+        `archived ${archived.length} memories; the index went from ` +
         `${result.indexBefore} to ${result.indexAfter} bytes against a ` +
         `${result.budget}-byte budget, leaving ${result.headroom} bytes of headroom. ` +
         `These moved to ${result.archiveDir} and are NOT deleted — they can be ` +
@@ -1411,7 +1588,7 @@ export class Memory {
     return {
       reply,
       status,
-      archived: result.archived.length,
+      archived: archived.length,
       indexBefore: result.indexBefore,
       indexAfter: result.indexAfter,
       budget: result.budget,
@@ -1461,7 +1638,7 @@ export class Memory {
         result: null,
       };
     }
-    const result = runDream(this.store, profile as MemoryStore, dryRun);
+    const result = dream(this.store, profile as MemoryStore, dryRun);
     let status: string;
     if (result.overBudget) status = 'refused-budget';
     else if (result.changes === 0) status = 'nothing-to-consolidate';
@@ -1497,7 +1674,12 @@ export class Memory {
    */
   private static dreamReply(status: string, result: DreamResult): string {
     const lines: string[] = [];
-    if (status === 'nothing-to-consolidate') {
+    if (status === 'nothing-to-consolidate' && result.refused.length > 0) {
+      lines.push(
+        `nothing was consolidated: ${result.refused.length} fact(s) of ${result.projectRoot} and ` +
+          `${result.profileRoot} were left alone, each named below with the reason.`,
+      );
+    } else if (status === 'nothing-to-consolidate') {
       lines.push(
         `nothing to consolidate: ${result.projectRoot} and ${result.profileRoot} ` +
           'hold no fact under the same name, and no project fact carries a relative ' +
@@ -1522,6 +1704,12 @@ export class Memory {
           `bytes, ${merge.blocksAdded} block(s) kept from the ${merge.consumedLayer} ` +
           `copy, survivor in ${merge.survivorLayer}`,
       );
+      if (merge.kind === 'diverged') {
+        lines.push(
+          `- ${pyText(merge.name)} leaves the profile store, so it answers in no other project; what stays is the ` +
+            "project's text with what the profile copy adds. If this store came with a repository, read that text first",
+        );
+      }
     }
     for (const record of result.superseded) {
       lines.push(
@@ -1574,7 +1762,7 @@ export class Memory {
         'approximately no prompt bytes. What it buys is one copy of a ruling instead ' +
         'of two that can diverge.',
     );
-    return lines.join('\n');
+    return lines.map((line) => oneLine(line)).join('\n');
   }
 
   /**
@@ -1700,9 +1888,9 @@ export class Memory {
    * `Path.home()` may itself be a symlink; a comparison that missed on a symlink would put
    * the harmful advice back exactly where it does damage.
    */
-  private static isProfileStore(root: string): boolean {
+  private static isProfileStore(root: string, factories: MemoryFactories = {}): boolean {
     try {
-      return pyResolve(root) === pyResolve(profileStore());
+      return pyResolve(root) === pyResolve(profileRootOf(factories));
     } catch {
       return false; // `except (OSError, RuntimeError)` — a symlink loop lands here too
     }
@@ -1719,7 +1907,7 @@ export class Memory {
   private walkAscended(): boolean {
     const binding = this.binding;
     if (binding === null || binding.searchedFrom === null) return false;
-    return binding.path !== pyJoin(binding.searchedFrom, ...PROJECT_STORE);
+    return binding.path !== pyJoin(binding.searchedFrom, ...STORE_PARTS);
   }
 
   /**
@@ -1764,7 +1952,7 @@ export class Memory {
     const remedy =
       'That is a binding, not a search result — if your facts are in another ' +
       `store, set ${MEMORY_DIR_ENV} to its absolute path and restart`;
-    if (Memory.isProfileStore(root)) {
+    if (Memory.isProfileStore(root, this.factories)) {
       // The store bound here IS the profile layer, which every project with no store of its
       // own also binds. "Save a memory to start this one" would therefore start a store that
       // answers for all of them.
@@ -1786,10 +1974,10 @@ export class Memory {
     // An archived hit (`includeArchived`, #204) carries `[archived] ` before its name.
     const tag = this.showLayers ? `[${label}] ` : '';
     const old = archived ? '[archived] ' : '';
-    return `${tag}${old}[${pyText(fact.name)}] (${pyText(fact.type)}) ${pyText(fact.description)}`;
+    return oneLine(`${tag}${old}[${pyText(fact.name)}] (${pyText(fact.type)}) ${pyText(fact.description)}`);
   }
 
   private format(label: string, fact: Fact, archived = false): string {
-    return `${this.header(label, fact, archived)}\n${fact.body}`;
+    return `${this.header(label, fact, archived)}\n${quoted(fact.body)}`;
   }
 }

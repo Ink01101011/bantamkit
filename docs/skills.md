@@ -32,8 +32,15 @@ Two sources, each turned into **pieces of work**:
 
 | Source | A piece of work | Success |
 |---|---|---|
-| shiftwork | one unit's LAST clock-out in a job's ledger, live (`.shiftwork/checkpoint[-<job>].json` + `.log.jsonl`) or archived by Retention (`.shiftwork/archive/<job>.json.gz`) | `status: done`; `blocked` is a failure; `dropped` and `in_progress` are neither |
+| shiftwork (the source keeps this name) | one unit's LAST run in a workflow job (`.workflow/jobs/<id>.json`, or archived in `.workflow/archive/`), or its last clock-out in a Shiftwork ledger (`.shiftwork/checkpoint[-<job>].json` + `.log.jsonl`, or `.shiftwork/archive/`); for a unit in both, the later run counts | verdict `done`, or `needs-review` once the unit is done; `blocked`, `rework` and `escalate` are failures; `partial` and a dropped unit are neither. In a Shiftwork ledger: `status: done`, `blocked` a failure |
 | sessions (Claude Code only) | one user turn in a transcript under `~/.claude/projects` (the 30 days before the run): a user prompt up to the next one, holding at least one tool call | a `git commit` that did not fail, the LAST test run of the turn passing, or the next prompt not being a correction |
+
+**Only work done on this machine counts.** A job file is a file of a repository, so it says what was
+done, not where. When `workflow_complete` records a run, the server writes one line with two hashes
+to `~/.bantamkit/skill-work.jsonl`: one of the unit's id, time, title, brief and outcome, one of
+the same without the brief. The miner takes a unit whose hash is there. A unit whose brief changed
+or went since then counts by its title alone. A unit that ended on another machine, or before this
+file existed (every Shiftwork ledger), is not counted; a skill already installed stays.
 
 The shiftwork repos read are the cwd's repository and every repository a session in the window
 ran in. Outside Claude Code (no `~/.claude`), shiftwork is the only source.
@@ -93,7 +100,7 @@ the two runtimes cannot split on a boundary.
 | | Shiftwork | Sessions |
 |---|---|---|
 | Proposed (X1) | ≥ 3 successful members | ≥ 5 successful members |
-| Eligible for automatic install (twice the bar) | ≥ 6 | ≥ 10 |
+| Eligible for automatic install (twice the bar) | never: a person says yes | ≥ 10 |
 
 Only successful members count; failed ones are kept as Pitfalls evidence. A tool-name n-gram in at
 least half of the successful members is a recurring step. **Level (X3):** one repository across
@@ -111,6 +118,7 @@ to delete.
 |---|---|
 | `skill-proposals.json` | one record per cluster: evidence (ids, prompts, tools, paths, commits, signals), keywords, steps, pitfalls, level, status (`new`, `pending`, `drafted`, `installed`, `rejected`, `failed`), the stored draft, and the miner's run (`ts`, `ms`, `error`) |
 | `skill-miner-cache.json` | per transcript: size, mtime, the offset read to and the pieces found, so a warm run reads only appended bytes |
+| `skill-work.jsonl` | one line per unit that ended a run on this machine: a time and two hashes, never a text |
 | `skill-drafts.jsonl` | one line per draft attempt: drafter, verdict, gate reasons, unreachable drafters. Never the draft text |
 | `skills-state.json` | the installed skills: level, path, hash, versions and their counts, probation, promotion, a pending change, plus `events` (the newest 32) and `surfaced` (what the SessionStart line has shown) |
 | `skill-backups/<name>/<stamp>/` | a copy of a skill directory before each change bantamkit makes; undo restores the newest |
@@ -138,8 +146,8 @@ after #205's audit and under the same switch (`BANTAMKIT_SKILL_AUDIT`):
 2. **Draft** one cluster, only when an endpoint is configured AND `BANTAMKIT_SKILL_AUTO` is on:
    the best auto-eligible one (most successes, then the oldest).
 3. **Install** at most one (`BANTAMKIT_SKILL_AUTO` on only; see *Installing*).
-4. **Triggers** (#301): add `bantamkit-triggers` to an installed skill that has none (see
-   *Trigger phrases*). Not gated by `BANTAMKIT_SKILL_AUTO`.
+4. **Triggers** (#301): add `bantamkit-triggers` to an installed skill that has none and whose
+   cluster is of sessions (see *Trigger phrases*). Not gated by `BANTAMKIT_SKILL_AUTO`.
 5. **Probation**: remove an unused automatic install whose 30 days are up.
 6. **Count** each live version's uses, successes, injections and false fires.
 7. **Promote** a skill used 3 times in 30 days (`BANTAMKIT_SKILL_AUTO` on only; see *Promotion*).
@@ -182,8 +190,9 @@ level.
 
 ## Installing (X6), probation and undo
 
-**Automatic install** (only with `BANTAMKIT_SKILL_AUTO` on) needs twice the bar and a draft that
-passed the gate. Caps: at most **1** automatic install a UTC day and at most **5** live automatic
+**Automatic install** (only with `BANTAMKIT_SKILL_AUTO` on) needs twice the bar, a cluster of the
+user's own sessions and a draft that passed the gate. The title and the brief of a job unit are
+text of a repository, so a cluster of units is drafted and installed only when a person approves it. Caps: at most **1** automatic install a UTC day and at most **5** live automatic
 installs. An automatic install is on **probation for 30 days**: a skill with no use by then is
 removed — but only when its file still matches `bantamkit-sha256`. An edited one is never
 deleted; its removal is proposed to you instead. Every install is written in a temporary
@@ -332,7 +341,8 @@ next write tries again.
 
 **Automatic promotion follows `BANTAMKIT_SKILL_AUTO`** (orchestrator ruling 2026-10-28,
 implemented by job73 C15): with the switch off (the default) the daily run promotes nothing and
-records nothing as refused, and `skill_propose promote <name>` still promotes on request.
+records nothing as refused, and `skill_propose promote <name>` still promotes on request. A skill
+in a project whose `SKILL.md` is not the text bantamkit wrote there is promoted on request only.
 
 ### Approve promotes (#301)
 
@@ -367,7 +377,8 @@ promotion. `undo`, `demote`, probation and the daily promotion step are unchange
 | One covers two clusters (#247) | the skill's evidence ids (`bantamkit-evidence`) fall, as the miner clustered them that day, into two clusters in each of which they alone hold that cluster's own X1 bar of successful pieces (3 shiftwork, 5 session) | a split proposed |
 
 - **Low risk, applied automatically when `BANTAMKIT_SKILL_AUTO` is on:** keyword and description
-  tuning, and a new Pitfalls line. The deterministic parts and the drafter's description become
+  tuning, and a new Pitfalls line, when the skill's cluster and the evidence are of sessions. A
+  change that comes from job units is a proposal. The deterministic parts and the drafter's description become
   ONE gated version per run. With no drafter reachable, a tune waits (`waits on a drafter`) until
   `skill_propose approve <name>` drafts it.
 - **With the switch off (the default)** the same change becomes a proposal that waits on you, and
@@ -403,17 +414,17 @@ promotion. `undo`, `demote`, probation and the daily promotion step are unchange
   number, the rule a rejected proposal follows. A split that fails part-way leaves every
   cluster record as it was before the approve. A split or merge is reported only when it was
   stored: a change proposed for the same skill earlier in the run keeps the one slot.
-- **Shiftwork units (#266):** a unit clocked out with `agent_id` (the Agent result's `agentId`,
-  `docs/shiftwork.md`) is attributed to the skills used inside it. The hook stamps every touch-log
+- **Job units (#266):** a unit completed with `usage.agent_id` (the Agent result's `agentId`; in a
+  Shiftwork ledger, a clock-out's `agent_id`) is attributed to the skills used inside it. The hook stamps every touch-log
   `use` row fired in that subagent with the same `agent_id`, and a use whose `agent_id` exactly
-  ONE unit's counting clock-out names is the unit's: it counts as a success when the unit is
-  `done` (not by the session's turn, which is the orchestrator's); a `blocked` unit with a history
-  outcome gives a `## Pitfalls` line citing `[<job>/<unit>]` and the `## Steps` proposal a
+  ONE unit's counting run names is the unit's: it counts as a success when the unit is
+  `done` (not by the session's turn, which is the orchestrator's); a failed unit with notes
+  gives a `## Pitfalls` line citing `[<job>/<unit>]` and the `## Steps` proposal a
   correction gives; and a unit in the skill's evidence that named its subagent and never used the
   skill is a miss (no injection can reach a unit: UserPromptSubmit does not fire in a subagent).
   An id two units name is nobody's, and such a use keeps the session rule. X4 holds: `agent_id` is
   an identifier the host assigns, and no tool result is read for it.
-- **Not implemented:** a unit clocked out without `agent_id` (every unit before #266, and one run
+- **Not implemented:** a unit recorded without `agent_id` (every unit before #266, and one run
   inline) stays unattributed, and `Used, succeeded, different steps` never fires for a unit,
   whose piece carries no tool names; the subagent transcripts stay out of the miner (R3).
 - **Known limit:** most skills are used rarely, so one improve-and-judge cycle can take weeks.
@@ -426,7 +437,7 @@ An MCP prompt, in Claude Code `/mcp__bantamkit__skill_propose [action] [target] 
 | Action | Target | What it does |
 |---|---|---|
 | `list` (default) | — | the pending proposals (id, source, successes against the bar, level, keywords, steps, pitfalls, evidence ids), the changes waiting on you (with their diff), the skills waiting on a drafter, and the installed skills (version, auto or approved, level, probation end, promotion) |
-| `approve` | a proposal id | drafts it if needed (sampling → endpoint → host agent), gates it, installs it at its level or at `level`, and promotes it to a native link (#301; `not promoted: <reason>` when refused). With the host agent, the answer names `~/.bantamkit/skill-handoff/<id>/SKILL.md`; write the file there and approve again. On a host with no `.claude` the stamped file is printed for you to place |
+| `approve` | a proposal id | drafts it if needed (sampling → endpoint → host agent), gates it, installs it at its level or at `level`, and promotes it to a native link (#301; `not promoted: <reason>` when refused). With the host agent, the answer names `~/.bantamkit/skill-handoff/<id>/SKILL.md`; write the file there and approve again. A cluster whose skill is already installed is refused: `undo` it first. On a host with no `.claude` the stamped file is printed for you to place |
 | `approve` | a skill name | applies the change waiting on it (a removal, a new text, or a tune that waited on a drafter) |
 | `reject` | an id or a name | rejects a proposal (not offered again until its cluster doubles) or a waiting change |
 | `undo` | a skill name | demotes a promoted skill; otherwise restores the newest backup |
@@ -454,7 +465,7 @@ A refusal is a sentence in the answer, never an RPC error.
 | Variable | Default | Off / unset means |
 |---|---|---|
 | `BANTAMKIT_SKILL_AUDIT` | on | no daily miner (and no audit), no SessionStart skills line. The command still works |
-| `BANTAMKIT_SKILL_AUTO` | **off** in 0.37.0; `on`, `1`, `true`, `yes` (any case) opt in, any other value is off | no automatic draft, install, edit or promotion. Mining, proposals, the command, the waiting tunes, probation of earlier automatic installs, the judge and rollback all still run |
+| `BANTAMKIT_SKILL_AUTO` | **off**; `on`, `1`, `true`, `yes` (any case) opt in, any other value is off | no automatic draft, install, edit or promotion. Mining, proposals, the command, the waiting tunes, probation of earlier automatic installs, the judge and rollback all still run |
 | `BANTAMKIT_LLM_URL`, `BANTAMKIT_LLM_MODEL` | unset | no endpoint drafter |
 | `BANTAMKIT_SKILL_TRIGGERS` | **off** (`TRIGGERS_DEFAULT`; the #301 ship bar did not pass); `on`, `1`, `true`, `yes` (any case) turn it on, any other value is off | no `[skill]` line fired on a trigger phrase. Mining and stamping triggers and the daily backfill still run |
 | `BANTAMKIT_SKILL_BUDGET` | 8192 | the promotion budget in bytes; a value that is not 1–15 digits falls back to 8192 |

@@ -14,6 +14,8 @@ import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { elsewhere, programEnv } from './gitsafe.js';
+
 /** The npm package this install would upgrade. Divergent by construction (`DISTRIBUTION`). */
 export const PACKAGE = 'bantamkit-mcp';
 
@@ -41,24 +43,8 @@ export function keptManifest(prefix: string = keptPrefix()): string {
   return join(prefix, 'node_modules', PACKAGE, 'package.json');
 }
 
-/**
- * `shlex.join`: `shlex.quote` each word and space them.
- *
- * Hand-rolled from CPython's own rule — `_find_unsafe = re.compile(r'[^\w@%+=:,./-]', re.ASCII)`
- * — because the rendered command is printed to the operator by `UPDATING`, by `COMMAND_FAILED`
- * and by the `local-file` route, and a prefix path with a space in it is the normal case on
- * macOS and on Windows. Single quotes, with an embedded `'` closed and reopened the way
- * `shlex.quote` does it, so the line can be pasted back into a shell unchanged.
- */
-export function shlexJoin(command: readonly string[]): string {
-  return command
-    .map((word) => {
-      if (word === '') return "''";
-      if (/^[\w@%+=:,./-]+$/.test(word)) return word;
-      return `'${word.replace(/'/g, `'"'"'`)}'`;
-    })
-    .join(' ');
-}
+/** The one quoting rule of both runtimes. */
+export { shlexJoin } from './shellwords.js';
 
 /**
  * Run the installer, capture what it said, return both.
@@ -102,8 +88,10 @@ export interface Spawned {
  * One argv, spawned and captured, with the Windows shim handling `runInstaller` established
  * (J65-19 moved it here so `--update`'s version check could spawn npm through the same rule).
  *
- * `timeoutMs` is `spawnSync`'s own deadline: the child is killed when it passes, and the result
- * carries an `error` whose `code` is `ETIMEDOUT` — the one fact `selfupdate.fetchIndex` turns
+ * `timeoutMs` is `spawnSync`'s own deadline: the child is killed when it passes.
+ * Runs in `elsewhere()` with `programEnv()`: every tree it is asked about is named by its path.
+ *
+ * The result of a deadline that passed carries an `error` whose `code` is `ETIMEDOUT` — the one fact `selfupdate.fetchIndex` turns
  * into its timeout refusal. No deadline when it is omitted, which is what an installer gets.
  */
 export function spawnCommand(command: readonly string[], timeoutMs?: number): Spawned {
@@ -111,6 +99,8 @@ export function spawnCommand(command: readonly string[], timeoutMs?: number): Sp
   const win = process.platform === 'win32';
   const quoted = win ? args.map((a) => (/[\s"^&|<>]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)) : args;
   const done = spawnSync(program ?? '', quoted, {
+    cwd: elsewhere(),
+    env: programEnv(),
     encoding: 'utf8',
     shell: win,
     ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
@@ -124,59 +114,8 @@ export function spawnCommand(command: readonly string[], timeoutMs?: number): Sp
 }
 
 /**
- * The dotted-version order `--update` compares with, moved here from `selfupdate.ts` in J51-9a
- * so `--install` can refuse to lower a kept install without importing that module. Moved, not
- * copied: there is one comparator, and `selfupdate.ts` re-exports it.
+ * The dotted-version order, moved here from `selfupdate.ts` in J51-9a so `--install` could refuse
+ * to lower a kept install without importing that module, and on to `versioncmp.ts` in J97-2
+ * (#316 G9) so it can be compiled to Python. Re-exported, not copied: there is one comparator.
  */
-type Part = readonly [number, number, string];
-
-/**
- * A dotted version as something orderable, deterministically, without claiming PEP 440.
- *
- * THE REFERENCE'S RULE, REPRODUCED EXACTLY, INCLUDING THE PART THAT IS WRONG. Split on `.`; a
- * component that is all digits sorts as a NUMBER, anything else sorts as a STRING after every
- * number in that position. So `0.9.0 < 0.10.0` — the thing a plain string compare gets wrong,
- * and the reason this exists — and `0.31.0 < 0.31.0rc1`, which is WRONG BY SEMVER AND BY PEP
- * 440 and is kept anyway.
- *
- * A CORRECT COMPARISON HERE WOULD BE A DIVERGENCE, NOT AN IMPROVEMENT. `_version_key`'s
- * docstring in the reference gives the reason: bantamkit has never published a prerelease to
- * either registry, and implementing PEP 440 there in order to reproduce it here would be a
- * second, larger thing to keep byte-identical in service of a case neither index can currently
- * return. What matters is that both runtimes are wrong in the SAME direction, which a
- * conformance case can pin and a reader can check. If a prerelease is ever published, this is
- * the function to fix — in both runtimes, in one job.
- *
- * `/^\d+$/` is ASCII-only, where CPython's `str.isdigit()` is not. That narrowing is the safe
- * direction: the strings `str.isdigit()` accepts and `int()` then REFUSES (superscripts, for
- * one) raise in the reference and sort as strings here, and no registry can answer with one.
- */
-function versionKey(version: string): Part[] {
-  return version.split('.').map((part): Part => (/^\d+$/.test(part) ? [0, Number(part), ''] : [1, 0, part]));
-}
-
-const PAD: Part = [0, 0, ''];
-
-function comparePart(left: Part, right: Part): number {
-  if (left[0] !== right[0]) return left[0] < right[0] ? -1 : 1;
-  if (left[1] !== right[1]) return left[1] < right[1] ? -1 : 1;
-  if (left[2] === right[2]) return 0;
-  return left[2] < right[2] ? -1 : 1;
-}
-
-/**
- * -1 when the index is ahead, 0 when they agree, 1 when the installed version is ahead.
- *
- * The shorter of the two is padded with numeric zeros, so `0.30` and `0.30.0` agree — which is
- * what a person means by them and what both registries would print for one release.
- */
-export function compareVersions(installed: string, latest: string): number {
-  const left = versionKey(installed);
-  const right = versionKey(latest);
-  const width = Math.max(left.length, right.length);
-  for (let i = 0; i < width; i += 1) {
-    const order = comparePart(left[i] ?? PAD, right[i] ?? PAD);
-    if (order !== 0) return order;
-  }
-  return 0;
-}
+export { compareVersions } from './versioncmp.js';

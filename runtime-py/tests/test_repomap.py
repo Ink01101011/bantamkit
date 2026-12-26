@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -205,6 +206,13 @@ def test_references_skip_short_names_and_comment_text():
     assert "unlikelycommentword" not in found
     assert "ab" not in found and "cd" not in found
 
+
+def test_reference_names_read_the_ascii_identifier_class_with_dollar():
+    # J96-3: `referenceNames` reads names with the `NAME_RUN` regex now (it was the `nameAt`
+    # loop), so the class is pinned here: `$` and `_` start and continue a name, a digit only
+    # continues one, and a non-ASCII letter ends it (the scanner's declared ASCII limit).
+    found = reference_names("$yz = a9b + 9abc + _q1 + caf\u00e9x + \U0001F414abc + x$y$", "ecma")
+    assert found == {"$yz", "a9b", "abc", "_q1", "caf", "x$y$"}
 
 # --------------------------------------------------------------------------------------
 # build_graph
@@ -575,17 +583,33 @@ def test_no_float_summation_or_rounding_in_the_source():
     # loop), and `round()` is banker's here and half-up there. Neither difference shows up
     # in any output this suite can compare, so nothing but reading the source catches a
     # reintroduction.
-    source = (REPO / "runtime-py" / "src" / "bantamkit" / "repomap.py").read_text(encoding="utf-8")
-    start = source.index("def pagerank(")
-    loop = source[start : source.index("\ndef ", start + 1)]
-    body = loop.split('"""')[2]
-    body = "\n".join(
-        line for line in body.split("\n") if not line.lstrip().startswith(("#", "*", "-"))
+    #
+    # Since #316 G8 (J96-3) `repomap.py` is a shim and the rank is the module crabpot compiles
+    # from `repomap.ts`, so the guard reads the code that runs: both generated bodies (the
+    # typed variant and the generic one) and the shim's `pagerank` wrapper.
+    generated = (REPO / "runtime-py" / "src" / "bantamkit" / "_generated" / "repomap.py").read_text(
+        encoding="utf-8"
     )
-    assert "sum(" not in body, "float accumulation in pagerank must be a written-out loop"
-    assert "round(" not in body, "round() disagrees between CPython and JS"
-    assert "fsum" not in body, "math.fsum has no JS counterpart at all"
-    assert "**" not in body, "no exponentiation: CPython and JS disagree on its edge cases"
+    shim = (REPO / "runtime-py" / "src" / "bantamkit" / "repomap.py").read_text(encoding="utf-8")
+    bodies = []
+    heads = (
+        (generated, "def _pagerank__typed("),
+        (generated, "def pagerank("),
+        (shim, "def pagerank("),
+    )
+    for source, head in heads:
+        start = source.index(head)
+        end = source.find("\ndef ", start + 1)
+        bodies.append(source[start : end if end != -1 else len(source)])
+    assert len(bodies) == 3 and all("damping" in b for b in bodies)
+    for loop in bodies:
+        body = "\n".join(
+            line for line in loop.split("\n") if not line.lstrip().startswith(("#", "*", "-"))
+        )
+        assert "sum(" not in body, "float accumulation in pagerank must be a written-out loop"
+        assert "round(" not in body, "round() disagrees between CPython and JS"
+        assert "fsum" not in body, "math.fsum has no JS counterpart at all"
+        assert "**" not in body, "no exponentiation: CPython and JS disagree on its edge cases"
 
 
 def test_the_map_is_byte_stable_across_runs(tmp_path):
@@ -633,6 +657,77 @@ def test_the_walk_does_not_follow_a_directory_symlink(tmp_path):
     assert walk_sources(tmp_path) == ["real/a.py"]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Win32 collapses `link\\..` lexically before the OS sees the link (as the Node twin "
+    "and the repomap_j96 block, which skip win32)",
+)
+def test_a_dotdot_after_a_directory_symlink_is_left_to_the_os(tmp_path):
+    # The G8 ruling of 2026-12-10 ("Python, OS path semantics"): the walk, a root and a `files`
+    # entry ask the OS, which reads the parent of the link's TARGET; an absolute `files` entry
+    # is read and labelled as given. Node answers the same since J98-3 (`pyJoin`).
+    (tmp_path / "real").mkdir()
+    (tmp_path / "other").mkdir()
+    (tmp_path / "real" / "a.py").write_text("def alpha():\n  pass\n", encoding="utf-8")
+    (tmp_path / "other" / "c.py").write_text("def gamma():\n  alpha()\n", encoding="utf-8")
+    (tmp_path / "top.py").write_text("def top():\n  pass\n", encoding="utf-8")
+    try:
+        os.symlink("../real", tmp_path / "other" / "link", target_is_directory=True)
+    except (OSError, NotImplementedError):  # pragma: no cover - unprivileged Windows
+        pytest.skip("this host does not allow creating a directory symlink")
+    assert walk_sources(f"{tmp_path}/other/link/..") == ["other/c.py", "real/a.py", "top.py"]
+    assert walk_sources(f"{tmp_path}/other/link/sub/../..") == []
+    assert repo_map(f"{tmp_path}/other/link/..").nodes == 3
+    via_link = repo_map(tmp_path / "other", files=["link/../top.py"])
+    assert [e.path for e in via_link.ranked] == ["link/../top.py"]
+    absolute = f"{tmp_path}/other/link/../top.py"
+    assert [e.path for e in repo_map(tmp_path / "real", files=[absolute]).ranked] == [absolute]
+
+
+def test_a_nul_in_the_root_or_a_files_entry_is_not_refused(tmp_path):
+    # The G8 ruling of 2026-12-10 ("Node"): the root's listing and the entry's `stat` / read fail,
+    # and `repo_map` answers as Node does (an empty map; the entry counted unreadable). v0.40.0
+    # let CPython's `ValueError: embedded null character in path` out.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\n", encoding="utf-8")
+    empty = repo_map(f"{tmp_path}/\x00x")
+    assert (empty.text, empty.nodes, empty.ranked) == ("", 0, ())
+    result = repo_map(tmp_path, files=["a\x00.py", "a.py"])
+    assert [e.path for e in result.ranked] == ["a.py"]
+    assert [(o.subject, o.count, o.size) for o in result.omissions] == [(OMIT_UNREADABLE, 1, 0)]
+    # A direct `walk_sources` call answers an empty walk too (J103-A4, J102-A U3); it raised
+    # until then.
+    assert walk_sources(f"{tmp_path}/\x00x") == []
+
+
+@pytest.mark.parametrize("option", ["budget", "damping", "iterations", "per_file"])
+def test_none_for_an_option_is_its_default(tmp_path, option):
+    # The G8 ruling of 2026-12-10 ("Node", where `??` reads null as the default): the answer is the
+    # default's, and reports the default. v0.40.0 computed with None and raised a TypeError.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
+    assert repo_map(tmp_path, **{option: None}) == repo_map(tmp_path)
+    assert repo_map(tmp_path / "missing", budget=None).budget == DEFAULT_BUDGET
+
+
+def test_a_non_integer_iterations_or_per_file_is_refused_in_one_sentence(tmp_path):
+    # The G8 ruling of 2026-12-10 (both runtimes refuse, one sentence): where the rank would run
+    # or a file's definitions would be cut. v0.40.0 raised `range()`'s and the slice's TypeError;
+    # Node ran three rounds and kept one definition.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\n", encoding="utf-8")
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, iterations=2.5)
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == "iterations must be an integer; got 2.5"
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, per_file=1.5)
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == "per_file must be an integer; got 1.5"
+    # Nothing to rank, nothing to cut: answered, as before and as on Node.
+    assert repo_map(tmp_path / "missing", iterations=2.5).iterations == 2.5
+    assert repo_map(tmp_path, files=["b.py"], per_file=1.5).per_file == 1.5
+
+
 # --------------------------------------------------------------------------------------
 # the repository's own sources
 
@@ -643,7 +738,52 @@ def test_the_map_over_this_repositorys_python_package_finds_its_own_modules():
     assert result.nodes > 20
     assert result.edges > 0
     listed = [e.path for e in result.ranked]
-    assert "memory/store.py" in listed[:3], listed[:5]
+    # Since J89-5c `memory/dream.py` is the shim over `_generated/dream.py`: it imports the codec's
+    # converters and the store, and the generated modules they reach rank with them.
+    assert "memory/factcodec.py" in listed[:3], listed[:6]
+    # Since J94-9 `_generated/skillproposecore.py` (it imports the store's neighbours) ranks
+    # fourth, so the shim `memory/store.py` was seventh; since J95-7B (`_generated/hookadapter.py`
+    # imports nearly every generated module, moving the ranks below the top five) it is eighth.
+    assert "memory/store.py" in listed[:8], listed[:9]
     assert "memory/dream.py" not in listed
     assert result.listing_bytes <= DEFAULT_BUDGET
     assert result.damping > 0.0 and result.iterations == ITERATIONS
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "sentence"),
+    [
+        ("budget", "3", "budget must be a number; got '3'"),
+        ("budget", [], "budget must be a number; got a list"),
+        ("damping", "x", "damping must be a number; got 'x'"),
+        ("damping", {}, "damping must be a number; got a mapping"),
+        ("damping", float("nan"), "damping must keep every rank finite; got NaN"),
+        ("damping", float("inf"), "damping must keep every rank finite; got Infinity"),
+        ("iterations", "3", "iterations must be a number; got '3'"),
+        ("iterations", float("nan"), "iterations must be an integer; got NaN"),
+        ("iterations", float("-inf"), "iterations must be an integer; got -Infinity"),
+        ("per_file", "x", "per_file must be a number; got 'x'"),
+        ("per_file", float("nan"), "per_file must be an integer; got NaN"),
+    ],
+)
+def test_an_ill_typed_option_is_refused_in_one_sentence(tmp_path, option, value, sentence):
+    # #316 J103-AY (J103-AR m4): one TypeError sentence on both runtimes, where v0.40.0 raised
+    # whatever operator met the value first (`'>' not supported between instances of 'int' and
+    # 'str'`, `cannot convert float NaN to integer`) and Node answered.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, **{option: value})
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == sentence
+    # Nothing reaches the value in a tree with no source: answered, as on Node.
+    echoed = getattr(repo_map(tmp_path / "missing", **{option: value}), option)
+    assert echoed == value or value != value
+
+
+def test_an_integral_float_count_is_the_whole_count(tmp_path):
+    # #316 J103-AY (J103-AR m4): JavaScript has no 2.0 apart from 2, so both read it as 2.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
+    assert repo_map(tmp_path, iterations=2.0).ranked == repo_map(tmp_path, iterations=2).ranked
+    assert repo_map(tmp_path, per_file=1.0).ranked == repo_map(tmp_path, per_file=1).ranked

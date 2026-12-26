@@ -51,8 +51,8 @@ THE PROBES, AND WHY EACH ONE.
   * `recall_miss` — a query that matches nothing: the empty-result contract sentence.
   * `validate_json_invalid` — Layer-2 contract wording, model-free and deterministic.
     Contract text is exactly what drifts between two builds at the same version.
-  * `shiftwork_status` — the checkpoint schema asset and the shift-work surface, over
-    the committed `tools/shiftwork/example-checkpoint.json` copied into the fixture.
+  * `workflow_status` — the job reader and the workflow surface, over the committed
+    `tools/mcpdrift/probe-job.json` copied into the fixture.
   * `recall_bad_arg_type` — a declared argument of the wrong type (`RB-P86`'s surface).
     It also catches DEPENDENCY drift, because the SDK's validation error text carries the
     validator's version. Two endpoints whose pydantic differs are not the same tool from
@@ -61,7 +61,7 @@ THE PROBES, AND WHY EACH ONE.
 WHAT IT COSTS, STATED PLAINLY.
 
   1. It calls the tools. Only read-only calls are made — `memory_save` is never called,
-     `shiftwork_clock_out` is never called — but "run the probe" is a heavier act than
+     `workflow_complete` is never called — but "run the probe" is a heavier act than
      "read a version string", and a future write-shaped probe would need its own fixture
      discipline.
   2. It is SENSITIVE. Any wording change, any asset edit, any dependency bump between the
@@ -128,7 +128,8 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE_CHECKPOINT = REPO_ROOT / "tools" / "shiftwork" / "example-checkpoint.json"
+EXAMPLE_JOB = Path(__file__).resolve().parent / "probe-job.json"
+JOB_PATH = ".workflow/jobs/probe.json"
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -236,8 +237,10 @@ def _write_fixture(root: Path) -> tuple[Path, Path]:
             "---\n\n"
             f"{body}\n", encoding="utf-8"
         )
-    if EXAMPLE_CHECKPOINT.is_file():
-        shutil.copyfile(EXAMPLE_CHECKPOINT, project / "checkpoint.json")
+    if EXAMPLE_JOB.is_file():
+        job = project / JOB_PATH
+        job.parent.mkdir(parents=True)
+        shutil.copyfile(EXAMPLE_JOB, job)
     return project, home
 
 
@@ -406,7 +409,7 @@ def fingerprint(endpoint: Endpoint, timeout: float) -> Fingerprint:
 
 
 def probes() -> list[tuple[str, str, dict[str, Any]]]:
-    """The behavioural probe set. `checkpoint.json` is relative to the fixture cwd."""
+    """The behavioural probe set. The job path is relative to the fixture cwd."""
     return [
         ("recall_k1", "memory_recall", {"query": FIXTURE_QUERY, "k": 1}),
         ("recall_k5", "memory_recall", {"query": FIXTURE_QUERY, "k": 5}),
@@ -423,7 +426,7 @@ def probes() -> list[tuple[str, str, dict[str, Any]]]:
                 },
             },
         ),
-        ("shiftwork_status", "shiftwork_status", {"checkpoint": "checkpoint.json"}),
+        ("workflow_status", "workflow_status", {"state": JOB_PATH}),
         ("recall_bad_arg_type", "memory_recall", {"query": FIXTURE_QUERY, "k": "three"}),
     ]
 
@@ -513,10 +516,10 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(args.repo).resolve() if args.repo else Path.cwd()
     home = Path(os.path.expanduser("~"))
 
-    if not EXAMPLE_CHECKPOINT.is_file():
-        # Loud, not skipped: the `shiftwork_status` probe would otherwise degrade into
+    if not EXAMPLE_JOB.is_file():
+        # Loud, not skipped: the `workflow_status` probe would otherwise degrade into
         # "both endpoints failed identically", which compares equal and says nothing.
-        print(f"ERROR fixture source missing: {EXAMPLE_CHECKPOINT}", file=sys.stderr)
+        print(f"ERROR fixture source missing: {EXAMPLE_JOB}", file=sys.stderr)
         return ERROR
 
     if args.endpoint:

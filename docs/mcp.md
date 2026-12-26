@@ -24,18 +24,15 @@ and the [PyPI package's README](../runtime-py/README.md).
 
 ## What's exposed
 
-Fourteen tools, listed here in the order both servers answer `tools/list`
+22 tools, listed here in the order both servers answer `tools/list`
 (`node .shiftwork/notes-job67/J67-7-probe.mjs <node|py> list` prints the roster; the two
-agree name for name, title for title):
+agree name for name, title for title). Five of them are old names, told below the table:
 
 | Tool | Does |
 |---|---|
 | `memory_save` | Save one durable fact to the writable project store — identical semantics to the library component, including the duplicate nudge and budget errors |
 | `memory_recall` | Search across layers: project store (writable), configured read-only grants, read-only `~/.bantamkit/memory` profile. Never fewer than the store default of 3 when that many match; a query that is exactly a fact's name returns that fact alone |
 | `validate_json` | Validate output text against a JSON Schema (draft-04, -06, -07, 2019-09 or 2020-12); returns `{valid, feedback}` — feed `feedback` back to your model and retry. Feedback quotes at most 200 codepoints of an offending value, then `…(N more)` (#153): a 1 MiB string against `maxLength: 10` answers 309 characters on both runtimes (`… J67-7-probe.mjs <node\|py> clip`) |
-| `shiftwork_clock_in` | Validate a shift-work checkpoint and return the brief of the cursor unit, or of a named ready unit — see [Shift-work tools](#shift-work-tools) |
-| `shiftwork_clock_out` | Record a finished unit: validate-whole, atomic write under a lock, append an accounting line |
-| `shiftwork_status` | Read-only progress summary of a checkpoint |
 | `build_identity` | Which build is answering: `build_id`, a content fingerprint of the running source and the asset pack it loads, plus `assets_digest` and the paths it was computed over. Takes no arguments |
 | `bantamkit_status` | Is bantamkit working, and which bantamkit — one short report a person can read in the transcript. Also a **prompt** of the same name, so an operator can invoke it themselves. See [Status](status.md) |
 | `memory_compact` | Archive the stalest facts of the writable project store to free index room after a budget refusal — nothing is deleted, the reply names every fact that moved, and the operator can `restore` any by name. `feedback` and `user` facts go last. Grants and the profile layer are never touched. See [Memory → Lifecycle](memory.md#the-ops) |
@@ -43,11 +40,21 @@ agree name for name, title for title):
 | `memory_dream` | Consolidate what the project layer and the machine-wide profile layer hold under the SAME name: identical copies collapse, a diverged pair is UNIONED so no claim from either is lost, and a relative date is annotated against that fact's own mtime. Defaults to a DRY RUN; the consumed profile copy is archived, never deleted. See [Memory → Consolidation across layers](memory.md#consolidation-across-layers-dream) |
 | `token_ledger` | What a session actually cost, read off the host's own transcripts: one JSON document of the four token classes per session, counted per `requestId`. See [Ledger](ledger.md) |
 | `work_plan` | The dependency batcher over any `{id, depends_on, priority}` graph handed to it. Takes no path and opens no file |
-| `shiftwork_plan` | Read-only batch view of a checkpoint: which units its `depends_on` graph permits to run at once. Echoes the cursor unchanged and never mutates — see [Shift-work tools](#shift-work-tools) |
+| `memory_queries` | List the facts that still lack likely-prompt queries (up to 10 a call), and store the queries written for them; they live in a per-layer sidecar under `~/.bantamkit/queries/`, no fact file changes, and recall matches a prompt against them. See [Memory](memory.md) |
+| `workflow_draft` | Open a job from the units a planner wrote, or convert a Shiftwork checkpoint. A dry run unless `write` is true — see [Workflow tools](#workflow-tools) |
+| `workflow_plan` | Read-only: what of a job is ready, held, running and asked |
+| `workflow_next` | Delete what finished units left behind, start units and give the brief of each |
+| `workflow_complete` | Record how a running unit ended, with its handoff and usage |
+| `workflow_status` | Read-only report of one job or all of a repository; searches archived jobs |
+| `workflow_change` | Every other change to a job, one `op` per call |
+
+The five `shiftwork_*` names (`draft`, `plan`, `clock_in`, `clock_out`, `status`) are still listed in
+1.0.x: each takes any arguments, writes nothing and answers with the new name. They are removed in
+1.1.0.
 
 `bantamkit_read` and `repo_map` are not served: both left the roster on 2026-09-12 (job50
 I5, user ruling) and answer `Unknown tool: <name>` on both servers. The reader and the repo
-map remain libraries ([Reader](docread.md), [The repo map](repomap.md)).
+map remain libraries (the reader: `runtime-py/src/bantamkit/docread.py` and `runtime-ts/src/docread.ts`, gated by `--suite docread`; [The repo map](repomap.md)).
 
 Every served tool's description, input schema, `title` and annotations are its asset
 `assets/tools/<name>.json`, the same file in both runtimes.
@@ -64,14 +71,14 @@ the call as if the argument had never been sent (#133; `tools/conformance/suites
 the `j67-1:` block, pins each tool on each side).
 
 **Every tool has a `title` and MCP 2025-06-18 `annotations`** (#182), from its asset.
-`readOnlyHint: true` is claimed only by the eight tools that write nothing at all —
-`validate_json`, `shiftwork_status`, `shiftwork_plan`, `work_plan`, `build_identity`,
-`bantamkit_status`, `skill_audit`, `token_ledger` — whatever the environment. The opt-in
+`readOnlyHint: true` is claimed only by the tools that write nothing at all —
+`validate_json`, `workflow_status`, `workflow_plan`, `work_plan`, `build_identity`,
+`bantamkit_status`, `skill_audit`, `token_ledger` and the five old names — whatever the environment. The opt-in
 [event log](eventlog.md) (`BANTAMKIT_EVENT_LOG`) is a diagnostic, not a side effect a hint
-describes, so setting it changes no hint (user ruling on #182; until J67-9 the eight turned into
+describes, so setting it changes no hint (user ruling on #182; until J67-9 those tools turned into
 `readOnlyHint: false, destructiveHint: false, idempotentHint: false` while it was on).
 `memory_recall` is never read-only (every hit is appended to the usage ledger, and a fact file
-still in the 0.35.x format is rewritten once), nor is `shiftwork_clock_in` (it appends a brief line). `openWorldHint` is `false` on all fourteen:
+still in the 0.35.x format is rewritten once), nor is `workflow_next` (it writes the job). `openWorldHint` is `false` on every tool:
 none reaches past the local filesystem. Both servers advertise the same hints, log on or off
 (the `j67-2:` block of `wire.mjs` pins each tool on each side, and the `j67-9:` block pins
 `tools/list` identical with and without the log on each side).
@@ -88,8 +95,8 @@ npx -y mcp-tdqs@0.2.0 lint --command "node runtime-ts/dist/cli.js --store /tmp/s
 npx -y mcp-tdqs@0.2.0 lint --command ".venv/bin/bantamkit-mcp --store /tmp/s"       --fail-on error
 ```
 
-What it holds: every input property carries a schema `description` (100 % coverage on all
-fifteen tools, where six were at 0 %), every tool whose result is a JSON object serves real
+What it holds: every input property carries a schema `description` (100 % coverage on every
+served tool, read off `assets/tools/*.json` at #333; six were at 0 % before #222), every tool whose result is a JSON object serves real
 `output_schema` properties instead of narrating the return shape in prose, and every
 description says when to use the tool, which sibling to use instead, and what it writes
 beyond its annotations. The three `shadow-candidate` warnings it still prints are a cost
@@ -98,93 +105,24 @@ the judged half to confirm or reject, not a defect in the text; that is why the 
 `--fail-on error`. The judged half (`tdqs score`) needs a key; the registry re-runs it when a
 published release changes a definition.
 
-## Shift-work tools
+## Workflow tools
 
-The [shift-work](shiftwork.md) driver spawns sessions from outside; these
-five tools serve the inverse topology — an already-running Claude session
-orchestrating subagents under checkpoint discipline (the
-[orchestrator flavor](shiftwork.md#orchestrator-flavor)). Every call
-full-schema-validates the checkpoint against
-`assets/schemas/shiftwork-checkpoint.json` with the same `schema_error`
-engine sessions use under the driver.
+A job is planned once, each unit is done by a fresh agent from a brief, and the state lives in
+`.workflow/jobs/<id>.json`. The six tools, one job from start to end, what gets deleted and the
+limits: [Workflow jobs](workflow.md). Each answer has `result`; a refusal is
+`{"result": "error", "reason": "<what is wrong>; <what to do>"}` and has written nothing.
 
-**`shiftwork_clock_in(checkpoint, unit_id=None)`** — returns one of:
-
-- `{"result": "brief", "unit", "role", "invariants", "handoff", "do_not",
-  "files"}` — the brief; hand it to the spawned agent verbatim. `invariants` =
-  `job.constraints`, `files` = `state.artifacts`. With no `unit_id` it is the cursor
-  unit's brief; with one it is that unit's. Either way the unit must be in `ready`, the
-  list `shiftwork_plan` publishes for the same bytes, or the answer is
-  `{"result": "error", "reason": "unit <id> is not ready; ready is <list>"}` (since job65,
-  #164, the default call is held to the same test). That is how a wave is dispatched: one
-  `clock_in` per ready unit. A `brief` answer appends one
-  `{"event": "brief", ts, unit, role}` line to `<checkpoint>.log.jsonl` (best-effort) and
-  never writes `plan.cursor`.
-- `{"result": "escalate", "reason", ...}` — `handoff.open_questions` is
-  non-empty, or the default call's cursor names no unit: stop and ask the user. Mirrors
-  the driver's ESCALATE exit.
-- `{"result": "success", "reason"}` — every unit is `done`/`dropped`; the
-  job is over. Mirrors the driver's SUCCESS exit.
-- `{"result": "error", "reason"}` — the checkpoint is unreadable or fails
-  the schema, the unit is not ready, or the graph cannot batch (a cycle or an unknown
-  dependency, in the batch view's own sentence).
-
-Refusals are structured results, never raised errors — the orchestrator
-branches on `result`.
-
-**`shiftwork_clock_out(checkpoint, unit_id, status, handoff_patch,
-history_entry, accounting=None)`** — applies a unit's outcome. `unit_id` must be the cursor
-unit **or** a unit briefed since its own last clock-out; the runtime reads that off
-`<checkpoint>.log.jsonl`, never off the caller, so a wave clocks out in whatever order it
-finishes. Anything else is refused with `unit <id> is not the cursor unit <cursor>`, the
-sentence kept byte for byte from before job60. The call sets the unit's `status` (schema
-enum: `todo | in_progress | done | blocked | dropped`), shallow-merges `handoff_patch` into
-`handoff`, pushes `history_entry` (requires `unit` + `outcome`; extra keys legal) onto the
-5-entry ring, and advances `plan.cursor` to `ready[0]` of the batch view recomputed on the
-mutated document (the first remaining non-terminal unit in `plan.units` order only when the
-graph cannot batch). The **entire mutated document is validated before writing**, the whole
-call holds `<checkpoint>.lock`, and any failure returns `{"result": "error"}` and writes
-nothing.
-
-Every successful clock-out appends one line to `<checkpoint>.log.jsonl` and then renames the
-checkpoint into place (log-then-commit): `{ts, unit, role, status, briefed}` plus whatever you
-pass in `accounting`. `tokens` and `duration_ms` are required and `model` is the model
-actually used; where `job.roles` names the unit's role, a `model` off that list, or none, is
-refused before anything is written. The five keys the runtime writes — `unit`, `role`,
-`status`, `ts`, `event` — cannot be set by `accounting` (#117), and `briefed` is the
-runtime's own measurement. A commit that fails after its line landed appends an
-`{"event": "uncommitted", ...}` line, which hands the brief back so the retry is accepted
-(#162). **The log is read by the tools**: it is what lets a briefed non-cursor unit clock
-out. Every key, and how a reader tells the line kinds apart:
-[shiftwork.md → Orchestrator flavor](shiftwork.md#orchestrator-flavor).
-
-**`shiftwork_status(checkpoint)`** — read-only:
-`{"result": "status", "cursor", "units": {status: count}, "open_questions":
-<count>, "last_history"}`. Never mutates.
-
-**`shiftwork_plan(checkpoint)`** — read-only:
-`{"result": "plan", "batches", "ready", "sequence", "width", "cursor"}`.
-Which units the checkpoint's `depends_on` graph permits to run at once;
-`ready` is `batches[0]` and `width` is the widest fan-out. Units with
-status `done` or `dropped` are satisfied and drop out of the graph. The
-cursor is echoed **unchanged**; `ready` is the list `clock_in` holds a unit to, and
-`ready[0]` is where `clock_out` moves the cursor.
-
-**`work_plan(nodes)`** — read-only, and the only tool here that takes no
+**`work_plan(nodes)`** is not a workflow tool and did not change. It is read-only and takes no
 path: `nodes` is a list of `{id, depends_on, priority}` and the answer is
 `{"result": "plan", "batches", "sequence", "width"}`. A node that contradicts that shape is
 refused first, by index (`nodes[<i>] must be an object`, `nodes[<i>].id must be a string`,
 `nodes[<i>].depends_on must be a list of strings`, `nodes[<i>].priority must be an
-integer`; #127); then three graph refusals, one sentence each, shared with
-`shiftwork_plan` — `duplicate node id <id>`, `node <id> depends on <dep>, which no node
-declares`, `the graph has a cycle: <a> -> <b> -> <a>`. Empty `nodes` is an
-answer, not a refusal. Full semantics, with a measured worked example:
-[shiftwork.md → The batch view](shiftwork.md#the-batch-view-shiftwork_plan-and-work_plan).
+integer`; #127); then three graph refusals, one sentence each — `duplicate node id <id>`,
+`node <id> depends on <dep>, which no node declares`, `the graph has a cycle: <a> -> <b> -> <a>`.
+Empty `nodes` is an answer, not a refusal.
 
-No lock tool, deliberately: this topology has one orchestrator by
-construction. `shiftwork_clock_out` takes `<checkpoint>.lock` itself, so a wave's
-clock-outs from several processes land one after another, and the driver's
-`driver.lock` guards the driver's own runs.
+No lock tool, deliberately: the tools that write take `<job file>.lock` themselves
+([the file and the lock](workflow.md#the-file-and-the-lock)).
 
 ### Scopes
 
@@ -195,10 +133,8 @@ clock-outs from several processes land one after another, and the driver's
 - **User scope (every other project):** `npx -y bantamkit-mcp@latest --install claude`
   registers the kept install at user scope (see [Install](#install)).
 
-  Checkpoint path convention for arbitrary projects:
-  `.shiftwork/checkpoint.json` in the target repo (the log lands beside
-  it). The tools take an explicit path, so the convention is
-  documentation, not code.
+  In any project a job lives in `.workflow/jobs/<job id>.json`; add `.workflow/`
+  to its `.gitignore`.
 
 ### The endpoint has to exist in a worktree too
 
@@ -216,7 +152,7 @@ worktree           : bantamkit: .venv/bin/bantamkit-mcp - ✘ Failed to connect
 endpoint is reachable, so the real failure looked like the scope warning
 everyone has learned to scroll past. This program runs implementation units in
 worktrees as a matter of course and `CLAUDE.md` requires them to be
-orchestrated through the `shiftwork_*` tools this registration serves, so a
+orchestrated through the workflow tools this registration serves, so a
 subagent in a worktree had no bantamkit tools at all (`RB-P96`).
 
 The endpoint is now `tools/bantamkit-mcp`, a tracked POSIX-`sh` launcher —
@@ -328,8 +264,8 @@ MCP servers it writes itself; the checker guards the machine, run deliberately.
 ### Resources and the prompts
 
 Two resource templates and three prompts on both servers: `bantamkit_status` (`docs/status.md`),
-since #205 (job73) `skill_audit` (`docs/skill-audit.md`, *As a command and on a schedule*), and since
-#206 (job73) `skill_propose` (`docs/skills.md`, *The command*), listed in
+since #205 `skill_audit` (`docs/skill-audit.md`, *As a command and on a schedule*), and since
+#206 `skill_propose` (`docs/skills.md`, *The command*), listed in
 that order (`node .shiftwork/notes-job67/J67-7-probe.mjs <node|py> res`):
 
 | Resource | Serves |
@@ -430,7 +366,7 @@ The server walks up from cwd (or `--start`) and binds the **nearest existing**
 `.bantamkit/memory`. If nothing up the tree has one, `<start>/.bantamkit/memory` is
 **designated** and stays absent until the first save brings it into existence — or refuses
 by name if the filesystem will not have it. Starting the server creates nothing anywhere,
-which is what lets a GUI host launch it with cwd `/` (job48). For a project with no store of
+which is what lets a GUI host launch it with cwd `/`. For a project with no store of
 its own the nearest existing one is very often `~/.bantamkit/memory` — a store you may never
 have put anything in — and nothing says so until you ask: `bantamkit_status` names the bound
 store on its fourth line (`; bound to <path>`), and an empty recall names it too.
@@ -477,7 +413,7 @@ empty.
 
 **A query that is a fact's NAME.** A query that, trimmed, is a legal fact name carrying a
 hyphen (`deploy-command`, not `deploy`) is looked up by name in every bound layer before any
-word matching; the first layer that holds it answers with that one fact (job64). When no
+word matching; the first layer that holds it answers with that one fact. When no
 layer holds it, the reply is prefixed with one line —
 `no fact named '<name>' in any layer bound here; matching by words instead:` and a blank
 line — and continues, byte for byte, with whichever reply above the word search would have
@@ -490,7 +426,7 @@ given. `k` below the store default of 3 is raised to 3, never honoured below it 
 The host's own MCP log already holds every tool call's name, its success bit, its
 duration and the session id. What it cannot hold is the outcome decided inside a
 component: a `memory_save` that deduped, a `memory_save` the budget refused, a
-`shiftwork_clock_in` that answered `escalate` — all of them "completed successfully" as
+`workflow_next` that answered `waiting` — all of them "completed successfully" as
 far as the host is concerned.
 
 Set `BANTAMKIT_EVENT_LOG=on` and the server appends one JSONL record per call to
@@ -558,5 +494,5 @@ against a literal as well as against the other):
 
 No model runs server-side: critique scoring and structured *generation* stay
 in your client, which already holds a model. No HTTP transport and no shared
-stores. The only lock is the checkpoint's, taken by `shiftwork_clock_out`; memory
-writes take none (`index.md` is re-derived from `facts/` by whichever writer is last).
+stores. Two locks exist: a job file's, taken by the workflow tools that write, and `store.lock` in a
+memory store, held while a tool writes there ([Memory](memory.md#budget-and-lifecycle)).

@@ -24,26 +24,27 @@
  * `archived` and `lint` remain operator-only, as `docs/memory.md` rules.
  *
  * What the trace could not see is the OTHER surface. `runtime-py` gives the operator that
- * decision at `python -m bantamkit.memory`; `runtime-ts` gave them nothing, so an operator
+ * decision at its memory CLI (then `python -m bantamkit.memory`, `bantamkit-memory` on both
+ * runtimes since J103-A1); `runtime-ts` gave them nothing, so an operator
  * who ran `npx bantamkit-mcp` and nothing else could not compact, could not lint, and could
  * not restore an archived fact. A position that hands lifecycle to an operator and ships
  * half its runtimes without a lever is not a position. `memory/cli.ts` is that lever and
  * these four ops are what it calls; nothing on the MCP surface reaches them.
  *
- * `snapshot` IS still missing, and the trace still covers it: it is only entered by
- * `component.batch`, which is not on the surface either. It is absent rather than stubbed so
- * that nobody reads a stub and believes the scope exists here.
- *
- * Because `snapshot` is absent, `recall` reads live and `_stamp` writes the fact it was
- * handed — the two branches Python takes when `_snapshot` is pinned have no reachable
- * caller here. Everything else about both functions is the reference's.
+ * THE PINNED READ SET (`enterSnapshot` / `leaveSnapshot`, the reference's `snapshot()`). Its
+ * consumer is `Memory.batch`: one assistant turn's reads see the store as it was before the
+ * turn. Measured cause (RB-P1, seed 2418578173): the model dispatched recall / save / recall
+ * in one turn, the speculative save updated a fact between the two reads, and it answered
+ * from its own fabrication. While a pin holds, `candidates` answers it and `indexed` answers
+ * `null`, so `recall`, `lookup` and `pool` read the pin; `save` reads and writes live, and
+ * `repair` writes nothing (the pinned fact would overwrite what the turn saved).
  */
-import { randomBytes } from 'node:crypto';
-import { chmodSync, constants, lstatSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, statSync } from '../osfs.js';
 import { homedir } from 'node:os';
 import { basename } from 'node:path';
 
 import { BantamError } from '../errors.js';
+import { pySearchWord } from '../pysem.js';
 import { ColdIndex, ColdIndexError } from '../storage/coldindex.js';
 import { HotIndex, INDEX_DIR_ENV, type IndexDoc } from '../storage/hotindex.js';
 import type { Fact, FactValue } from './factfile.js';
@@ -53,9 +54,10 @@ import {
   lifecycleOf,
   parseFrontmatter,
   pyList,
-  pySplit,
   pyStrip,
   pyTruthy,
+  splitFactText,
+  tooLongFact,
   todayLocal,
   VALID_OUTCOMES,
 } from './factfile.js';
@@ -74,7 +76,10 @@ import {
   tokenizeV2,
   weightOf,
 } from './retrieval.js';
-import { seedTs, storeId, UsageLedger } from './usage.js';
+import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
+import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
+import { entryMode, errorAt } from './indexseams.js';
+import { exclusive } from '../storage/lock.js';
 import {
   asPyOSError,
   cmpCodepoint,
@@ -86,13 +91,13 @@ import {
   pyMkdirParents,
   pyMtimeDate,
   pyName,
-  pyNewlineOut,
+  pyOSErrorStrerror,
+  pyOSErrorText,
   pyParent,
   pyParents,
   pyReadText,
+  pyRealpath,
   pyReplace,
-  pyResolve,
-  PyRuntimeError,
   pyScandirNames,
   pyScandirProbe,
   pySuffix,
@@ -102,6 +107,7 @@ import {
   PyUnicodeDecodeError,
   sortedPathNames,
 } from './pyfs.js';
+import { oneLine } from '../textutil.js';
 
 export type { Fact } from './factfile.js';
 
@@ -206,8 +212,11 @@ export const VALID_STATUSES = ['active', 'done'] as const;
 export const OUTCOME_TYPES = ['feedback', 'project'] as const;
 /** `candidates` done-words (#221): whole-word, case-insensitive, `type: project` only. */
 export const DONE_WORDS = ['done', 'shipped', 'completed', 'closed', 'released', 'merged'] as const;
-/** Python's `\b(...)\b`: a boundary is a change of `\w` (Unicode letters, digits, `_`). */
-const DONE_WORD_RE = new RegExp(`(?<![\\p{L}\\p{N}_])(${DONE_WORDS.join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
+/**
+ * The reference's `\b(done|...)\b` under `IGNORECASE`, searched with `pySearchWord` (pysem.ts holds
+ * the regex since #316 G3, J89-4a; J89-1F compiled it WITHOUT `i`, see `PY_WORD_CLASS`).
+ */
+const DONE_WORD_ALTERNATIVES = DONE_WORDS.join('|');
 
 /** `list(VALID_OUTCOMES)` as Python prints it: `['error', 'success']`. */
 const pyListText = (items: readonly string[]): string => `[${items.map((t) => `'${t}'`).join(', ')}]`;
@@ -216,16 +225,19 @@ const pyListText = (items: readonly string[]): string => `[${items.map((t) => `'
 function validateOutcomeStatus(type: string, outcome: string | null, status: string | null): void {
   if (outcome !== null) {
     if (!(VALID_OUTCOMES as readonly string[]).includes(outcome)) {
-      throw new MemoryValidationError(`invalid outcome '${outcome}'; must be one of ${pyListText(VALID_OUTCOMES)}`);
+      throw refusedByStore(`invalid outcome '${outcome}'; must be one of ${pyListText(VALID_OUTCOMES)}`);
     }
-    if (!(OUTCOME_TYPES as readonly string[]).includes(type)) {
-      throw new MemoryValidationError(
+    // Named, not negated in place: crabpot lowers a proven `includes` to `in`, and `!` of that is
+    // the `not x in y` ruff refuses (J89-4b).
+    const lessonType = (OUTCOME_TYPES as readonly string[]).includes(type);
+    if (!lessonType) {
+      throw refusedByStore(
         `invalid outcome '${outcome}' for type '${type}'; outcome is only for feedback and project facts`,
       );
     }
   }
   if (status !== null && !(VALID_STATUSES as readonly string[]).includes(status)) {
-    throw new MemoryValidationError(`invalid status '${status}'; must be one of ${pyListText(VALID_STATUSES)}`);
+    throw refusedByStore(`invalid status '${status}'; must be one of ${pyListText(VALID_STATUSES)}`);
   }
 }
 
@@ -268,7 +280,7 @@ export const NAME_MAX_CHARS = 128;
 /**
  * ONE LINE MEANS ONE LINE (job65/#155): the reference's `_NOT_ONE_LINE`, the same ranges —
  * every C0/C1 control plus U+2028/U+2029. Refused in a saved `description`; in a fact file on
- * disk each run of them is READ as one space (see `facts()`), so `index.md` and the hook's
+ * disk each run of them is READ as one space (`textutil`'s `oneLine`, see `facts()`), so `index.md` and the hook's
  * injected header can never gain a line nobody saved.
  */
 const NOT_ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
@@ -291,17 +303,20 @@ export function loneSurrogate(text: string): string | null {
   return found === null ? null : codepoint(found[0]);
 }
 
-/** `text` read as one line: each run of `NOT_ONE_LINE` is one space (the read side of #155). */
-export function oneLine(text: string): string {
-  return text.replace(NOT_ONE_LINE, ' ');
-}
+/**
+ * The first code unit `NOT_ONE_LINE` matches. Not that `g` regex with its `lastIndex` reset around
+ * an `exec` (#316 G3, J89-4a: crabpot models no `lastIndex`): the run's first unit is the one
+ * `codepoint` reads either way.
+ */
+const NOT_ONE_LINE_UNIT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 function notOneLine(text: string): string | null {
-  NOT_ONE_LINE.lastIndex = 0;
-  const found = NOT_ONE_LINE.exec(text);
-  NOT_ONE_LINE.lastIndex = 0;
+  const found = NOT_ONE_LINE_UNIT.exec(text);
   return found === null ? null : codepoint(found[0]);
 }
+
+/** What `moveToArchive` puts behind the stem of a second archived fact of one name. */
+const LATER_COPY = /\.[0-9]+$/;
 
 /** One fact file left out of a tolerant read, and the store's own sentence for why (#119). */
 export interface SkippedFact {
@@ -351,8 +366,9 @@ export const DUPLICATE_JACCARD = 0.5;
 // store's operator writes Thai; a threshold tuned on English prompts would be tuned on a
 // population that structurally excludes theirs.
 //
-// The number lives in TWO places, one per runtime, and they must hold the SAME float:
-// `runtime-py/src/bantamkit/memory/store.py`'s `RECALL_MIN_SCORE_RATIO` is the reference.
+// The number lives in ONE place, `retrieval.ts`'s `GATE_RATIO`: since #316 G3 the Python side is
+// compiled from these sources (`_generated/retrieval.py`, `_generated/store.py`), and the shim
+// `runtime-py/src/bantamkit/memory/store.py` re-exports it as `RECALL_MIN_SCORE_RATIO`.
 // `Memory.recallOutcome` and the `UserPromptSubmit` hook that calls it inherit it rather
 // than restating it.
 export const RECALL_MIN_SCORE_RATIO = GATE_RATIO;
@@ -445,6 +461,12 @@ const ARCHIVE_DESTINATION_UNREACHABLE =
 const NOT_WRITABLE_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
 
 export class MemoryValidationError extends BantamError {}
+
+/** What the store refuses with. The sentence names folders and files a project chose, so it is one line. */
+export function refusedByStore(message: string): MemoryValidationError {
+  return new MemoryValidationError(oneLine(message));
+}
+
 export class MemoryBudgetExceeded extends BantamError {}
 
 export interface MergeResult {
@@ -508,10 +530,9 @@ export interface StoreInternals {
   factPath(name: FactValue): string;
   indexLine(fact: Fact): string;
   writeFact(fact: Fact): void;
-  /** Raises when this store takes no writes (`leavesItsPlace`). */
-  stayInPlace(): void;
   rebuildIndex(): void;
   afterWrite(): void;
+  locked<T>(body: () => T): T;
 }
 
 export interface MemoryStoreOptions {
@@ -750,7 +771,9 @@ export function* pooledRanking(
   const segs = new Map<string, number[]>(q.map((t) => [t, []]));
   const lengths: number[] = [];
   const starts: number[] = [];
-  for (const [, p] of live) {
+  for (const [, held] of live) {
+    // Typed, so `p.df` is the Pool's field: `HotIndex` (compiled since #316 G4) has a method `df`.
+    const p: Pool = held;
     n += p.n;
     total += p.total;
     const offset = lengths.length;
@@ -793,7 +816,9 @@ export type RowsOf = (layer: number, pool: Pool) => ReadonlyArray<unknown> | nul
 function rowVectors(live: ReadonlyArray<[number, Pool]>, rows: RowsOf | null): unknown[] | null {
   if (rows === null) return null;
   const out: unknown[] = [];
-  for (const [i, p] of live) {
+  for (const [i, held] of live) {
+    // Typed, so `p.names` is the Pool's field: `HotIndex` has a method `names` (#316 G4).
+    const p: Pool = held;
     const got = rows(i, p);
     if (got === null || got.length !== p.names.length) return null;
     for (const v of got) out.push(v);
@@ -827,7 +852,10 @@ export function pickHits(
   rows: RowsOf | null = null,
 ): Array<[number, Fact]> {
   let memo: ReadonlyMap<string, number> | null = null;
-  const weights = (): ReadonlyMap<string, number> => (memo ??= usage());
+  const weights = (): ReadonlyMap<string, number> => {
+    if (memo === null) memo = usage();
+    return memo;
+  };
   const live = [...pools];
   for (;;) {
     const out: Array<[number, Fact]> = [];
@@ -868,8 +896,25 @@ export function utcNow(): string {
  * it stops being a division by zero.
  */
 export function tokens(text: string): Set<string> {
-  return new Set(text.toLowerCase().match(/[a-z0-9]+/g) ?? []);
+  // J89-4b: the ASCII letter-and-digit runs are taken first and each one lowered, which is the same
+  // set as lowering the whole text first, and lowers nothing but ASCII -- except for the two code
+  // points whose lowercase holds an ASCII letter (U+0130 -> `i` + U+0307, U+212A -> `k`), where the
+  // text is lowered with every other non-ASCII code point read as a space (each one only ENDS a
+  // run). Swept against the old body over every code point in six contexts in Node (no difference)
+  // and against the reference's `re.findall(r"[a-z0-9]+", text.lower())` likewise in Python. It
+  // was written when crabpot refused `.toLowerCase()` of arbitrary text (55 code points CPython's
+  // tables and Node's map apart); since J89-7b crabpot lowers any text through its runtime's
+  // `_js_m_toLowerCase`, which answers as Node does (crabpot/RULES.md, G2-20), and this body
+  // is kept because it answers the same set. Node's speed is the old body's (interleaved medians,
+  // docs/porting.md).
+  if (text.includes('\u0130') || text.includes('\u212a')) {
+    return new Set(text.replace(NOT_TOKEN_SOURCE, ' ').toLowerCase().match(/[a-z0-9]+/g) ?? []);
+  }
+  return new Set((text.match(/[A-Za-z0-9]+/g) ?? []).join(' ').toLowerCase().split(' ').filter((t) => t !== ''));
 }
+
+/** Every code point but ASCII, U+0130 and U+212A: the ones whose lowercase holds no `[a-z0-9]`. */
+const NOT_TOKEN_SOURCE = /[^\x00-\x7f\u0130\u212a]/g;
 
 /**
  * `len(a & b) / len(a | b)`, except that an empty side is 0.0 and never a division.
@@ -879,10 +924,14 @@ export function tokens(text: string): Set<string> {
  * "fixed" it to 1.0 for two empty sets would refuse the second of two Thai descriptions.
  */
 export function jaccard(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0.0;
+  return jaccardOf([...a], b);
+}
+
+/** `jaccard` for a set already listed, as a caller with many sets to compare it with holds it. */
+export function jaccardOf(a: readonly string[], b: ReadonlySet<string>): number {
   let shared = 0;
   for (const t of a) if (b.has(t)) shared += 1;
-  return shared / (a.size + b.size - shared);
+  return shared === 0 ? 0.0 : shared / (a.length + b.size - shared);
 }
 
 /**
@@ -891,8 +940,8 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
  * `_facts` does no type check: `meta["name"]` is whatever the YAML resolved to, and the
  * store then interpolates it into the index line, the token text and the FILE PATH. For
  * `None` Python writes `None` and JS would write `null` — a different index line and a
- * different file on disk from the same store. Only `null` is reproduced; see the ruling in
- * `tools/conformance/suites/store.mjs` for the sequence case, which is left differing.
+ * different file on disk from the same store. Only `null` is reproduced. A `name` that is a
+ * list or a mapping never reaches here: `readFact` refuses the file (J103-B3).
  *
  * Exported for `component._format`, which interpolates the same three fields into the line a
  * model reads. Two spellings of one coercion is how the index line and the recall line would
@@ -1111,6 +1160,7 @@ export function sortScored<T extends { score: number; name: FactValue }>(scored:
  * the message-text ruling in `facts()` already applies.
  */
 function looksLikeMapping(front: string): boolean {
+  if (/^[A-Za-z_][A-Za-z0-9_-]*:[ \n]/.test(front)) return true; // the key of nearly every fact file
   if (pyStrip(front) === '') return false; // an empty document loads as None
   const first = front.split('\n').find((line) => pyStrip(line) !== '')!;
   const head = first.replace(/^[ \t]+/, '');
@@ -1122,6 +1172,39 @@ function looksLikeMapping(front: string): boolean {
 
 // ----------------------------------------------------------------------------- the store
 
+/** `<stem>.md` or, for a later copy, `<stem>.<n>.md`: a file `moveToArchive` made. No fact name holds a dot. */
+const ARCHIVE_COPY = /^([^.]+)(?:\.[1-9][0-9]*)?\.md$/;
+
+/** For each stem of the archive's files, the copy `archivedPath` names: the last one before a gap. */
+function lastCopies(there: ReadonlyMap<string, unknown>): Map<string, string> {
+  const last = new Map<string, string>();
+  for (const file of there.keys()) {
+    const stem = ARCHIVE_COPY.exec(file)?.[1];
+    if (stem === undefined || last.has(stem)) continue;
+    let copy = `${stem}.md`;
+    for (let n = 2; there.has(`${stem}.${n}.md`); n += 1) copy = `${stem}.${n}.md`;
+    if (there.has(copy)) last.set(stem, copy);
+  }
+  return last;
+}
+
+/** Whether `restore` would take another copy than `file`. */
+function replacedIn(last: ReadonlyMap<string, string>, file: string): boolean {
+  const stem = ARCHIVE_COPY.exec(file)?.[1];
+  const copy = stem === undefined ? undefined : last.get(stem);
+  return copy !== undefined && copy !== file;
+}
+
+/** Whether `file` speaks for the fact `name` before `other` does: the file of that name, then the first in order. */
+function speaksBefore(last: ReadonlyMap<string, string>, name: string, file: string, other: string): boolean {
+  const own = last.get(name);
+  if (file === own || other === own) return file === own;
+  return cmpCodepoint(file, other) < 0;
+}
+
+/** Whether an `st_mode` is a link's. */
+const isLinkMode = (mode: number): boolean => (mode & 0o170000) === 0o120000;
+
 /**
  * What `MemoryStore.repair` needs of a usage ledger: its latest `save` copy of a fact's keywords,
  * and an append. Structural, so `UsageLedger` satisfies it without the published `.d.ts`
@@ -1132,42 +1215,29 @@ export interface RepairLedger {
   append(fact: string, kind: 'seed', ts: string): boolean;
 }
 
-/** `os.path.realpath`: every link followed, a loop left as it is written. */
-function realPath(path: string): string {
-  try {
-    return pyResolve(path);
-  } catch (e) {
-    if (!(e instanceof PyRuntimeError)) throw e;
-    return path;
-  }
+/**
+ * What `readFact` answered, by path, beside the text it read: a save reads every fact three times,
+ * the index and the store each read them, and a server runs for days. Every read still opens the
+ * file and compares its text, so an edit is seen at once, whatever its size and time. Emptied when
+ * it was given more than `READ_MAX` UTF-16 code units of text.
+ */
+const READ = new Map<string, readonly [string, Fact]>();
+const READ_MAX = 1 << 22;
+const readSize = { chars: 0 };
+
+/** Whether every field of `fact` is text (or absent), so that a copy of its lists shares nothing that can change. */
+function allText(fact: Fact): boolean {
+  const { name, description, type, last_recalled: recalled, outcome, status } = fact;
+  if (typeof name !== 'string' || typeof description !== 'string' || typeof type !== 'string') return false;
+  if (recalled !== null && typeof recalled !== 'string') return false;
+  if ((outcome !== null && typeof outcome !== 'string') || (status !== null && typeof status !== 'string')) return false;
+  for (const link of fact.links) if (typeof link !== 'string') return false;
+  if (fact.extra !== undefined) for (const pair of fact.extra) if (typeof pair[1] !== 'string') return false;
+  return true;
 }
 
-function isLink(path: string): boolean {
-  try {
-    return lstatSync(path).isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-
-/** Whether both name one folder that is there, however each is spelled. */
-function sameFolder(a: string, b: string): boolean {
-  try {
-    const [x, y] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
-    return x.dev === y.dev && x.ino === y.ino;
-  } catch {
-    return false;
-  }
-}
-
-/** What `moveToArchive` adds to the stem of a second copy. */
-const LATER_COPY = /\.[0-9]+$/;
-
-/** The name of the fact in the archived file `file`, of which it may be a later copy. */
-function archivedName(file: string): string {
-  const suffix = pySuffix(file);
-  return (suffix === '' ? file : file.slice(0, file.length - suffix.length)).replace(LATER_COPY, '');
-}
+/** `fact` with lists of its own. */
+const ownLists = (fact: Fact): Fact => ({ ...fact, links: [...fact.links], keywords: [...fact.keywords!] });
 
 export class MemoryStore {
   readonly root: string;
@@ -1178,6 +1248,10 @@ export class MemoryStore {
   readonly now: () => string;
   private hot: HotIndex | null = null;
   private coldIdx: ColdIndex | null = null;
+  /** The facts as of the outermost `enterSnapshot`, while it holds. */
+  private pinned: Fact[] | null = null;
+  /** `entryMode` of `index.md` as the check before the running write saw it; null: not asked. */
+  private indexSeen: number | null = null;
 
   constructor(root: string, options: MemoryStoreOptions = {}) {
     this.root = pyJoin(root);
@@ -1243,7 +1317,7 @@ export class MemoryStore {
     } catch (e) {
       if (!(e instanceof PyOSError)) throw e;
       if (NOT_WRITABLE_CODES.has(e.code) && this.present()) throw this.unwritable(e);
-      throw new MemoryValidationError(
+      throw refusedByStore(
         `memory store could not be created: ${this.root}; the directory is not` +
           ' there and this filesystem would not make it, so nothing was written',
       );
@@ -1251,35 +1325,43 @@ export class MemoryStore {
     if (bantamkitDir !== null) ensureBantamkitGitignore(bantamkitDir, !bantamkitDirExistedBefore);
   }
 
+  /** Whether this store is under the user's own `~/.bantamkit`, whose links are the user's. */
+  private isUsersOwn(): boolean {
+    const dir = bantamkitDirFor(this.root);
+    return dir !== null && pyRealpath(pyParent(dir)) === pyRealpath(homedir());
+  }
+
   /**
-   * Why this store takes no writes, or `null` when it does. Port of `_leaves_its_place`. WHOSE LINK
-   * IT IS decides (`docs/memory.md`, *Links in a store*): a store under `~/.bantamkit` is the
-   * user's and may lead anywhere; so may a path the user names that is in no `.bantamkit` folder. A
-   * `.bantamkit` folder anywhere else came with a project, so the store must really be inside the
-   * folder that holds it. `facts/`, `archive/` and `index.md` must really be inside the store.
-   * Reads never ask. The sentence is one line, whatever a path in it holds.
+   * Why this store takes no writes, or `null` when it does. WHOSE LINK IT IS decides
+   * (`docs/memory.md`, *Links in a store*): a store under `~/.bantamkit` is the user's and may lead
+   * anywhere; so may a path the user names that is in no `.bantamkit` folder. A `.bantamkit` folder
+   * anywhere else came with a project, so the store must really be inside the folder that holds it.
+   * `facts/`, `archive/` and `index.md` must really be inside the store. Reads never ask.
    */
   private leavesItsPlace(): string | null {
+    this.indexSeen = null;
     if (this.root.includes('\0')) return null; // no folder has such a name: making it says so
-    const directory = bantamkitDirFor(this.root);
-    if (directory !== null && sameFolder(pyParent(directory), homedir())) return null;
-    const real = realPath(this.root);
-    if (directory !== null && !pyParents(real).includes(realPath(pyParent(directory)))) {
-      return oneLine(
-        `memory store is read only: ${this.root} leads out of its project, to ${real}, ` +
-          'so nothing was written; if that folder is yours, name it itself with --store or ' +
-          'BANTAMKIT_MEMORY_DIR, else replace the link with a folder',
+    const dir = bantamkitDirFor(this.root);
+    const project = dir === null ? null : pyRealpath(pyParent(dir));
+    if (project !== null && project === pyRealpath(homedir())) return null;
+    const real = pyRealpath(this.root);
+    if (project !== null && !pyParents(real).includes(project)) {
+      return (
+        `memory store is read only: ${this.root} leads out of its project, to ${real}, so nothing was written; ` +
+        'if that folder is yours, name it itself with --store or BANTAMKIT_MEMORY_DIR, else replace the link with a folder'
       );
     }
-    for (const [part, kind] of [['facts', 'folder'], ['archive', 'folder'], ['index.md', 'file']] as const) {
+    for (const part of ['facts', 'archive', 'index.md']) {
       const path = pyJoin(this.root, part);
-      // Nearly always no link, so it is where the store is; a junction may not look like one.
-      if (process.platform !== 'win32' && !isLink(path)) continue;
-      const target = realPath(path);
+      const seen = entryMode(path);
+      if (part === 'index.md') this.indexSeen = seen;
+      // Nearly always no link, so the store itself is where it is; a junction may not look like a link.
+      if (process.platform !== 'win32' && !isLinkMode(seen)) continue;
+      const target = pyRealpath(path);
       if (!pyParents(target).includes(real)) {
-        return oneLine(
-          `memory store is read only: ${path} leads out of the store, to ${target}, ` +
-            `so nothing was written; replace the link with a ${kind}`,
+        return (
+          `memory store is read only: ${path} leads out of the store, to ${target}, so nothing was ` +
+          `written; replace the link with a ${part === 'index.md' ? 'file' : 'folder'}`
         );
       }
     }
@@ -1288,7 +1370,7 @@ export class MemoryStore {
 
   private stayInPlace(): void {
     const why = this.leavesItsPlace();
-    if (why !== null) throw new MemoryValidationError(why);
+    if (why !== null) throw refusedByStore(why);
   }
 
   /** `_present`: is `this.root` a directory that is there? "Not allowed to look" is "there". */
@@ -1303,10 +1385,33 @@ export class MemoryStore {
 
   /** `_unwritable`: one sentence for a store that exists and refused a write (#141). */
   private unwritable(error: PyOSError): MemoryValidationError {
-    return new MemoryValidationError(
-      `memory store is not writable: ${this.root}: ${error.strerror}; the directory` +
+    return refusedByStore(
+      `memory store is not writable: ${this.root}: ${pyOSErrorStrerror(error)}; the directory` +
         ' exists but cannot be written to, so nothing was written',
     );
+  }
+
+  // ---- the pinned read set ----
+
+  /**
+   * Pin the facts on disk until `leaveSnapshot` is handed this call's answer. Inside a pin it
+   * changes nothing (the outermost one stays). A store that cannot be read now pins nothing:
+   * pinning must not move a read's error to the scope's entry, so the reads raise on their own.
+   */
+  enterSnapshot(): Fact[] | null {
+    const previous = this.pinned;
+    if (previous === null) {
+      try {
+        this.pinned = this.facts();
+      } catch (e) {
+        if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      }
+    }
+    return previous;
+  }
+
+  leaveSnapshot(previous: Fact[] | null): void {
+    this.pinned = previous;
   }
 
   // ---- ops ----
@@ -1330,25 +1435,42 @@ export class MemoryStore {
     keywords: readonly string[] = [],
     outcome: string | null = null,
     status: string | null = null,
-    dupExempt: readonly string[] = [],
   ): SaveResult {
-    // `dupExempt` is `merge`'s and nobody else's: the facts a merge consumes are still live
-    // while it saves, and they cannot be what the new fact duplicates (J73-6).
+    return this.saveExempt(type, name, description, body, links, keywords, outcome, status, []);
+  }
+
+  /**
+   * `save`, with the names the duplicate check passes over: `merge`'s and nobody else's, so it
+   * is private (#316 J103-A3, J102-C row 7: Python's is the keyword-only `_dup_exempt`, and the
+   * Python shim reaches this through the same private name). The facts a merge consumes are still
+   * live while it saves, and they cannot be what the new fact duplicates (J73-6).
+   */
+  private saveExempt(
+    type: string,
+    name: string,
+    description: string,
+    body: string,
+    links: readonly string[],
+    keywords: readonly string[],
+    outcome: string | null,
+    status: string | null,
+    dupExempt: readonly string[],
+  ): SaveResult {
     this.ensureDirs();
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
-      throw new MemoryValidationError(
+      throw refusedByStore(
         `invalid type '${type}'; must be one of [${VALID_TYPES.map((t) => `'${t}'`).join(', ')}]`,
       );
     }
     validateOutcomeStatus(type, outcome, status);
     if (!NAME_RE.test(name || '')) {
-      throw new MemoryValidationError(`invalid name '${name}'; must match ${NAME_PATTERN}`);
+      throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
     }
     if (pyStrip(description || '') === '') {
-      throw new MemoryValidationError('description must be a non-empty line');
+      throw refusedByStore('description must be a non-empty line');
     }
     if (name.length > NAME_MAX_CHARS) {
-      throw new MemoryValidationError(`invalid name: ${name.length} characters; must be at most ${NAME_MAX_CHARS}`);
+      throw refusedByStore(`invalid name: ${name.length} characters; must be at most ${NAME_MAX_CHARS}`);
     }
     const texts: Array<[string, unknown]> = [
       ['description', description],
@@ -1359,16 +1481,31 @@ export class MemoryStore {
     for (const [label, value] of texts) {
       const bad = typeof value === 'string' ? loneSurrogate(value) : null;
       if (bad !== null) {
-        throw new MemoryValidationError(
+        throw refusedByStore(
           `${label} holds a lone surrogate (${bad}), which is not text and cannot be stored as UTF-8; nothing was saved`,
         );
       }
     }
     const broken = notOneLine(pyStrip(description));
     if (broken !== null) {
-      throw new MemoryValidationError(`description must be one line; it holds the control character ${broken}`);
+      throw refusedByStore(`description must be one line; it holds the control character ${broken}`);
     }
 
+    return this.lockedInPlace(() => this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt));
+  }
+
+  /** `saveExempt` past its argument checks, with the store's lock held. */
+  private saveLocked(
+    type: string,
+    name: string,
+    description: string,
+    body: string,
+    links: readonly string[],
+    keywords: readonly string[],
+    outcome: string | null,
+    status: string | null,
+    dupExempt: readonly string[],
+  ): SaveResult {
     const newTokens = tokens(`${name} ${description}`);
     let existing: Fact | null = null;
     // ONE BAD FACT FILE COSTS THAT FILE, NOT THE SAVE (#120, user ruling 2026-10-15). WAS:
@@ -1392,7 +1529,7 @@ export class MemoryStore {
     const target = `${name}.md`;
     for (const s of skipped) {
       if (s.file === target) {
-        throw new MemoryValidationError(
+        throw refusedByStore(
           `${s.reason}; saving '${name}' would overwrite that file, so nothing was saved ` +
             '-- repair it or move it out of facts/ first',
         );
@@ -1434,7 +1571,7 @@ export class MemoryStore {
     } catch (e) {
       if (!(e instanceof MemoryBudgetExceeded)) throw e;
       if (existed === null) pyUnlink(path);
-      else pyWriteText(path, existed);
+      else pyWriteTextAtomic(path, existed); // a temp and a rename, as the write it undoes (J89-1F)
       this.rebuildIndex(true);
       throw e;
     }
@@ -1475,10 +1612,10 @@ export class MemoryStore {
     skipped?: SkippedFact[],
     outcome: string | null = null,
   ): Fact[] {
-    if (!(minRatio >= 0 && minRatio <= 1)) throw new MemoryValidationError(MIN_RATIO_RANGE);
+    if (!(minRatio >= 0 && minRatio <= 1)) throw refusedByStore(MIN_RATIO_RANGE);
     const limit = k ?? this.k;
     const q = queryTerms(query);
-    const ledger = this.usage();
+    const ledger = this.usageLedger();
     // The outcome filter (#219) runs BEFORE scoring, so `k` and the ratio gate apply to the
     // filtered pool; the hot index carries no outcome, so a filtered recall pools the files.
     const factsPool = (): Pool => {
@@ -1504,14 +1641,14 @@ export class MemoryStore {
    * side only so the published `.d.ts` names no `UsageLedger` (its `reduceUsage` types reach
    * `Buffer`, which a consumer without `@types/node` cannot resolve, job66/#144).
    */
-  private usage(): UsageLedger {
+  private usageLedger(): UsageLedger {
     return new UsageLedger(homedir(), this.root);
   }
 
   /** One `kind` event per fact, best-effort: the ledger never fails a read (#123). */
   private use(ledger: UsageLedger, facts: readonly Fact[], kind: 'recall_hit' | 'body_read'): void {
     const now = this.now();
-    for (const fact of facts) if (typeof fact.name === 'string') ledger.append(fact.name, kind, now);
+    ledger.appendUses(facts.map((fact) => fact.name).filter((name) => typeof name === 'string'), kind, now);
   }
 
   /**
@@ -1521,27 +1658,36 @@ export class MemoryStore {
    * `writeFact` with `last_recalled: null`, the keywords restored and every `extra` key kept;
    * then the stamp becomes one `seed` event (`seedTs`). Never throws for a write that cannot
    * happen. `ledger` is structural so the published `.d.ts` names no `UsageLedger` (job66/#144).
+   *
+   * The write holds the store's lock, and is not made when the file no longer reads as `fact`: a
+   * save, an archive or a dream that landed since is kept (#316 J105-PT112).
    */
   repair(fact: Fact, ledger: RepairLedger, now: string): boolean {
+    if (this.pinned !== null) return false;
     const name = fact.name;
     if (typeof name !== 'string' || !NAME_RE.test(name)) return false;
     if (fact.source !== undefined && basename(fact.source) !== `${name}.md`) return false;
     const stamp = fact.last_recalled;
     const restore = fact.keywords !== undefined && fact.keywords.length > 0 ? null : ledger.keywordsCopy(name);
     if (stamp === null && !(restore !== null && restore.length > 0)) return false;
+    if (this.leavesItsPlace() !== null) return false;
     const repaired: Fact = {
       ...fact,
       last_recalled: null,
       keywords: [...(restore !== null && restore.length > 0 ? restore : (fact.keywords ?? []))],
     };
-    if (this.leavesItsPlace() !== null) return false;
-    try {
-      this.writeFact(repaired);
-    } catch (e) {
-      if (e instanceof PyOSError) return false;
-      throw e;
-    }
-    this.afterWrite();
+    const wrote = this.locked(() => {
+      if (!this.readsAs(fact, this.factPath(name))) return false;
+      try {
+        this.writeFact(repaired);
+      } catch (e) {
+        if (e instanceof PyOSError) return false;
+        throw e;
+      }
+      this.afterWrite();
+      return true;
+    });
+    if (!wrote) return false;
     if (stamp !== null) {
       const seed = seedTs(pyText(stamp), now);
       if (seed !== null) ledger.append(name, 'seed', seed);
@@ -1549,8 +1695,19 @@ export class MemoryStore {
     return true;
   }
 
-  /** Every fact a recall scores, parsed: the listing (`snapshot` is the reference's alone). */
+  /** Whether the file at `path` still reads as `fact`. */
+  private readsAs(fact: Fact, path: string): boolean {
+    try {
+      return formatFact(this.readFact(path)) === formatFact(fact);
+    } catch (e) {
+      if (e instanceof BantamError || e instanceof PyOSError) return false;
+      throw e;
+    }
+  }
+
+  /** Every fact a recall scores, parsed: the pinned read set, else the listing. */
   candidates(skipped?: SkippedFact[]): Fact[] {
+    if (this.pinned !== null) return this.pinned;
     return this.facts(undefined, skipped);
   }
 
@@ -1594,7 +1751,11 @@ export class MemoryStore {
         const z = seg[j + 4];
         if (!(Number.isInteger(a) && Number.isInteger(c) && Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z))) return null;
         if (c < 1 || a < 0 || a + c > n || x < 0 || y < 0 || z < 0) return null;
-        out.push(a, c, bn * x + bd * y + bk * z);
+        // Most runs hold their term in one field, and each product is a call in the generated Python.
+        let w = x === 0 ? 0 : bn * x;
+        if (y !== 0) w += bd * y;
+        if (z !== 0) w += bk * z;
+        out.push(a, c, w);
         d += c;
       }
       segs.set(t, out);
@@ -1647,13 +1808,13 @@ export class MemoryStore {
   candidatesDone(olderThanDays: number | null = null, today?: string): Array<[Fact, string]> {
     const todayS = today || this.today();
     const out: Array<[Fact, string]> = [];
+    // `date.fromisoformat(iso).toordinal()`, shifted: a real `YYYY-MM-DD` of the years 1..9999
+    // as days since 1970-01-01, else `null`. `parseTs` counts the day by `daysFromCivil`; until
+    // #316 G3 (J89-4a, D1) this used `Date.UTC`, which reads a year below 100 as 19xx, so a fact
+    // created in 0001-0099 was never aged.
     const ordinal = (iso: string): number | null => {
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-      if (m === null) return null;
-      const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-      const t = new Date(Date.UTC(y, mo - 1, d));
-      if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
-      return Math.round(t.getTime() / 86_400_000);
+      const t = parseTs(`${iso}T00:00:00Z`);
+      return Number.isNaN(t) ? null : t / 86_400_000;
     };
     const sorted = [...this.facts()].sort((a, b) => cmpCodepoint(pyText(a.name), pyText(b.name)));
     for (const fact of sorted) {
@@ -1662,9 +1823,9 @@ export class MemoryStore {
         continue;
       }
       if (fact.type === 'project') {
-        const m = DONE_WORD_RE.exec(pyText(fact.description));
-        if (m !== null) {
-          out.push([fact, `done-word '${m[1]!.toLowerCase()}' in description`]);
+        const word = pySearchWord(DONE_WORD_ALTERNATIVES, pyText(fact.description));
+        if (word !== null) {
+          out.push([fact, `done-word '${word.toLowerCase()}' in description`]);
           continue;
         }
       }
@@ -1700,18 +1861,18 @@ export class MemoryStore {
     const distinct = [...new Set(names)];
     const missing = distinct.filter((n) => !live.has(n));
     if (missing.length > 0 || distinct.length < 2) {
-      throw new MemoryValidationError(
+      throw refusedByStore(
         'merge needs at least two distinct live facts; missing: ' + (missing.length > 0 ? missing.join(', ') : 'none'),
       );
     }
     if (distinct.includes(name)) {
-      throw new MemoryValidationError(`cannot merge into '${name}': it is one of the facts being merged`);
+      throw refusedByStore(`cannot merge into '${name}': it is one of the facts being merged`);
     }
     if (live.has(name) || this.archived().includes(name)) {
-      throw new MemoryValidationError(`cannot merge into '${name}': a fact of that name exists`);
+      throw refusedByStore(`cannot merge into '${name}': a fact of that name exists`);
     }
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
-      throw new MemoryValidationError(
+      throw refusedByStore(
         `invalid type '${type}'; must be one of [${VALID_TYPES.map((t) => `'${t}'`).join(', ')}]`,
       );
     }
@@ -1723,7 +1884,7 @@ export class MemoryStore {
     for (const [key, other] of live) {
       if (distinct.includes(key)) continue;
       if (jaccard(newTokens, tokens(`${pyText(other.name)} ${pyText(other.description)}`)) >= DUPLICATE_JACCARD) {
-        throw new MemoryValidationError(`cannot merge into '${name}': it duplicates the live fact '${key}'`);
+        throw refusedByStore(`cannot merge into '${name}': it duplicates the live fact '${key}'`);
       }
     }
     const consumed = distinct.map((n) => live.get(n)!);
@@ -1758,10 +1919,10 @@ export class MemoryStore {
     }
     linkedFrom.sort(cmpCodepoint);
     if (apply) {
-      const saved = this.save(type, name, description, fullBody, links, [], outcome, status, distinct);
+      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct);
       if (saved.status === 'duplicate') {
         // a fact landed between the check above and the save
-        throw new MemoryValidationError(
+        throw refusedByStore(
           `cannot merge into '${name}': it duplicates the live fact '${pyText(saved.similar ?? null)}'`,
         );
       }
@@ -1792,13 +1953,13 @@ export class MemoryStore {
       if (!idx.names().has(name)) return null;
       const hit = this.indexedFact(idx, name);
       if (hit !== null) {
-        if (stamp) this.use(this.usage(), [hit], 'body_read');
+        if (stamp) this.use(this.usageLedger(), [hit], 'body_read');
         return hit;
       }
     }
     for (const fact of this.candidates(skipped)) {
       if (typeof fact.name === 'string' && fact.name === name) {
-        if (stamp) this.use(this.usage(), [fact], 'body_read');
+        if (stamp) this.use(this.usageLedger(), [fact], 'body_read');
         return fact;
       }
     }
@@ -1829,7 +1990,8 @@ export class MemoryStore {
    * store's own sentence, and an absent one answers from the files (`[]`, no index made).
    */
   private indexed(): HotIndex | null {
-    if (!this.probeFacts()) return null;
+    // A pinned read set is answered by `candidates`: the index is current with the disk.
+    if (this.pinned !== null || !this.probeFacts()) return null;
     const idx = this.index();
     idx.refresh('fast');
     if (idx.skipped.size > 0 || idx.loose.length > 0) return null;
@@ -1908,52 +2070,52 @@ export class MemoryStore {
 
   /**
    * The cold index with every `archive/*.md` it has not seen at this `(mtime_ns, size)` added,
-   * as one new segment; the first call indexes the whole existing `archive/`. Of a fact archived
-   * more than once it is the file `restore` would bring back (`archivedPath`). A file that left
+   * as one new segment; the first call indexes the whole existing `archive/`. A file that left
    * `archive/` stays in a segment and is dropped at read. An index this module cannot read is
    * reset and rebuilt from the files. An unlistable `archive/` throws the store's own sentence.
    */
   private coldSynced(): ColdIndex {
     const archive = pyJoin(this.root, 'archive');
-    const listed = new Set(this.listing(archive, ARCHIVE_UNREADABLE));
-    const latest = new Set([...listed].map((file) => basename(this.archivedPath(archivedName(file), archive, listed))));
+    const listing = this.listing(archive, ARCHIVE_UNREADABLE).sort(cmpCodepoint);
     const cold = this.cold();
-    let held: IndexDoc[];
+    let held: Map<string, IndexDoc>;
     try {
-      held = cold.allDocs();
+      held = cold.docs();
     } catch (e) {
       if (!(e instanceof ColdIndexError)) throw e;
       cold.reset();
-      held = [];
+      held = new Map();
     }
-    const now = new Map<string, { mtimeNs: string; size: number }>();
-    for (const file of [...latest].filter((f) => listed.has(f)).sort(cmpCodepoint)) {
-      const p = pyJoin(archive, file);
+    const there = new Map<string, [string, number]>();
+    for (const file of listing) {
       try {
-        const st = statSync(p, { bigint: true });
-        now.set(file, { mtimeNs: st.mtimeNs.toString(), size: Number(st.size) });
+        const st = statSync(pyJoin(archive, file), { bigint: true });
+        there.set(file, [st.mtimeNs.toString(), Number(st.size)]);
       } catch {
         continue;
       }
     }
-    const seen = new Map(held.map((d) => [JSON.stringify([d.file, d.mtime_ns, d.size]), d.name]));
-    // The names whose newest doc is of a file as it is now: the index answers for these.
-    const newest = new Map(held.map((d) => [d.name, d]));
-    const good = new Set<string>();
-    for (const [name, d] of newest) {
-      const at = now.get(d.file);
-      if (at !== undefined && at.mtimeNs === d.mtime_ns && at.size === d.size) good.add(name);
+    const last = lastCopies(there);
+    // The file that speaks for each name, of those the index holds as they are now.
+    const chosen = new Map<string, string>();
+    for (const d of held.values()) {
+      const now = there.get(d.file);
+      if (now !== undefined && now[0] === d.mtime_ns && now[1] === d.size && !replacedIn(last, d.file)) chosen.set(d.name, d.file);
     }
+    const seen = new Set(chosen.values());
     const fresh = new Map<string, IndexDoc>();
-    for (const [file, { mtimeNs, size }] of now) {
-      const known = seen.get(JSON.stringify([file, mtimeNs, size]));
-      if (known !== undefined && good.has(known)) continue;
+    for (const [file, [mtimeNs, size]] of there) {
+      if (seen.has(file) || replacedIn(last, file)) continue;
       const doc = this.index().parseFile(pyJoin(archive, file), mtimeNs, size);
-      if (typeof doc !== 'string' && !fresh.has(doc.name) && !good.has(doc.name)) fresh.set(doc.name, doc);
+      if (typeof doc === 'string') continue;
+      const other = chosen.get(doc.name);
+      if (other !== undefined && !speaksBefore(last, doc.name, file, other)) continue;
+      chosen.set(doc.name, file);
+      fresh.set(doc.name, doc);
     }
     if (fresh.size > 0) {
       try {
-        cold.add(fresh);
+        cold.addDocs(fresh);
       } catch (e) {
         if (!(e instanceof ColdIndexError)) throw e;
         cold.reset();
@@ -2024,9 +2186,10 @@ export class MemoryStore {
   lint(): void {
     const findings: string[] = [];
     for (const fact of this.facts(findings)) {
-      if (!(VALID_TYPES as readonly string[]).includes(pyText(fact.type))) {
-        throw new MemoryValidationError(
-          `fact '${pyText(fact.name)}' has invalid type '${pyText(fact.type)}'`,
+      const valid = (VALID_TYPES as readonly string[]).includes(pyText(fact.type)); // see validateOutcomeStatus
+      if (!valid) {
+        throw refusedByStore(
+          oneLine(`fact '${pyText(fact.name)}' has invalid type '${pyText(fact.type)}'`),
         );
       }
     }
@@ -2035,7 +2198,7 @@ export class MemoryStore {
     // operator should fix: an unquoted timestamp that `facts` read as a string, and a file
     // whose name is not the fact's. Neither is a reason for `recall` or `compact` to refuse
     // the whole store, and both are a reason for `lint` to exit 1.
-    if (findings.length > 0) throw new MemoryValidationError(findings[0]!);
+    if (findings.length > 0) throw refusedByStore(findings[0]!);
     this.checkIndexBudget();
   }
 
@@ -2158,27 +2321,29 @@ export class MemoryStore {
     let size = all.reduce((total, bytes) => total + bytes, 0);
     const before = size;
     const archived: ArchivedFact[] = [];
-    for (const fact of this.byEviction(facts, this.usage().lastUsedMap())) {
-      if (size <= target) break;
-      // THE FILE THE FACT WAS READ FROM, not `facts/<name>.md` (#122). The two are the same
-      // path for every fact this store wrote; they part on a hand-edited file whose
-      // frontmatter names another fact, and there `factPath(fact.name)` moved the WRONG file
-      // — the newest fact, under the name of the stalest — or raised for a name no file
-      // carries. `lint` names the mismatch.
-      const path = fact.source ?? this.factPath(fact.name);
-      this.moveToArchive(path);
-      const bytes = sizes.get(fact)!;
-      size -= bytes;
-      archived.push({
-        name: fact.name,
-        type: fact.type,
-        description: fact.description,
-        indexBytes: bytes,
-        lastRecalled: fact.last_recalled ?? null,
-        created: fact.created ?? null,
-      });
-    }
-    this.rebuildIndex();
+    this.lockedInPlace(() => {
+      for (const fact of this.byEviction(facts, this.usageLedger().lastUsedMap())) {
+        if (size <= target) break;
+        // THE FILE THE FACT WAS READ FROM, not `facts/<name>.md` (#122). The two are the same
+        // path for every fact this store wrote; they part on a hand-edited file whose
+        // frontmatter names another fact, and there `factPath(fact.name)` moved the WRONG file
+        // — the newest fact, under the name of the stalest — or raised for a name no file
+        // carries. `lint` names the mismatch.
+        const path = fact.source ?? this.factPath(fact.name);
+        this.moveToArchive(path);
+        const bytes = sizes.get(fact)!;
+        size -= bytes;
+        archived.push({
+          name: fact.name,
+          type: fact.type,
+          description: fact.description,
+          indexBytes: bytes,
+          lastRecalled: fact.last_recalled ?? null,
+          created: fact.created ?? null,
+        });
+      }
+      this.rebuildIndex();
+    });
     return {
       archived,
       indexBefore: before,
@@ -2203,7 +2368,12 @@ export class MemoryStore {
    */
   archived(): string[] {
     const archive = pyJoin(this.root, 'archive');
-    const names = this.listing(archive, ARCHIVE_UNREADABLE).map(archivedName);
+    const names = this.listing(archive, ARCHIVE_UNREADABLE)
+      .map((name) => {
+        const suffix = pySuffix(name);
+        return suffix === '' ? name : name.slice(0, name.length - suffix.length);
+      })
+      .map((stem) => stem.replace(LATER_COPY, ''));
     return [...new Set(names)].sort(cmpCodepoint);
   }
 
@@ -2211,40 +2381,20 @@ export class MemoryStore {
    * Move the fact file `path` into `archive/`, never over a file that is there: an archived fact of
    * that file name keeps it, and this one becomes `<stem>.2.md`, `.3`, ... No fact name holds a dot
    * (`NAME_RE`), so the later name is no other fact's.
-   *
-   * The name is taken with an exclusive create, which a file or a link of that name refuses, and
-   * the move then replaces the empty file this call made.
    */
   private moveToArchive(path: string): void {
     const file = pyName(path);
-    const stem = file.slice(0, file.length - pySuffix(file).length);
-    let destination = '';
-    for (let n = 1; destination === ''; n += 1) {
-      const candidate = pyJoin(this.root, 'archive', n === 1 ? file : `${stem}.${n}.md`);
-      try {
-        writeFileSync(candidate, '', { flag: 'wx' });
-        destination = candidate;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw asPyOSError(e, candidate, undefined, 'crt');
-      }
-    }
-    try {
-      pyReplace(path, destination);
-    } catch (e) {
-      if (e instanceof PyOSError) pyUnlink(destination);
-      throw e;
-    }
+    const stem = file.slice(0, file.length - '.md'.length);
+    let to = file;
+    for (let n = 2; !moveToNew(path, pyJoin(this.root, 'archive', to)); n += 1) to = `${stem}.${n}.md`;
   }
 
-  /**
-   * The file of the archived fact `name`: the last one `moveToArchive` made of it. `listed`, the
-   * names in `archive/`, answers in place of the disk.
-   */
-  private archivedPath(name: string, archive: string, listed?: ReadonlySet<string>): string {
+  /** The file of the archived fact `name`: the last one `moveToArchive` made of that name. */
+  private archivedPath(name: string, archive: string): string {
     let last = pyJoin(archive, `${name}.md`);
     for (let n = 2; ; n += 1) {
       const later = pyJoin(archive, `${name}.${n}.md`);
-      if (!(listed?.has(`${name}.${n}.md`) ?? this.reachable(later, archive, ARCHIVE_UNREACHABLE))) return last;
+      if (!this.reachable(later, archive, ARCHIVE_UNREACHABLE)) return last;
       last = later;
     }
   }
@@ -2305,30 +2455,31 @@ export class MemoryStore {
    */
   archive(name: string): void {
     if (!NAME_RE.test(name || '')) {
-      throw new MemoryValidationError(`invalid name '${name}'; must match ${NAME_PATTERN}`);
+      throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
     }
-    this.stayInPlace();
     const facts = pyJoin(this.root, 'facts');
     const source = this.factPath(name);
     if (!this.reachable(source, facts, FACT_UNREACHABLE)) {
-      throw new MemoryValidationError(`no fact '${name}' under ${facts}`);
+      throw refusedByStore(`no fact '${name}' under ${facts}`);
     }
     const archive = pyJoin(this.root, 'archive');
     const destination = pyJoin(archive, `${name}.md`);
-    if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) {
-      throw new MemoryValidationError(
-        `fact '${name}' is already archived; refusing to overwrite it`,
-      );
-    }
-    pyMkdirParents(archive);
-    pyReplace(source, destination);
-    try {
-      this.rebuildIndex();
-    } catch (error) {
-      pyReplace(destination, source);
-      this.rebuildIndex();
-      throw error;
-    }
+    this.locked(() => {
+      if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) {
+        throw refusedByStore(
+          `fact '${name}' is already archived; refusing to overwrite it`,
+        );
+      }
+      pyMkdirParents(archive);
+      pyReplace(source, destination);
+      try {
+        this.rebuildIndex();
+      } catch (error) {
+        pyReplace(destination, source);
+        this.rebuildIndex();
+        throw error;
+      }
+    });
   }
 
   /**
@@ -2376,45 +2527,46 @@ export class MemoryStore {
    */
   restore(name: string): void {
     if (!NAME_RE.test(name || '')) {
-      throw new MemoryValidationError(`invalid name '${name}'; must match ${NAME_PATTERN}`);
+      throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
     }
     const archive = pyJoin(this.root, 'archive');
-    this.stayInPlace();
     const source = this.archivedPath(name, archive);
     if (!this.reachable(source, archive, ARCHIVE_UNREACHABLE)) {
-      throw new MemoryValidationError(`no archived fact '${name}' under ${archive}`);
+      throw refusedByStore(`no archived fact '${name}' under ${archive}`);
     }
     const destination = this.factPath(name);
     const facts = pyJoin(this.root, 'facts');
-    if (this.reachable(destination, facts, FACTS_UNREACHABLE)) {
-      throw new MemoryValidationError(
-        `fact '${name}' is already live; refusing to overwrite it from archive`,
-      );
-    }
-    if (pyLexists(destination)) {
-      throw new MemoryValidationError(
-        `facts/${name}.md already exists but cannot be read as a fact; refusing to restore over it`,
-      );
-    }
-    this.facts(); // parse BEFORE the move, not after it
-    pyMkdirParents(facts);
-    pyReplace(source, destination);
-    // THE FINAL `rebuildIndex()` IS INSIDE THIS TRY, and job44's reconciliation is why: it
-    // used to sit AFTER this block, uncovered, so a failure there — measured by driving the
-    // real fault (`index.md` a directory) rather than reading the code shape — left the fact
-    // STUCK in `facts/`, GONE from `archive/`, with no rollback attempted at all, because
-    // `checkIndexBudget` never touches disk and passes cleanly first. `archive`'s single try
-    // already covered its own write-then-check in one block; this brings restore's rollback
-    // up to the same coverage `runtime-py` gave `_check_index_budget` and the closing
-    // `_rebuild_index` together, in the same reconciliation.
-    try {
-      this.checkIndexBudget();
-      this.rebuildIndex();
-    } catch (error) {
-      pyReplace(destination, source);
-      this.rebuildIndex();
-      throw error;
-    }
+    this.locked(() => {
+      if (this.reachable(destination, facts, FACTS_UNREACHABLE)) {
+        throw refusedByStore(
+          `fact '${name}' is already live; refusing to overwrite it from archive`,
+        );
+      }
+      if (pyLexists(destination)) {
+        throw refusedByStore(
+          `facts/${name}.md already exists but cannot be read as a fact; refusing to restore over it`,
+        );
+      }
+      this.facts(); // parse BEFORE the move, not after it
+      pyMkdirParents(facts);
+      pyReplace(source, destination);
+      // THE FINAL `rebuildIndex()` IS INSIDE THIS TRY, and job44's reconciliation is why: it
+      // used to sit AFTER this block, uncovered, so a failure there — measured by driving the
+      // real fault (`index.md` a directory) rather than reading the code shape — left the fact
+      // STUCK in `facts/`, GONE from `archive/`, with no rollback attempted at all, because
+      // `checkIndexBudget` never touches disk and passes cleanly first. `archive`'s single try
+      // already covered its own write-then-check in one block; this brings restore's rollback
+      // up to the same coverage `runtime-py` gave `_check_index_budget` and the closing
+      // `_rebuild_index` together, in the same reconciliation.
+      try {
+        this.checkIndexBudget();
+        this.rebuildIndex();
+      } catch (error) {
+        pyReplace(destination, source);
+        this.rebuildIndex();
+        throw error;
+      }
+    });
   }
 
   /**
@@ -2424,11 +2576,7 @@ export class MemoryStore {
    * the input `_rebuildIndex` wrote over `index.md` and the number `_checkIndexBudget`
    * measured, which is the whole shape of the defect and is why the raise lives in the READ.
    *
-   * THE BUDGET AND THE BYTES ON DISK AGREE IN THIS PORT, on every platform, because
-   * `pyWriteText` writes exactly this string. They do NOT agree in `runtime-py` on Windows:
-   * `write_text` opens with `newline=None`, so the file gets `\r\n` per line while
-   * `_checkIndexBudget` counts this LF text — 65 bytes apart on the live 65-fact store.
-   * Registered as a runtime-py defect, not fixed here (invariant 8).
+   * The budget and the bytes on disk agree on every platform: the file holds exactly this LF text.
    */
   indexText(): string {
     return this.indexTextOf(false);
@@ -2473,13 +2621,33 @@ export class MemoryStore {
       factPath: (name) => this.factPath(name),
       indexLine: (fact) => this.indexLine(fact),
       writeFact: (fact) => this.writeFact(fact),
-      stayInPlace: () => this.stayInPlace(),
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
+      locked: (body) => this.locked(body),
     };
   }
 
   // ---- internals ----
+
+  /**
+   * `body` under this store's one writer lock, `<root>/store.lock`: what `save`, `compact`,
+   * `archive`, `restore`, `repair` and an applied `dream` each hold from their last read to their last
+   * rename. Not reentrant. The wait is `exclusive`'s: two seconds, then the body runs without it,
+   * and a root that takes no new file is not waited for. The root must exist.
+   */
+  private locked<T>(body: () => T): T {
+    this.stayInPlace(); // before the lock file, which is a write too
+    return this.lockedInPlace(body);
+  }
+
+  /** `locked` for a caller whose `ensureDirs` has just checked the store's place. */
+  private lockedInPlace<T>(body: () => T): T {
+    try {
+      return exclusive(pyJoin(this.root, 'store'), () => body());
+    } finally {
+      this.indexSeen = null;
+    }
+  }
 
   private factPath(name: FactValue): string {
     return pyJoin(this.root, 'facts', `${pyText(name)}.md`);
@@ -2487,7 +2655,7 @@ export class MemoryStore {
 
   private indexLine(fact: Fact): string {
     // The em dash is a raw U+2014 and there is no header line. Both are budget inputs.
-    return `- [[${pyText(fact.name)}]] (${pyText(fact.type)}) — ${pyText(fact.description)}\n`;
+    return `${oneLine(`- [[${pyText(fact.name)}]] (${pyText(fact.type)}) — ${pyText(fact.description)}`)}\n`;
   }
 
   /**
@@ -2614,7 +2782,7 @@ export class MemoryStore {
    */
   private listing(directory: string, consequence: string): string[] {
     try {
-      return pyScandirNames(directory).filter(matchesMd);
+      return pyScandirNames(directory).filter((name) => matchesMd(name));
     } catch (e) {
       const error = e instanceof PyOSError ? e : asPyOSError(e, directory);
       if (error.code === 'ENOENT') {
@@ -2628,7 +2796,7 @@ export class MemoryStore {
   }
 
   /** Every `facts/*.md`, listed so that "I could not read it" is never "it is empty". */
-  private factPaths(): string[] {
+  factPaths(): string[] {
     const facts = pyJoin(this.root, 'facts');
     return sortedPathNames(this.listing(facts, FACTS_UNREADABLE)).map((n) => pyJoin(facts, n));
   }
@@ -2640,8 +2808,8 @@ export class MemoryStore {
     consequence: string,
     detail = '',
   ): MemoryValidationError {
-    const because = `${error.strerror}${detail ? ` (${detail})` : ''}`;
-    return new MemoryValidationError(
+    const because = `${pyOSErrorStrerror(error)}${detail ? ` (${detail})` : ''}`;
+    return refusedByStore(
       `memory store is unreadable: ${directory}: ${because}; ${consequence}`,
     );
   }
@@ -2703,14 +2871,32 @@ export class MemoryStore {
         out.push(this.readFact(path, findings));
       } catch (e) {
         if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
-        skipped.push({ file: basename(path), reason: e.message });
+        skipped.push({ file: basename(path), reason: oneLine(e instanceof PyOSError ? pyOSErrorText(e) : e.message) });
       }
     }
     return out;
   }
 
+  /**
+   * Why `path` is not opened as a fact, or `null`: a pipe or a device would block or never end, and a
+   * link shows a file of somewhere else, so it is followed only in the user's own store
+   * (`isUsersOwn`). A path that cannot be looked at is left to the read, which names the error.
+   */
+  private notAFile(path: string): string | null {
+    try {
+      let st = lstatSync(path);
+      if (st.isSymbolicLink()) {
+        if (!this.isUsersOwn()) return 'it is a link, and a link is not read as a fact';
+        st = statSync(path);
+      }
+      return st.isFile() || st.isDirectory() ? null : 'it is not a regular file';
+    } catch {
+      return null;
+    }
+  }
+
   /** One fact file, parsed, or the `malformed fact file` sentence for it (see `facts`). */
-  private readFact(path: string, findings?: string[]): Fact {
+  readFact(path: string, findings?: string[]): Fact {
     const timestampText = (value: FactValue | FactValue[] | undefined): FactValue | FactValue[] | undefined =>
       value instanceof PyScalar && (value.ord.kind === 'date' || value.ord.kind === 'datetime')
         ? value.text
@@ -2718,7 +2904,9 @@ export class MemoryStore {
     {
       const file = basename(path);
       const malformed = (reason: string): MemoryValidationError =>
-        new MemoryValidationError(`malformed fact file ${file}: ${reason}`);
+        refusedByStore(`malformed fact file ${file}: ${reason}`);
+      const other = this.notAFile(path);
+      if (other !== null) throw malformed(other);
       let text: string;
       try {
         text = pyReadText(path);
@@ -2728,7 +2916,14 @@ export class MemoryStore {
         throw e;
       }
 
-      const parts = pySplit(text, '---\n', 2);
+      // `findings` wants what a parse has to say about the file, so it always parses.
+      const before = findings === undefined ? READ.get(path) : undefined;
+      if (before !== undefined && before[0] === text) return ownLists(before[1]);
+
+      const long = tooLongFact(text);
+      if (long !== null) throw malformed(long);
+      // J103-B6: the closing fence is a `---` line (`splitFactText`), not a `---` ending a line.
+      const parts = splitFactText(text);
       if (parts.length !== 3) {
         throw malformed(`not enough values to unpack (expected 3, got ${parts.length})`);
       }
@@ -2747,7 +2942,28 @@ export class MemoryStore {
       const alias = lifecycleOf(meta);
       // Only when `type` is ABSENT: a `type:` holding null was read by 0.36.1 and still is.
       if (!('type' in meta) && alias.type === null) throw malformed("'type'");
-      const name = meta['name'] as FactValue;
+      // J103-B3 (J102-A F5): a `name` that is a list or a mapping makes the file malformed on
+      // both runtimes. It used to be read and interpolated, as `['a', 'b']` by Python and `a,b`
+      // by JS, into the index line and the file path; a scalar (`7`, `true`, `null`, a date)
+      // is still read as before.
+      const rawName = meta['name'];
+      if (!(rawName === null || typeof rawName === 'string' || rawName instanceof PyScalar)) {
+        throw malformed('name is not a scalar');
+      }
+      // J103-BX (J103-BR M1): the same for `description` and `type` (top level, or the
+      // memory-keeper `metadata.type` it falls back to). WAS: read, and rendered as text by each
+      // runtime's own `str()` (`['a', 'b']`, `{'a': 'b'}`) or `String()` (`a,b`, `[object Object]`)
+      // into the index, recall and list, and `type: [project]` passed Node's lint (`'project'`)
+      // where Python's refused it. NOW malformed on both runtimes, as `name` since J103-B3.
+      const rawDescription = meta['description'];
+      if (!(rawDescription === null || typeof rawDescription === 'string' || rawDescription instanceof PyScalar)) {
+        throw malformed('description is not a scalar');
+      }
+      const rawType = alias.type as unknown;
+      if (!(rawType === null || typeof rawType === 'string' || rawType instanceof PyScalar)) {
+        throw malformed('type is not a scalar');
+      }
+      const name = rawName as FactValue;
       const stamps: Record<string, FactValue | FactValue[] | undefined> = {};
       for (const key of ['created', 'last_recalled']) {
         const raw = meta[key] as FactValue | FactValue[] | undefined;
@@ -2760,14 +2976,16 @@ export class MemoryStore {
         }
         stamps[key] = value;
       }
-      // `path.stem`, spelled the way `archived()` spells it.
-      const suffix = pySuffix(file);
-      const stem = suffix === '' ? file : file.slice(0, file.length - suffix.length);
-      if (findings !== undefined && stem !== pyText(name)) {
-        findings.push(
-          `fact '${pyText(name)}' in ${file}: the file name does not match the fact name; ` +
-            `rename the file to ${pyText(name)}.md or the fact to ${stem}`,
-        );
+      if (findings !== undefined) {
+        // `path.stem`, spelled the way `archived()` spells it.
+        const suffix = pySuffix(file);
+        const stem = suffix === '' ? file : file.slice(0, file.length - suffix.length);
+        if (stem !== pyText(name)) {
+          findings.push(
+            `fact '${pyText(name)}' in ${file}: the file name does not match the fact name; ` +
+              `rename the file to ${pyText(name)}.md or the fact to ${stem}`,
+          );
+        }
       }
       const rawCreated = stamps['created'];
       // #155: a description that is not one line is READ as one — each run of `NOT_ONE_LINE`
@@ -2783,14 +3001,25 @@ export class MemoryStore {
           );
         }
       }
-      const links = pyList(meta['links'] as FactValue | FactValue[] | undefined);
+      // J103-BX (J103-BR, a defect older than job B): a `links` holding a non-zero number, `true`
+      // or a date made `list()` raise `TypeError: 'int' object is not iterable` out of every read
+      // AND out of `save`, on both runtimes (`facts` skips only the store's own errors), so one
+      // hand-edited file stopped every save (#120). NOW that file is malformed, like the others.
+      const rawLinks = meta['links'];
+      if (rawLinks instanceof PyScalar) {
+        if (rawLinks.truthy) throw malformed('links is not a list');
+      }
+      const links = pyList(rawLinks as FactValue | FactValue[] | undefined);
       // #199: absent is `[]`; any other shape — a scalar, `null`, a list holding a non-string
       // — refuses the file with the reference's sentence, after the required keys and `links`.
       const keywords = 'keywords' in meta ? meta['keywords'] : [];
       if (!(Array.isArray(keywords) && keywords.every((k) => typeof k === 'string'))) {
-        throw new MemoryValidationError(`fact '${pyText(name)}' in ${file}: keywords must be a list of strings`);
+        throw refusedByStore(`fact '${pyText(name)}' in ${file}: keywords must be a list of strings`);
       }
-      return {
+      // J103-BX (m5): built once (it was built twice, for the test and for the value).
+      const extra = extraOf(meta);
+      const dated = pyTruthy(rawCreated);
+      const fact: Fact = {
         name,
         description,
         type: alias.type,
@@ -2798,17 +3027,27 @@ export class MemoryStore {
         links,
         keywords: [...(keywords as string[])],
         // #199 Task 6: every key the store does not own, in file order; absent when none.
-        ...(extraOf(meta).length > 0 ? { extra: extraOf(meta) } : {}),
+        ...(extra.length > 0 ? { extra } : {}),
         last_recalled: (stamps['last_recalled'] as FactValue) ?? null,
         // `or`, not `??`: every FALSY value falls back to the mtime, and that is now more
         // than the empty string — `created: 0`, `created: false` and `created: 0.0` are all
         // falsy in Python too, while `created: 2026-08-23` is a truthy `date` (now its text)
         // and is kept.
-        created: pyTruthy(rawCreated) ? (rawCreated as FactValue) : pyMtimeDate(path),
+        created: dated ? (rawCreated as FactValue) : pyMtimeDate(path),
         outcome: alias.outcome,
         status: alias.status,
         source: path,
       };
+      // Not a fact dated by its file's mtime: the same text may get another date.
+      if (dated && typeof rawCreated === 'string' && allText(fact)) {
+        readSize.chars += text.length;
+        if (readSize.chars > READ_MAX) {
+          READ.clear();
+          readSize.chars = text.length;
+        }
+        READ.set(path, [text, ownLists(fact)]);
+      }
+      return fact;
     }
   }
 
@@ -2824,28 +3063,11 @@ export class MemoryStore {
    * never see it.
    */
   private writeFact(fact: Fact): void {
-    this.put(this.factPath(fact.name), formatFact(fact));
-  }
-
-  /** `text` as a new file at `path`, with the permissions `mode` when they are given. */
-  private put(path: string, text: string, mode?: number): void {
-    const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    try {
-      try {
-        writeFileSync(tmp, pyNewlineOut(text), { encoding: 'utf8', flag: 'wx' });
-        if (mode !== undefined) chmodSync(tmp, mode);
-      } catch (e) {
-        throw asPyOSError(e, tmp, undefined, 'crt');
-      }
-      pyReplace(tmp, path);
-    } catch (e) {
-      try {
-        pyUnlink(tmp);
-      } catch (cleanup) {
-        if (!(cleanup instanceof PyOSError)) throw cleanup;
-      }
-      throw e;
-    }
+    // `pyWriteTextAtomic` IS this shape, written once (J89-1F): open `wx`, a loop until every
+    // byte is written, close, rename, unlink on failure. A failed write names no file, as
+    // CPython's buffered `write` raises it (`[Errno 27] File too large`); before, libuv's text
+    // and the temp's path came through `writeFileSync`.
+    pyWriteTextAtomic(this.factPath(fact.name), formatFact(fact));
   }
 
   /**
@@ -2855,28 +3077,23 @@ export class MemoryStore {
    * tell a wipe from a legitimate `compact()`, and it would leave every reader still being
    * lied to. The read was wrong and the read is where it is fixed.
    *
-   * A NEW FILE EACH TIME, renamed over the old one, so a second name of the old file (a hard link)
-   * keeps its bytes. A link stays a link: the file it leads to is the one replaced.
+   * A new file each time, with the old one's permissions, renamed over it: a write cut short leaves
+   * the old text whole, and a second name of the old file (a hard link) keeps it. A link stays a
+   * link, and the file it leads to is the one replaced. An error names `index.md`, not the temp.
    */
   private rebuildIndex(tolerant = false): void {
     const text = this.indexTextOf(tolerant);
     const index = pyJoin(this.root, 'index.md');
-    const real = realPath(index);
-    let mode: number | undefined;
-    try {
-      mode = statSync(real).mode;
-    } catch {
-      mode = undefined;
-    }
-    if (mode !== undefined && (mode & constants.S_IFMT) === constants.S_IFDIR) {
-      pyWriteText(index, text); // the system's own refusal
+    let file = index;
+    let mode = this.indexSeen ?? entryMode(index);
+    if (isLinkMode(mode)) {
+      file = pyRealpath(index);
+      mode = entryMode(file);
     }
     try {
-      this.put(real, text, mode === undefined ? undefined : mode & 0o7777);
+      pyWriteTextAtomic(file, text, mode < 0 ? undefined : mode & 0o7777);
     } catch (e) {
-      if (!(e instanceof PyOSError)) throw e;
-      // not the temp file's name
-      throw new PyOSError(e.errno, e.code, e.strerror, index, null, e.winerror);
+      throw e instanceof PyOSError ? errorAt(e, index) : e;
     }
     // Every writer of a fact file ends here (save, its rollback, compact, archive, restore),
     // so this is where the hot index follows the files (#204).

@@ -119,3 +119,9 @@ test('no HEAD yet: renames is null, ls-files is empty', () => {
   assert.equal(renames(repo), null);
   assert.deepEqual(lsFiles(repo), []);
 });
+
+test('a run with no dot and no slash is no reference, and one beside it is', () => {
+  assert.deepEqual(extractRefs('plain words: a-b_c #x ~y'), []);
+  assert.deepEqual(extractRefs('x:src/a.ts#top ~src/b.ts (src/c.ts:4), http://h/d.ts src/e.ts'), extractRefs('x:src/a.ts#top\n~src/b.ts\n(src/c.ts:4),\n\nsrc/e.ts'));
+  assert.ok(extractRefs('(src/c.ts:4), src/e.ts').includes('src/e.ts'));
+});

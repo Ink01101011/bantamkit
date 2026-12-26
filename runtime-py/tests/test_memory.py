@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+from conftest import checkout_only
 
 import bantamkit
 from bantamkit.memory import (
@@ -41,6 +42,14 @@ def _uses(store):
         (e["fact"], e["kind"])
         for e in (json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
     ]
+
+
+def test_the_store_module_still_offers_the_error_its_callers_catch():
+    """`from bantamkit.memory.store import BantamError` worked until J105-PT57 (J105-PT87)."""
+    from bantamkit.client import BantamError
+    from bantamkit.memory import store
+
+    assert store.BantamError is BantamError
 
 
 def test_save_writes_fact_file_and_index(store):
@@ -420,10 +429,34 @@ def test_the_eviction_rank_never_raises_on_a_hand_edited_type(tmp_path):
     that field. The rank compares with `==` against a TUPLE and never hashes the value: a
     membership test against a `set` would raise `TypeError: unhashable type: 'list'` and
     take `compact` — the operator's only way back under budget — with it."""
-    store = MemoryStore(tmp_path / "mem", today=lambda: "2026-08-21")
-    for weird in ([1, 2], {"a": 1}, 2026, None, b"user"):
-        fact = type("F", (), {"type": weird, "last_recalled": None, "created": "", "name": "x"})()
-        assert store._eviction_key(fact)[0] == 0
+    # J89-4b (#316 G3 U2): the private `_eviction_key` is retired with the hand-written store; the
+    # generated one ranks inside `compact` (store.ts `byEviction`), so the property is asked of
+    # `compact` itself. Each weird type ranks with the decaying class: with one durable `user` fact
+    # beside them and room for one line, every weird one is archived and the `user` fact is kept.
+    root = tmp_path / "mem"
+    (root / "facts").mkdir(parents=True)
+    # J103-B1 (owner ruling R5): `{a: 1}` and `!!binary ...` are no longer read (the codec refuses
+    # a flow mapping and a tag, as Node does), so they left this list; a list, a number and null
+    # still reach the rank. J103-BX (J103-BR M1): a list `type` is a malformed fact file now
+    # (`type is not a scalar`), as on Node, so it left too; a number and null still reach it.
+    weird = ["2026", "null"]
+    for i, spelled in enumerate(weird):
+        (root / "facts" / f"w{i}.md").write_text(
+            f"---\nname: w{i}\ndescription: weird {i}\ntype: {spelled}\n"
+            "created: '2026-08-21'\nlast_recalled: null\nlinks: []\n---\n\nb\n",
+            encoding="utf-8",
+        )
+    (root / "facts" / "a-user.md").write_text(
+        "---\nname: a-user\ndescription: durable\ntype: user\n"
+        "created: '2026-01-01'\nlast_recalled: null\nlinks: []\n---\n\nb\n",
+        encoding="utf-8",
+    )
+    store = MemoryStore(root, today=lambda: "2026-08-21")
+    keep = len(store._index_line(store.lookup("a-user", stamp=False)).encode())
+    store.index_budget = keep
+    result = store.compact(reserve=0)
+    assert sorted(result.names) == [f"w{i}" for i in range(len(weird))]
+    assert [f.name for f in store.list_facts()] == ["a-user"]
 
 
 @pytest.mark.parametrize("budget", [512, 1024, 2048, 4096])
@@ -1410,7 +1443,7 @@ def test_an_unlistable_archive_is_not_an_empty_archive(tmp_path, monkeypatch, ca
     assert memory_main(["archived", "--store", str(store.root)]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"python -m bantamkit.memory: {e.value}\n"
+    assert captured.err == f"bantamkit-memory: {e.value}\n"
     assert "Traceback" not in captured.err
 
     # Breaking `archive/` must not break the store: a recall is still answerable.
@@ -1807,7 +1840,7 @@ def test_a_recall_pinned_before_the_store_broke_answers_but_never_dates_it(
 
 
 # ---------------------------------------------------------------------------
-# The operator entry point (`python -m bantamkit.memory`).
+# The operator entry point (`bantamkit-memory`; `python -m bantamkit.memory` runs the same `main`).
 #
 # `docs/memory.md` holds a deliberate position: `lint`, `compact`, `archived`
 # and `restore` are NOT agent tools, because lifecycle is an operator decision.
@@ -2109,7 +2142,7 @@ def test_a_store_that_cannot_be_read_is_a_sentence_not_a_stack_trace(
     assert memory_main([command, "--store", str(store.root)]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"python -m bantamkit.memory: {e.value}\n"
+    assert captured.err == f"bantamkit-memory: {e.value}\n"
     assert captured.err.count("\n") == 1, "one line, whatever the sentence grows into"
     assert str(denied) in captured.err, "the operator is told WHICH directory"
     assert "Traceback" not in captured.err and "store.py" not in captured.err
@@ -2147,7 +2180,7 @@ def test_the_unreadable_store_sentence_is_what_a_real_process_prints(tmp_path):
     )
     assert proc.returncode == 1
     assert proc.stdout == ""
-    assert proc.stderr.startswith("python -m bantamkit.memory: memory store is unreadable: ")
+    assert proc.stderr.startswith("bantamkit-memory: memory store is unreadable: ")
     assert proc.stderr.endswith("\n") and proc.stderr.count("\n") == 1
     assert "Traceback" not in proc.stderr
     assert "store.py" not in proc.stderr and str(src) not in proc.stderr
@@ -2318,12 +2351,9 @@ def test_the_injected_rename_really_does_refuse(tmp_path, monkeypatch):
     assert free.read_text(encoding="utf-8") == "x"
 
 
-def test_compact_re_archives_over_an_existing_entry_on_every_platform(tmp_path, monkeypatch):
-    """An archived copy of the same name stays, and the later one gets a name of its own.
-
-    `restore` moves the archived copy OUT, so a hand-placed `archive/<name>.md` is the route in.
-    The injected Windows semantics of `os.rename` hold on every platform.
-    """
+def test_compact_keeps_an_archived_copy_it_finds_in_its_way(tmp_path, monkeypatch):
+    """`restore` moves the archived copy OUT, so a fact archived, saved again and archived again
+    is the way in: the later copy gets a name of its own, and `restore` takes the latest."""
     store = MemoryStore(tmp_path / "mem", index_budget=100_000, today=lambda: "2026-01-05")
     store.save("project", "gone-fact", "an alpha subject nobody wants", "body one")
     store.save("user", "kept-fact", "a beta topic still in use", "body two")
@@ -2343,8 +2373,12 @@ def test_compact_re_archives_over_an_existing_entry_on_every_platform(tmp_path, 
     assert result.names == ["gone-fact"]
     assert not (store.root / "facts" / "gone-fact.md").exists()
     assert stale.read_text(encoding="utf-8") == "an older archived copy of gone-fact"
-    assert stale.with_name("gone-fact.2.md").read_text(encoding="utf-8") == live
+    later = store.root / "archive" / "gone-fact.2.md"
+    assert later.read_text(encoding="utf-8") == live
     assert store.archived() == ["gone-fact"]
+    store.restore("gone-fact")
+    assert (store.root / "facts" / "gone-fact.md").read_text(encoding="utf-8") == live
+    assert not later.exists()
 
 
 def test_archive_replaces_a_dangling_symlink_destination_on_every_platform(tmp_path, monkeypatch):
@@ -2640,7 +2674,7 @@ def test_restore_rolls_back_when_index_md_is_a_directory(tmp_path):
 
 
 def _deny_replace(monkeypatch, path):
-    """Make `Path.replace` fail for exactly one destination, on every platform.
+    """Make the move (`os.replace`) fail for exactly one destination, on every platform.
 
     Portable stand-in for the destination directory sitting at a mode that refuses the
     write -- `chmod(0o555)` is a no-op on Windows and for a uid that bypasses it, same
@@ -2650,14 +2684,16 @@ def _deny_replace(monkeypatch, path):
     `mkdir(exist_ok=True)` no-op'd on the directory already there, and `Path.replace`
     raised `PermissionError: [Errno 13]`.
     """
-    real_replace = Path.replace
+    # J89-4b: the generated store moves a fact through the `pyReplace` adapter, which is
+    # `os.replace` itself (what `Path.replace` calls), so `os.replace` is where the refusal goes.
+    real_replace = os.replace
 
-    def denied(self, target):
+    def denied(source, target):
         if Path(target) == Path(path):
             raise PermissionError(13, "Permission denied")
-        return real_replace(self, target)
+        return real_replace(source, target)
 
-    monkeypatch.setattr(Path, "replace", denied)
+    monkeypatch.setattr(os, "replace", denied)
 
 
 def test_archive_cli_prints_one_sentence_for_a_permission_error_at_the_move(
@@ -3116,6 +3152,14 @@ def test_compact_cli_accepts_reserve_zero_and_refuses_a_negative_one(tmp_path, c
     assert "argument --reserve: must be >= 0" in capsys.readouterr().err
 
 
+_CHECKOUT_ONLY = checkout_only(
+    because=(
+        "this node reads the tool descriptions from the checkout's `<repo>/assets`"
+    ),
+)
+
+
+@_CHECKOUT_ONLY
 def test_the_served_reserve_description_quotes_the_default_the_code_computes(tmp_path):
     """#134: the description's worked example is the store's own arithmetic, re-derived."""
     repo = Path(bantamkit.__file__).parent.parent.parent.parent
@@ -3149,16 +3193,16 @@ def _raising(err):
 
 
 def _refuse_writes_under(monkeypatch, directory, err=13):
-    """Make every `Path.open("x")` and `Path.mkdir` under `directory` fail with errno `err`."""
+    """Make every exclusive open and `Path.mkdir` under `directory` fail with errno `err`."""
     import errno as errno_mod
 
-    real_open, real_mkdir = Path.open, Path.mkdir
+    real_open, real_mkdir = os.open, Path.mkdir
     directory = Path(directory)
 
-    def guarded_open(self, mode="r", *args, **kwargs):
-        if "x" in mode and directory in self.parents:
-            raise OSError(err, os.strerror(err), str(self))
-        return real_open(self, mode, *args, **kwargs)
+    def guarded_open(path, flags, *args, **kwargs):
+        if flags & os.O_EXCL and directory in Path(path).parents:
+            raise OSError(err, os.strerror(err), path)
+        return real_open(path, flags, *args, **kwargs)
 
     def guarded_mkdir(self, *args, **kwargs):
         if self == directory or directory in self.parents:
@@ -3166,7 +3210,7 @@ def _refuse_writes_under(monkeypatch, directory, err=13):
                 raise OSError(err, os.strerror(err), str(self))
         return real_mkdir(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", guarded_open)
+    monkeypatch.setattr(os, "open", guarded_open)
     monkeypatch.setattr(Path, "mkdir", guarded_mkdir)
     return errno_mod
 
@@ -3199,14 +3243,7 @@ def test_save_into_a_store_that_exists_but_refuses_writes_says_not_writable(
         " exists but cannot be written to, so nothing was written"
     )
     # Write arm: every directory is there, the fact's temp is what the mode refuses.
-    real_open = Path.open
-
-    def refuse_exclusive(self, mode="r", *a, **k):
-        if "x" in mode:
-            raise OSError(err, os.strerror(err), str(self))
-        return real_open(self, mode, *a, **k)
-
-    monkeypatch.setattr(Path, "open", refuse_exclusive)
+    _refuse_writes_under(monkeypatch, store.root / "facts", err)
     with pytest.raises(MemoryValidationError) as e:
         store.save("project", "new-one", "an unrelated subject line", "b")
     assert str(e.value) == expected
@@ -3259,9 +3296,9 @@ def test_a_save_never_touches_a_sibling_named_like_the_old_temp(tmp_path):
 def test_a_write_that_fails_leaves_no_temp_behind(tmp_path, monkeypatch):
     """#161: a rename that fails (stand-in for EFBIG/ENOSPC mid-write) removes its temp.
 
-    Mutation: drop the `tmp.unlink()` in `_write_fact` -> 1 red."""
+    Mutation: drop `discard(tmp)` in `memory/atomicwrite.ts` -> 1 red."""
     store = _three_facts(tmp_path)
-    monkeypatch.setattr(Path, "replace", _raising(28))
+    monkeypatch.setattr(os, "replace", _raising(28))
     with pytest.raises(OSError):
         store.save("project", "fresh", "an unrelated subject line", "b")
     monkeypatch.undo()
@@ -3386,7 +3423,7 @@ def test_a_recall_stamp_keeps_the_keywords(store):
 @pytest.mark.parametrize(
     "shape",
     [
-        "nope", "null", "", "7", "[1, a]", "{a: b}", "[[a]]",
+        "nope", "null", "", "7", "[1, a]",
         "\n- a\n- 2", "\n- a\n- true", "\n- '2026-10-15'\n- 2026-10-15",
     ],
 )
@@ -3402,6 +3439,27 @@ def test_keywords_wrong_shape_is_refused(store, shape):
     ):
         store.lookup("bad", stamp=False)
 
+
+@pytest.mark.parametrize(
+    ("shape", "reason"),
+    [
+        ("{a: b}", '"{" starts a flow mapping'),
+        ("[[a]]", "a flow sequence holding a nested collection"),
+    ],
+)
+def test_keywords_the_codec_cannot_read_refuse_the_file(store, shape, reason):
+    # J103-B1 (owner ruling R5): PyYAML read these and the keywords check refused them; the codec
+    # now refuses the FILE first, in its own sentence, as Node does (`--suite store`, J103-B1 #120
+    # keywords).
+    (store.root / "facts").mkdir(parents=True, exist_ok=True)
+    (store.root / "facts" / "bad.md").write_text(
+        "---\nname: bad\ndescription: d\ntype: project\ncreated: '2026-10-15'\n"
+        f"last_recalled: null\nlinks: []\nkeywords: {shape}\n---\n\nb\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MemoryValidationError) as got:
+        store.lookup("bad", stamp=False)
+    assert str(got.value).startswith(f"malformed fact file bad.md: {reason}"), str(got.value)
 
 def test_save_refuses_a_lone_surrogate_in_a_keyword(store):
     with pytest.raises(MemoryValidationError, match=r"^keywords\[1\] holds a lone surrogate"):
@@ -3446,6 +3504,45 @@ def test_old_fact_is_repaired_once(tmp_path):
     assert s.repair(s.lookup("old", stamp=False), led, "2026-10-15T00:00:00Z") is False
     assert p.read_bytes() == after
     assert [e for e in _uses(s) if e[1] == "seed"] == [("old", "seed")]
+
+
+def test_repair_writes_under_the_store_lock(tmp_path, monkeypatch):
+    """#316 J105-PT112."""
+    from bantamkit.memory.usage import UsageLedger
+
+    s = MemoryStore(tmp_path / "store", create=True)
+    _old(s)
+    f = s.lookup("old", stamp=False)
+    lock, held, real = s.root / "store.lock", [], os.replace
+
+    def replaced(source, target, *rest, **named):
+        if str(target).startswith(str(s.root)):
+            held.append(lock.exists())
+        return real(source, target, *rest, **named)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replaced)
+        assert s.repair(f, UsageLedger(Path.home(), s.root), "2026-10-15T00:00:00Z") is True
+    assert held and all(held)
+    assert not lock.exists()
+
+
+def test_repair_does_not_put_a_fact_back_over_what_landed_after_it_was_read(tmp_path):
+    """#316 J105-PT112."""
+    from bantamkit.memory.usage import UsageLedger
+
+    s = MemoryStore(tmp_path / "store", create=True)
+    p = _old(s)
+    led = UsageLedger(Path.home(), s.root)
+    f = s.lookup("old", stamp=False)
+    s.save("project", "old", "an old fact called old", "a newer body")
+    newer = p.read_bytes()
+    assert s.repair(f, led, "2026-10-15T00:00:00Z") is False
+    assert p.read_bytes() == newer
+    s.archive("old")
+    assert s.repair(f, led, "2026-10-15T00:00:00Z") is False
+    assert not p.exists()
+    assert [e for e in _uses(s) if e[1] == "seed"] == []
 
 
 def test_keywords_stripped_by_old_runtime_are_restored(tmp_path):
@@ -3575,3 +3672,100 @@ def test_a_key_safe_load_does_not_read_as_text_is_not_carried(tmp_path):
     s = MemoryStore(tmp_path / "store", create=True)
     _old(s, extra="on: 1\nnull: 2\nkeep: 3\n")
     assert s.lookup("old", stamp=False).extra == {"keep": 3}
+
+
+@pytest.mark.parametrize(
+    "line", ["name:\n- a\n- b", "name: [a, b]", "name: []", "name:\n  a: 1"]
+)
+def test_a_name_that_is_a_list_or_a_mapping_makes_the_file_malformed(tmp_path, line):
+    """J103-B3 (J102-A F5): read and printed as `['a', 'b']` before; Node printed `a,b`. Both
+    runtimes now refuse the file, in one sentence (`--suite store`, `J103-B3 ...`)."""
+    s = MemoryStore(tmp_path / "store", create=True)
+    (s.root / "facts" / "seq.md").write_text(
+        f"---\n{line}\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n", encoding="utf-8"
+    )
+    with pytest.raises(MemoryValidationError) as e:
+        s.list_facts()
+    assert str(e.value) == "malformed fact file seq.md: name is not a scalar"
+    with pytest.raises(MemoryValidationError, match="name is not a scalar"):
+        s.lint()
+    got = s.save("project", "fresh-one", "an unrelated subject entirely", "b")
+    assert got.status == "saved"
+    assert got.skipped == (
+        {"file": "seq.md", "reason": "malformed fact file seq.md: name is not a scalar"},
+    )
+
+
+def test_a_scalar_name_that_is_not_text_is_still_read(tmp_path):
+    s = MemoryStore(tmp_path / "store", create=True)
+    (s.root / "facts" / "7.md").write_text(
+        "---\nname: 7\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n", encoding="utf-8"
+    )
+    assert [f.name for f in s.list_facts()] == [7]
+
+
+def test_valid_types_is_the_sorted_tuple_under_any_hash_seed():
+    """J103-B3 (J102-C row 12): a tuple, Node's order; it was a set whose order moved with
+    PYTHONHASHSEED."""
+    from bantamkit.memory.store import VALID_TYPES
+
+    assert VALID_TYPES == ("feedback", "project", "reference", "user")
+    for seed in ("0", "12345"):
+        out = subprocess.run(
+            [sys.executable, "-c", "from bantamkit.memory.store import VALID_TYPES as v; print(v)"],
+            capture_output=True, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
+        ).stdout
+        assert out.strip() == "('feedback', 'project', 'reference', 'user')", (seed, out)
+
+
+# ---- #316 PT57: the pin and the batch scope are store.ts's and component.ts's ----
+
+
+def _body_of(memory):
+    return memory.recall("database port", k=1).splitlines()[-1]
+
+
+def test_batch_recall_save_recall_nesting_and_a_throw(tmp_path):
+    memory = Memory(tmp_path / "mem")
+    memory.save("project", "db-port", "port the database listens on", "5432")
+    with pytest.raises(RuntimeError):
+        with memory.batch():
+            before = _body_of(memory)
+            memory.save("project", "db-port", "port the database listens on", "6543")
+            with memory.batch():
+                assert _body_of(memory) == before == "5432"
+            assert _body_of(memory) == "5432"
+            raise RuntimeError("boom")
+    assert _body_of(memory) == "6543"
+
+
+def test_batch_leaves_a_read_only_layer_live(tmp_path):
+    profile = MemoryStore(tmp_path / "profile")
+    profile.save("user", "editor", "which editor the user prefers", "vim")
+    memory = Memory.layered_for_eval(tmp_path / "project", tmp_path / "profile")
+    with memory.batch():
+        profile.save("user", "editor", "which editor the user prefers", "emacs")
+        assert "emacs" in memory.recall("preferred editor")
+
+
+def test_a_recall_in_a_batch_does_not_repair_the_pin_over_the_save(tmp_path):
+    """An old-format fact (a `last_recalled` date) is repaired by the recall that hits it. From a
+    pin, the repair wrote the pinned body over the one saved earlier in the same batch."""
+    memory = Memory(tmp_path / "mem")
+    memory.save("project", "db-port", "port the database listens on", "5432")
+    path = tmp_path / "mem" / "facts" / "db-port.md"
+    old = path.read_text(encoding="utf-8")
+    path.write_text(
+        old.replace("last_recalled: null", "last_recalled: '2026-01-01'"), encoding="utf-8"
+    )
+    with memory.batch():
+        memory.save("project", "db-port", "port the database listens on", "6543")
+        assert _body_of(memory) == "5432"
+    assert "6543" in path.read_text(encoding="utf-8")
+    assert _body_of(memory) == "6543"
+
+
+def test_layered_for_eval_refuses_an_unknown_engine(tmp_path):
+    with pytest.raises(ValueError, match=r"^unknown engine: 'v9'$"):
+        Memory.layered_for_eval(tmp_path / "p", tmp_path / "q", engine="v9")

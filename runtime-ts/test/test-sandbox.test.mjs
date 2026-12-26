@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GUARD = pathToFileURL(path.join(HERE, '_sandbox.mjs')).href;
-const KEYS = ['HOME', 'USERPROFILE', 'BANTAMKIT_INDEX_DIR', 'BANTAMKIT_RETENTION', 'BANTAMKIT_SKILL_AUDIT', 'BANTAMKIT_TEST_SANDBOX'];
+const KEYS = ['HOME', 'USERPROFILE', 'BANTAMKIT_INDEX_DIR', 'BANTAMKIT_RETENTION', 'BANTAMKIT_SKILL_AUDIT', 'BANTAMKIT_UPDATE_CHECK', 'BANTAMKIT_TEST_SANDBOX'];
 
 /** The env a child that imported the guard sees, given `env` (no inherited marker). */
 function guarded(env) {
@@ -54,6 +54,7 @@ test('run directly, the guard moves HOME, USERPROFILE and the index off the oper
       BANTAMKIT_INDEX_DIR: path.join(real, '.bantamkit', 'index'),
       BANTAMKIT_RETENTION: 'on',
       BANTAMKIT_SKILL_AUDIT: 'on',
+      BANTAMKIT_UPDATE_CHECK: 'on',
     });
     assert.notEqual(seen.homedir, real);
     assert.ok(!seen.HOME.startsWith(real), seen.HOME);
@@ -64,6 +65,7 @@ test('run directly, the guard moves HOME, USERPROFILE and the index off the oper
     assert.ok(seen.BANTAMKIT_INDEX_DIR.startsWith(seen.BANTAMKIT_TEST_SANDBOX), seen.BANTAMKIT_INDEX_DIR);
     assert.equal(seen.BANTAMKIT_RETENTION, 'off');
     assert.equal(seen.BANTAMKIT_SKILL_AUDIT, 'off');
+    assert.equal(seen.BANTAMKIT_UPDATE_CHECK, 'off');
     // The scratch is gone once the child exits.
     assert.equal(fs.existsSync(seen.BANTAMKIT_TEST_SANDBOX), false);
     assert.deepEqual(fs.readdirSync(real), []);
@@ -79,8 +81,20 @@ test('under the runner (marker set) the guard leaves the environment exactly as 
     BANTAMKIT_INDEX_DIR: '/runner/index',
     BANTAMKIT_RETENTION: 'off',
     BANTAMKIT_SKILL_AUDIT: 'off',
+    BANTAMKIT_UPDATE_CHECK: 'off',
     BANTAMKIT_TEST_SANDBOX: '/runner/index',
   };
   const seen = guarded(env);
   for (const [k, v] of Object.entries(env)) assert.equal(seen[k], v, k);
+});
+
+test('this process runs under a scratch HOME inside the sandbox marker (red on a leak, #339)', () => {
+  const marker = process.env.BANTAMKIT_TEST_SANDBOX;
+  assert.ok(marker, 'no sandbox marker: neither the runner nor _sandbox.mjs sandboxed this run');
+  const root = fs.realpathSync(marker);
+  // realpath both sides: macOS tmp is /private/var behind /var.
+  for (const [name, dir] of [['os.homedir()', os.homedir()], ['HOME', process.env.HOME], ['USERPROFILE', process.env.USERPROFILE]]) {
+    const real = fs.realpathSync(dir);
+    assert.ok(real.startsWith(root + path.sep), `${name} ${real} is outside the sandbox ${root}`);
+  }
 });
