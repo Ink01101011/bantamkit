@@ -39,7 +39,7 @@ temporary COPY of `src/`, so no `.so` and no mypy cache ever lands in the source
 another checkout sharing this tree would otherwise import them. The compiled build also
 needs `crabpot-runtime` where mypy can see it, and refuses to compile without it (#375,
 `require_runtime`): the classes of the generated modules subclass the runtime's. `docs/install.md`,
-*Compiled wheels*, says what is built where.
+*The wheel and the compiled build*, says what is built where.
 """
 
 from __future__ import annotations

@@ -89,7 +89,7 @@ children, the update probe) are adapter rows, and its stdin shells (`hookshell.t
 The compiled build is a gate too (#316 G4, J90-P7/P8): a change that reaches `_generated/` must keep
 pytest and `--all` green with the mypyc extensions beside the `.py` files as well as on the pure
 build (`docs/porting.md`, *The generated Python compiled with mypyc*; the wheels:
-`docs/install.md`, *Compiled wheels and the pure fallback*).
+`docs/install.md`, *The wheel and the compiled build*; PyPI carries the pure wheel only).
 `tools/release/compiled-gate.sh --python <py>` runs that gate in one command and checks `build_identity`
 (`mypyc (64 compiled, 1 interpreted)`, the workflow tools not counted, since the switch to crabpot, J105; 58 since G9 J97-5; 23 at G4, 25 at G5, 36 at G6, 48 at G7, 50 at G8 J96-2, 51 at J96-3, 53 at J96-4, 55 at J97-2, 56 at J97-3, 57 at J97-4). A construct mypyc miscompiles while pure Python runs it right is
 fixed in crabpot (its `docs/compiler/rules.md`), never by hand in `_generated/`; only the compiled

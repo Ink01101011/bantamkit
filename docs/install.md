@@ -109,53 +109,32 @@ Rust; on a machine without cargo it runs only that check and skips the byte comp
 beside it; see [Architecture → Generated modules](architecture.md#generated-modules-where-they-sit)
 and [Porting → Generated modules](porting.md).
 
-## Compiled wheels and the pure fallback
+## The wheel and the compiled build
 
-Both builds require `crabpot-runtime` at exactly the version `tools/crabpot/pin.json` names.
+`pip install bantamkit` takes one wheel on every system, `py3-none-any`: pure Python, for CPython
+3.11 or later. It requires `crabpot-runtime` at exactly the version `tools/crabpot/pin.json` names,
+and needs no Rust and no C compiler. Windows gets the same wheel; no Windows machine ran it (#336).
 
-Since #316 G4, `pip install bantamkit` picks one of two builds of the
-same code, by the platform tag pip matches (PEP 425: the most specific compatible tag wins).
-Neither needs Rust or a C compiler on the installing machine: the compiled wheel ships its
-extensions built.
+The package can also be built compiled, for one interpreter and platform. PyPI does not carry that
+build: it answers the same, and it is no faster, because the runtime it calls is pure Python. The
+rest of this section is for maintainers and for people who build it themselves.
 
-| platform | CPython | wheel |
-|---|---|---|
-| macOS 11+ on Apple silicon | 3.11, 3.12, 3.13, 3.14 | `cp3XX-cp3XX-macosx_11_0_arm64`, mypyc-compiled |
-| Linux, glibc 2.17+, x86_64 and aarch64 | 3.11, 3.12, 3.13, 3.14 | `cp3XX-cp3XX-manylinux2014_<arch>.manylinux_2_17_<arch>.manylinux_2_28_<arch>`, mypyc-compiled (built in the `manylinux_2_28` image; auditwheel measured it needs nothing past glibc 2.17) |
-| everything else: **Windows** (#336), musl Linux, macOS on Intel, any other interpreter | any >= 3.11 | `py3-none-any`, pure Python |
-
-The compiled wheel carries the same `.py` files as the pure one and, beside each module compiled
+A compiled wheel carries the same `.py` files as the pure one and, beside each module compiled
 from the TypeScript, an extension module built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`),
 plus the group library below. `_crabpot_adapters` and the workflow tools (`_generated/workflow/` and the packages
 they run on) stay interpreted. Python imports the extension when one matches the interpreter and the `.py` file
-otherwise, so there is no switch to set. Both builds answer the same — that is gated by the
-conformance suites run against each. (D16, accepted by the owner on 2026-12-10 as a documented
-exception, is closed by #316 J103-A3: CPython 3.12 parses JSON against a fixed C recursion
-budget and the compiled build's native frames spend two or three levels of it, so an update
-record or a package-index answer to `--update` nested about 9,995 levels deep was read or
-refused as `not a version` on the pure build and unreadable, or refused as not JSON, on the
-compiled one. Both readers now refuse a text nested more than 512 levels before any parser
-sees it, on both builds, every CPython and Node alike: the record is unreadable and the answer
-is refused as not JSON; `docs/porting.md`, *One fixed JSON depth*.) Only speed differs: measured on macOS
-arm64 in J90-P7/P7B (`docs/porting.md`), the compiled build is at or below the hand-written
-Python of 9c6bc181 on every measured path, 3.11–3.14.
+otherwise, so there is no switch to set. Both builds answer the same; the conformance suites run
+against each.
 
 **Where the compiled wheel puts its extensions.** Beside each of those `.py` files, and one more
 at the top of site-packages: mypyc's shared library for the whole group,
 `<hash>__mypyc.cpython-3XX-<platform>.so`, which every compiled module imports by that top-level
-name. It is in the wheel's `RECORD`, so pip installs, upgrades and removes it with the package.
-Measured (a cp312 wheel built from this tree into a fresh venv): the package imports and
-serves from an empty directory with every module of the compile set compiled; `pip install --upgrade` to a build
-whose module set differs (so its library has another hash) removed the old library and installed
-the new one; a downgrade swapped them back; `pip uninstall` removed it. A copy of the
-`bantamkit/` directory alone, without that library, cannot import its compiled modules: nothing
-in bantamkit copies or moves the installed package (`--update` runs `pip install --upgrade`, and
-the kept install under `~/.bantamkit/mcp` is the npm package), but a hand-made copy must take the
-library too.
+name. It is in the wheel's `RECORD`, so pip installs, upgrades and removes it with the package. A
+copy of the `bantamkit/` directory alone, without that library, cannot import its compiled modules.
 
 **Which one am I running?** `build_identity` (an MCP tool) answers `compiled`:
-`mypyc (<n> compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, <n> interpreted)`
-for the pure wheel or a checkout; the workflow tools are not counted. The Node server answers the same field
+`none (0 compiled, <n> interpreted)` for the wheel from PyPI or a checkout,
+`mypyc (<n> compiled, 1 interpreted)` for a compiled build; the workflow tools are not counted. The Node server answers the same field
 `not applicable (the Node runtime runs JavaScript; it has no compiled build)`. `build_id` is the
 same for both Python builds of one release, because they are the same source; this field is
 what tells them apart. From a shell:
@@ -164,12 +143,9 @@ what tells them apart. From a shell:
 <env>/bin/python -c "import bantamkit.mcpserver as m; print(m.build_identity()['compiled'])"
 ```
 
-Windows gets the pure wheel. It is expected to install and import as before, but no Windows
-machine ran it for this change; compiled Windows wheels are #336.
+### Building a compiled wheel locally
 
-### Building the wheels locally
-
-`tools/release/publish.sh` builds the whole set (phase 2); to build it by hand, from a clean
+`tools/release/publish.sh` builds these only with `--platform-wheels`. By hand, from a clean
 checkout on an Apple-silicon Mac with **Docker running** and `uv` available:
 
 ```bash
@@ -207,13 +183,13 @@ To use the library without a clone, install straight from a release tag. The
 repo is public, so HTTPS needs no GitHub auth:
 
 ```bash
-pip install "bantamkit @ git+https://github.com/Ink01101011/bantamkit.git@v0.40.1#subdirectory=runtime-py"
+pip install "bantamkit @ git+https://github.com/Ink01101011/bantamkit.git@v1.0.0#subdirectory=runtime-py"
 ```
 
 or SSH, if your git already has a GitHub key:
 
 ```bash
-pip install "bantamkit @ git+ssh://git@github.com/Ink01101011/bantamkit.git@v0.40.1#subdirectory=runtime-py"
+pip install "bantamkit @ git+ssh://git@github.com/Ink01101011/bantamkit.git@v1.0.0#subdirectory=runtime-py"
 ```
 
 The wheel bundles the asset pack, so no checkout and no `BANTAMKIT_ASSETS` are
@@ -630,7 +606,7 @@ local-tarball spec started from a warm cache in 1.35 s with the network cut.
 
 ### Updating: `--update`
 
-**Python, from 0.40.1:** after the update, record the server and the hooks again. `<python>` is the
+**Python, from 0.40.1 or earlier:** after the update, record the server and the hooks again. `<python>` is the
 interpreter of the environment that holds bantamkit:
 
 ```bash
@@ -638,7 +614,8 @@ interpreter of the environment that holds bantamkit:
 <python> -E -P -m bantamkit.mcpserver --install-hooks      # if you use the hooks; asks, so run it in a terminal
 ```
 
-Then restart the host. What else changed: [the migration note](python-1.0.0-migration.md).
+Then restart the host. The entries of 0.40.2 keep working. What else changed, and npm:
+[the release notes](release-notes-1.0.0.md#updating), [the migration note](python-1.0.0-migration.md).
 
 `--update` exists on both CLIs — quoted verbatim from `--help` (`node runtime-ts/dist/cli.js
 --help` and `.venv/bin/bantamkit-mcp --help` print the same line): `--update  check the package

@@ -86,6 +86,7 @@ const checker = program.getTypeChecker();
 const index = program.getSourceFile(join(pkg, 'dist', 'index.d.ts'));
 const declared = checker
   .getExportsOfModule(checker.getSymbolAtLocation(index))
+  .filter((s) => !s.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) // `export type { C }`: a type, also for a class
   .map((s) => (s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s).flags & ts.SymbolFlags.Value && s.name)
   .filter(Boolean)
   .sort();

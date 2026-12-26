@@ -140,10 +140,11 @@ with a case: `docs/porting.md`, *`--install`'s recorded command*, and
 `install-hooks: the recorded command — each runtime registers ITSELF, by absolute path` in
 `tools/conformance/suites/hooks.mjs`.
 
-**Updating a Python install from 0.40.1: run `--install-hooks` again**, in a terminal, after the
-update. 1.0.0 records its commands in the form above, and `--install-hooks` replaces the ones
-already there, as it replaces every entry of ours. Until then one sentence names the file, how many there
-are and the command to run; both runtimes say it, at `SessionStart`, in `bantamkit_status` (the
+**Updating a Python install from 0.40.1 or earlier: run `--install-hooks` again**, in a terminal,
+after the update. Releases since 0.40.2 record its commands in the form above, and `--install-hooks` replaces the ones
+already there, as it replaces every entry of ours. An entry of the form `<path>/bantamkit-mcp --hook` keeps working
+until then. For one of the form `<python> -m bantamkit.mcpserver --hook`, which looks for modules in the
+current folder, one sentence names the file, how many there are and the command to run; both runtimes say it, at `SessionStart`, in `bantamkit_status` (the
 condition `hooks-older`, `docs/status.md`) and after the report of `--update`.
 
 ### `--remove-hooks` asks too (2026-09-20, job62 / J62-19, J62-20, J62-21)

@@ -4,7 +4,8 @@ Tracking issue: #312. Phases, in rollout order: #313 baseline → #314 Rust TS�
 (workplan) → #315 fact-file codec → #316 migrate runtime + consolidate tests → #317 minify and
 harden → #318 release candidate and publish.
 
-**Status:** 1.0.0 is not published. The sections below are a record, each as of its own date. Since
+**Status:** a record; each section below is as of its own date. What 1.0.0 is:
+[release notes](release-notes-1.0.0.md). Since
 they were written the compiler moved out of this repository: it is
 [crabpot](https://github.com/Ink01101011/crabpot), and `tools/ts2py` is deleted (its rulebook is in
 git history: `git show 7a760ea6:tools/ts2py/RULES.md`). How the build works now:

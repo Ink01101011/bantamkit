@@ -77,7 +77,9 @@ export type { Install } from './identitycore.js';
 //   registry     `{"resolved": "https://registry.npmjs.org/…"}`.
 //   global       `<npm prefix -g>/lib/node_modules` carries NO `.package-lock.json` at all,
 //                and npm 7+ writes no `_resolved` into the installed `package.json` either.
-//   npx          the cache project's own `package.json` carries `"_npx": {"packages": [...]}`.
+//   npx          the cache project's own `package.json` carries `"_npx": {"packages": [...]}`;
+//                npm 10.8.2 and 10.9.8 (Node 20 and 22) write no such key, and the folder's
+//                place, `<cache>/_npx/<16 hex digits>`, is what tells.
 // ---------------------------------------------------------------------------------------
 
 const NODE_MODULES = 'node_modules';
@@ -229,8 +231,13 @@ function lockfileEntry(place: Installed): Record<string, unknown> | null {
     : null;
 }
 
-/** npm's own marker for an `npx` cache project — a record it writes, not a directory name. */
+/**
+ * An `npx` cache project: npm 11 records it (`_npx` in its `package.json`). The npm 10 of Node 20
+ * and 22 records nothing, so there the place says it: `<cache>/_npx/<16 hex digits>`, the folder
+ * npm makes for one set of specs.
+ */
 function isNpxProject(projectRoot: string): boolean {
+  if (basename(dirname(projectRoot)) === '_npx' && /^[0-9a-f]{16}$/.test(basename(projectRoot))) return true;
   const manifest = readJsonObject(join(projectRoot, 'package.json'));
   return manifest !== null && typeof manifest['_npx'] === 'object' && manifest['_npx'] !== null;
 }

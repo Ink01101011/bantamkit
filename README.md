@@ -126,11 +126,8 @@ needs the network. With no network at all, `pip download` a wheelhouse on a mach
 same OS, CPU architecture and Python version, then `pip install --no-index --find-links`:
 [steps](runtime-py/README.md#install-once-run-offline).
 
-pip picks a mypyc-compiled wheel on macOS (Apple silicon) and on glibc Linux (x86_64, aarch64)
-for CPython 3.11–3.14, and the pure-Python `py3-none-any` wheel everywhere else, Windows
-included. Both give the same answers; the compiled one is faster. Neither needs Rust or a C
-compiler to install. `build_identity` says which one is running (`compiled`):
-[compiled wheels and the pure fallback](docs/install.md#compiled-wheels-and-the-pure-fallback).
+There is one wheel, pure Python (`py3-none-any`), for every system and for CPython 3.11 and later.
+It needs no Rust and no C compiler: [the wheel](docs/install.md#the-wheel-and-the-compiled-build).
 
 **Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
 handles Windows paths and files, but nobody has run this release there. If something fails, open an

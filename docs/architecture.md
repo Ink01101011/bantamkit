@@ -91,11 +91,11 @@ boundary. Two seams keep it there:
   error. JS semantics the subset needs (`===`, UTF-16 strings, `sort`) are in
   `crabpot_runtime`.
 
-**The compiled build.** 64 of the generated modules (those directly in `_generated/`, without the adapters) are also compiled with mypyc
-into the platform wheels on PyPI (`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`,
-`tools/release/build-wheels.sh`); `_crabpot_adapters.py` stays interpreted. Compiling moves no
+**The compiled build.** 64 of the generated modules (those directly in `_generated/`, without the adapters) can also be compiled with mypyc
+(`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`, `tools/release/build-wheels.sh`); PyPI carries
+the pure wheel only. `_crabpot_adapters.py` stays interpreted. Compiling moves no
 layer and changes no answer: the conformance suites run against both builds
-([Install → Compiled wheels and the pure fallback](install.md#compiled-wheels-and-the-pure-fallback)).
+([Install → The wheel and the compiled build](install.md#the-wheel-and-the-compiled-build)).
 
 To change one of these modules, edit the TypeScript and regenerate
 ([Install → Working on a generated module](install.md#working-on-a-generated-module));

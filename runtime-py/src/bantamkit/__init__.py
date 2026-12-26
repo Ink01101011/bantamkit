@@ -129,4 +129,4 @@ _sys.modules[__name__].__class__ = _Package
 # file as its dynamic version source, so the wheel's metadata and the string the MCP
 # server advertises are the same committed bytes, and neither is a function of when
 # someone last ran `pip`.
-__version__ = "0.40.1"
+__version__ = "1.0.0"

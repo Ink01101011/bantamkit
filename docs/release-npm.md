@@ -11,7 +11,7 @@ what the package *is*, see [`runtime-ts/README.md`](../runtime-ts/README.md).
 
 ```
 name      bantamkit-mcp
-version   0.40.1          (runtime-ts/package.json; 1.0.0 is not released)
+version   1.0.0           (runtime-ts/package.json)
 type      module            (ESM)
 license   MIT               LICENSE vendored from the repository root at prepack
 engines   node >= 20        raised from 18 by 856bc128: 18 is a floor the conformance suite cannot keep
@@ -84,13 +84,13 @@ checked before the first upload is checked before the first upload:
 
 | phase | what it does |
 |---|---|
-| 0 preflight | version sites agree, tree clean, toolchain present (including **`uv` and a running Docker**, for the platform wheels), PyPI credential present, **and both registries asked what they already carry**, and `crabpot-runtime` on PyPI being the pinned runtime |
+| 0 preflight | version sites agree, tree clean, toolchain present, PyPI credential present, **and both registries asked what they already carry**, and `crabpot-runtime` on PyPI being the pinned runtime |
 | 1 test | the four gates, in two lanes: pytest in the background beside ruff → npm test → conformance `--all`. Every gate reports even when one fails; 0 failures is the bar. Measured 2026-10-30 on one commit (macOS arm64): median 1036 s one after another, 682 s in two lanes |
-| 2 build | every artifact, into a **clean directory named for the version**: the npm tarball, the sdist and the pure wheel, then the mypyc platform wheels **from that sdist** in two lanes at once (`tools/release/build-wheels.sh`: macOS arm64 on this Mac, manylinux x86_64 + aarch64 in Docker) |
-| 3 prepublish | `npx-cold-start.mjs`, `twine check` on every Python file, the asset pack inside each artifact **hashed** against `assets/`, and **every wheel installed into a clean venv on its own platform and run** (`tools/release/smoke-wheel.sh`: the `compiled` field must name the build the tag promises, then the roster over stdio; Linux wheels inside their manylinux image) |
+| 2 build | every artifact, into a **clean directory named for the version**: the npm tarball, the sdist and the pure wheel |
+| 3 prepublish | `npx-cold-start.mjs`, `twine check` on every Python file, the asset pack inside each artifact **hashed** against `assets/`, and **the wheel installed into a clean venv and run** (`tools/release/smoke-wheel.sh`: the `compiled` field, the hook's events, then the roster over stdio) |
 | 4 npm | `npm publish --access public` (plus `--tag beta` for a prerelease, see below), output streamed live |
-| 5 PyPI | `twine upload` of the whole set (sdist, pure wheel, 12 platform wheels), **each by exact filename**, right after npm (a real npm publish failure in phase 4 still stops it) |
-| 6 verify both | two lanes **at the same time** (#293), each with its own log and budget: npm — `registry.npmjs.org` directly, then the **published** tarball driven over stdio; PyPI — the per-version endpoint, sha256 of every file against the local build, then an install with the `[mcp]` extra driven over stdio, which on this Mac must have picked the compiled wheel (`compiled` = `mypyc (...)`). Each registry is reported on its own line; the phase takes as long as the slower lane |
+| 5 PyPI | `twine upload` of the sdist and the pure wheel, **each by exact filename**, right after npm (a real npm publish failure in phase 4 still stops it) |
+| 6 verify both | two lanes **at the same time** (#293), each with its own log and budget: npm — `registry.npmjs.org` directly, then the **published** tarball driven over stdio; PyPI — the per-version endpoint, sha256 of every file against the local build, then an install with the `[mcp]` extra driven over stdio. Each registry is reported on its own line; the phase takes as long as the slower lane |
 | 7 summary | what shipped, and what is still yours to do (tag, GitHub release) |
 
 Five properties are worth knowing before you trust it:
@@ -129,23 +129,16 @@ Phase 3 also checks what each artifact holds and weighs (`check-artifact.py`, `l
 the npm tarball from an empty folder, asks npm and PyPI for advisories, and writes `manifest.json`
 with each file's sha256, the commit and the pins.
 
-### The PyPI set: compiled platform wheels and the pure fallback (#316 G4)
+### The PyPI set: the sdist and one pure wheel
 
-PyPI carries, per release, the sdist, the pure `py3-none-any` wheel, and a mypyc-compiled wheel
-for each CPython 3.11–3.14 on `macosx_11_0_arm64` and on Linux x86_64 and aarch64 (built in the
-`manylinux_2_28` images; auditwheel tags them `manylinux2014` / `manylinux_2_17` /
-`manylinux_2_28`) — 14 files. pip prefers the most specific tag that matches, so those
-platforms get the compiled build and everything else (Windows, #336; musl; macOS x86_64; any
-other interpreter) gets the pure wheel, with no switch at import time. Both builds are the same
-`.py` files and answer identically; `build_identity`'s `compiled` field says which one is
-running. [Install → Compiled wheels](install.md#compiled-wheels-and-the-pure-fallback) has the
-matrix, the sizes and how to build it by hand.
+PyPI carries, per release, the sdist and the pure `py3-none-any` wheel. The compiled build answers
+the same and is no faster while `crabpot-runtime` is pure Python, so a release does not carry it.
 
-The wheels are built **from the sdist**, never from the checkout, with `BANTAMKIT_MYPYC=1`
-(`runtime-py/hatch_build.py`). macOS uses python-build-standalone interpreters through `uv`,
-because cibuildwheel run outside CI refuses to install the python.org builds it wants
-(`sudo installer`). Linux uses cibuildwheel's manylinux images in local Docker: aarch64 runs
-natively on Apple silicon, x86_64 under emulation. GitHub Actions is not used.
+`publish.sh --platform-wheels` adds it: a mypyc-compiled wheel for each CPython 3.11-3.14 on
+`macosx_11_0_arm64` and on Linux x86_64 and aarch64 (`tools/release/build-wheels.sh`, from the
+sdist), 14 files in all, each installed and run on its own platform. It needs `uv` and a running
+Docker. [Install → The wheel and the compiled build](install.md#the-wheel-and-the-compiled-build)
+says what is in one and how to build it by hand.
 
 ### Prereleases: one version, two spellings, and `--tag beta`
 

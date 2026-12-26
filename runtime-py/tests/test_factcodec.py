@@ -400,7 +400,8 @@ def test_a_fact_read_again_is_the_file_as_it_is_now(tmp_path):
     (again,) = store._facts()
     assert again.links == ["b-link"]
     before = file.stat()
-    file.write_text(file.read_text("utf-8").replace("the first", "the other"), "utf-8")
+    text = file.read_text(encoding="utf-8").replace("the first", "the other")
+    file.write_text(text, encoding="utf-8")
     os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
     (edited,) = store._facts()
     assert edited.description == "words of the other"

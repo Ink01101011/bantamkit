@@ -3846,7 +3846,7 @@ four `test_conformance_harness_resilience` failures, a different cause (the rig 
 `version` then left `run.mjs` with an unsettled promise, so Node exited 13 with no FAIL line and
 the suites after it never ran (a suite that does not settle is now one red suite, and a run that
 dies inside a suite prints a FAIL line naming it). A real install is not affected: the group
-library is in the wheel's `RECORD` (`docs/install.md`, *Compiled wheels*).
+library is in the wheel's `RECORD` (`docs/install.md`, *The wheel and the compiled build*).
 
 ### The compiled build's last three losses closed (#316 G4, J90-P7B)
 
@@ -3932,8 +3932,8 @@ this Mac with python-build-standalone interpreters (`uv`), manylinux x86_64 and 
 cibuildwheel's `manylinux_2_28` images under local Docker; `tools/release/smoke-wheel.sh`
 installs one wheel and drives it; `tools/release/publish.sh` builds, checks and uploads the
 whole set. `build_identity`'s `compiled` field tells the two Python builds apart (the
-divergence row above). Steps and the platform matrix: `docs/install.md`, *Compiled wheels and
-the pure fallback*. No answer moved: the suites run against both builds.
+divergence row above). 1.0.0 publishes the pure wheel only (`publish.sh --platform-wheels`
+builds the others). Steps: `docs/install.md`, *The wheel and the compiled build*. No answer moved: the suites run against both builds.
 
 **The compiler is its own package (J90-PKG).** `tools/ts2py` holds no bantamkit name. The
 runtime's source is `tools/ts2py/python/ts2py/runtime.py`; bantamkit's half is

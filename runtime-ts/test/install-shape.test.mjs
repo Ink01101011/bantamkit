@@ -314,6 +314,15 @@ test('an npx cache filled from the registry is ephemeral with no origin path to 
   assert.match(install.sourceReason, /^an ephemeral install records no origin path on this machine/);
 });
 
+test('an npx cache of npm 10, which writes no marker, is known by its place', () => {
+  const entry = { resolved: 'https://registry.npmjs.org/bantamkit-mcp/-/bantamkit-mcp-0.30.0.tgz' };
+  const at = (...place) => deriveInstall(installed(join(room(), ...place), { entry }), null).shape;
+  assert.equal(at('.npm', '_npx', '5219eef610a9f734'), 'ephemeral');
+  // a project of somebody's own, in a folder that only looks a little like it
+  assert.equal(at('_npx', 'my-app'), 'registry');
+  assert.equal(at('5219eef610a9f734'), 'registry');
+});
+
 // ============================================================ the incident itself
 
 test('THE INCIDENT: an npx cache whose `file:` tarball is gone names the path that is gone', () => {

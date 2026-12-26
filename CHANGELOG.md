@@ -6,10 +6,10 @@ All notable changes to bantamkit are recorded here. The format follows
 [GitHub release notes](https://github.com/Ink01101011/bantamkit/releases); this file starts with
 1.0.0.
 
-## [Unreleased] — 1.0.0
+## [1.0.0] - RELEASE-DATE
 
-Not published yet. Short version: [release notes](docs/release-notes-1.0.0.md). 1.0.0 has not been
-tested on Windows; if something fails there, an issue or a pull request is welcome.
+Short version, with how to update: [release notes](docs/release-notes-1.0.0.md). Compared with 0.40.0;
+what 0.40.2 already brought is marked. 1.0.0 has not been tested on Windows; if something fails there, an issue or a pull request is welcome.
 
 ### Breaking: Shiftwork became the workflow tools (both packages)
 
@@ -68,8 +68,6 @@ changes made before they were replaced.
 - **Python: a line at session start when the install is behind PyPI.** It asks through pip in the
   background, at most once a day while it gets an answer. `BANTAMKIT_UPDATE_CHECK=off` turns the
   line and the question off, on npm too.
-- **Compiled Python wheels** for CPython 3.11 to 3.14 on macOS (Apple silicon) and Linux (x86_64,
-  aarch64). Elsewhere pip takes the pure Python wheel.
 - **The model client has limits you can set** for one answer's size and headers and for one
   request's time: `max_answer_bytes`, `max_header_bytes`, `deadline` (npm: `maxAnswerBytes`,
   `maxHeaderBytes`, `deadlineMs`).
@@ -78,9 +76,18 @@ changes made before they were replaced.
 
 ### Changed
 
+Speed:
+
+- **Python hooks take about a third of the time.** Against 0.40.2 on an Apple silicon Mac:
+  `SessionStart` 318 → 111 ms, `UserPromptSubmit` 339 → 132, `PostToolUse` 312 → 99, `Stop` 336 → 120.
+- **`import bantamkit` loads a public name when it is first used** (97 → 19 ms). It no longer imports
+  `httpx`, `jsonschema` or `yaml`; code that relied on that imports them itself.
+- **The workflow engine is loaded by the first workflow call**, not when the server starts. A broken
+  install of it shows there.
+
 Memory and stores:
 
-- **A store that belongs to a project writes only inside that project.** If its folder is a link
+- **A store that belongs to a project writes only inside that project** (since 0.40.2). If its folder is a link
   that leads out, it is still read, every write is refused, and the message names the folder and
   what to do ([links in a store](docs/memory.md#links-in-a-store)). An archived fact never replaces
   another: the second copy is `<name>.2.md`, and a recall of archived facts answers the latest copy.
@@ -106,11 +113,11 @@ Jobs, skills and hooks:
 
 What the software reads, runs and writes:
 
-- **git starts no program that a folder's own configuration names**, wherever bantamkit calls it. A
+- **git starts no program that a folder's own configuration names** (since 0.40.2), wherever bantamkit calls it. A
   repository that sets such things gets a few other answers, for example about filtered files and
   submodules.
 - **The processes bantamkit starts, and the hook and server entries it records, load Python modules
-  from the install**, not from the folder you are in. The Python package records
+  from the install** (since 0.40.2), not from the folder you are in. The Python package records
   `<python> -E -P -m bantamkit.mcpserver`; where that Python finds bantamkit through `PYTHONPATH`
   only, the command has no `-E` and the report says so. `--install` replaces its own older entry.
 - **Values from files are printed as data.** A name, a title, a path, a skill's words or an error
@@ -149,7 +156,7 @@ Behaviour of the servers, commands and files:
   [Changed (npm)](#changed-npm).
 - **Most of the Python package is generated from the TypeScript the npm package runs** (#314, #315,
   #316). Installing needs no Rust and no Node. New dependencies: `crabpot-runtime==1.0.0` (Python),
-  `ex-workflow` 1.5.1, which closes GHSA-v9f4-fvmm-v555 (npm).
+  `ex-workflow` 1.5.1 (npm). PyPI has the sdist and one wheel, in pure Python.
 
 Breaking for people who import the library:
 
@@ -176,6 +183,9 @@ Breaking for people who import the library:
 
 ### Fixed
 
+- npm: `npx -y bantamkit-mcp@latest --install <host>` makes the kept install under `~/.bantamkit/mcp`
+  with the npm of Node 20 and 22 too. It recorded a path inside npx's cache there, which `--update`
+  does not reach; [how to move over](docs/release-notes-1.0.0.md#updating).
 - A PDF's page streams are read as one, and what could not be read is said.
 - A PDF without a page tree is read to 20,000 pages, and parts of a page tree below level 64 are
   counted in a note.

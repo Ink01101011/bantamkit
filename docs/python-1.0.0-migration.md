@@ -2,22 +2,24 @@
 
 ← [README](../README.md) · [Install](install.md) · [Porting](porting.md)
 
-What a Python user of 0.40.1 has to do, or may notice, with 1.0.0. If you only run the MCP server,
+What a Python user of 0.40.2 or earlier has to do, or may notice, with 1.0.0. If you only run the MCP server,
 [Updating](#updating) and [the workflow tools](#shiftwork-became-the-workflow-tools) are all you need.
 The rest is for code that imports `bantamkit`.
 
 ## Updating
 
 1. Update the package in the environment that holds it ([Install](install.md#updating---update)).
-2. **Install the hooks again**, if you use them, in a terminal (it asks before it writes):
+2. **From 0.40.1 or earlier: install the hooks again**, if you use them, in a terminal (it asks before it
+   writes). The entries of 0.40.2 keep working, so from there go to step 4.
 
    ```bash
    <python> -E -P -m bantamkit.mcpserver --install-hooks
    ```
 
-   1.0.0 records its hook commands in a new form, and this replaces the ones already in
-   `~/.claude/settings.json`. Until you run it, `SessionStart` and `bantamkit_status` remind you.
-3. **Register the server again**, for each host: `<python> -E -P -m bantamkit.mcpserver --install <host>`.
+   Since 0.40.2 the hook commands have a new form, and this replaces the ones already in
+   `~/.claude/settings.json`. While one of the form `<python> -m bantamkit.mcpserver --hook` is there,
+   `SessionStart` and `bantamkit_status` remind you.
+3. **From 0.40.1 or earlier: register the server again**, for each host: `<python> -E -P -m bantamkit.mcpserver --install <host>`.
    It replaces its own older entry; `--force` is not needed.
 4. Restart or reconnect the host. A running server keeps the code it loaded.
 
@@ -29,7 +31,7 @@ latest version. It installs nothing. `BANTAMKIT_UPDATE_CHECK=off` in the host's 
 
 This is the one breaking change of the tool surface, and it is the same in the npm package.
 
-| 0.40.1 | 1.0.0 |
+| 0.40 | 1.0.0 |
 |---|---|
 | `shiftwork_draft` · `shiftwork_plan` | `workflow_draft` · `workflow_plan` |
 | `shiftwork_clock_in` · `shiftwork_clock_out` | `workflow_next` · `workflow_complete` |
@@ -47,7 +49,7 @@ the outer driver `driver.py`. What each became: [CHANGELOG](../CHANGELOG.md#brea
 
 ## Modules that are gone
 
-| 0.40.1 | what to do |
+| 0.40 | what to do |
 |---|---|
 | `bantamkit.shiftwork` | no Python API replaces it: call the [`workflow_*` tools](workflow.md) |
 | `bantamkit.jobbudget` | no Python API replaces it: a job keeps its own budget ([Workflow jobs](workflow.md)) |
@@ -58,7 +60,7 @@ the outer driver `driver.py`. What each became: [CHANGELOG](../CHANGELOG.md#brea
 A module now offers its own names only. A name it had merely imported from another bantamkit module is
 gone from it; the name itself still exists, in the module on the right.
 
-| module in 0.40.1 | name → import it from |
+| module in 0.40 | name → import it from |
 |---|---|
 | `bantamkit.agent` | `tool_argument_types`, `tool_arguments`, `tool_failed` → `bantamkit.contract`; `truncate_counted` → `bantamkit.textutil` |
 | `bantamkit.assets` | `BantamError` → `bantamkit` |
@@ -132,7 +134,7 @@ Four rules cover the rest:
 
 Private names went too. Those that code outside bantamkit was most likely to use:
 
-| 0.40.1 | what to do |
+| 0.40 | what to do |
 |---|---|
 | overriding `OpenAICompatible._post` or `_parse` | override `chat`, or pass `transport=`. Setting `client._http = httpx.Client(...)` still works |
 | `mcpserver._parse_args`, `_build_parser`, `_build_memory`, most `_run_*` and `_print_*` | run the command line, or call `mcpserver.build_server` |
@@ -155,7 +157,7 @@ does with `monkeypatch`, no longer reaches the code. Pass an argument instead.
 
 ## Calls that answer another way
 
-| 0.40.1 | 1.0.0 | what to do |
+| 0.40 | 1.0.0 | what to do |
 |---|---|---|
 | a base URL without `http://` or `https://`: `TransportError` after the retries | `BantamError` before any attempt | catch `BantamError` (`TransportError` is one) |
 | `TransportError` ended in httpx's own sentence | bantamkit's own sentence (`connection refused`, `timed out`); httpx's error is `__cause__` | read `__cause__`, do not match the text |
@@ -211,18 +213,17 @@ The rows below that name `shiftwork_*` tools or a checkpoint compare
 with it.
 
 In 1.0.0 the PyPI package runs Python generated from the npm package's TypeScript (`bantamkit/_generated/`).
-On a few edge-case inputs it therefore answers differently than the 0.40 releases (0.40.0 and
-0.40.1, the last) did. The entries, written
+On a few edge-case inputs it therefore answers differently than the 0.40 releases did. The entries, written
 from the user's side with before and after examples, are in
 [CHANGELOG.md → Changed (Python)](../CHANGELOG.md#changed-python). This page maps each entry to the
 case that pins it and to the `docs/porting.md` section that records the change.
 
 **How each row was settled (#333).** One probe per entry was run three times on the same
 input: on the released 0.40.0 source (a worktree at tag `v0.40.0`), on this tree, and on the
-Node build. An entry is listed only when 0.40.0 gave the "before" answer. The last release is
-0.40.1: from 0.40.0 it changed only the host install (`hostinstall.py`, `hostinstall.ts`) and the
+Node build. An entry is listed only when 0.40.0 gave the "before" answer. 0.40.1 changed only the host install (`hostinstall.py`, `hostinstall.ts`) and the
 version number (`git diff v0.40.0 v0.40.1 -- runtime-py/src runtime-ts/src`), and J90-RR found it
-gives the same "before" answers, so the rows were not re-measured on it. Earlier releases were
+gives the same "before" answers, so the rows were not re-measured on it. 0.40.2 changed the hooks, the calls of git and
+where a project's store writes; the rows were not re-measured on it either. Earlier releases were
 not checked. Rows 1–14 ran on CPython 3.12.13. Rows 15–17 ran on
 3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–25
 (23 and 24; 25), rows 26–36, rows 37–40, rows 41–63, row 64, row 65, row 66, row 67, row 68, row 69, row 76, row 79, rows 80 and 81, rows 82 onward, rows from 95 and the added inputs of row 8 ran on 3.12.13 and Node v26.13.0. In every row the after

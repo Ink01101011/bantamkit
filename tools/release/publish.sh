@@ -48,12 +48,14 @@
 # this file, deliberately.
 #
 # USAGE
-#   tools/release/publish.sh [--dry-run] [--yes] [--out-dir DIR] [--help]
+#   tools/release/publish.sh [--dry-run] [--yes] [--platform-wheels] [--out-dir DIR] [--help]
 #
 #   --dry-run   run phases 0-3 (preflight, test, build, prepublish) and STOP before the first
 #               publish. Nothing leaves the machine. Exit 0 means: this tree is publishable.
 #   --yes       skip the interactive confirmation before the first publish. Without it and
 #               without a TTY, the script refuses rather than publishing unattended.
+#   --platform-wheels
+#               also build, check and upload the compiled wheels (below). Off by default.
 #   --out-dir   where the artifacts are built (default `<repo>/.release/<version>`). The
 #               directory is named for the version and emptied first, because
 #               `python -m build` does not clean its output directory and `twine check`
@@ -62,14 +64,17 @@
 #               artifacts, not one of them the version being released. Nothing here ever
 #               globs; every artifact is named in full.
 #
-# THE PyPI SET (#316 G4, J90-P8). PyPI gets the sdist, the pure `py3-none-any` wheel, and a
-# mypyc-compiled platform wheel per CPython 3.11-3.14 for macOS arm64 and manylinux x86_64 +
-# aarch64, built by tools/release/build-wheels.sh from that same sdist -- macOS on this Mac, Linux
-# in local Docker. pip picks the platform wheel where one matches and the pure wheel everywhere
-# else (Windows, #336). Every wheel is asset-checked, twine-checked, and installed and driven over
-# stdio in a clean venv on its own platform (tools/release/smoke-wheel.sh) before anything is
-# uploaded. So a release now needs Docker running and `uv` (or UV=/path/to/uv); preflight
-# refuses without either.
+# THE PyPI SET. PyPI gets the sdist and the pure `py3-none-any` wheel, asset-checked, twine-checked,
+# installed and driven over stdio in a clean venv (tools/release/smoke-wheel.sh) before anything is
+# uploaded. The compiled build is no faster while the runtime it calls is pure Python, so it is not
+# part of a release.
+#
+# With --platform-wheels (#316 G4, J90-P8) the set also holds a mypyc-compiled wheel per CPython
+# 3.11-3.14 for macOS arm64 and manylinux x86_64 + aarch64, built by tools/release/build-wheels.sh
+# from that same sdist -- macOS on this Mac, Linux in local Docker. pip picks the platform wheel
+# where one matches and the pure wheel everywhere else (Windows, #336). Each is checked as above, on
+# its own platform. That needs Docker running and `uv` (or UV=/path/to/uv); preflight refuses
+# without either.
 #
 # THE RUNTIME PACKAGE (#375). bantamkit requires `crabpot-runtime` at exactly the version in
 # tools/crabpot/pin.json, and its generated modules refuse a runtime that declares another hash.
@@ -104,12 +109,14 @@ REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 DRY_RUN=0
 ASSUME_YES=0
+WITH_PLATFORM_WHEELS=0
 OUT_DIR=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
+    --platform-wheels) WITH_PLATFORM_WHEELS=1 ;;
     # `--out-dir` with nothing after it used to die SILENTLY: the `shift` in this case arm
     # consumed the flag, the loop's own `shift` then ran with $# = 0, returned 1, and `set -e`
     # exited the script with no output at all — exit 1 and not one word about why. Measured
@@ -402,6 +409,7 @@ need_cmd "curl" curl
 
 # The platform wheels (#316 G4): uv provides the macOS interpreters, Docker the manylinux images.
 # Both are asked to RUN, not just found: a mise shim with no version set is on PATH and fails.
+if [ "$WITH_PLATFORM_WHEELS" -eq 1 ]; then
 UV_BIN="${UV:-uv}"
 if "$UV_BIN" --version >/dev/null 2>&1; then
   ok "uv: $("$UV_BIN" --version)"
@@ -415,6 +423,7 @@ if [ -n "$DOCKER_BIN" ] && "$DOCKER_BIN" info >/dev/null 2>&1; then
   ok "docker: $DOCKER_BIN (running)"
 else
   problem "Docker is not running (or not on PATH); the manylinux wheels are built and tested in its images."
+fi
 fi
 
 if [ -x "$VENV_PY" ]; then
@@ -637,11 +646,12 @@ say "  --- python -m build (wheel + sdist)"
 TGZ="$OUT_DIR/npm/bantamkit-mcp-$NPM_VERSION.tgz"
 WHEEL="$OUT_DIR/pypi/bantamkit-$VERSION-py3-none-any.whl"
 SDIST="$OUT_DIR/pypi/bantamkit-$VERSION.tar.gz"
-[ -f "$SDIST" ] || die "the build did not produce $SDIST, which every platform wheel is built from."
+[ -f "$SDIST" ] || die "the build did not produce $SDIST, which the release uploads."
 
 # The platform wheels, from THAT sdist, in two lanes at once: macOS on this Mac, Linux in Docker.
 # Their names come from build-wheels.sh's own matrix, so every one is still named in full.
 PLATFORM_WHEELS=()
+if [ "$WITH_PLATFORM_WHEELS" -eq 1 ]; then
 while IFS= read -r name; do PLATFORM_WHEELS+=("$OUT_DIR/pypi/$name"); done \
   < <(bash "$SCRIPT_DIR/build-wheels.sh" --list "$VERSION")
 build_macos_wheels() { bash "$SCRIPT_DIR/build-wheels.sh" --sdist "$SDIST" --out "$OUT_DIR/pypi" --only macos; }
@@ -652,7 +662,8 @@ run_lanes "macOS arm64 wheels" build_macos_wheels "$SCRATCH/lane-wheels-macos.lo
 if [ -n "$LANES_FAILED" ]; then
   die "the platform wheels did not build: $LANES_FAILED (its lane log is printed above)."
 fi
-PYPI_ARTIFACTS=("$SDIST" "$WHEEL" "${PLATFORM_WHEELS[@]}")
+fi
+PYPI_ARTIFACTS=("$SDIST" "$WHEEL" ${PLATFORM_WHEELS[@]+"${PLATFORM_WHEELS[@]}"})
 
 for artifact in "$TGZ" "${PYPI_ARTIFACTS[@]}"; do
   if [ ! -f "$artifact" ]; then
@@ -693,7 +704,7 @@ node "$SCRIPT_DIR/smoke-tarball.mjs" "$TGZ" || die "the npm tarball does not do 
 say "  --- asset pack inside each artifact, byte for byte against $REPO/assets"
 "$VENV_PY" "$SCRIPT_DIR/check-asset-pack.py" "$TGZ" "package/assets" "$REPO/assets" \
   --also "package/LICENSE=LICENSE" || die "the npm tarball's asset pack disagrees with the checkout."
-for wheel in "$WHEEL" "${PLATFORM_WHEELS[@]}"; do
+for wheel in "$WHEEL" ${PLATFORM_WHEELS[@]+"${PLATFORM_WHEELS[@]}"}; do
   "$VENV_PY" "$SCRIPT_DIR/check-asset-pack.py" "$wheel" "bantamkit/assets" "$REPO/assets" \
     || die "$(basename "$wheel")'s asset pack disagrees with the checkout."
 done
@@ -717,11 +728,11 @@ note "twine check validates METADATA, not currency: it reports PASSED on a stale
 note "byte-for-byte check above is what makes currency a measured property here."
 
 # Every wheel, installed into a clean venv on its own platform and run: the pure wheel and the
-# macOS wheels here, the manylinux wheels in the image they were built in. Two lanes at once.
+# macOS wheels here; the manylinux wheels, when the set holds any, in the image they were built in.
 say "  --- every wheel installed and run in a clean venv (tools/release/smoke-wheel.sh)"
 smoke_host_wheels() {
   local w
-  for w in "$WHEEL" "${PLATFORM_WHEELS[@]}"; do
+  for w in "$WHEEL" ${PLATFORM_WHEELS[@]+"${PLATFORM_WHEELS[@]}"}; do
     case "$w" in *manylinux*) continue ;; esac
     say "  --- $(basename "$w")"
     bash "$SCRIPT_DIR/smoke-wheel.sh" "$w" || die "$(basename "$w") did not install and run."
@@ -729,14 +740,17 @@ smoke_host_wheels() {
 }
 smoke_docker_wheels() {
   local w
-  for w in "${PLATFORM_WHEELS[@]}"; do
+  for w in ${PLATFORM_WHEELS[@]+"${PLATFORM_WHEELS[@]}"}; do
     case "$w" in *manylinux*) ;; *) continue ;; esac
     say "  --- $(basename "$w")"
     bash "$SCRIPT_DIR/smoke-wheel.sh" "$w" || die "$(basename "$w") did not install and run."
   done
 }
-run_lanes "wheels on this Mac" smoke_host_wheels "$SCRATCH/lane-smoke-host.log" \
-          "manylinux wheels in Docker" smoke_docker_wheels "$SCRATCH/lane-smoke-docker.log"
+SMOKE_LANES=("wheels on this Mac" smoke_host_wheels "$SCRATCH/lane-smoke-host.log")
+if [ "$WITH_PLATFORM_WHEELS" -eq 1 ]; then
+  SMOKE_LANES+=("manylinux wheels in Docker" smoke_docker_wheels "$SCRATCH/lane-smoke-docker.log")
+fi
+run_lanes "${SMOKE_LANES[@]}"
 if [ -n "$LANES_FAILED" ]; then
   die "a wheel did not install and run: $LANES_FAILED (its lane log is printed above). Nothing has been published."
 fi
@@ -1014,11 +1028,12 @@ node "$SCRIPT_DIR/roster-probe.mjs" --label "PyPI bantamkit[mcp]==$VERSION" \
   -- "$SCRATCH/pyvenv/bin/bantamkit-mcp" \
   || die "the PUBLISHED PyPI artifact does not advertise what MCP_TOOLS declares."
 # This venv is the repo venv's interpreter (CPython on macOS arm64), so pip must have chosen the
-# compiled platform wheel over the pure one; the field says which one it actually installed.
+# compiled wheel when the set holds one and the pure wheel otherwise; the field says which it was.
+WANTED_BUILD="none ("; if [ "$WITH_PLATFORM_WHEELS" -eq 1 ]; then WANTED_BUILD="mypyc ("; fi
 COMPILED_FIELD="$(cd "$SCRATCH" && "$SCRATCH/pyvenv/bin/python" -I -c 'import bantamkit.mcpserver as m; print(m.build_identity()["compiled"])')"
 case "$COMPILED_FIELD" in
-  "mypyc ("*) ok "pip installed the compiled wheel here: compiled = $COMPILED_FIELD" ;;
-  *) die "pip installed bantamkit==$VERSION here and it reports compiled = '$COMPILED_FIELD', not the platform wheel." ;;
+  "$WANTED_BUILD"*) ok "pip installed the wheel expected here: compiled = $COMPILED_FIELD" ;;
+  *) die "pip installed bantamkit==$VERSION here and it reports compiled = '$COMPILED_FIELD', not '$WANTED_BUILD...'." ;;
 esac
 }
 
@@ -1045,7 +1060,7 @@ say "  npm   https://www.npmjs.com/package/bantamkit-mcp/v/$NPM_VERSION"
 say "        verified by installing the published tarball and listing its tools over stdio"
 say "  PyPI  https://pypi.org/project/bantamkit/$VERSION/"
 say "        ${#PYPI_ARTIFACTS[@]} files verified by sha256 against the local build, then by installing"
-say "        the [mcp] extra (the compiled wheel, on this Mac) and listing its tools over stdio"
+say "        the [mcp] extra and listing its tools over stdio"
 say ""
 say "  artifacts kept at: $OUT_DIR"
 say ""

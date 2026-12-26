@@ -31,8 +31,8 @@ keywords = [
     "token-usage",
     "llm",
 ]
-# Python versions are those a release builds a compiled wheel for and then installs and runs it on
-# (tools/release/build-wheels.sh `PYTHONS`, smoke-wheel.sh); CI runs the suite on 3.11 and 3.12.
+# Python versions are those a release installs its wheel on and runs it; CI runs the suite on 3.11
+# and 3.12.
 # No License classifier: PEP 639 forbids one beside the `license` expression below.
 classifiers = [
     "Development Status :: 4 - Beta",

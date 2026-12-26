@@ -1018,9 +1018,10 @@ const PORT_VERSION = JSON.parse(readFileSync(join(repoRoot, 'runtime-ts', 'packa
 /**
  * A version NEWER than this build that a STRING comparison ranks OLDER — `0.100.0` against
  * `0.33.0` — so an equality check and a string order both run npm over it, and only a numeric
- * order leaves it alone (J51-9a). Searched, not pasted, so the next release keeps the property;
- * a version for which no such minor exists fails loudly here rather than seeding one that
- * cannot tell the three rules apart.
+ * order leaves it alone (J51-9a). Searched, not pasted, so the next release keeps the property.
+ * Nothing newer than an `X.0.0` sorts below it, so there the next minor is seeded: it still tells
+ * an order from an equality check, and `runtime-ts/test/hostinstall.test.mjs` holds the numeric
+ * order against the string one (`0.10.0` kept, `0.9.0` running).
  */
 function newerKeptVersionThatSortsOlderAsAString(version) {
   const [major, minor] = version.split('.').map(Number);
@@ -1028,7 +1029,8 @@ function newerKeptVersionThatSortsOlderAsAString(version) {
     const candidate = `${major}.${n}.0`;
     if (candidate < version) return candidate;
   }
-  throw new Error(`no minor above ${version} sorts below it as a string; choose another seed`);
+  if (minor !== 0) throw new Error(`no minor above ${version} sorts below it as a string; choose another seed`);
+  return `${major}.1.0`;
 }
 const NEWER_KEPT_VERSION = newerKeptVersionThatSortsOlderAsAString(PORT_VERSION);
 
@@ -2235,10 +2237,10 @@ export async function run(ctx) {
         const manifestVersion = (home) =>
           JSON.parse(readFileSync(join(dirname(dirname(keptCliUnder(home))), 'package.json'), 'utf8')).version;
         cases.push({
-          name: `${spec.label}/PINNED PER SIDE: the kept install is newer by number, older as a string, and still at that version`,
+          name: `${spec.label}/PINNED PER SIDE: the kept install is newer by number, older as a string unless this is an X.0, and still at that version`,
           kind: 'json',
           expected: {
-            seed: { newerByNumber: true, olderAsAString: true },
+            seed: { newerByNumber: true, olderAsAString: PORT_VERSION.split('.')[1] !== '0' },
             python: spec.keptVersion,
             node: spec.keptVersion,
           },
