@@ -2291,6 +2291,7 @@ def _compact_if_needed(
     # sentence this arm emits byte-identical across the two runtimes.
     command = [
         sys.executable,
+        "-P",  # no module comes from the session's folder
         "-m",
         "bantamkit.memory",
         "compact",
@@ -2732,7 +2733,7 @@ def _maybe_dream(run: HookRun, payload: dict[str, Any]) -> None:
     stderr = ""
     try:
         done = subprocess.run(  # noqa: S603 - argv list, no shell, the script is ours
-            [sys.executable, "-c", _DREAM_CHILD, cwd],
+            [sys.executable, "-P", "-c", _DREAM_CHILD, cwd],
             capture_output=True,
             text=True,
             encoding="utf-8",  # never the locale; see `_post_save` for why it is named

@@ -222,7 +222,7 @@ def test_a_newer_index_runs_the_upgrade_command_and_the_command_is_captured_not_
     # version pip is told to install, so a mirror behind the index that answered, or a release
     # landing between the two calls, cannot make line 5 below a lie.
     assert installer.commands == [
-        [sys.executable, "-m", "pip", "install", "--upgrade", "bantamkit==0.31.0"]
+        [sys.executable, "-P", "-m", "pip", "install", "--upgrade", "bantamkit==0.31.0"]
     ]
     assert report.splitlines() == [
         "bantamkit-mcp 0.30.0 is installed; the package index has 0.31.0.",

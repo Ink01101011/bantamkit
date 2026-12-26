@@ -365,7 +365,7 @@ def update_command() -> str:
     quotes hold a home directory with a space in it. The port fills in `process.execPath`
     and its own `cli.js` instead.
     """
-    return f'"{sys.executable}" -m bantamkit.mcpserver --update'
+    return f'"{sys.executable}" -P -m bantamkit.mcpserver --update'
 
 
 def decide(

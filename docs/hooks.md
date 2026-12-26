@@ -135,7 +135,7 @@ before anything is written; see `install.md`, *Connect to a host*.) The command 
 interpreter and entry point of the install
 that should run, by absolute path, so it differs per runtime and is meant to:
 `<absolute node> <absolute dist/cli.js> --hook` on the port,
-`<absolute python> -m bantamkit.mcpserver --hook` on the reference. That is a ruled divergence
+`<absolute python> -P -m bantamkit.mcpserver --hook` on the reference. That is a ruled divergence
 with a case: `docs/porting.md`, *`--install`'s recorded command*, and
 `install-hooks: the recorded command — each runtime registers ITSELF, by absolute path` in
 `tools/conformance/suites/hooks.mjs`.
@@ -268,7 +268,7 @@ unchanged at 9031 bytes throughout:
 `python -m bantamkit.mcpserver --remove-hooks --yes` gave the **same refusal** over that same
 file, so this was never "the two runtimes disagree": both runtimes shared one blind spot in one
 file they both write. The reference could not reach the *duplication* half — `this_command()`
-returns a `bantamkit-mcp*` console script or `<python> -m bantamkit.mcpserver`, so its own
+returns a `bantamkit-mcp*` console script or `<python> -P -m bantamkit.mcpserver`, so its own
 command names the product wherever it is installed — but it could not remove what the port had
 written, into the settings file the two share. It reaches an npm install under another name, a
 Docker image that copies `dist/` to `/app/dist/`, and any vendored build.
@@ -916,7 +916,7 @@ PATH=/usr/bin:/bin (#171)`). In PowerShell a quoted first word is a string, so i
 front; sh, bash, zsh and cmd run it as printed. The line's cap went from 500 to 1024 bytes,
 because it now carries three absolute paths and a cut line is a cut command.
 `bantamkit_status`'s update line is fixed the same way, in both runtimes: its `{command}` is
-`"<sys.executable>" -m bantamkit.mcpserver --update` on the reference and
+`"<sys.executable>" -P -m bantamkit.mcpserver --update` on the reference and
 `"<process.execPath>" "<dist/cli.js>" --update` on the port (`docs/porting.md`, *the update
 command `bantamkit_status` prints*).
 

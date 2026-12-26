@@ -219,7 +219,7 @@ function askPip() {
     let out = '';
     let child;
     try {
-      child = spawn(python, ['-c', code, String(TIMEOUT_MS / 1000)], {
+      child = spawn(python, ['-P', '-c', code, String(TIMEOUT_MS / 1000)], {
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: TIMEOUT_MS + PYTHON_GRACE_MS,
         windowsHide: true,

@@ -409,11 +409,12 @@ def this_command() -> tuple[str, list[str]]:
     the entry does not depend on the host's PATH or working directory. Falling back to
     `python -m bantamkit.mcpserver` matters for `python -m` invocations, where `argv[0]` is
     the module path and naming it would write an entry that only works from one directory.
+    `-P`: a host starts the command in the user's project, and no module comes from there.
     """
     argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
     if argv0 is not None and argv0.name.startswith("bantamkit-mcp") and argv0.exists():
         return str(argv0.resolve()), []
-    return str(Path(sys.executable).resolve()), ["-m", "bantamkit.mcpserver"]
+    return str(Path(sys.executable).resolve()), ["-P", "-m", "bantamkit.mcpserver"]
 
 
 # ==============================================================================================

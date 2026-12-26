@@ -714,7 +714,7 @@ def maybe_spawn(home: Path | str, cwd: str, *, server: bool = False) -> str:
         # judged the TTL on, never re-derive one: J69-6's first draft let the child read `~`,
         # and a test that passed a scratch home here ran the child on the operator's real one.
         subprocess.Popen(
-            [sys.executable, "-m", "bantamkit.storage.retention", cwd, str(home)], **kwargs
+            [sys.executable, "-P", "-m", "bantamkit.storage.retention", cwd, str(home)], **kwargs
         )
         return "spawned"
     except Exception:  # noqa: BLE001 - a spawn this cannot make is never a failed session

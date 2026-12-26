@@ -1058,7 +1058,7 @@ export async function run(ctx) {
       ruling:
         'RULED DIFFERENT, and carried in `docs/porting.md`. `--install-hooks` writes a command ' +
         'a HOST will launch, so it must name the interpreter and the entry point of the ' +
-        'install the host should run: `<absolute python> -m bantamkit.mcpserver --hook` on the ' +
+        'install the host should run: `<absolute python> -P -m bantamkit.mcpserver --hook` on the ' +
         'reference, `<absolute node> <absolute dist/cli.js> --hook` on the port. This is the ' +
         "same genuinely-different-object as `--install`'s recorded command, one surface " +
         'further out — a pure-npm install has no Python in it, and CPython installs no ' +
@@ -1082,7 +1082,7 @@ export async function run(ctx) {
     cases.push({
       name: 'install-hooks: PINNED PER SIDE: each runtime names its own interpreter and entry point',
       kind: 'json',
-      expected: { python: '<PYTHON> -m bantamkit.mcpserver --hook', node: '<NODE> <CLI> --hook' },
+      expected: { python: '<PYTHON> -P -m bantamkit.mcpserver --hook', node: '<NODE> <CLI> --hook' },
       actual: {
         python: maskCommand(pyCommands[0], homes.py),
         node: maskCommand(ndCommands[0], homes.node),

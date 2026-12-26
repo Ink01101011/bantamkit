@@ -1,3 +1,4 @@
+from bantamkit import _launch  # noqa: F401 - first: it settles where modules come from
 from bantamkit.agent import Agent, AgentResult, MaxTurnsExceeded, ToolDef
 from bantamkit.client import (
     APIError,

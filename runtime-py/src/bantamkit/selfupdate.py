@@ -314,6 +314,7 @@ def index_command() -> list[str]:
     """
     return [
         sys.executable,
+        "-P",
         "-m",
         "pip",
         "install",
@@ -410,7 +411,8 @@ def upgrade_command(latest: str) -> list[str]:
     version this flag compared, and `update` reads the install back before it says
     `updated`.
     """
-    return [sys.executable, "-m", "pip", "install", "--upgrade", f"{DISTRIBUTION}=={latest}"]
+    spec = f"{DISTRIBUTION}=={latest}"
+    return [sys.executable, "-P", "-m", "pip", "install", "--upgrade", spec]
 
 
 def run_installer(command: list[str]) -> tuple[int, str]:
