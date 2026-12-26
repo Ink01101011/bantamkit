@@ -51,7 +51,7 @@ def bed(tmp_path):
             env = {**os.environ, "HOME": home, "USERPROFILE": home, "MARK": str(self.mark)}
             env.update({"PYTHONPATH": str(SRC), "BANTAMKIT_UPDATE_CHECK": "off", **more})
             env.pop("PYTHONSAFEPATH", None)
-            # Python 3.11 warns, and imports what a warning needs, before this package is reached
+            # the warnings it turns on import modules of their own
             env.pop("PYTHONWARNDEFAULTENCODING", None)
             given = {"cwd": self.folder, "env": env, "input": text.encode()}
             return subprocess.run(argv, **given, capture_output=True, timeout=120)
@@ -198,6 +198,7 @@ def test_pip_is_the_installs(bed):
     assert bed.ran() == set()
 
 
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="its own `-m` imports more before us")
 @pytest.mark.parametrize("module", ["bantamkit.mcpserver", "bantamkit.memory"])
 def test_the_form_without_the_flag_takes_nothing_once_the_package_is_reached(bed, module):
     for name in (*BEFORE_US, "bantamkit"):
