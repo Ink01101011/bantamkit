@@ -297,12 +297,14 @@ def test_two_archived_files_of_one_fact_name_settle(tmp_path):
 def test_an_index_is_a_new_file_so_another_name_of_the_old_one_keeps_its_bytes(tmp_path):
     root = _seeded(tmp_path / "p" / ".bantamkit" / "memory")
     (tmp_path / "notes.md").write_text("theirs", encoding="utf-8")
+    # platform-checked: the new file is held to the mode the platform gave the old one
     (tmp_path / "notes.md").chmod(0o600)
+    mode = (tmp_path / "notes.md").stat().st_mode
     os.link(tmp_path / "notes.md", root / "index.md")
     _store(root).archive("one")
     assert (tmp_path / "notes.md").read_text(encoding="utf-8") == "theirs"
     assert "[[two]]" in (root / "index.md").read_text(encoding="utf-8")
-    assert (root / "index.md").stat().st_mode & 0o777 == 0o600
+    assert (root / "index.md").stat().st_mode == mode
     assert _names(root) == ["archive", "facts", "index.md"]
 
 

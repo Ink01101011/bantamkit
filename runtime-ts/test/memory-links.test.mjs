@@ -287,12 +287,14 @@ test('an index is a new file, so another name of the old one keeps its bytes', (
   const d = bed();
   const root = seeded(join(d, 'p', '.bantamkit', 'memory'));
   writeFileSync(join(d, 'notes.md'), 'theirs');
+  // platform-checked: the new file is held to the mode the platform gave the old one
   chmodSync(join(d, 'notes.md'), 0o600);
+  const mode = statSync(join(d, 'notes.md')).mode;
   linkSync(join(d, 'notes.md'), join(root, 'index.md'));
   store(root).archive('one');
   assert.equal(readFileSync(join(d, 'notes.md'), 'utf8'), 'theirs');
   assert.match(readFileSync(join(root, 'index.md'), 'utf8'), /\[\[two\]\]/);
-  assert.equal(statSync(join(root, 'index.md')).mode & 0o777, 0o600);
+  assert.equal(statSync(join(root, 'index.md')).mode, mode);
   assert.deepEqual(readdirSync(root).sort(), ['archive', 'facts', 'index.md']);
 });
 
