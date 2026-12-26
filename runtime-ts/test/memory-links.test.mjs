@@ -5,10 +5,12 @@
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { Memory } from '../dist/memory/component.js';
 import { dream } from '../dist/memory/dream.js';
@@ -228,4 +230,79 @@ test('a move that fails leaves no empty copy', () => {
   mkdirSync(join(root, 'archive'));
   assert.throws(() => store(root).moveToArchive(join(root, 'facts', 'gone.md')));
   assert.deepEqual(readdirSync(join(root, 'archive')), []);
+});
+
+for (const part of ['memory', 'archive', 'index.md']) {
+  test(`the refusal is one line whatever a link leads to (${part})`, () => {
+    const root = bed();
+    const mem = seeded(join(root, 'p', '.bantamkit', 'memory'));
+    if (part === 'memory') {
+      renameSync(mem, join(root, 'out\n\u2028b'));
+      symlinkSync(join(root, 'out\n\u2028b'), mem);
+    } else symlinkSync('../../../out\r\n\u2028b', join(mem, part));
+    assert.throws(() => store(mem, 60).compact(), (e) => !/[\r\n\u2028]/.test(e.message) && e.message.includes('out b'));
+  });
+}
+
+test('the report of a compaction is one line per line', () => {
+  const d = bed();
+  const root = seeded(join(d, 'a\nb'));
+  const cli = fileURLToPath(new URL('../dist/memory/cli.js', import.meta.url));
+  const done = spawnSync(process.execPath, [cli, 'compact', '--store', root, '--budget', '60'], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+  const lines = done.stdout.trimEnd().split('\n');
+  assert.deepEqual(lines.filter((line) => line.startsWith('b')), []);
+  assert.ok(lines.at(-1).endsWith(`--store ${d}/a b`));
+});
+
+test('an archived recall answers with the copy that restore would bring back', () => {
+  const root = seeded(join(bed(), 'm'));
+  const fact = join(root, 'facts', 'one.md');
+  const text = readFileSync(fact, 'utf8');
+  mkdirSync(join(root, 'archive'));
+  const s = store(root);
+  const recalled = () => s.archivedRecall('one fact', 1).map((f) => f.body.trim());
+  for (const body of ['first', 'second', 'third']) {
+    writeFileSync(fact, text.replace('one body', body));
+    s.moveToArchive(fact);
+    assert.deepEqual([recalled(), recalled(), recalled()], [[body], [body], [body]]);
+  }
+  assert.equal(s.cold().manifest().segments.length, 3);
+  s.restore('one');
+  rmSync(fact);
+  assert.deepEqual([recalled(), recalled(), recalled()], [['second'], ['second'], ['second']]);
+});
+
+test('two archived files of one fact name settle', () => {
+  const root = seeded(join(bed(), 'm'));
+  const s = store(root);
+  s.archive('one');
+  writeFileSync(join(root, 'archive', 'other.md'), `${readFileSync(join(root, 'archive', 'one.md'), 'utf8')}more\n`);
+  const said = new Set([1, 2, 3, 4].map(() => s.archivedRecall('one fact', 1)[0].body));
+  assert.equal(said.size, 1);
+  assert.equal(s.cold().manifest().segments.length, 1);
+});
+
+test('an index is a new file, so another name of the old one keeps its bytes', () => {
+  const d = bed();
+  const root = seeded(join(d, 'p', '.bantamkit', 'memory'));
+  writeFileSync(join(d, 'notes.md'), 'theirs');
+  chmodSync(join(d, 'notes.md'), 0o600);
+  linkSync(join(d, 'notes.md'), join(root, 'index.md'));
+  store(root).archive('one');
+  assert.equal(readFileSync(join(d, 'notes.md'), 'utf8'), 'theirs');
+  assert.match(readFileSync(join(root, 'index.md'), 'utf8'), /\[\[two\]\]/);
+  assert.equal(statSync(join(root, 'index.md')).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(root).sort(), ['archive', 'facts', 'index.md']);
+});
+
+test("an index that is a link of the user's own stays one", () => {
+  const home = bed();
+  withHome(home, () => {
+    const root = seeded(join(home, '.bantamkit', 'memory'));
+    symlinkSync(join(home, 'notes.md'), join(root, 'index.md'));
+    store(root).archive('one');
+    assert.ok(lstatSync(join(root, 'index.md')).isSymbolicLink());
+    assert.match(readFileSync(join(home, 'notes.md'), 'utf8'), /\[\[two\]\]/);
+  });
 });

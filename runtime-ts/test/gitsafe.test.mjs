@@ -10,7 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 
-import { gitStart } from '../dist/gitsafe.js';
+import { gitStart, oneEvent } from '../dist/gitsafe.js';
 import { findRepo, git, lsFiles, renames, workStatus } from '../dist/touch/repo.js';
 
 const POSIX = { skip: process.platform === 'win32' ? 'a marker program is a sh script' : false };
@@ -307,4 +307,48 @@ test('a git that does not read the settings it is given is not used', POSIX, () 
   mkdirSync(join(b.d, 'bin'));
   writeFileSync(join(b.d, 'bin', 'git'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   withEnv({ PATH: `${join(b.d, 'bin')}:/usr/bin:/bin` }, () => assert.equal(gitStart(b.r), null));
+});
+
+for (const [name, raw] of [['gitdir', [0xff]], ['commondir', [0xff]], ['gitdir', [0xef, 0xbf, 0xbd]], ['commondir', [0xef, 0xbf, 0xbd]]]) {
+  test(`a repository named in bytes that are no text is not taken as plain (${name}, ${raw.length})`, () => {
+    // Git reads the bytes; the folder they would be read as here is another one.
+    const { r } = bed();
+    renameSync(join(r, '.git'), join(r, 'g\ufffd'));
+    const line = (start) => Buffer.concat([Buffer.from(start), Buffer.from(raw), Buffer.from('\n')]);
+    if (name === 'gitdir') writeFileSync(join(r, '.git'), line('gitdir: g'));
+    else {
+      mkdirSync(join(r, '.git'));
+      writeFileSync(join(r, '.git', 'commondir'), line('../g'));
+    }
+    const start = gitStart(r);
+    assert.ok(start === null || 'GIT_CONFIG_COUNT' in start.env);
+  });
+}
+
+test('one event asks once per folder, and the next question after it asks again', POSIX, async () => {
+  const b = bed();
+  g(b.r, 'config', 'lfs.x', 'y');
+  // platform-checked: POSIX only (the option above); the sh script counts and starts the real git.
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  mkdirSync(join(b.d, 'bin'));
+  writeFileSync(join(b.d, 'bin', 'git'), `#!/bin/sh\necho x >> '${b.mark}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const count = () => (existsSync(b.mark) ? readFileSync(b.mark, 'utf8').length / 2 : 0);
+  const path = process.env.PATH;
+  process.env.PATH = `${join(b.d, 'bin')}:${path}`;
+  try {
+    await oneEvent(async () => {
+      const first = gitStart(b.r);
+      assert.deepEqual([gitStart(b.r), gitStart(b.r)], [first, first]);
+      assert.equal(count(), 1);
+    });
+    // what a server does: no event, and a setting made since is seen
+    g(b.r, 'config', 'filter.f.clean', b.program);
+    const before = count();
+    assert.ok(Object.values(gitStart(b.r).env).includes('filter.f.clean'));
+    gitStart(b.r);
+    assert.equal(count() - before, 2);
+    await oneEvent(async () => assert.ok(Object.values(gitStart(b.r).env).includes('filter.f.clean')));
+  } finally {
+    process.env.PATH = path;
+  }
 });

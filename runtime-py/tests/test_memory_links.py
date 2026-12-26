@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from bantamkit.memory import MemoryStore
+from bantamkit.memory import __main__ as cli
 from bantamkit.memory.component import Memory
 from bantamkit.memory.dream import dream
 from bantamkit.memory.store import MemoryValidationError
@@ -236,3 +237,79 @@ def test_a_move_that_fails_leaves_no_empty_copy(tmp_path):
     with pytest.raises(FileNotFoundError):
         _store(root)._move_to_archive(root / "facts" / "gone.md")
     assert _names(root / "archive") == []
+
+
+@pytest.mark.parametrize("part", ["memory", "archive", "index.md"])
+def test_the_refusal_is_one_line_whatever_a_link_leads_to(tmp_path, part):
+    mem = _seeded(tmp_path / "p" / ".bantamkit" / "memory")
+    if part == "memory":
+        mem.rename(tmp_path / "out\n\u2028b")
+        mem.symlink_to(tmp_path / "out\n\u2028b")
+    else:
+        (mem / part).symlink_to("../../../out\r\n\u2028b")
+    with pytest.raises(MemoryValidationError) as caught:
+        _store(mem, 60).compact()
+    assert len(str(caught.value).splitlines()) == 1
+    assert "out b" in str(caught.value)
+
+
+def test_the_report_of_a_compaction_is_one_line_per_line(tmp_path, capsys):
+    root = _seeded(tmp_path / "a\nb")
+    assert cli.main(["compact", "--store", str(root), "--budget", "60"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert not [line for line in lines if line.startswith("b")]
+    assert lines[-1].endswith(f"--store {tmp_path}/a b")
+
+
+def test_an_archived_recall_answers_with_the_copy_that_restore_would_bring_back(tmp_path):
+    root = _seeded(tmp_path / "m")
+    text = (root / "facts" / "one.md").read_text(encoding="utf-8")
+    (root / "archive").mkdir()
+    store = _store(root)
+
+    def recalled():
+        return [f.body.strip() for f in store.archived_recall("one fact", 1)]
+
+    for n, body in enumerate(["first", "second", "third"]):
+        changed = text.replace("one body", body)
+        (root / "facts" / "one.md").write_text(changed, encoding="utf-8")
+        store._move_to_archive(root / "facts" / "one.md")
+        assert [recalled() for _ in range(3)] == [[body]] * 3, n
+    segments = len(store.cold().manifest()["segments"])
+    recalled()
+    assert len(store.cold().manifest()["segments"]) == segments == 3
+    store.restore("one")
+    (root / "facts" / "one.md").unlink()
+    assert [recalled() for _ in range(3)] == [["second"]] * 3
+
+
+def test_two_archived_files_of_one_fact_name_settle(tmp_path):
+    root = _seeded(tmp_path / "m")
+    store = _store(root)
+    store.archive("one")
+    text = (root / "archive" / "one.md").read_text(encoding="utf-8")
+    (root / "archive" / "other.md").write_text(text + "more\n", encoding="utf-8")
+    said = {store.archived_recall("one fact", 1)[0].body for _ in range(4)}
+    assert len(said) == 1
+    assert len(store.cold().manifest()["segments"]) == 1
+
+
+def test_an_index_is_a_new_file_so_another_name_of_the_old_one_keeps_its_bytes(tmp_path):
+    root = _seeded(tmp_path / "p" / ".bantamkit" / "memory")
+    (tmp_path / "notes.md").write_text("theirs", encoding="utf-8")
+    (tmp_path / "notes.md").chmod(0o600)
+    os.link(tmp_path / "notes.md", root / "index.md")
+    _store(root).archive("one")
+    assert (tmp_path / "notes.md").read_text(encoding="utf-8") == "theirs"
+    assert "[[two]]" in (root / "index.md").read_text(encoding="utf-8")
+    assert (root / "index.md").stat().st_mode & 0o777 == 0o600
+    assert _names(root) == ["archive", "facts", "index.md"]
+
+
+def test_an_index_that_is_a_link_of_the_users_own_stays_one(tmp_path, monkeypatch):
+    _set_home(monkeypatch, tmp_path)
+    root = _seeded(tmp_path / ".bantamkit" / "memory")
+    (root / "index.md").symlink_to(tmp_path / "notes.md")
+    _store(root).archive("one")
+    assert (root / "index.md").is_symlink()
+    assert "[[two]]" in (tmp_path / "notes.md").read_text(encoding="utf-8")

@@ -77,11 +77,21 @@ from typing import Any
 import yaml
 
 from . import replynative
+from ._launch import child_env, interpreter
 from .client import BantamError
+from .gitsafe import one_event
 from .memory import retrieval
 from .memory.component import Memory
 from .memory.layers import discover_project_store, resolve_project_store
-from .memory.store import DURABLE_TYPES, NAME_MAX_CHARS, Fact, MemoryStore, tokens, utc_now
+from .memory.store import (
+    DURABLE_TYPES,
+    NAME_MAX_CHARS,
+    Fact,
+    MemoryStore,
+    one_line,
+    tokens,
+    utc_now,
+)
 from .storage import logsegment as _logsegment
 from .storage import retention as _retention
 from .storage.lock import exclusive
@@ -2290,8 +2300,7 @@ def _compact_if_needed(
     # `memory` conformance suite compares, the same printed lines -- which is what keeps the
     # sentence this arm emits byte-identical across the two runtimes.
     command = [
-        sys.executable,
-        "-P",  # no module comes from the session's folder
+        *interpreter(),  # no module comes from the session's folder
         "-m",
         "bantamkit.memory",
         "compact",
@@ -2316,6 +2325,7 @@ def _compact_if_needed(
             errors="replace",
             timeout=8.0,
             check=False,
+            env=child_env(),
         )
         status: int | None = done.returncode
         out = f"{done.stdout or ''}{done.stderr or ''}".strip()
@@ -2340,7 +2350,10 @@ def _compact_if_needed(
             "out": out[:400],
         },
     )
-    did = f"auto-compacted to ≤{target} B" if status == 0 else "it could not be compacted"
+    did = f"auto-compacted to ≤{target} B"
+    if status != 0:
+        did = "it could not be compacted"
+        out = one_line(out)  # an error names paths, and a path can hold a line break
     _emit(
         {
             "hookSpecificOutput": {
@@ -2733,13 +2746,14 @@ def _maybe_dream(run: HookRun, payload: dict[str, Any]) -> None:
     stderr = ""
     try:
         done = subprocess.run(  # noqa: S603 - argv list, no shell, the script is ours
-            [sys.executable, "-P", "-c", _DREAM_CHILD, cwd],
+            [*interpreter(), "-c", _DREAM_CHILD, cwd],
             capture_output=True,
             text=True,
             encoding="utf-8",  # never the locale; see `_post_save` for why it is named
             errors="replace",
             timeout=_dream_timeout_ms() / 1000.0,
             check=False,
+            env=child_env(),
         )
         status = done.returncode
         stdout, stderr = done.stdout or "", done.stderr or ""
@@ -3002,6 +3016,7 @@ def _stop(run: HookRun, payload: dict[str, Any]) -> None:
 #: (`test_an_arm_this_unit_did_not_port_is_recognised_and_degrades_visibly`) was SHRUNK to
 #: assert the empty set rather than deleted -- it still goes red if an arm is quietly moved
 #: back out of dispatch.
+@one_event()
 def run_hook(stdin: Any = None) -> None:
     """`bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out.
 

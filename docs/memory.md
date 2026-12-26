@@ -286,8 +286,11 @@ So a store that several checkouts share is named by its real folder, not linked 
 A link that stays inside the project is followed.
 
 **An archived fact replaces nothing.** When `archive/<name>.md` is there, a compaction writes
-`<name>.2.md`, then `<name>.3.md`; `archived` lists the name once and `restore <name>` brings back
-the latest.
+`<name>.2.md`, then `<name>.3.md`; `archived` lists the name once, and `restore <name>` and a recall
+of archived facts take the latest.
+
+**`index.md` is a new file at each write**, renamed over the old one, with its permissions. Another
+name of the old file (a hard link) keeps the old text.
 
 ## The ops
 

@@ -20,6 +20,8 @@ import re
 import stat
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 _ASK_S = 2.0
 _ASK_BYTES = 1024 * 1024
@@ -105,6 +107,15 @@ def _small_text(p: str) -> str | None:
         return None
 
 
+def _named(p: str, form: re.Pattern[str]) -> str | None:
+    """The path the file `p` names in the form `form`, or None. Bytes that are no UTF-8 are a
+    path to git and none here, and U+FFFD is what they are read as: either is None.
+    """
+    text = _small_text(p) or ""
+    named = form.fullmatch(text)
+    return None if named is None or "\ufffd" in text else named[1]
+
+
 def _below(folder: str, named: str) -> str:
     """`named` from `folder`, left as written: `a/..` is the system's to follow."""
     return named if os.path.isabs(named) else f"{folder}/{named}"
@@ -128,19 +139,18 @@ def _plain_config(folder: str) -> bool:
     own = os.path.join(folder, ".git")
     try:
         if not stat.S_ISDIR(os.stat(own).st_mode):
-            named = _GITDIR.fullmatch(_small_text(own) or "")
+            named = _named(own, _GITDIR)
             if named is None:
                 return False
-            own = _below(folder, named[1])
+            own = _below(folder, named)
     except (OSError, ValueError):
         return False
-    common = _small_text(f"{own}/commondir")
     shared = own
-    if common != "":
-        named = _ONE_LINE.fullmatch(common or "")
+    if _small_text(f"{own}/commondir") != "":
+        named = _named(f"{own}/commondir", _ONE_LINE)
         if named is None:
             return False
-        shared = _below(own, named[1])
+        shared = _below(own, named)
     text = _small_text(f"{shared}/config")
     more = _small_text(f"{own}/config.worktree")
     return bool(text) and more is not None and not _SPEAKS.search(text) and not _SPEAKS.search(more)
@@ -223,10 +233,33 @@ def _folders_own(folder: str, env: dict[str, str]) -> list[tuple[str, str]] | No
     return out + others
 
 
+# What `_folders_own` answered, by folder, inside `one_event`; None outside it: ask each time.
+_answers: dict[str, list[tuple[str, str]] | None] | None = None
+
+
+@contextmanager
+def one_event() -> Iterator[None]:
+    """One hook event: git is asked once per folder for its configuration, however many git
+    commands follow. The answers go with the event. A server runs in no event, so it asks each
+    time and never holds an answer that has changed since.
+    """
+    global _answers
+    _answers = {}
+    try:
+        yield
+    finally:
+        _answers = None
+
+
 def git_start(folder: str) -> tuple[list[str], dict[str, str]] | None:
     """`(args, env)` to start a `git` in `folder`; None: do not start it."""
     env = _base_env(folder)
     if _plain_config(folder):
         return _FIXED, env
-    own = _folders_own(folder, env)
+    if _answers is None:
+        own = _folders_own(folder, env)
+    else:
+        if folder not in _answers:
+            _answers[folder] = _folders_own(folder, env)
+        own = _answers[folder]
     return None if own is None else (_FIXED, _with_config(env, own))

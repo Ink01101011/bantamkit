@@ -309,3 +309,39 @@ def test_a_git_that_does_not_read_the_settings_it_is_given_is_not_used(bed, monk
     old.chmod(0o755)
     monkeypatch.setenv("PATH", f"{old.parent}:/usr/bin:/bin")
     assert gitsafe.git_start(str(bed.repo)) is None
+
+
+@pytest.mark.parametrize("name", ["gitdir", "commondir"])
+@pytest.mark.parametrize("raw", [b"g\xff", "g\ufffd".encode()])
+def test_a_repository_named_in_bytes_that_are_no_text_is_not_taken_as_plain(bed, name, raw):
+    """Git reads the bytes; the folder they would be read as here is another one."""
+    (bed.repo / ".git").rename(bed.repo / "g\ufffd")
+    if name == "gitdir":
+        (bed.repo / ".git").write_bytes(b"gitdir: " + raw + b"\n")
+    else:
+        (bed.repo / ".git").mkdir()
+        (bed.repo / ".git" / "commondir").write_bytes(b"../" + raw + b"\n")
+    assert gitsafe._plain_config(str(bed.repo)) is False
+
+
+def test_one_event_asks_once_per_folder_and_the_next_question_after_it_asks_again(
+    bed, monkeypatch
+):
+    asked = []
+    real = gitsafe._folders_own
+    monkeypatch.setattr(
+        gitsafe, "_folders_own", lambda f, env: asked.append(f) or real(f, env)
+    )
+    g(bed.repo, "config", "lfs.x", "y")
+    with gitsafe.one_event():
+        first = [gitsafe.git_start(str(bed.repo)) for _ in range(3)]
+        gitsafe.git_start(str(bed.folder))
+    assert first[0] == first[1] == first[2]
+    assert asked == [str(bed.repo), str(bed.folder)]
+    # what a server does: no event, and a setting made since is seen
+    g(bed.repo, "config", "filter.f.clean", str(bed.program))
+    _, env = gitsafe.git_start(str(bed.repo))
+    assert "filter.f.clean" in env.values()
+    with gitsafe.one_event():
+        assert "filter.f.clean" in gitsafe.git_start(str(bed.repo))[1].values()
+    assert gitsafe._answers is None

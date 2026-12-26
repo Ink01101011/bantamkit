@@ -7,6 +7,7 @@ import fnmatch
 import os
 import re
 import secrets
+import stat
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
@@ -162,6 +163,12 @@ def _not_one_line(text: str) -> str | None:
     """`U+XXXX` of the first character that keeps `text` from being one line, or `None`."""
     found = _NOT_ONE_LINE.search(text)
     return None if found is None else _codepoint(found.group()[0])
+
+
+def one_line(text: str) -> str:
+    """`text` read as one line: each run of `_NOT_ONE_LINE` is one space."""
+    return _NOT_ONE_LINE.sub(" ", text)
+
 
 DUPLICATE_JACCARD = 0.5
 
@@ -1059,35 +1066,45 @@ class MemoryStore:
     def _cold_synced(self) -> Any:
         """The cold index, with every `archive/*.md` not yet seen at its `(mtime_ns, size)` added.
 
-        The first call indexes the whole existing `archive/`; later calls add only what moved
-        there since, as one new segment. A file that left `archive/` (restored) stays in a
-        segment and is dropped at read (`archived_recall`). An index this module cannot read
-        is reset and rebuilt from the files. An `archive/` that cannot be listed raises the
-        store's own sentence, as `archived()` does.
+        Of a fact archived more than once it is the file `restore` would bring back
+        (`_archived_path`). The first call indexes the whole existing `archive/`; later calls
+        add only what moved there since, as one new segment. A file that left `archive/`
+        (restored) stays in a segment and is dropped at read (`archived_recall`). An index this
+        module cannot read is reset and rebuilt from the files. An `archive/` that cannot be
+        listed raises the store's own sentence, as `archived()` does.
         """
         from bantamkit.storage.coldindex import ColdIndexError
 
         archive = self.root / "archive"
-        listing = sorted(self._listing(archive, _ARCHIVE_UNREADABLE))
+        listed = set(self._listing(archive, _ARCHIVE_UNREADABLE))
+        latest = {
+            self._archived_path(name, listed).name
+            for name in {_LATER_COPY.sub("", Path(file).stem) for file in listed}
+        }
         cold = self.cold()
         try:
             held = cold.all_docs()
         except ColdIndexError:
             cold.reset()
             held = []
-        seen = {(d["file"], d["mtime_ns"], d["size"]) for d in held}
-        new: dict[str, dict[str, Any]] = {}
-        for file in listing:
+        now: dict[str, tuple[str, int]] = {}
+        for file in sorted(latest & listed):
             path = archive / file
             try:
                 st = os.stat(path)
             except OSError:
                 continue
-            mtime_ns, size = str(st.st_mtime_ns), st.st_size
-            if (file, mtime_ns, size) in seen:
+            now[file] = (str(st.st_mtime_ns), st.st_size)
+        seen = {(d["file"], d["mtime_ns"], d["size"]): d["name"] for d in held}
+        # The names whose newest doc is of a file as it is now: the index answers for these.
+        newest = {d["name"]: d for d in held}
+        good = {n for n, d in newest.items() if now.get(d["file"]) == (d["mtime_ns"], d["size"])}
+        new: dict[str, dict[str, Any]] = {}
+        for file, (mtime_ns, size) in now.items():
+            if seen.get((file, mtime_ns, size)) in good:
                 continue
-            doc, _reason = self.index().parse_file(path, mtime_ns, size)
-            if doc is not None and doc["name"] not in new:
+            doc, _reason = self.index().parse_file(archive / file, mtime_ns, size)
+            if doc is not None and doc["name"] not in new and doc["name"] not in good:
                 new[doc["name"]] = doc
         if new:
             try:
@@ -1258,7 +1275,7 @@ class MemoryStore:
         may lead anywhere; so may a path the user names that is in no `.bantamkit` folder. A
         `.bantamkit` folder anywhere else came with a project, so the store must really be inside
         the folder that holds it. `facts/`, `archive/` and `index.md` must really be inside the
-        store. Reads never ask.
+        store. Reads never ask. The sentence is one line, whatever a path in it holds.
         """
         if "\0" in str(self.root):
             return None  # no folder has such a name: making it says so
@@ -1267,7 +1284,7 @@ class MemoryStore:
             return None
         real = os.path.realpath(self.root)
         if directory is not None and not _is_inside(real, os.path.realpath(directory.parent)):
-            return (
+            return one_line(
                 f"memory store is read only: {self.root} leads out of its project, to {real}, "
                 "so nothing was written; if that folder is yours, name it itself with --store or "
                 "BANTAMKIT_MEMORY_DIR, else replace the link with a folder"
@@ -1279,7 +1296,7 @@ class MemoryStore:
                 continue
             target = os.path.realpath(path)
             if not _is_inside(target, real):
-                return (
+                return one_line(
                     f"memory store is read only: {path} leads out of the store, to {target}, "
                     f"so nothing was written; replace the link with a {kind}"
                 )
@@ -1314,12 +1331,18 @@ class MemoryStore:
             destination.unlink()
             raise
 
-    def _archived_path(self, name: str) -> Path:
-        """The file of the archived fact `name`: the last one `_move_to_archive` made of it."""
+    def _archived_path(self, name: str, listed: set[str] | None = None) -> Path:
+        """The file of the archived fact `name`: the last one `_move_to_archive` made of it.
+        `listed`, the names in `archive/`, answers in place of the disk.
+        """
         archive = self.root / "archive"
         last = archive / f"{name}.md"
         n = 2
-        while self._reachable(archive / f"{name}.{n}.md", archive, _ARCHIVE_UNREACHABLE):
+        while (
+            f"{name}.{n}.md" in listed
+            if listed is not None
+            else self._reachable(archive / f"{name}.{n}.md", archive, _ARCHIVE_UNREACHABLE)
+        ):
             last = archive / f"{name}.{n}.md"
             n += 1
         return last
@@ -2706,12 +2729,17 @@ class MemoryStore:
         what "concurrent saves of one name all succeed" means. A SIGKILL between the open and
         the unlink still leaves a temp; nothing in-process can promise otherwise.
         """
-        text = self._fact_text(fact)
-        path = self._fact_path(fact.name)
+        self._put(self._fact_path(fact.name), self._fact_text(fact))
+
+    @staticmethod
+    def _put(path: Path, text: str, mode: int | None = None) -> None:
+        """`text` as a new file at `path`, with the permissions `mode` when they are given."""
         tmp = Path(f"{path}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
         try:
             with tmp.open("x", encoding="utf-8") as fh:
                 fh.write(text)
+            if mode is not None:
+                tmp.chmod(mode)
             tmp.replace(path)
         except BaseException:
             with suppress(OSError):
@@ -2729,8 +2757,23 @@ class MemoryStore:
         would be a heuristic over a symptom — it cannot tell a wipe from a legitimate
         `compact()`, and it would leave `recall`, `lint` and `archived` still being lied
         to. The read is what was wrong and the read is where it is fixed.
+
+        A NEW FILE EACH TIME, renamed over the old one, so a second name of the old file (a hard
+        link) keeps its bytes. A link stays a link: the file it leads to is the one replaced.
         """
-        (self.root / "index.md").write_text(self._index_text(tolerant), encoding="utf-8")
+        text = self._index_text(tolerant)
+        index = self.root / "index.md"
+        real = Path(os.path.realpath(index))
+        try:
+            mode = real.stat().st_mode
+        except OSError:
+            mode = None
+        if mode is not None and stat.S_ISDIR(mode):
+            index.write_text(text, encoding="utf-8")  # the system's own refusal
+        try:
+            self._put(real, text, None if mode is None else stat.S_IMODE(mode))
+        except OSError as e:
+            raise type(e)(e.errno, e.strerror, str(index)) from e  # not the temp file's name
         # Every writer of a fact file ends here (save, its rollback, compact, archive,
         # restore), so this is where the hot index follows the files (#204).
         self._after_write()

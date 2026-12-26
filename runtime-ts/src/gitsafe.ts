@@ -90,6 +90,15 @@ function present(p: string): boolean {
   }
 }
 
+/**
+ * The path the file `p` names in the form `form`, or null. Bytes that are no UTF-8 are a path to
+ * git and none here, and U+FFFD is what they are read as: either is null.
+ */
+function namedIn(p: string, form: RegExp): string | null {
+  const text = smallText(p) ?? '';
+  return text.includes('\ufffd') ? null : (form.exec(text)?.[1] ?? null);
+}
+
 /** `named` from `folder`, left as written: `a/..` is the system's to follow, not a text to shorten. */
 function below(folder: string, named: string): string {
   return path.isAbsolute(named) ? named : `${folder}/${named}`;
@@ -111,19 +120,18 @@ function plainConfig(folder: string): boolean {
   let own = dot;
   try {
     if (!fs.statSync(dot).isDirectory()) {
-      const named = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(smallText(dot) ?? '');
+      const named = namedIn(dot, /^gitdir: ([^\r\n]+)\r?\n?$/);
       if (named === null) return false;
-      own = below(folder, named[1]!);
+      own = below(folder, named);
     }
   } catch {
     return false;
   }
-  const common = smallText(`${own}/commondir`);
   let shared = own;
-  if (common !== '') {
-    const named = /^([^\r\n]+)\r?\n?$/.exec(common ?? '');
+  if (smallText(`${own}/commondir`) !== '') {
+    const named = namedIn(`${own}/commondir`, /^([^\r\n]+)\r?\n?$/);
     if (named === null) return false;
-    shared = below(own, named[1]!);
+    shared = below(own, named);
   }
   const text = smallText(`${shared}/config`);
   const more = smallText(`${own}/config.worktree`);
@@ -206,10 +214,31 @@ export interface GitStart {
   readonly env: NodeJS.ProcessEnv;
 }
 
+/** What `foldersOwn` answered, by folder, inside `oneEvent`; null outside it: ask each time. */
+let answers: Map<string, [string, string][] | null> | null = null;
+
+/**
+ * One hook event: git is asked once per folder for its configuration, however many git commands
+ * follow. The answers go with the event. A server runs in no event, so it asks each time and never
+ * holds an answer that has changed since.
+ */
+export async function oneEvent<T>(work: () => Promise<T>): Promise<T> {
+  answers = new Map();
+  try {
+    return await work();
+  } finally {
+    answers = null;
+  }
+}
+
 /** How to start a `git` in `folder`; null: do not start it. */
 export function gitStart(folder: string): GitStart | null {
   const env = baseEnv(folder);
   if (plainConfig(folder)) return { args: FIXED, env };
-  const own = foldersOwn(folder, env);
+  let own = answers?.get(folder);
+  if (own === undefined) {
+    own = foldersOwn(folder, env);
+    answers?.set(folder, own);
+  }
   return own === null ? null : { args: FIXED, env: withConfig(env, own) };
 }

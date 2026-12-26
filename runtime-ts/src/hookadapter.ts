@@ -53,7 +53,8 @@ import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
 import { parseFrontmatter, pySplit, pyTruthy as pyTruthyValue } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { pyStrip } from './pysem.js';
-import { DURABLE_TYPES, MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyEqualValue, pyText, tokens, utcNow } from './memory/store.js';
+import { oneEvent } from './gitsafe.js';
+import { DURABLE_TYPES, MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, oneLine, pyEqualValue, pyText, tokens, utcNow } from './memory/store.js';
 import type { Fact } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
 import { keptCli, keptManifest, keptPrefix } from './npminstall.js';
@@ -2384,7 +2385,9 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
     ],
     { encoding: 'utf8', timeout: 8000 },
   );
-  const out = `${r.stdout || ''}${r.stderr || ''}`.trim();
+  const said = `${r.stdout || ''}${r.stderr || ''}`.trim();
+  // An error names paths, and a path can hold a line break.
+  const out = r.status === 0 ? said : oneLine(said);
   log(run, {
     event: 'PostToolUse',
     action: 'auto-compact',
@@ -3217,6 +3220,10 @@ async function readStdin(): Promise<string> {
  * stderr is rendered by the host as an error on the user's screen.
  */
 export async function runHook(): Promise<void> {
+  return oneEvent(hookEvent);
+}
+
+async function hookEvent(): Promise<void> {
   const run = newRun();
   const raw = await readStdin();
   let input: HookInput = {};
