@@ -1072,6 +1072,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   };
   if (dryRun || result.overBudget || result.changes === 0) return result;
 
+  for (const store of [project, profile]) store.internals().stayInPlace();
   for (const fact of planned.values()) projectInner.writeFact(fact);
   for (const name of consumed) consume(profile, name);
   rebuildIfPresent(project);

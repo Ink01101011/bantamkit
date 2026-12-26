@@ -907,6 +907,23 @@ def bantamkit_dir_for(path: Path) -> Path | None:
     return None
 
 
+def _is_inside(real: str, base: str) -> bool:
+    """Whether the real path `real` lies below the real path `base`."""
+    return Path(base) in Path(real).parents
+
+
+def _same_folder(a: str | Path, b: str | Path) -> bool:
+    """Whether both name one folder that is there, however each is spelled."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+# What `_move_to_archive` adds to the stem of a second copy.
+_LATER_COPY = re.compile(r"\.[0-9]+\Z")
+
+
 class MemoryStore:
     def __init__(
         self,
@@ -927,7 +944,9 @@ class MemoryStore:
         self._snapshot: list[Fact] | None = None
         self._index: HotIndex | None = None
         self._cold: Any = None
-        if create:
+        # A store that takes no writes (`_leaves_its_place`) is still read, so opening one is no
+        # error.
+        if create and self._leaves_its_place() is None:
             self._ensure_dirs()
 
     def index(self) -> HotIndex:
@@ -1204,6 +1223,7 @@ class MemoryStore:
         suites/store.mjs` compares it. The 555 shape, where the mkdir SUCCEEDS because the
         directories exist and the fact write is what fails, is `save`'s arm of the same fix.
         """
+        self._stay_in_place()
         # Checked BEFORE the mkdir, per user ruling #2: this is the one moment that can
         # tell whether `.bantamkit` already existed. After the mkdir it unconditionally
         # exists either way, so the answer has to be captured now or not at all.
@@ -1231,6 +1251,78 @@ class MemoryStore:
             ensure_bantamkit_gitignore(
                 bantamkit_dir, created=not bantamkit_dir_existed_before
             )
+
+    def _leaves_its_place(self) -> str | None:
+        """Why this store takes no writes, or `None` when it does. WHOSE LINK IT IS decides
+        (`docs/memory.md`, *Links in a store*): a store under `~/.bantamkit` is the user's and
+        may lead anywhere; so may a path the user names that is in no `.bantamkit` folder. A
+        `.bantamkit` folder anywhere else came with a project, so the store must really be inside
+        the folder that holds it. `facts/`, `archive/` and `index.md` must really be inside the
+        store. Reads never ask.
+        """
+        if "\0" in str(self.root):
+            return None  # no folder has such a name: making it says so
+        directory = bantamkit_dir_for(self.root)
+        if directory is not None and _same_folder(directory.parent, os.path.expanduser("~")):
+            return None
+        real = os.path.realpath(self.root)
+        if directory is not None and not _is_inside(real, os.path.realpath(directory.parent)):
+            return (
+                f"memory store is read only: {self.root} leads out of its project, to {real}, "
+                "so nothing was written; if that folder is yours, name it itself with --store or "
+                "BANTAMKIT_MEMORY_DIR, else replace the link with a folder"
+            )
+        for part, kind in (("facts", "folder"), ("archive", "folder"), ("index.md", "file")):
+            path = self.root / part
+            # Nearly always no link, so it is where the store is; a junction may not look like one.
+            if os.name != "nt" and not os.path.islink(path):
+                continue
+            target = os.path.realpath(path)
+            if not _is_inside(target, real):
+                return (
+                    f"memory store is read only: {path} leads out of the store, to {target}, "
+                    f"so nothing was written; replace the link with a {kind}"
+                )
+        return None
+
+    def _stay_in_place(self) -> None:
+        why = self._leaves_its_place()
+        if why is not None:
+            raise MemoryValidationError(why)
+
+    def _move_to_archive(self, path: Path) -> None:
+        """Move the fact file `path` into `archive/`, never over a file that is there: an
+        archived fact of that file name keeps it, and this one becomes `<stem>.2.md`, `.3`, ...
+        No fact name holds a dot (`NAME_RE`), so the later name is no other fact's.
+
+        The name is taken with an exclusive create, which a file or a link of that name refuses,
+        and the move then replaces the empty file this call made.
+        """
+        n = 1
+        while True:
+            name = path.name if n == 1 else f"{path.stem}.{n}.md"
+            destination = self.root / "archive" / name
+            try:
+                destination.touch(exist_ok=False)
+                break
+            except FileExistsError:
+                n += 1
+        try:
+            # `os.replace`, not `os.rename`: `rename` raises on Windows over a file that is there.
+            path.replace(destination)
+        except OSError:
+            destination.unlink()
+            raise
+
+    def _archived_path(self, name: str) -> Path:
+        """The file of the archived fact `name`: the last one `_move_to_archive` made of it."""
+        archive = self.root / "archive"
+        last = archive / f"{name}.md"
+        n = 2
+        while self._reachable(archive / f"{name}.{n}.md", archive, _ARCHIVE_UNREACHABLE):
+            last = archive / f"{name}.{n}.md"
+            n += 1
+        return last
 
     def _present(self) -> bool:
         """Is `self.root` a directory that is there? "I was not allowed to look" is "there".
@@ -1512,6 +1604,8 @@ class MemoryStore:
         repaired = replace(
             fact, last_recalled=None, keywords=list(restore or fact.keywords)
         )
+        if self._leaves_its_place() is not None:
+            return False
         try:
             self._write_fact(repaired)
         except OSError:
@@ -1940,10 +2034,7 @@ class MemoryStore:
             # the WRONG file -- the newest fact, under the name of the stalest -- or raised
             # `FileNotFoundError` for a name no file carries. `lint` names the mismatch.
             path = fact.source or self._fact_path(fact.name)
-            # `os.replace`, not `os.rename`: the two agree on POSIX and differ on Windows,
-            # where `rename` raises `FileExistsError` over an `archive/<name>.md` that is
-            # already there. `runtime-ts` uses `pyReplace` here; this is the same call.
-            path.replace(self.root / "archive" / path.name)
+            self._move_to_archive(path)
             size -= sizes[id(fact)]
             archived.append(
                 ArchivedFact(
@@ -1997,7 +2088,8 @@ class MemoryStore:
         (`_reachable`, `_ARCHIVE_UNREACHABLE`).
         """
         archive = self.root / "archive"
-        return sorted(Path(name).stem for name in self._listing(archive, _ARCHIVE_UNREADABLE))
+        names = self._listing(archive, _ARCHIVE_UNREADABLE)
+        return sorted({_LATER_COPY.sub("", Path(name).stem) for name in names})
 
     def archive(self, name: str) -> None:
         """Move one named fact out of `facts/` and into `archive/`.
@@ -2080,6 +2172,7 @@ class MemoryStore:
         """
         if not NAME_RE.match(name or ""):
             raise MemoryValidationError(f"invalid name '{name}'; must match {NAME_RE.pattern}")
+        self._stay_in_place()
         source = self._fact_path(name)
         if not self._reachable(source, self.root / "facts", _FACT_UNREACHABLE):
             raise MemoryValidationError(
@@ -2193,7 +2286,8 @@ class MemoryStore:
         """
         if not NAME_RE.match(name or ""):
             raise MemoryValidationError(f"invalid name '{name}'; must match {NAME_RE.pattern}")
-        source = self.root / "archive" / f"{name}.md"
+        self._stay_in_place()
+        source = self._archived_path(name)
         if not self._reachable(source, self.root / "archive", _ARCHIVE_UNREACHABLE):
             raise MemoryValidationError(
                 f"no archived fact '{name}' under {self.root / 'archive'}"

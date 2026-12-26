@@ -2319,12 +2319,10 @@ def test_the_injected_rename_really_does_refuse(tmp_path, monkeypatch):
 
 
 def test_compact_re_archives_over_an_existing_entry_on_every_platform(tmp_path, monkeypatch):
-    """The state the fix is about, and nothing in this repository had ever reached it.
+    """An archived copy of the same name stays, and the later one gets a name of its own.
 
-    `restore` cannot produce it -- it moves the archived copy OUT -- so `compact` over a
-    hand-placed `archive/<name>.md` is the only route in. On POSIX both calls replace and
-    this node is green either way; under the injected Windows semantics `os.rename` refuses
-    and `os.replace` does not, which is the whole of the difference.
+    `restore` moves the archived copy OUT, so a hand-placed `archive/<name>.md` is the route in.
+    The injected Windows semantics of `os.rename` hold on every platform.
     """
     store = MemoryStore(tmp_path / "mem", index_budget=100_000, today=lambda: "2026-01-05")
     store.save("project", "gone-fact", "an alpha subject nobody wants", "body one")
@@ -2344,7 +2342,8 @@ def test_compact_re_archives_over_an_existing_entry_on_every_platform(tmp_path, 
 
     assert result.names == ["gone-fact"]
     assert not (store.root / "facts" / "gone-fact.md").exists()
-    assert stale.read_text(encoding="utf-8") == live, "the live fact is what is in archive/ now"
+    assert stale.read_text(encoding="utf-8") == "an older archived copy of gone-fact"
+    assert stale.with_name("gone-fact.2.md").read_text(encoding="utf-8") == live
     assert store.archived() == ["gone-fact"]
 
 

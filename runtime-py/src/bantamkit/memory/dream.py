@@ -757,6 +757,8 @@ def dream(
     if dry_run or result.over_budget or not result.changes:
         return result
 
+    for store in (project, profile):
+        store._stay_in_place()
     for fact in planned.values():
         project._write_fact(fact)
     for name in consumed:

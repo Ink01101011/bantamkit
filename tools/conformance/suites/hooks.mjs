@@ -593,6 +593,30 @@ export async function run(ctx) {
       });
     const quiet = (runs) => runs.every((r) => r.exit === 0 && r.stdout.length === 0);
 
+    {
+      // The hook's compaction of a project store whose `archive` leads out of it writes nothing, and says so.
+      const pb = 'project-archive-out';
+      const probe = (side) => {
+        const h = home(pb, side);
+        const dir = join(h, 'work');
+        const held = join(dir, '.bantamkit', 'memory');
+        writeFile(join(h, 'out', 'one.md'), 'theirs');
+        seedStore(ctx, held, ['one', 'two', 'three', 'four'].map((name) => ({ type: 'project', name, description: name.repeat(100).slice(0, 290) })));
+        rmSync(join(held, 'archive'), { recursive: true });
+        symlinkSync(join(h, 'out'), join(held, 'archive'), 'junction');
+        writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { bantamkit: { command: 'node', args: ['--index-budget', '1100'] } } }));
+        const r = runHook(ctx, side, { payload: { hook_event_name: 'PostToolUse', tool_name: 'mcp__bantamkit__memory_save', cwd: dir, session_id: pb }, cwd: dir, home: h });
+        const said = JSON.parse(dec(r.stdout)).hookSpecificOutput.additionalContext;
+        return {
+          said: /^\[bantamkit\] memory index was \d+\/1100 B; it could not be compacted\. .*memory store is read only: /.test(said),
+          out: readdirSync(join(h, 'out')),
+          text: readFileSync(join(h, 'out', 'one.md'), 'utf8'),
+          facts: readdirSync(join(held, 'facts')).length,
+        };
+      };
+      cases.push(...literalCases(probe('py'), probe('node'), `${pb}: nothing is written and the session is told`, { said: true, out: ['one.md'], text: 'theirs', facts: 4 }));
+    }
+
     // ------------------------------------------------------------------ native-mirror
     const id = 'native-mirror';
     const broot = join(root, id);

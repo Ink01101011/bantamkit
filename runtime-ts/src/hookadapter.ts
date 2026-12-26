@@ -2400,7 +2400,7 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   emit({
     hookSpecificOutput: {
       hookEventName: 'PostToolUse',
-      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${out.slice(0, 600)}`,
+      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; ${r.status === 0 ? `auto-compacted to ≤${target} B` : 'it could not be compacted'}. ${out.slice(0, 600)}`,
     },
   });
 }

@@ -2340,13 +2340,13 @@ def _compact_if_needed(
             "out": out[:400],
         },
     )
+    did = f"auto-compacted to ≤{target} B" if status == 0 else "it could not be compacted"
     _emit(
         {
             "hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
                 "additionalContext": (
-                    f"[bantamkit] memory index was {size}/{budget} B; auto-compacted to "
-                    f"≤{target} B. {out[:600]}"
+                    f"[bantamkit] memory index was {size}/{budget} B; {did}. {out[:600]}"
                 ),
             }
         }
