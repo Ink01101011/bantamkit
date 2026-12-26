@@ -36,6 +36,7 @@
  * identical on both sides by construction.
  */
 import { spawnSync } from 'node:child_process';
+import { eitherForm } from '../lib/recorded.mjs';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -169,7 +170,7 @@ function buildScenarios(root) {
   // found in its own draft. This origin EXISTS behind a directory nobody may enter, so a
   // runtime that answers `false` for it is reporting a deleted tarball where the truth is a
   // stat that never happened. `Path.exists()` raises here (EACCES is not in
-  // `pathlib._ignore_error`) and `originStat` reports `present: null`; neither may fire the
+  // `pathlib._ignore_error`) and `originState` reports `present: null`; neither may fire the
   // condition, and neither may say `false`.
   const denied = join(origins, 'denied');
   const behindADeniedDirectory = join(denied, 'bantamkit-0.25.0.tgz');
@@ -206,6 +207,14 @@ function buildScenarios(root) {
     'local-file-under-a-file',
     py('local-file-under-a-file', { directUrl: { url: url(underAFile), archive_info: {} } }),
     nd('local-file-under-a-file', { entry: { version: '0.25.0', resolved: fileSpec(project('local-file-under-a-file'), underAFile) } }),
+  );
+
+  // A name longer than a file can have is a file that is not there.
+  const tooLong = join(root, `${'a'.repeat(300)}.tgz`);
+  add(
+    'local-file-name-too-long',
+    py('local-file-name-too-long', { directUrl: { url: url(tooLong), archive_info: {} } }),
+    nd('local-file-name-too-long', { entry: { version: '0.25.0', resolved: fileSpec(project('local-file-name-too-long'), tooLong) } }),
   );
 
   add(
@@ -319,7 +328,7 @@ export async function run(ctx) {
         try {
           const install = identity.deriveInstall(scenario.node.running, scenario.node.entry);
           const condition = status.installSourceCondition(install);
-          const stat = install.source === null ? null : identity.originStat(install.source);
+          const stat = install.source === null ? null : identity.originState(install.source);
           nodeAnswers[scenario.id] = {
             refused: false,
             shape: install.shape,
@@ -363,6 +372,7 @@ export async function run(ctx) {
     'local-file-present',
     'local-file-gone',
     'local-file-under-a-file',
+    'local-file-name-too-long',
     'linked',
     'checkout',
     'git-origin',
@@ -895,7 +905,7 @@ export async function run(ctx) {
           exit,
           stillALink: lstatSync(config(h)).isSymbolicLink(),
           targetHasTheEntry: 'bantamkit' in JSON.parse(readFileSync(target(h), 'utf8')).mcpServers,
-          noDetachedFileLeftBeside: !existsSync(`${config(h)}.bantamkit-tmp`),
+          noDetachedFileLeftBeside: !readdirSync(join(h, '.cursor')).some((n) => n.endsWith('.bantamkit-tmp')),
           backups: copies.map(dated),
           backupIsARegularFileHoldingTheOriginal:
             copies.length === 1 && !lstatSync(join(h, '.cursor', copies[0])).isSymbolicLink() && readFileSync(join(h, '.cursor', copies[0]), 'utf8') === original,
@@ -930,7 +940,7 @@ export async function run(ctx) {
       }
       const r = both(`${id}/second`, hs, ['--install', 'cursor', '--force']);
       const maskStdout = (out, h) =>
-        mask(dec(out.stdout), h)
+        mask(eitherForm(dec(out.stdout)), h)
           .split('\n')
           .filter((line) => !line.startsWith('  command: '))
           .join('\n');
@@ -1008,9 +1018,11 @@ export async function run(ctx) {
  * .resolve()`, since #88), which cannot import bantamkit. A plain `--install` from the same venv
  * then refused that entry ("different settings ... --force"). It is replaced now, with one line
  * saying so; which commands an older release wrote is each runtime's own (`olderCommands`, an
- * adapter row: the venv's base interpreter on Python, none on Node, whose `npx -y bantamkit-mcp`
+ * adapter row: the running interpreter without flags or with `-P` alone, the console script beside it
+ * and the venv's base interpreter on Python, none on Node, whose `npx -y bantamkit-mcp`
  * of v0.29-v0.33 had other args). The decision is generated, so an entry that is NOT an older
  * release's, here another interpreter, is refused by both with one sentence.
+ * The scratch venv has the package itself, so what it records is the form with `-E -P`.
  *
  * A REAL scratch venv (`-m venv --without-pip` from the harness interpreter's base, its
  * site-packages reached through a `.pth`), a scratch HOME per run; never a real host config.
@@ -1018,13 +1030,13 @@ export async function run(ctx) {
 function olderVenvEntryCases(ctx, root) {
   const notes = [];
   const base = spawnSync(ctx.python, ['-c', 'import sys, sysconfig; print(sys._base_executable); print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' });
-  const [basePython, deps] = base.stdout.trim().split('\n');
+  const [basePython, deps] = base.stdout.trim().split(/\r?\n/);
   const venv = join(root, 'venv');
   const made = spawnSync(basePython, ['-m', 'venv', '--without-pip', venv], { encoding: 'utf8', timeout: 120_000 });
   if (made.status !== 0) throw new Error(`install: could not make a scratch venv: ${made.stderr}`);
   const python = join(venv, 'bin', 'python');
   const site = spawnSync(python, ['-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' }).stdout.trim();
-  writeFileSync(join(site, 'zz-deps.pth'), `${deps}\n`);
+  writeFileSync(join(site, 'zz-deps.pth'), `${deps}\n${join(ctx.repoRoot, 'runtime-py', 'src')}\n`);
   const real = spawnSync(python, ['-c', 'import os, sys; print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim();
   const cliJs = join(ctx.runtimeTs, 'dist', 'cli.js');
   const run = (side, home) => {
@@ -1063,19 +1075,19 @@ function olderVenvEntryCases(ctx, root) {
           stderr: '',
           stdout:
             'installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n' +
-            '  command: <VENV>/bin/python -m bantamkit.mcpserver\n' +
-            '  upgrade: replaced the entry an older bantamkit wrote here, which ran <BASE>\n' +
+            '  command: <VENV>/bin/python -E -P -m bantamkit.mcpserver\n' +
+            '  upgrade: replaced the entry an older bantamkit wrote here, which ran <BASE> -m bantamkit.mcpserver\n' +
             '  backup : <H>/.cursor/mcp.json.backup-<DATE>\n',
-          file: `${JSON.stringify({ mcpServers: { bantamkit: { command: '<VENV>/bin/python', args: ['-m', 'bantamkit.mcpserver'] } } }, null, 2)}\n`,
+          file: `${JSON.stringify({ mcpServers: { bantamkit: { command: '<VENV>/bin/python', args: ['-E', '-P', '-m', 'bantamkit.mcpserver'] } } }, null, 2)}\n`,
         },
         actual: { exit: pyOlder.exit, stderr: pyOlder.stderr, stdout: pyOlder.stdout, file: pyOlder.file },
       },
       {
         name: 'install: the commands an older release of each runtime wrote for this launcher, against this file',
         kind: 'json',
-        expected: { python: [['<BASE>', ['-m', 'bantamkit.mcpserver']]], node: [] },
+        expected: { python: [['<VENV>/bin/python', ['-m', 'bantamkit.mcpserver']], ['<VENV>/bin/python', ['-P', '-m', 'bantamkit.mcpserver']], ['<VENV>/bin/bantamkit-mcp', []], ['<BASE>', ['-m', 'bantamkit.mcpserver']]], node: [] },
         actual: {
-          python: JSON.parse(pyOlderCommands.stdout || 'null')?.map(([c, a]) => [c === real ? '<BASE>' : c, a]) ?? pyOlderCommands.stderr,
+          python: JSON.parse(pyOlderCommands.stdout || 'null')?.map(([c, a]) => [c === real ? '<BASE>' : c.replace(venv, '<VENV>'), a]) ?? pyOlderCommands.stderr,
           node: JSON.parse(seams.stdout || 'null') ?? seams.stderr,
         },
       },

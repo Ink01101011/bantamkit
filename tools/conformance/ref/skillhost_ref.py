@@ -216,7 +216,7 @@ def _one(op: dict) -> str | None:
 
 
 def main() -> None:
-    req = json.loads(sys.stdin.read())
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     json.dump({"answers": [_one(op) for op in req["ops"]]}, sys.stdout)
 
 

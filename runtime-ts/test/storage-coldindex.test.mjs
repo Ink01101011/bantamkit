@@ -139,7 +139,7 @@ test('a write removes its own stale temps and nothing else (J90-3F)', () => {
   const cold = coldOf(tmp());
   cold.addDocs(docs(doc('a', 'release')));
   const old = fs.statSync(cold.manifestPath).mtimeMs / 1000 - 3600;
-  const plant = { 'shard-03.json.4242.tmp': true, 'seg-000009.json.17.tmp': true, 'manifest.json.4243.tmp': false, 'notes.txt.4242.tmp': true, 'shard-03.json.tmp': true };
+  const plant = { 'shard-03.json.2000004242.tmp': true, 'seg-000009.json.2000000017.tmp': true, 'manifest.json.2000004243.tmp': false, 'notes.txt.2000004242.tmp': true, 'shard-03.json.tmp': true };
   for (const [name, stale] of Object.entries(plant)) {
     fs.writeFileSync(path.join(cold.dir, name), 'partial');
     if (stale) fs.utimesSync(path.join(cold.dir, name), old, old);
@@ -148,11 +148,11 @@ test('a write removes its own stale temps and nothing else (J90-3F)', () => {
   fs.utimesSync(path.join(cold.dir, 'manifest.json.99.tmp'), old, old);
   cold.addDocs(docs(doc('b', 'release')));
   const left = fs.readdirSync(cold.dir).filter((n) => n.endsWith('.tmp')).sort();
-  assert.deepEqual(left, ['manifest.json.4243.tmp', 'manifest.json.99.tmp', 'notes.txt.4242.tmp', 'shard-03.json.tmp']);
-  fs.writeFileSync(path.join(cold.dir, 'seg-000001.json.18.tmp'), 'partial');
-  fs.utimesSync(path.join(cold.dir, 'seg-000001.json.18.tmp'), old, old);
+  assert.deepEqual(left, ['manifest.json.2000004243.tmp', 'manifest.json.99.tmp', 'notes.txt.2000004242.tmp', 'shard-03.json.tmp']);
+  fs.writeFileSync(path.join(cold.dir, 'seg-000001.json.2000000018.tmp'), 'partial');
+  fs.utimesSync(path.join(cold.dir, 'seg-000001.json.2000000018.tmp'), old, old);
   assert.equal(cold.compact(), '000003');
-  assert.equal(fs.existsSync(path.join(cold.dir, 'seg-000001.json.18.tmp')), false);
+  assert.equal(fs.existsSync(path.join(cold.dir, 'seg-000001.json.2000000018.tmp')), false);
   assert.deepEqual(cold.query(['release']), [['a', '000003', 1], ['b', '000003', 1]]);
 });
 

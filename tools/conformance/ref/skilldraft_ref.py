@@ -11,10 +11,11 @@ Protocol: one JSON request on stdin, one JSON response on stdout.
      "gates": [{"text", "record", "home", "cwd"}, ...],
      "env": [{"url": str | null, "model": str | null, "sampling": bool}, ...],
      "drafts": [{"record", "home", "cwd", "now",
-                 "chain": [{"kind": "sampling", "answer": str | null, "fail": bool,
-                            "absent": bool}
-                           | {"kind": "endpoint", "url": str}
-                           | {"kind": "host"}]}, ...]}
+                 "chain": [{"kind": "sampling" | "plain", "answer": str | int | null,
+                            "fail": bool, "absent": bool}
+                           | {"kind": "endpoint", "url": str} | {"kind": "endpoint-none"}
+                           | {"kind": "host"}]}, ...],
+     "generated": bool}
       -> {"bundles": [{"json", "system", "user", "sha"}, ...],
           "unfence": [str, ...],
           "gates": [{"ok", "reasons", "name"}, ...],
@@ -80,6 +81,37 @@ def run_env(case: dict) -> dict:
                 os.environ[key] = value
 
 
+class Plain:
+    """J103-H1: a hand-written drafter (not a bantamkit class), as a caller may pass one; it
+    raises a plain Python exception where the Node half throws a TypeError."""
+
+    label = "plain stub"
+
+    def __init__(self, link: dict, calls: list[str]) -> None:
+        self.link, self.calls = link, calls
+
+    def ask(self, system: str, user: str) -> str:
+        self.calls.append(hashlib.sha256(f"{system}\0{user}".encode()).hexdigest())
+        if self.link.get("fail"):
+            raise RuntimeError("plain refused")
+        return self.link.get("answer")  # type: ignore[return-value]
+
+
+def generated() -> dict:
+    """J103-H1: whether the walks this reference runs are the generated ones."""
+    from bantamkit._generated import skilldraftcore as g
+    from bantamkit._generated import skillinstallcore as gi
+
+    return {
+        "classes": sd.HostAgentDrafter is getattr(g, "HostAgentDrafter", None)
+        and sd.SamplingDrafter is getattr(g, "SamplingDrafter", None)
+        and sd.Unreachable is getattr(g, "Unreachable", None),
+        "draft": hasattr(g, "draft"),
+        "improve": hasattr(g, "improve"),
+        "improveStep": hasattr(gi, "improve_step"),
+    }
+
+
 def run_draft(case: dict) -> dict:
     calls: list[str] = []
     chain = []
@@ -98,6 +130,10 @@ def run_draft(case: dict) -> dict:
             chain.append(sd.SamplingDrafter(send))
         elif link["kind"] == "endpoint":
             chain.append(sd.EndpointDrafter(link["url"], "m1", max_retries=1))
+        elif link["kind"] == "endpoint-none":
+            chain.append(sd.EndpointDrafter("", ""))
+        elif link["kind"] == "plain":
+            chain.append(Plain(link, calls))
         else:
             chain.append(sd.HostAgentDrafter())
     out = sd.draft(case["record"], chain, case["home"], case["cwd"], case["now"])
@@ -181,6 +217,7 @@ def main() -> None:
             "env": [run_env(c) for c in request.get("env", [])],
             "drafts": [run_draft(c) for c in request.get("drafts", [])],
             "edges": [edge(c) for c in request.get("edges", [])],
+            "generated": generated() if request.get("generated") else None,
         },
         sys.stdout,
     )

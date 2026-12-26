@@ -14,6 +14,8 @@ import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { elsewhere, programEnv } from './gitsafe.js';
+
 /** The npm package this install would upgrade. Divergent by construction (`DISTRIBUTION`). */
 export const PACKAGE = 'bantamkit-mcp';
 
@@ -41,24 +43,8 @@ export function keptManifest(prefix: string = keptPrefix()): string {
   return join(prefix, 'node_modules', PACKAGE, 'package.json');
 }
 
-/**
- * `shlex.join`: `shlex.quote` each word and space them.
- *
- * Hand-rolled from CPython's own rule — `_find_unsafe = re.compile(r'[^\w@%+=:,./-]', re.ASCII)`
- * — because the rendered command is printed to the operator by `UPDATING`, by `COMMAND_FAILED`
- * and by the `local-file` route, and a prefix path with a space in it is the normal case on
- * macOS and on Windows. Single quotes, with an embedded `'` closed and reopened the way
- * `shlex.quote` does it, so the line can be pasted back into a shell unchanged.
- */
-export function shlexJoin(command: readonly string[]): string {
-  return command
-    .map((word) => {
-      if (word === '') return "''";
-      if (/^[\w@%+=:,./-]+$/.test(word)) return word;
-      return `'${word.replace(/'/g, `'"'"'`)}'`;
-    })
-    .join(' ');
-}
+/** The one quoting rule of both runtimes. */
+export { shlexJoin } from './shellwords.js';
 
 /**
  * Run the installer, capture what it said, return both.
@@ -102,8 +88,10 @@ export interface Spawned {
  * One argv, spawned and captured, with the Windows shim handling `runInstaller` established
  * (J65-19 moved it here so `--update`'s version check could spawn npm through the same rule).
  *
- * `timeoutMs` is `spawnSync`'s own deadline: the child is killed when it passes, and the result
- * carries an `error` whose `code` is `ETIMEDOUT` — the one fact `selfupdate.fetchIndex` turns
+ * `timeoutMs` is `spawnSync`'s own deadline: the child is killed when it passes.
+ * Runs in `elsewhere()` with `programEnv()`: every tree it is asked about is named by its path.
+ *
+ * The result of a deadline that passed carries an `error` whose `code` is `ETIMEDOUT` — the one fact `selfupdate.fetchIndex` turns
  * into its timeout refusal. No deadline when it is omitted, which is what an installer gets.
  */
 export function spawnCommand(command: readonly string[], timeoutMs?: number): Spawned {
@@ -111,6 +99,8 @@ export function spawnCommand(command: readonly string[], timeoutMs?: number): Sp
   const win = process.platform === 'win32';
   const quoted = win ? args.map((a) => (/[\s"^&|<>]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)) : args;
   const done = spawnSync(program ?? '', quoted, {
+    cwd: elsewhere(),
+    env: programEnv(),
     encoding: 'utf8',
     shell: win,
     ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),

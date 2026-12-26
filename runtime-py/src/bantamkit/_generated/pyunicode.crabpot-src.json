@@ -1,0 +1,4 @@
+{"crabpot_function_sources":1,"source_sha256":"51ebaee8727dfc31b1a3f1f7ebf048e4da6ec3047bce5e192b029c04affe2817","functions":[
+{"qualname":"_in_ranges","line":42,"text":null,"name":"inRanges","length":2},
+{"qualname":"is_graphic","line":62,"text":null,"name":"isGraphic","length":1}
+]}

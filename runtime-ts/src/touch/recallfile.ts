@@ -16,6 +16,7 @@ import { type GraphLayer, TouchGraph } from './graph.js';
 import { TouchLog } from './log.js';
 import { FileSet, shortestSuffix } from './refs.js';
 import { findRepo, git, lsFiles, type Repo } from './repo.js';
+import { oneLine } from '../textutil.js';
 
 export const RECALL_NEEDS_QUERY_OR_FILE = 'memory_recall needs a query or a file.';
 export const FILE_NOT_IN_REPO =
@@ -29,7 +30,7 @@ const TOUCH = new Set(['read', 'edit', 'write', 'folded']);
 
 /**
  * `str.format` for these sentences: each `{key}` once, replaced literally (no `$` patterns). A
- * split by the grouped placeholder puts each key at an odd index (ts2py lowers no replace
+ * split by the grouped placeholder puts each key at an odd index (crabpot lowers no replace
  * callback; the same matches, left to right).
  */
 export function fill(template: string, values: Record<string, string | number>): string {
@@ -81,7 +82,7 @@ export function historyLine(repo: Repo, p: string, rows: ReadonlyArray<Record<st
     const subject = at < 0 ? '' : body.slice(at + 1);
     if (sha) line += `; last commit ${cpSlice(sha, 7)} ${subject}`;
   }
-  return line;
+  return oneLine(line);
 }
 
 interface LinkGraph {

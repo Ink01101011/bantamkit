@@ -4,20 +4,202 @@ All notable changes to bantamkit are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/). Releases before 1.0.0 are described in their
 [GitHub release notes](https://github.com/Ink01101011/bantamkit/releases); this file starts with
-the changes 1.0.0 makes for Python users.
+1.0.0.
 
 ## [Unreleased] — 1.0.0
 
-### Added (Python)
+Not published yet. Short version: [release notes](docs/release-notes-1.0.0.md). 1.0.0 has not been
+tested on Windows; if something fails there, an issue or a pull request is welcome.
 
-- **A `bantamkit-memory` console script** (#316, J103-A1): `pip install bantamkit` puts the memory
-  store's operator CLI on `PATH` beside `bantamkit-mcp`, under the same name the npm package's
-  second `bin` has. It is `python -m bantamkit.memory`, which still works (entries 150-154).
+### Breaking: Shiftwork became the workflow tools (both packages)
+
+The job tools now run on [ex-workflow](https://github.com/Ink01101011/ex-workflow)'s `drive`
+methodology: one state file per job, `.workflow/jobs/<id>.json`, and six tools. Guide:
+[docs/workflow.md](docs/workflow.md).
+
+| 0.40 | 1.0.0 |
+|---|---|
+| `shiftwork_draft` | `workflow_draft`; `from` converts an open checkpoint and only reads it |
+| `shiftwork_plan` | `workflow_plan` |
+| `shiftwork_clock_in` | `workflow_next` |
+| `shiftwork_clock_out` | `workflow_complete` |
+| `shiftwork_status` | `workflow_status` |
+| edits of the checkpoint by hand | `workflow_change` |
+
+The old names answer for one minor version: in 1.0.x each takes any arguments, writes nothing and
+answers `{"result": "error"}` with the new name; 1.1.0 removes them. Convert each open checkpoint
+once: `workflow_draft {"from": "<checkpoint>", "write": true}`, then read `notes`.
+
+Nine things went:
+
+1. the cursor (`plan.cursor`): what may start follows from dependencies, claimed paths and slots;
+2. accounting that is `null`: a run without figures says `basis: "unknown"` and is charged the
+   unit's estimate;
+3. setting any status directly: a status follows from a verdict or an op;
+4. repair and review hints in the brief;
+5. shell probes that answered open questions;
+6. experiments and investigations inside an ordinary job (`job.kind`);
+7. the side log `<checkpoint>.log.jsonl`;
+8. the `uncommitted` marker;
+9. the outer driver `tools/shiftwork/driver.py` (and `tools/shiftwork/`).
+
+A brief carries the number of its run. The agent gives it back, `workflow_complete` takes it as `run`,
+and a late report of an earlier run is refused; without a number nothing is assumed. A brief also says
+who handed over each earlier result, by role or by the name of the person who answered. A `.workflow`
+that is a link out of the project is read, not written.
+
+Also new: a job deletes the temporary folders, builds and merged worktrees its units declared, after
+checking each one ([what is deleted](docs/workflow.md#what-is-deleted-and-when)). It deletes only paths
+that a call on this machine declared, recorded in `~/.bantamkit/workflow/`; the job file alone never decides. The npm library no
+longer exports `clockIn`, `clockOut`, `status`, `timestamp`, `HISTORY_RING_SIZE`, `SCHEMA_NAME`,
+`TERMINAL_UNIT_STATUS` or `ClockOptions`. The entries below that name `shiftwork_*` tools describe
+changes made before they were replaced.
+
+### Added
+
+- **The agent library on npm**: `Agent`, the model client, `TokenBudget`, `LoopGuard`,
+  `structured`, the critique gates, `FileAccessGraph`, `Memory.setup` and `Memory.batch`, the
+  document manifest helpers, the eval suite (`runSuite`, `evalMain`) and the critic replay
+  (`criticMain`). It comes from the same source as the Python library.
+- **npm reads PDF files**, `.doc` and `.rtf` (through `/usr/bin/textutil`, where the computer has
+  it), bzip2 and LZMA members of zip files, and mail in the East Asian character sets and UTF-7.
+- **`pip install bantamkit` gives the `bantamkit-memory` command** (#316), under the name the npm
+  package already uses. `python -m bantamkit.memory` still works (entries 150-154).
+- **Python: a line at session start when the install is behind PyPI.** It asks through pip in the
+  background, at most once a day while it gets an answer. `BANTAMKIT_UPDATE_CHECK=off` turns the
+  line and the question off, on npm too.
+- **Compiled Python wheels** for CPython 3.11 to 3.14 on macOS (Apple silicon) and Linux (x86_64,
+  aarch64). Elsewhere pip takes the pure Python wheel.
+- **The model client has limits you can set** for one answer's size and headers and for one
+  request's time: `max_answer_bytes`, `max_header_bytes`, `deadline` (npm: `maxAnswerBytes`,
+  `maxHeaderBytes`, `deadlineMs`).
+- **The npm model client follows `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`**, as the
+  Python client does.
+
+### Changed
+
+Memory and stores:
+
+- **A store that belongs to a project writes only inside that project.** If its folder is a link
+  that leads out, it is still read, every write is refused, and the message names the folder and
+  what to do ([links in a store](docs/memory.md#links-in-a-store)). An archived fact never replaces
+  another: the second copy is `<name>.2.md`, and a recall of archived facts answers the latest copy.
+- **`index.md` keeps what you made of it.** Each write puts a new file in its place with the old
+  permissions: a link stays a link, and a second name of the file (a hard link) keeps the old text. An
+  `index.md` that leads out of the store makes the store read only, except in your home folder.
+- **An `extra_stores` folder outside the project is read only when your own
+  `~/.bantamkit/config.yaml` lists the same path.** `bantamkit_status` names the ones held back.
+- **A project's `.mcp.json` sets the hooks' store only inside the session's folder, and the index
+  budget only for that project** (1000 bytes at least).
+- **A fact is a regular file with a size limit**: 32,768 characters of frontmatter, 64 levels of
+  nesting, 1,048,576 characters in all. A longer one is named and skipped, and `memory_save`
+  refuses it.
+
+Jobs, skills and hooks:
+
+- **The skill miner counts the job units that ended on this machine** through `workflow_complete`.
+  Units that ended elsewhere, or were recorded as shift work, are not counted.
+- **`BANTAMKIT_SKILL_AUTO=on` installs and edits from your own sessions only.** A proposal that
+  comes from job units waits for you, and so does the promotion of a project skill whose text
+  differs from what bantamkit wrote.
+- **Skills are written, moved and removed only inside their project.**
+
+What the software reads, runs and writes:
+
+- **git starts no program that a folder's own configuration names**, wherever bantamkit calls it. A
+  repository that sets such things gets a few other answers, for example about filtered files and
+  submodules.
+- **The processes bantamkit starts, and the hook and server entries it records, load Python modules
+  from the install**, not from the folder you are in. The Python package records
+  `<python> -E -P -m bantamkit.mcpserver`; where that Python finds bantamkit through `PYTHONPATH`
+  only, the command has no `-E` and the report says so. `--install` replaces its own older entry.
+- **Values from files are printed as data.** A name, a title, a path, a skill's words or an error
+  is one line in every hook, command, tool answer and prompt; in a fact's body a line that starts
+  with `[bantamkit` is shown with `> ` before it. The files do not change.
+- **Reading one document has limits** on unpacked size, elements, parts, pages' content and nesting.
+  At a limit you get what was read and a note that names the limit, or one refusal.
+- **New index, archive, state, miner and host-backup files are readable by you only** (`0600`).
+  Existing files keep their mode.
+- **`BANTAMKIT_EVENT_LOG=on` writes only a file of the store.** When `events/mcp.jsonl` or `events`
+  is a link, or the file has a second name (a hard link), nothing is written and `bantamkit_status`
+  says so; name the path itself to log elsewhere.
+- **Only regular files are read where a project names one.** A pipe, a socket or a device under the
+  name of `.mcp.json`, a fact, a skill, a settings file, a checkpoint, a transcript or a file of
+  `.git` is treated as a file that cannot be read; nothing waits for it.
+- **On Windows a file that another process has open is replaced a moment later**: the rename is tried
+  again for about a second before its error is given.
+- **Finished jobs are archived only in their project.** When `.workflow/archive` or
+  `.shiftwork/archive` is a link, the jobs stay where they are.
+- **Eval task names must be relative** (no `..`, leading slash or drive) and differ in more than
+  case; a `--rubric` ref or path may not begin with `-`. A tool result counts as a result, never as
+  a call, in the grounded critic's evidence.
+- **The model client never prints your API key, and errors do not quote a bad address.** A server's
+  error text is printed on one line, with the key masked.
+
+Behaviour of the servers, commands and files:
+
+- **Every file and command output ends its lines with LF, on Windows too.** A file with CRLF is
+  still read, and becomes LF at its next write.
+- **Both servers answer the same way at the edges**: an undeclared prompt argument is refused
+  (-32602), and a request read before the input closes is carried out and answered. On npm,
+  protocol `2024-10-07` is answered with `2025-11-25`.
+- **Letters, numbers and digits are those of Unicode 15.0** on both packages and every Python. A
+  newer character is shown as an escape where an error or refusal quotes a name.
+- **A few edge-case answers differ**, entry by entry: [Changed (Python)](#changed-python),
+  [Changed (npm)](#changed-npm).
+- **Most of the Python package is generated from the TypeScript the npm package runs** (#314, #315,
+  #316). Installing needs no Rust and no Node. New dependencies: `crabpot-runtime==1.0.0` (Python),
+  `ex-workflow` 1.5.1, which closes GHSA-v9f4-fvmm-v555 (npm).
+
+Breaking for people who import the library:
+
+- **Python: assigning a name on a module no longer changes what it does** (`hostinstall`,
+  `mcpreport`, `repomap`, `docread`, `updatecheck`, `selfupdate` and others). Pass the argument or
+  option the function takes.
+- **Python: every module has an `__all__`, and many names moved or are gone.** `import bantamkit`
+  also no longer loads every submodule. The table is in the
+  [migration note](docs/python-1.0.0-migration.md).
+- **Python: eval, rubric and profile YAML is read by the pack's own reader.** A form outside its
+  subset is refused with its line; quote the value.
+- **npm: `extractJson` answers plain JavaScript data and `loadTool` a `Tool`.**
+
+### Removed
+
+- The Shiftwork tools, as above. Python modules `bantamkit.shiftwork`, `bantamkit.jobbudget` and
+  `bantamkit.experiment`.
+- npm exports `clockIn`, `clockOut`, `status`, `timestamp`, `HISTORY_RING_SIZE`, `SCHEMA_NAME`,
+  `TERMINAL_UNIT_STATUS` and `ClockOptions`.
+- npm exports that stood in for Python: the `Py*` helpers, the JSON, path, JSON Schema and YAML
+  functions. Tell errors apart by `.name`.
+- Python private helpers of `bantamkit.hostinstall` and `bantamkit.mcpserver` (see the
+  [migration note](docs/python-1.0.0-migration.md)).
+
+### Fixed
+
+- A PDF's page streams are read as one, and what could not be read is said.
+- A PDF without a page tree is read to 20,000 pages, and parts of a page tree below level 64 are
+  counted in a note.
+- A broken bzip2 member of a zip file is refused as damaged, on both packages.
+- A rotated log segment is unpacked up to 16 MB; a longer one is skipped, and `bantamkit_status`
+  counts it.
+- npm: a number in a contract that ends in U+001C to U+001F, or has more than 4,300 digits, is refused, as on
+  Python, and an index in a `$ref` is read as Python reads it.
+- Zip-based documents: refusals are named correctly and are the same on both packages; long XML
+  declarations are read.
+- `dream` leaves a fact alone that changed after it was read, and never replaces an archived copy.
+- A cancelled `skill_propose` writes and installs nothing. A skill update that fails keeps the old
+  skill, and one that fails twice says where the backup is.
+- Two installs at once, or one that is stopped half way, leave the host's configuration file whole.
+- A negative or unreadable token usage never lowers what a budget has spent.
+- `bantamkit-mcp --hook` and the flags that print and exit end quietly when the reader closes the
+  pipe; a command started with a closed standard stream ends without a traceback.
+- `bantamkit-memory` answers a file it cannot read with one sentence.
+- `build_identity` works with a file name that is not UTF-8.
 
 ### Changed (Python)
 
-Since 0.40.1, the last release, most of the Python package's core is generated from the same TypeScript the npm
-package runs (`bantamkit/_generated/`, #314, #315, #316). The public Python API is unchanged.
+The edge-case answers, entry by entry. Most of the Python package's core is generated from the same
+TypeScript the npm package runs (`bantamkit/_generated/`, #314, #315, #316).
 The old hand-written Python skipped JavaScript semantics in a few places, so on the inputs below
 the PyPI package now gives a different answer than the 0.40 releases gave. In entries 1-79 the new
 answer is the one the npm package gives: in most of them the answer the npm package already gave; in
@@ -27,13 +209,13 @@ owner's rulings of 2026-12-10 on the update check, the MCP report and the host i
 whether the new answer is the npm package's, a sentence both packages now write, or Python's answer
 that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed, and entry 110 is the
 release driver's decision on the recursion limit (Python only). Entries 150-154 move the memory
-CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory` (J103-A1).
-Entry 155 is one sentence both packages now raise for `install` arguments of the wrong type
-(J103-A2), and entry 156 the restore command the two memory tools name (J103-A2, both packages).
-Entries 157-159 are one fixed JSON depth, 512 levels, on both packages and every CPython (J103-A3),
-and entry 160 is a security fix: an API key no HTTP header can carry is refused without being
-quoted (J103-A3, both packages). Entries 161-164 land J102-A's leftovers in the document reader and
-the repo map (J103-A4): one refusal both packages raise (161), and the npm package's answer for a
+CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory`.
+Entry 155 is one sentence both packages now raise for `install` arguments of the wrong type,
+and entry 156 the restore command the two memory tools name (both packages).
+Entries 157-159 are one fixed JSON depth, 512 levels, on both packages and every CPython,
+and in entry 160 an API key no HTTP header can carry is refused without being
+quoted (both packages). Entries 161-164 land J102-A's leftovers in the document reader and
+the repo map: one refusal both packages raise (161), and the npm package's answer for a
 member path, three CJK declarations and a NUL walk (162-164). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
@@ -183,18 +365,18 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     was accepted. The path is now resolved first (`<dir>/checkpoint.json`), so the root is `<dir>`:
     the probe runs there and passes (`brief`, `probe-ran` left in `<dir>`), and the follow-up is
     refused `follow-up F1 names brief briefs/F1.md, which is not a file`. Node gives each new answer
-    (owner ruling of 2026-11-28, J93-4R).
+    (owner ruling of 2026-11-28).
 24. **A draft's write error names the path as you gave it.** `shiftwork.draft(..., write=True)`
     with checkpoint `<dir>/file//job.json`, where `<dir>/file` is a file, answered `checkpoint
     <dir>/file//job.json unwritable: [Errno 17] File exists: '<dir>/file/job.json'` in 0.40; the
     quoted path is now `'<dir>/file//job.json'`. With `briefs_dir` `<dir>/file/./b` the brief's
     error quoted `'<dir>/file/b/a.md'` and now quotes `'<dir>/file/./b/a.md'`. Only the message
-    changed; Node gives the new one (owner ruling of 2026-11-28, J93-4R).
+    changed; Node gives the new one (owner ruling of 2026-11-28).
 25. **A follow-up `brief_path` ending in a separator is not a file.** `clock_out` with a follow-up
     whose `brief_path` is `briefs/F1.md/` or `briefs/F1.md//`, where `briefs/F1.md` is a file,
     accepted it in 0.40 (`pathlib` dropped the separator). It is now refused `follow-up F1 names
     brief briefs/F1.md/, which is not a file`, because the OS does not open `F1.md/` as a file
-    (ENOTDIR). Node gives the same answer, as it did in 0.40 (owner ruling of 2026-11-28, J93-4S).
+    (ENOTDIR). Node gives the same answer, as it did in 0.40 (owner ruling of 2026-11-28).
 
 26. **A library caller's argument of the wrong kind is refused, and nothing is written.**
     `shiftwork.clock_out` takes `handoff_patch`, `follow_ups` and `agreements`. With
@@ -271,12 +453,11 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     `1.152921504606847e+18`. A later line `{"unit":5,"status":"done"}` (or `5.0`) was no writer of
     unit `"5"`, so a reviewed member sharing a path with it read `changed: false`; it now reads
     `changed: true`, because JavaScript's `String(5)` is `"5"`. A line with `unit` 6 still matches no
-    one. Node gives each new answer, and gave them in 0.40 (owner ruling of 2026-11-27, J93-3).
+    one. Node gives each new answer, and gave them in 0.40 (owner ruling of 2026-11-27).
 36. **The roles a draft declares are sorted by UTF-16 code unit.** A ticket naming an undeclared
     role over `job.roles` of `implementer`, `é`, U+FFFF and `😀` answered `declared is implementer,
     é, <U+FFFF>, 😀` and now answers `declared is implementer, é, 😀, <U+FFFF>`: JavaScript's `sort`
-    puts the astral key before U+FFFF. Node gives the new order (owner ruling of 2026-11-27,
-    J93-3).
+    puts the astral key before U+FFFF. Node gives the new order (owner ruling of 2026-11-27).
 37. **A `job.budget` limit written as a float answers integers.** A checkpoint with
     `job.budget` `{"tokens": 100000.0, "units": 3.0}` and an empty ledger: 0.40's
     `shiftwork_plan` answered `"limit": {"tokens": 100000.0, "units": 3.0}`, `"remaining":
@@ -287,7 +468,7 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
 38. **A `job.budget` limit past 2^53 is the nearest double.** `job.budget` `{"tokens":
     9007199254740993}`: 0.40 answered `"limit": {"tokens": 9007199254740993}` and the same
     `remaining`; now `9007199254740992.0` for both (`affordable` stays `150119987579`), the npm
-    package's answer. Also G1 (J87-1F).
+    package's answer. Also G1.
 39. **A non-finite figure on the ledger counts 0 in the job budget, not a crash.** Under
     `job.budget` `{"tokens": 100000}`, a ledger line `{"unit": "CF1", "tokens": Infinity, ...}`
     made `shiftwork_plan` and `clock_in` raise `OverflowError: cannot convert float infinity to
@@ -295,15 +476,14 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     as a string or a boolean already did: `spent.tokens` `0`, `per_unit` `0`, `affordable`
     `null`, and `clock_in` briefs. The npm package gives the same answer. A candidate's
     `experiment.spent` is the other way round: it calls such a figure unknown and refuses
-    (entry 33). Also G1 (J87-1F).
+    (entry 33). Also G1.
 40. **The shift-work functions take what 0.40 took through `json.dumps`, with a few edge-case
     differences.** A tuple is still a list, and a subclass of `str`, `int`, `float`, `dict` or
     `list` (a str-`Enum` `model`, an `IntEnum` `tokens`) is still its value: accounting
     `{"t": (1, 2)}` writes `"t": [1, 2]`, as 0.40's did. `draft` refuses a tuple or a set
     where 0.40 tested `isinstance`, with the same sentences in the same order: `tickets must be
     a non-empty list`, `tickets[0] must be an object`, `nodes[0].depends_on must be a list of
-    strings`, `repo must be an object`, `artifacts must be a list` (owner rulings of 2026-11-29,
-    J93-RF). Six inputs 0.40 answered by accident answer otherwise now:
+    strings`, `repo must be an object`, `artifacts must be a list` (owner rulings of 2026-11-29). Six inputs 0.40 answered by accident answer otherwise now:
     - `clock_out(..., handoff_patch=(("next_action", "x"),), ...)` was applied as a patch; now
       `handoff_patch must be an object`.
     - `agreements=(("adopt", ["a"]),)` raised `AttributeError: 'tuple' object has no attribute
@@ -329,7 +509,7 @@ Entries 41 to 63 are the skill catalogue, generated in #316 G6 (J94-3 to J94-9).
 moved to the npm package's by an owner ruling: the 25 skill divergences J94-1 pinned (2026-11-29),
 J94-2's five frontmatter divergences (2026-11-30), and the answers generation moved without a
 ruling, which the owner ruled Python as Node on 2026-12-02. Every "before" was run on the 0.40.0
-source, every "after" on this tree and on Node, with the same input (J94-D). J94-1's item 14 (a
+source, every "after" on this tree and on Node, with the same input. J94-1's item 14 (a
 store path through `..` in `skill_roots`) is not an entry: the 0.40 Python already gave the answer
 both runtimes give now (the user root alone), and the owner accepted that answer on 2026-12-02.
 
@@ -717,8 +897,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     with different settings` and asks for `--force`, which replaces it (backup taken);
     `--install-hooks` replaces its own hook entries without `--force`. The `bantamkit-mcp` console
     script, and an interpreter outside a venv, record what they recorded.
-110. **Nothing in the update or the install moves the interpreter's recursion limit** (#316 G9,
-    J97-X; the release driver's decision, which the owner may revisit). The Python package raised
+110. **Nothing in the update or the install moves the interpreter's recursion limit** (#316 G9; the release driver's decision, which the owner may revisit). The Python package raised
     `sys.getrecursionlimit()` for the whole process while it installed or updated, which could
     leave a raised limit behind for a program calling it from two threads, and on Python 3.11
     could crash a thread with a small stack. Where a nesting meets the limit now, the answer is a
@@ -728,7 +907,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `RecursionError` traceback, get the same answers. On Python 3.11 `--install`,
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
     too deeply (entry 106), where it died with a `RecursionError` traceback.
-150. **The memory CLI calls itself `bantamkit-memory`** (#316, J103-A1; under the owner's 1.0.0
+150. **The memory CLI calls itself `bantamkit-memory`** (#316; under the owner's 1.0.0
     definition of 2026-12-11 the old name was a packaging choice, not a difference the platform
     forces). Its help and usage line read `usage: bantamkit-memory [-h] …` (`usage: bantamkit-memory
     status [-h] …` under a command), where 0.40 printed `usage: python -m bantamkit.memory [-h] …`;
@@ -736,27 +915,27 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     continuation lines are indented 24 columns, not 34). Before/after: `python -m bantamkit.memory -h`
     at `COLUMNS=80`. `python -m bantamkit.memory` still runs, and prints the new name. The answer is
     the npm package's.
-151. **Every memory CLI error names `bantamkit-memory`** (#316, J103-A1). A usage error reads
+151. **Every memory CLI error names `bantamkit-memory`** (#316). A usage error reads
     `bantamkit-memory status: error: argument --budget: must be >= 1` (`status --budget 0`), where
     0.40 printed `python -m bantamkit.memory status: error: …`, and a store the CLI cannot read
     reads `bantamkit-memory: memory store is unreadable: …` (`status` over a `facts/` at mode 000),
     where 0.40 printed `python -m bantamkit.memory: …`. Exit codes do not change. The answer is the
     npm package's.
-152. **`lint` over budget suggests `bantamkit-memory compact`** (#316, J103-A1):
+152. **`lint` over budget suggests `bantamkit-memory compact`** (#316):
     `  try: bantamkit-memory compact --store <dir> --budget 100` (`lint --budget 100` over a
     258-byte index), where 0.40 printed `  try: python -m bantamkit.memory compact …`. The answer is
     the npm package's.
 153. **`compact` says `restore one with: bantamkit-memory restore <name> --store <dir>`**
     (#316, J103-A1; `compact --budget 200` over the same store), where 0.40 printed
     `restore one with: python -m bantamkit.memory restore …`. The answer is the npm package's.
-154. **The full-index warning names `bantamkit-memory compact`** (#316, J103-A1). In
+154. **The full-index warning names `bantamkit-memory compact`** (#316). In
     `bantamkit_status`, the status prompt and the footer a degraded server adds to a tool reply,
     the `index-budget-low` sentence ends `` archive or shorten facts with `bantamkit-memory
     compact`. `` (`--index-budget 51` after one 46-byte save), where 0.40 ended it
     `` … with `python -m bantamkit.memory compact`. ``. The command now exists in a Python install
     (*Added (Python)*). The answer is the npm package's.
 155. **`hostinstall.install` refuses a command that is not a string or args that are not a list**
-    (#316, J103-A2; the owner's ruling of 2026-12-10 that kept each package's own sentence is
+    (#316; the owner's ruling of 2026-12-10 that kept each package's own sentence is
     superseded by the 1.0.0 definition). It raises `TypeError: install takes the command as a
     string and its args as a list`, after the unknown-host check and before anything is read,
     written or run. Measured on 9f6d2e04 (not on the 0.40 source, whose hand-written `entry_for`
@@ -767,7 +946,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `claude` (with no `claude` on PATH: refused as not on PATH). A list of args is installed as
     before. The sentence
     is new on both packages (*Changed (npm)*, entry 65).
-156. **`memory_compact` and `memory_dream` name one restore command** (#316, J103-A2; the release
+156. **`memory_compact` and `memory_dream` name one restore command** (#316; the release
     driver's decision under the owner's 1.0.0 definition). In `tools/list` their descriptions say
     `` `bantamkit-memory restore <name>` on the store `` (`memory_compact`) and `` … on the profile
     store `` (`memory_dream`), where they named both commands: `` `bantamkit-memory restore <name>`
@@ -778,7 +957,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     bytes where it was 61,609 (measured through `bantamkit-mcp` on 9f6d2e04 and on this tree, in a
     scratch HOME). The npm package's descriptions moved
     the same way (*Changed (npm)*, entry 66).
-157. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, J103-A3, F11;
+157. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, F11;
     the 1.0.0 definition closes J93-2's ruling that each side raised its own class). `status`,
     `clock_in`, `clock_out` and the plan answer `error: checkpoint is nested too deeply (more than
     512 levels), so this refuses to read it` before the file is parsed, and write nothing. Measured
@@ -788,28 +967,23 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     20,000; 3.11 raised `RecursionError` from 1,000; 3.13 raised it at 20,000; 3.14 read any depth
     and the schema refused (J93-RF; not re-measured here: no offline `rpds` wheel for 3.14). 512 levels are still read on every version. The sentence is new on both
     packages (*Changed (npm)*, entry 70).
-158. **An update record nested more than 512 levels is unreadable** (#316, J103-A3, U7; was 9,997,
+158. **An update record nested more than 512 levels is unreadable** (#316, U7; was 9,997,
     U4 / entry 97). `update_status` and the session header answer `unreadable` for a record nested
     513 to 9,997 levels, which ebd8ae65 read on 3.12, 3.13 and 3.14 (3.11 read it only below about
     1,000). Node answers the same (*Changed (npm)*, entry 71).
 159. **A package-index answer to `--update` nested more than 512 levels is refused as not JSON**
-    (#316, J103-A3, U7 / D16): `the package index answered, but not with a version for
+    (#316, U7 / D16): `the package index answered, but not with a version for
     bantamkit-mcp: the response is not JSON; nothing was changed.`, before the parse. On ebd8ae65 a
     pip report nested 513 to 9,997 levels deep was read (`0.41.0`) on the pure 3.12 build, refused
     as not JSON from about 9,995 levels on the compiled one (D16 as `docs/porting.md` records it,
     now closed: both builds answer the same) and from about 1,000 on 3.11, and parsed at any depth
     on 3.14 (a bare list 100,000 deep was `not a version`, not `not JSON`).
-160. **Security fix: an API key no HTTP header can carry is refused, and never quoted** (#316,
-    J103-A3, L11). `OpenAICompatible.chat` raises `BantamError: invalid API key: it must be
-    non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was
-    sent` before the first attempt, for an empty key, a key ending in a space or a tab, and a key
-    holding any other character outside printable ASCII. On ebd8ae65 (3.12) a key holding a line
-    feed, a carriage return or a NUL, or ending in a space or a tab, raised a `TransportError`
-    whose message quoted the whole key (`Illegal header value b'Bearer <key>'`), so a key that
-    reached a log through an error message leaked; an empty key raised the same error with
-    `b'Bearer '`; a key holding a non-ASCII character raised `UnicodeEncodeError`; a key holding
-    DEL or U+001F was sent. A key with an inner space or tab, or a leading space, is sent as before.
-    The npm package refuses the same keys with the same sentence (*Changed (npm)*, entry 72).
+160. **An API key no HTTP header can carry is refused, and never quoted** (#316, L11).
+    `OpenAICompatible.chat` raises `BantamError: invalid API key: it must be non-empty printable
+    ASCII (tabs allowed) that does not end in a space or tab; nothing was sent` before the first
+    attempt, for an empty key, a key ending in a space or a tab, and a key holding any other
+    character outside printable ASCII. A key with an inner space or tab, or a leading space, is
+    sent. The npm package refuses the same keys with the same sentence (*Changed (npm)*, entry 72).
 161. **A MIME message whose header the parser cannot parse is refused in one sentence** (#316,
     J103-A4, J102-A U6 (c)). `extract` of a `.mht` / `.eml` whose `Content-Type` holds an empty
     RFC 2231 value (`charset*="utf-8''"`, `x*="utf-8''"`) or a parameter name ending `*` with
@@ -828,7 +1002,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `xl/media/image1.png`, so its image is counted on the part (`omissions` gains the part's
     `media` entry). On e02a96dd the first read `xl//worksheets/_rels/sheet1.xml.rels` and the second
     `xl/worksheets/sheet1.xml/_rels/.rels` (`posixpath`), and neither counted the image on the part.
-163. **An XML part declaring EUC-JP, GBK or Big5 is read** (#316, J103-A4, J102-A U1; the rest of
+163. **An XML part declaring EUC-JP, GBK or Big5 is read** (#316, J102-A U1; the rest of
     G8 DX5, ruled "Node" on 2026-12-10). A workbook, sheet or document part whose declaration names
     a label the npm package reads as EUC-JP (`EUC-JP`, `x-euc-jp`, `cseucpkdfmtjapanese`), GBK
     (`GBK`, `gb2312`, `x-gbk`, `chinese`, `csgb2312`, `csiso58gb231280`, `iso-ir-58`) or Big5 (`Big5`,
@@ -844,7 +1018,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `walk_sources("a/\x00b")` raised `ValueError: scandir: embedded null character in path`;
     `repo_map` over the same root already answered an empty map.
 165. **`--install` from a virtual environment replaces the entry an older release wrote there,
-    without `--force`** (#316, J103-A5). Until J97-L (row 109) `python -m bantamkit.mcpserver
+    without `--force`** (#316). Until J97-L (row 109) `python -m bantamkit.mcpserver
     --install <host>` from a venv recorded the base interpreter the venv's `python` links to. A host
     file holding exactly that entry (the base interpreter, `-m bantamkit.mcpserver`) is now replaced
     by a plain `--install`, which adds the line `  upgrade: replaced the entry an older bantamkit
@@ -852,14 +1026,14 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     refused with `already has a bantamkit entry with different settings … re-run with --force`
     (exit 1), measured from a real scratch venv. Any other entry, the same base interpreter with
     other args included, is still refused, and so is that very entry when the base interpreter can
-    import bantamkit itself (J103-AX): a `pip install --user bantamkit` run outside the venv writes
+    import bantamkit itself: a `pip install --user bantamkit` run outside the venv writes
     exactly those bytes and they work, so one bounded probe of that interpreter (`-E`, the user's
     and its own site-packages, 5 s; no answer counts as "can") decides whether the entry is stale.
     `--force` over the stale entry replaces it as before and prints the same `upgrade:` line.
     Hook entries needed nothing: their command always names
     `bantamkit` and ends in ` --hook`, so `--install-hooks` already replaced them (measured: seven
     entries, not eight).
-166. **A final release orders above its pre-releases** (#316, J103-A5; PEP 440 and semver). The
+166. **A final release orders above its pre-releases** (#316; PEP 440 and semver). The
     update check, `--update` and `--install`'s kept-install guard compare `aN` < `bN` < `rcN` < the
     release, in PyPI's (`1.0.0rc1`) and npm's (`1.0.0-rc.1`) spelling, and the two spellings of one
     pre-release are equal; `rc10` is above `rc9`. On 2d1ad9e4 `compare_versions("0.31.0",
@@ -867,7 +1041,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `compare_versions("1.0.0rc9", "1.0.0rc10")` `1` (now `-1`), so a 0.36.0 user with `0.36.0rc1`
     in the update record was told an update is `available` (now `ahead`).
 167. **Every JSON a host, a model or a tool pack hands in is read to 512 levels and no deeper**
-    (#316, J103-AY, J103-AR M6; the limit and the sentence family of entry 157). Past 512 levels
+    (#316, J103-AR M6; the limit and the sentence family of entry 157). Past 512 levels
     nothing is parsed, and the answer is the same on the npm package:
     - an MCP frame is answered `-32700 Parse error` (CPython 3.12 read it to about 9,990 levels and
       then the server died with `RecursionError`, so every later frame went unanswered);
@@ -886,11 +1060,10 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     - a tool asset (`tools/*.json`) is refused, so a `shiftwork_clock_out` manifest nested past
       512 gives clock-out's refusal `cannot clock out: the shiftwork_clock_out tool asset cannot be
       read as the accounting line's shape, so it allows no accounting line` where 100,000 levels
-      raised `RecursionError` out of `clock_out` (driver decision, J103-AY).
+      raised `RecursionError` out of `clock_out` (driver decision).
     Measured on c9255c8a over 12,144 calls (depths 1-20,000, cold and warm): 1,401 answers
     differed between the two packages; none does now.
-168. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316,
-    J103-AY, J103-AR M3; driver decisions the owner may overturn). An `.xlsx` / `.docx` part whose
+168. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316, J103-AR M3; driver decisions the owner may overturn). An `.xlsx` / `.docx` part whose
     declaration names an encoding the reader does not read is refused as `<file> is a zip but its
     <member> declares the encoding <label>, which this reader does not read` (an optional
     relationships or styles part is skipped, as a broken one is); `ValueError: multi-byte
@@ -910,7 +1083,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
       and a name no codec answers to.
     Measured on c9255c8a over 2,004 workbooks (668 labels, three bodies): the two packages
     answered 1,301 differently and 645 answers escaped `extract` here; none does now.
-169. **`repo_map` refuses an ill-typed option in one sentence** (#316, J103-AY, J103-AR m4; a
+169. **`repo_map` refuses an ill-typed option in one sentence** (#316, J103-AR m4; a
     driver decision the owner may overturn). A `budget`, `damping`, `iterations` or `per_file`
     that is not a number is `TypeError: <name> must be a number; got '3'` (`a list`, `a
     mapping`); a NaN or infinite `iterations` and a NaN `per_file` are `<name> must be an integer;
@@ -924,7 +1097,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     703 calls: 80 answered differently (83 counted then; 3 were the sweep writing `-Infinity` as
     `null`); none does now.
 
-Entries 180-193 land the owner's ruling R5 of 2026-12-11 (#316, J103-B1): the Python package reads
+Entries 180-193 land the owner's ruling R5 of 2026-12-11 (#316): the Python package reads
 and writes fact files with the fact-file codec alone, as the npm package does, and no longer falls
 back to PyYAML where the codec refuses. Each new answer is the npm package's (a Python-only value
 in entries 189-193 has no npm counterpart; the answer is the codec's). A store holding one of the
@@ -984,7 +1157,7 @@ To keep such a fact readable, rewrite its frontmatter in the plain form each ent
     object under two keys was written `a: &id001 2026-01-02` / `b: *id001`; it is now written in
     full under each key.
 
-Entries 194-197 land the same ruling for the grants config, and J102-A F19 (#316, J103-B2): the
+Entries 194-197 land the same ruling for the grants config, and J102-A F19 (#316): the
 Python package reads `config.yaml` with the reader compiled from the npm package's
 (`runtime-ts/src/memory/grantconfig.ts`), not with PyYAML, and refuses a store pin naming another
 account's home as the npm package does. Each new answer is the npm package's. A config that is
@@ -1024,7 +1197,7 @@ one-line flow list (`[../shared, ../other]`) of plain or quoted paths.
     error an unknown user (`~nobody-here/mem`) always raised. `~` and `~<you>` are unchanged.
     Rewrite: the absolute path, `/var/root/mem`.
 
-Entries 198 and 199 move two store answers to the npm package's (#316, J103-B3; J102-C row 12,
+Entries 198 and 199 move two store answers to the npm package's (#316; J102-C row 12,
 J102-A F5).
 
 198. **`VALID_TYPES` is a sorted tuple.** `bantamkit.memory.store.VALID_TYPES` was a `set`, so
@@ -1040,7 +1213,7 @@ J102-A F5).
     are refused the same way; a scalar `name` (`7`, `true`, a date) is still read. Rewrite: a text
     `name`.
 
-Entry 200 moves the last fact-file answer PyYAML gave to the npm package's (#316, J103-B5; J102-A
+Entry 200 moves the last fact-file answer PyYAML gave to the npm package's (#316; J102-A
 U4, owner ruling Q4).
 
 200. **A fact file holding a `!!set` value is skipped, not read.** `description: !!set {a}` was
@@ -1054,7 +1227,7 @@ U4, owner ruling Q4).
     PyYAML any more. Rewrite: a list (`links: [a]`) or a text value.
 
 Entries 201-202 close a round trip the fact codec left open: it wrote shapes it then refused on
-read, on both runtimes (#316, J103-B6; driver decision 2026-12-11: a saved fact that cannot be read
+read, on both runtimes (#316; driver decision 2026-12-11: a saved fact that cannot be read
 is data loss). No file that read before reads differently.
 
 201. **A fact whose description, link or keyword ends in `---` reads back.** The value is written
@@ -1063,7 +1236,7 @@ is data loss). No file that read before reads differently.
     (`malformed fact file <name>.md: 'type'`), and a link or keyword `link---` read back as `link`.
     The closing fence is now a line that is `---` alone; a file with no such line splits as before,
     and so does a hand-written file whose frontmatter line ENDS in `---` before body text when
-    only the old split reads it (J103-BX).
+    only the old split reads it.
 202. **A hand-written frontmatter key holding nested lists and mappings reads back after a
     rewrite.** A save that updates a fact rewrites its hand-written keys (`metadata:`,
     `history:`, ...) as PyYAML writes them, and the reader refused most of what came out: a block
@@ -1075,7 +1248,7 @@ is data loss). No file that read before reads differently.
     the hot index read a native memory file holding one too (it was skipped as `frontmatter`). Still
     refused, by name: `{}` (owner ruling #120), a key that is an array index (`'7':`), and a list or
     mapping inside a key the store owns (`links`, `description`, ...).
-203. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7). When
+203. **A refused grants config is said to the user** (owner ruling 2026-12-12). When
     `.bantamkit/config.yaml` beside the project store is refused (`extra_stores` not a list of
     paths, a grant that is not a directory, YAML outside the reader, ...), the server still refuses
     to start, but the hooks were silent: the session-start hook injected its index and said
@@ -1089,7 +1262,7 @@ is data loss). No file that read before reads differently.
     `error` record. `bantamkit_status` (tool and prompt) reports a config refused since the server
     started as a problem in the same sentence; the per-call footer does not read the config.
 204. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
-    whose `links` is a number or `true`** (J103-BX). `description:\n- a\n- b` was read and printed
+    whose `links` is a number or `true`**. `description:\n- a\n- b` was read and printed
     as `['a', 'b']` (a mapping as `{'a': 'b'}`) in the index line, recall and lookup, where the npm
     package printed `a,b` and `[object Object]`; `type: [project]` (or a metadata `type` holding a
     list) was refused by `lint` here and passed by the npm package's. `links: 5` made `list_facts`,
@@ -1099,7 +1272,7 @@ is data loss). No file that read before reads differently.
     scalar`, `links is not a list`), raised where any malformed fact file is and reported as a
     skipped file where one is (`save`, the hot index, the recall tool), as entry 199 does for `name`.
     A `status`, `outcome`, `created` or `last_recalled` holding a list reads as before.
-205. **A fact is not written when its frontmatter would not read back** (J103-BX). A save (or
+205. **A fact is not written when its frontmatter would not read back**. A save (or
     `fact_text`) refuses, in the writer's sentence, an empty mapping anywhere in a hand-written key
     (`cannot emit top: an empty mapping is written as {}, which does not read back`), a list or
     mapping inside a key the store owns (`cannot emit links[0]: a list or mapping inside a key the
@@ -1107,13 +1280,13 @@ is data loss). No file that read before reads differently.
     an array index (`cannot emit key 7: an array-index key is listed first by Object.entries, so the
     mapping no longer holds its own order`). Each was written, and every later read refused the
     file (entry 202's "still refused"), so the fact dropped out of the store. `[]` is still written.
-206. **Reply-native is sent beside a refused grants config's notice** (J103-BX). With
+206. **Reply-native is sent beside a refused grants config's notice**. With
     `BANTAMKIT_REPLY_NATIVE=on`, a prompt not in English under a refused grants config printed the
     notice only (or nothing, once shown): the reply-native instruction was recorded in the session
     ledger as sent and never printed, so no later prompt of the session sent it either, even after
     the config was fixed. It is now in `hookSpecificOutput.additionalContext` beside the
     `systemMessage`. Recalled memory is still withheld.
-207. **The grants config reader refuses what it misread** (J103-BX). A double-quoted escape other
+207. **The grants config reader refuses what it misread**. A double-quoted escape other
     than `\\`, `\"`, `\/` and a backslash before a blank (`"a\tb"`, `"\x41"`, `"\u0041"`, `"\0"`, `"\n"`)
     is refused (`a double-quoted escape other than \\, \", \/ and a backslash before a blank is
     outside this reader`); it was kept as written, so `"../a\tb"` granted a directory named with a
@@ -1124,7 +1297,7 @@ is data loss). No file that read before reads differently.
     is not a root "key: value" mapping entry`); each was read as a path spelled with those
     characters. A grant is never read that the document did not spell.
 208. **`bantamkit.memory.parse_fact`, `read_store` and `compare_stores` read a fact file as the
-    store does** (J103-BX): split at the closing `---` line (`split_fact_text`) and read by the
+    store does**: split at the closing `---` line (`split_fact_text`) and read by the
     package's own codec, not `str.split` and PyYAML. A description ending in `---` that the store
     saved now reads (it was refused, `no 'type' at the top level`), a link `x---` no longer turns the
     body into `---\n\nb`, and a file the store refuses (an anchor, a tag) is refused as malformed
@@ -1138,8 +1311,8 @@ is data loss). No file that read before reads differently.
     'str'")`, and int ids sort as numbers. Same `str()`, `repr()`, `args` and class name, and
     `except KeyError` / `except TypeError` still catch them; only `type(e) is KeyError` (or
     `TypeError`), true in 0.40, is now false: the class is a subclass that also carries the npm
-    package's Error face (`name`, `message`). It pickles as the builtin, as 0.40's did
-    (J103-DX): `pickle.loads(pickle.dumps(e))` is a `KeyError` / `TypeError` with the same `args`.
+    package's Error face (`name`, `message`). It pickles as the builtin, as 0.40's did:
+`pickle.loads(pickle.dumps(e))` is a `KeyError` / `TypeError` with the same `args`.
     The npm package now gives the same answers (*Changed (npm)*, entry 90).
 221. **`bantamkit.assets`'s `AssetNotFound`, and `load_tool`'s `KeyError` / `TypeError`, are
     classes of the generated module** (#316 G11, J103-D3: `bantamkit.assets` is compiled from
@@ -1168,8 +1341,7 @@ is data loss). No file that read before reads differently.
     same for `---` / `...` markers, folded scalars, single quotes, flow collections, anchors and
     aliases, quoted keys, a value over two lines, `~` / `yes` / a date, and `extra: #x` (YAML's
     `None`). The subset, shape by shape, is in `docs/porting.md` (*J103-D4*).
-223. **A malformed pack contract raises `ContractParseError` with one line** (#316 G11 C2, C3,
-    J103-D4). It raised PyYAML's `ScannerError` / `ParserError` / `ComposerError` with a
+223. **A malformed pack contract raises `ContractParseError` with one line** (#316 G11 C2, C3). It raised PyYAML's `ScannerError` / `ParserError` / `ComposerError` with a
     multi-line sentence; `extra: "\q"` raised `while scanning a double-quoted scalar ... found
     unknown escape character 'q' ...` and now raises `ContractParseError: line 91 has an unknown
     escape \q, which is outside this reader`; `extra: a: b` raised `mapping values are not allowed
@@ -1178,12 +1350,11 @@ is data loss). No file that read before reads differently.
     and now raises `line 91 has a tab outside a double-quoted value or a comment, which is outside
     this reader`. `except yaml.YAMLError` no longer catches a contract refusal; `except
     BantamError` does.
-224. **A contract key is its text, and a contract value breaks a line only at `\n`** (#316 G11 C4,
-    J103-D4). `yes: "a yes key"` read the key `True` and now reads the key `"yes"` (`1:`, `null:`,
+224. **A contract key is its text, and a contract value breaks a line only at `\n`** (#316 G11 C4). `yes: "a yes key"` read the key `True` and now reads the key `"yes"` (`1:`, `null:`,
     `on:` the same: the key is the string written); `extra: "a<U+0085>b"` read `"a b"` (PyYAML
     folded U+0085 to a space) and now reads `"a\x85b"`.
 225. **An empty or comment-only contract names the missing keys, and a contract that is not a
-    mapping is refused** (#316 G11 C5, J103-D4). An empty file, or one holding only comments, raised
+    mapping is refused** (#316 G11 C5). An empty file, or one holding only comments, raised
     `TypeError: argument of type 'NoneType' is not iterable` and now raises `BantamError: contract
     'default' missing key(s): schema_instruction, schema_retry, ...`; `- a` / `- b` raised that
     `BantamError` and now raises `ContractParseError: line 1 is not a root "key: value" entry,
@@ -1209,7 +1380,7 @@ is data loss). No file that read before reads differently.
     subclass (`except BantamError` catches it; `type(e) is BantamError` is false). A breaking
     change for a pack template outside `{name}`.
 227. **A renderer asked for a contract key the contract does not hold raises `BantamError:
-    contract missing key: <key>`** (#316 G11 C8, J103-D5; the npm package's sentence). It raised
+    contract missing key: <key>`** (#316 G11 C8; the npm package's sentence). It raised
     `KeyError`: `document_page(..., next_key="nope")` raised `KeyError: 'nope'` and now raises
     `BantamError: contract missing key: nope`; a pack contract without
     `bantamkit_read_unknown_part` the same. Every other answer of the renderers is as before,
@@ -1236,8 +1407,7 @@ is data loss). No file that read before reads differently.
     (`bantamkit.contract.PyJsonSchemaUnsupported`) is an `Exception`, not a `ValueError`. A schema only `jsonschema`'s metaschema refuses
     (`{"title": 3}`, `{"prefixItems": []}`) still raised `SchemaError`; since J103-DX it is refused
     the same way (entry 230).
-229. **A refusal quoting a schema value spells a non-ASCII character as itself** (#316 G11,
-    J103-D6; the npm package's sentence). `schema_error("true", {"$ref": "é"})` answered `the
+229. **A refusal quoting a schema value spells a non-ASCII character as itself** (#316 G11; the npm package's sentence). `schema_error("true", {"$ref": "é"})` answered `the
     reference "\u00e9" cannot be resolved: ...` and now `the reference "é" cannot be resolved:
     ...`; the same for the draft-3 `$schema`, a pointer to nowhere and an unknown anchor.
 230. **A caller schema only `jsonschema`'s metaschema refused raises `PyJsonSchemaUnsupported` with
@@ -1273,30 +1443,29 @@ is data loss). No file that read before reads differently.
     now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`; a schema nested past the interpreter's recursion limit returns the same.
     `validate_json` answers it as it answers a reference to nowhere.
 233. **`python -m bantamkit.memory`'s read commands no longer create the store's directories**
-    (#316 G11, J103-DX, the driver's row 2). `status`, `list`, `lint`, `archived` and `candidates`
+    (#316 G11, the driver's row 2). `status`, `list`, `lint`, `archived` and `candidates`
     without `--apply` open the store with `create=False`: a store that is not there reads as empty
     (`facts: 0`, exit 0) and nothing is made, where they ran `mkdir` (and wrote `.bantamkit/.gitignore`)
     first. So `status --store /`, which said `memory store is not writable: /: Read-only file system;
     ...` and exited 1, now answers. The write commands (`compact`, `merge`, `archive`, `restore`,
     `candidates --apply`) still create the store, and at `/` still refuse with that sentence.
 234. **`schema_error` no longer runs `jsonschema`'s `check_schema` after the compiled schema check**
-    (#316 G11, J103-DX, the driver's row 3). Since entry 230 the compiled check refuses every shape
+    (#316 G11, the driver's row 3). Since entry 230 the compiled check refuses every shape
     the metaschemas type, and the metaschema refused none of the 3,937 schemas of J103-D6's corpus
     the compiled check passed, so the second check was cost only: validate-small (pure Python,
     best of 7) 0.117 ms at J103-D8, 0.012 ms now. What it could still refuse is a `format` a checker
     installed beside `jsonschema` asserts (`$id` or `$ref` not a URI with `rfc3987` installed): such
     a schema now validates, as the npm package (which checks no format there) does, where it
     raised `jsonschema.SchemaError`.
-235. **A pack JSON asset nested more than 512 levels is refused by every loader** (#316 G11 A3,
-    J103-DM; the limit and the sentence family of entry 167, which refused a tool manifest).
+235. **A pack JSON asset nested more than 512 levels is refused by every loader** (#316 G11 A3; the limit and the sentence family of entry 167, which refused a tool manifest).
     `load_schema("<name>")` over a schema nested past `PARSE_JSON_DEPTH` raises `ValueError: schema
     asset <path> is nested too deeply (more than 512 levels), so this refuses to read it` before
     the file is parsed: it read 513 and 2,000 levels and raised `RecursionError: maximum recursion
     depth exceeded while decoding a JSON array from a unicode string` at 100,000 (measured on
     14097e6c, CPython 3.12.13). `load_tool` and `load_tool_asset` keep entry 167's `ValueError:
-    tool asset <path> is nested too deeply ...`, now raised by the generated loader (J103-D3) for
+    tool asset <path> is nested too deeply ...`, now raised by the generated loader for
     both; 512 levels are still read.
-630. **The two `Path.resolve()` errors pickle as the builtin they stand for** (#316, J103-U1;
+630. **The two `Path.resolve()` errors pickle as the builtin they stand for** (#316;
     J103-DX found it beside its F2). `pickle.dumps` of the `RuntimeError` a symlink loop raises
     out of a path resolve, and of the `ValueError` an embedded NUL raises, failed with
     `PicklingError: Can't pickle <class '_PyResolveRuntimeError'>: it's not the same object as
@@ -1304,12 +1473,12 @@ is data loss). No file that read before reads differently.
     round-trips as `RuntimeError('m')` / `ValueError('m')` with the same `args` and `str()`, as
     0.40's builtin did and as entries 220 and 221's `KeyError` / `TypeError` twins already
     do (measured on 6d3e2252, CPython 3.12.13, `pickle.loads(pickle.dumps(cls('m')))`).
-    Their own `repr()` and `type(e).__name__` read the builtin too (J103-UX, review row b):
+    Their own `repr()` and `type(e).__name__` read the builtin too (review row b):
     `_PyResolveRuntimeError("Symlink loop from ...")` -> `RuntimeError("Symlink loop from ...")`,
     `_PyResolveValueError('lstat: embedded null character in path')` -> `ValueError(...)`, as
     0.40's builtin read; the traceback line, `isinstance`, `except` and pickling are unchanged.
 631. **`BantamError` is generated, and every error of its family constructs as CPython does**
-    (#316, J103-U4; owner ruling 2026-12-12, design B). `bantamkit.client.BantamError` is now
+    (#316; owner ruling 2026-12-12, design B). `bantamkit.client.BantamError` is now
     `bantamkit._generated.errors.BantamError`, compiled from `runtime-ts/src/errors.ts` (its
     `__module__` reads `bantamkit._generated.errors`; `bantamkit.client.BantamError` still names
     it, so old pickles load). The eight generated subclasses (`AssetNotFound`,
@@ -1329,26 +1498,40 @@ is data loss). No file that read before reads differently.
     exception is outside the subset`), and the base's MRO holds the runtime's `_JsPyArgsError`.
     A subclass of your own that defines `name` or `message` itself (on the instance before
     `super().__init__`, as a class attribute or as a property) keeps its own value, as on v0.40;
-    the face is added only where it does not (J103-UX, review F2).
+    the face is added only where it does not (review F2).
     `BantamError.__doc__` is unchanged (measured on 3412429d and this tree, CPython 3.12.13, the 19
     classes x 7 argument shapes).
 632. **A Python object that is not a value of the subset is refused by generated code, not read
-    as `undefined`** (#316, J103-U1; documented by J103-UX, review F5). A `tuple`,
+    as `undefined`** (#316; documented by J103-UX, review F5). A `tuple`,
     `types.MappingProxyType`, `types.SimpleNamespace`, dataclass or plain instance handed straight
     to a function of the private `bantamkit._generated` modules answered `undefined` for a
-    property read and `false` for `k in obj`; it now raises `TypeError: ts2py: reading 'a' of a
+    property read and `false` for `k in obj`; it now raises `TypeError: crabpot: reading 'a' of a
     tuple (a Python object that is not a value of the subset) is outside the subset` (and the
     `'k' in a <type>` twin). The public functions convert such values at the crossing, so no
     public call is measured to reach it; measured on the reviewer's probe, 15 of 50 direct calls
     move, every one this refusal.
 
+Entries 650 and 651 are the change of compiler from the in-repository `ts2py` to crabpot.
+No released version had `ts2py`'s sentences or its runtime file, so their "before" is this tree
+just before the change, not 0.40. The npm package did not change.
+
+650. **The refusal prefix `ts2py: ` is now `crabpot: `.** The generated code's refusals of a value
+    or a call it does not cover start with the new name; the rest of each sentence is unchanged.
+    `workplan.plan([{"id": "a", "depends_on": [], "touches": ("x",)}])` raised `TypeError: ts2py:
+    JSON.stringify of tuple is outside the subset` and now raises `TypeError: crabpot:
+    JSON.stringify of tuple is outside the subset`.
+651. **`bantamkit` depends on `crabpot-runtime`, at one exact version.** `pip install bantamkit`
+    installs it with the package. The private module `bantamkit._generated._ts2py_runtime` is gone;
+    the generated modules import the package `crabpot_runtime`, and refuse to import with another
+    version of it.
+
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
-(#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
+(#316 G8) and held equal to the registry the Python reader resolves a MIME `charset` label
 through; no answer changes, and decoding still runs on CPython's codecs.
 
 The repo map (`bantamkit.repomap`, the `repo_map` tool's engine) is compiled from
-`runtime-ts/src/repomap.ts` as well (#316 G8, J96-3); `bantamkit/repomap.py` keeps its public names
+`runtime-ts/src/repomap.ts` as well (#316 G8); `bantamkit/repomap.py` keeps its public names
 over it. No answer changes: over 17,700 seeded calls and 127 edge calls the module answers what 0.40
 answered. Where 0.40's Python and npm packages already answered differently (a root or a `files`
 entry holding `link/..` or an absolute path, a NUL in a path, `None` or a float for an option), the
@@ -1356,7 +1539,7 @@ Python package kept its 0.40 answer at that point; the owner ruled those 13 call
 entries 88-90 below move them (`docs/porting.md`, *G8 as it stands*).
 
 The document reader (`bantamkit.docread`: `sniff`, `extract`, `page` and the `document_read` tool's
-engine) is compiled from `runtime-ts/src/docread.ts` as well (#316 G8, J96-4); `bantamkit/docread.py`
+engine) is compiled from `runtime-ts/src/docread.ts` as well (#316 G8); `bantamkit/docread.py`
 keeps its public names, dataclasses and ceilings over it. It still parses with CPython: the zip
 container (`zipfile`, `zlib`), the XML (expat), the HTML (`html.parser`), the MIME message (`email`)
 and the charset decode (CPython's codecs) are adapter rows to the code 0.40 ran, and PDF, `.doc` and
@@ -1371,7 +1554,7 @@ longer, `docs/porting.md`, *G8 as it stands*): one worksheet's cells, a document
 are each walked by the Python reader's own loop behind a seam, and the zip a read opens is closed
 when the read ends, on a refusal or an error too, as 0.40 closed it. No answer changes.
 
-The G8 review's findings are fixed (#316 G8, J96-X), and with them the answers J96-4 had moved
+The G8 review's findings are fixed (#316 G8), and with them the answers J96-4 had moved
 without a ruling are 0.40's again: `sniff` / `extract` close the zip they opened whatever the read
 raises (a member name that is not UTF-8 raised past the close before); a value rebound on
 `bantamkit.docread` or `bantamkit.repomap` (`XLSX_MAX_COLUMNS`, `MAX_FILE_BYTES`, `SKIP_DIRS`,
@@ -1390,7 +1573,7 @@ functions are now generated code and not module attributes; waiting for the owne
 The update line (`bantamkit.updatecheck`: `load_record`, `decide`, `update_status`, `update_line`,
 the line `bantamkit_status` and the session header print) and the version order
 (`selfupdate.compare_versions`) are compiled from `runtime-ts/src/updatecheck.ts` and
-`runtime-ts/src/versioncmp.ts` (#316 G9, J97-2); `bantamkit/updatecheck.py` keeps its public names
+`runtime-ts/src/versioncmp.ts` (#316 G9); `bantamkit/updatecheck.py` keeps its public names
 and every name a caller could rebind over them, and `bantamkit.updatecheck` no longer imports
 `bantamkit.selfupdate` (the import cycle between the two is gone). The record is still read and
 parsed by the Python code 0.40 ran, and versions still compare exactly (Python's integers, and
@@ -1399,10 +1582,10 @@ past 2^53, a superscript or non-ASCII digit, NaN in a record, padding of U+001C-
 U+FEFF, a record nested too deeply) the owner ruled on 2026-12-10, and the answers that moved are
 entries 95-97; otherwise, over 11,408 seeded calls and 1,877 edge calls, the module answers what
 0.40 answered. The update line takes up to 4.4 microseconds longer a call on the pure build (3.0
-compiled; J97-R); importing the four G9 modules takes 1-4 ms less.
+compiled); importing the four G9 modules takes 1-4 ms less.
 
 The MCP report (`--mcp-report`, `bantamkit.mcpreport`) is compiled from
-`runtime-ts/src/mcpreport.ts` (#316 G9, J97-3); `bantamkit/mcpreport.py` keeps its public names, its
+`runtime-ts/src/mcpreport.ts` (#316 G9); `bantamkit/mcpreport.py` keeps its public names, its
 dataclasses and every name a caller could rebind over them. The logs are still read, parsed and
 stamped by the Python code 0.40 ran. Where 0.40's Python and npm packages answered differently
 (non-ASCII digits, a line nested 100,000 deep, a U+2028 or CR inside a failure message, durations
@@ -1411,10 +1594,10 @@ above 2^53 ms, a float window) the owner ruled on 2026-12-10: the answers that m
 otherwise, over 36 report runs on real and synthetic host logs and 12,425 direct answers, the module
 answers what 0.40 answered. A report over 5,000 calls takes 106 ms
 instead of 1,328 (63 ms compiled; 29 ms instead of 248 on Node); a 20-call report takes 0.22 ms
-longer on the pure build and as long as before compiled (J97-P).
+longer on the pure build and as long as before compiled.
 
 The host installer (`--install <host>`, `--install-hooks`, `--remove-hooks`,
-`bantamkit.hostinstall`) is compiled from `runtime-ts/src/hostinstall.ts` (#316 G9, J97-4);
+`bantamkit.hostinstall`) is compiled from `runtime-ts/src/hostinstall.ts` (#316 G9);
 `bantamkit/hostinstall.py` keeps its public names, its exception classes and every name a caller
 could rebind over them. Host configs are still backed up and written by the Python code 0.40 ran,
 and the claude CLI is still asked the same way. Where 0.40's Python and npm packages answered
@@ -1426,11 +1609,11 @@ argument stays each package's own); `this_command` from a virtual environment na
 environment's interpreter (entry 109). Otherwise, over 231 runs of the installer on synthetic
 configs and copies of real ones and 697 direct calls, the bytes written, the backups, modes and
 links and every printed line are what 0.40 wrote and printed. A hooks install + remove takes 0.16 ms
-longer on the pure build (1.78 ms instead of 1.62) and 0.09 ms longer compiled (J97-P).
+longer on the pure build (1.78 ms instead of 1.62) and 0.09 ms longer compiled.
 
 The `--update` decision (everything after the package index answered: the version read from
 pip's report, the record, the comparison, the route, the installer's report and the read-back) is
-compiled from `runtime-ts/src/selfupdatecore.ts` (#316 G9, J97-5); `bantamkit/selfupdate.py`
+compiled from `runtime-ts/src/selfupdatecore.ts` (#316 G9); `bantamkit/selfupdate.py`
 keeps its public names, `UpdateRefused`, `Origin` and every name a caller could rebind over them,
 and the index request, the installer spawn and the read-back stay the hand-written Python 0.40
 ran. Over 993 direct calls and 60 `--update` runs with a stub package manager, the sentences,
@@ -1439,7 +1622,7 @@ exit codes, the order of stdout and stderr, the installer's argv and the record'
 the index's version and the installer's words (entry 97, ruled 2026-12-10) and the nestings past
 the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure build.
 
-120. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). `clock_out`
+120. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7). `clock_out`
      on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
      when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
      `checkpoint locked by another clock-out, nothing written: <parent>/<cwd>.lock`, and otherwise
@@ -1487,11 +1670,10 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      drive's cache, Node's did). An fsync that fails answers
      `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
      the sentence a failed write already gave, and the checkpoint is unchanged.
-127. **A live holder on this host is not taken by its age** (#351, J101-X). A lock naming this
+127. **A live holder on this host is not taken by its age** (#351). A lock naming this
      host and a pid that is alive was taken over once it was older than 30 s, so a holder frozen
      (Ctrl-Z, a debugger, a paused VM) after its last check and before its rename overwrote the
-     update of the writer that took it: both answered `ok` and one update was gone (7 of 8 trials,
-     J101-R). Such a lock is now waited on for ten stale windows (5 minutes) since its holder last
+     update of the writer that took it: both answered `ok` and one update was gone (7 of 8 trials). Such a lock is now waited on for ten stale windows (5 minutes) since its holder last
      refreshed it; each writer answers `checkpoint locked by another clock-out, nothing written:
      <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a pid reused by
      another process, and the taker removes the old holder's temp before it reads, so the holder,
@@ -1499,7 +1681,7 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable, last log line
      uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the checkpoint
      as missing when it was the holder's own temp that had been removed.
-128. **Every fsync is a full flush on macOS, as Node's is** (#351, J101-X). Python synced each
+128. **Every fsync is a full flush on macOS, as Node's is** (#351). Python synced each
      file with `os.fsync`, plain fsync(2), which on macOS hands the data to the drive and does not
      make the drive write its cache; Node's `fs.fsyncSync` is libuv's, which asks for
      `fcntl(F_FULLFSYNC)` there. Python now makes libuv's calls (F_FULLFSYNC, then
@@ -1507,7 +1689,7 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      and its directory, the draft's files, the retention archive and the skill file writes; on
      Linux both make fsync(2), on Windows both `FlushFileBuffers`. Answers do not change; a
      `clock_out` costs more on macOS (see `docs/shiftwork.md`, *Durability*).
-129. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X). A
+129. **A file beside the checkpoint that is not a lock is never removed** (#351). A
      checkpoint named `yarn` takes `yarn.lock` as its lock, so `clock_out('yarn', ...)` or
      `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or `Cargo.lock`, `Gemfile.lock`,
      `flake.lock`) older than 30 s judged it a dead writer's lock and DELETED it, then went on (0.40
@@ -1516,12 +1698,12 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one being written) is now refused at
      once and left as it is: `checkpoint lock is a file no clock-out wrote, nothing written:
      <lock>` (a new sentence), from `clock_out` and `draft` alike.
-130. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X).
+130. **A draft to an existing job spelled with a trailing slash is refused** (#351).
      `draft(checkpoint='cp.json/', write=True)` beside an existing `cp.json` overwrote that job
      (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR) while the rename landed on
      `cp.json`. It now answers `checkpoint cp.json/ already exists; shiftwork_draft never
      overwrites a job`, the answer `cp.json` gets, and writes nothing.
-131. **A lock that cannot be written refuses the call** (#351, J101-X). When the pid line could not
+131. **A lock that cannot be written refuses the call** (#351). When the pid line could not
      be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry 121 removed the lock and went on
      UNLOCKED, landing `ok` when the checkpoint write then succeeded, with no protection from a
      writer that did hold the lock. `clock_out` and `draft` now answer `checkpoint lock
@@ -1530,7 +1712,7 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      `checkpoint unwritable, last log line uncommitted: [Errno 28] No space left on device:
      '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not permitted:
      '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with `chflags uchg`).
-132. **A checkpoint path that names a directory takes no lock** (#351, J101-X). Entry 120 for `..`,
+132. **A checkpoint path that names a directory takes no lock** (#351). Entry 120 for `..`,
      `a/..`, an existing directory and a link to one: `clock_out` took `<parent>.lock` beside the
      directory and swept that directory for temps before the read refused the path, so a held file
      of that name made it wait 5 s and answer `checkpoint locked by another clock-out, nothing
@@ -1539,7 +1721,7 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      at once. A draft to `a/..` where `a` did not exist wrote its briefs and then answered
      `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers `checkpoint
      a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
-133. **A draft whose lock was taken writes no checkpoint** (#351, J101-X). `draft` renamed its
+133. **A draft whose lock was taken writes no checkpoint** (#351). `draft` renamed its
      checkpoint without checking that it still held the lock, so a draft frozen past the stale
      window could land over a job another writer had made meanwhile. It now checks, as `clock_out`
      does, and answers `checkpoint lock lost to another clock-out, checkpoint not written: <lock>`
@@ -1548,20 +1730,19 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
-moves to the Python package's answer (owner ruling of 2026-11-28, J93-4R); entries 2 to 8 move the npm
+moves to the Python package's answer (owner ruling of 2026-11-28); entries 2 to 8 move the npm
 package to the answer the Python package now gives, where 0.40's npm package read, threw or wrote.
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
-refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
-summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
-(owner rulings of 2026-12-04, #316 G7, J95-4); entry 19 is the hook's same-store check (owner ruling
-G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip container (owner rulings
-G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rulings G8 DX1-DX4
-and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
-2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
-path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3); entries from 30 are the install group (owner rulings of
-2026-12-10, #316 G9, J97-L). Entries from 60 move the npm package to the Python package's answer, or
-to one sentence both now give, under the owner's 1.0.0 definition of 2026-12-11 (#316, J103-A2,
-J103-A3; entries 67-72 were measured on ebd8ae65, the branch base; entries 73-74, J103-A4, on
+refused (owner ruling of 2026-11-29, #316 G6). Entries 13 to 15 are reply-native and the touch
+summary (owner rulings of 2026-12-04, #316 G7); entries 16 to 18 are the touch repository facts
+(owner rulings of 2026-12-04, #316 G7); entry 19 is the hook's same-store check (owner ruling
+G7-1 of 2026-12-10, #316 G7); entry 20 is the document reader's zip container (owner rulings
+G8 DZ1-DZ4 of 2026-12-10, #316 G8); entry 21 is its XML parser (owner rulings G8 DX1-DX4
+and DX7 of 2026-12-10); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
+2026-12-10); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
+path calls), entry 24 its non-integer options (the repomap non-integer calls); entries from 30 are the install group (owner rulings of
+2026-12-10, #316 G9). Entries from 60 move the npm package to the Python package's answer, or
+to one sentence both now give, under the owner's 1.0.0 definition of 2026-12-11 (#316; entries 67-72 were measured on ebd8ae65, the branch base; entries 73-74, on
 e02a96dd).
 Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
@@ -1765,13 +1946,13 @@ Node v26.13.0, with the same input:
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
     an uncaught `Error`. The OS text after the colon is each package's own (D14).
-41. **A final release orders above its pre-releases** (#316, J103-A5; Python entry 166; numbered
-    outside job A's full 60-74 range in the free 41-49, J103-AX). `compareVersions` orders `-alpha.N`
+41. **A final release orders above its pre-releases** (#316; Python entry 166; numbered
+    outside job A's full 60-74 range in the free 41-49). `compareVersions` orders `-alpha.N`
     < `-beta.N` < `-rc.N` < the release, and PEP 440's `aN` / `bN` / `rcN` the same; the update line,
     `--update` and the `npx`-cache kept-install guard read it. On 2d1ad9e4 `compareVersions("1.0.0-rc.1",
     "1.0.0")` was `1` (now `-1`) and `compareVersions("0.31.0", "0.31.0rc1")` `-1` (now `1`).
 42. **Every JSON a host, a model or a tool pack hands in is read to 512 levels and no deeper**
-    (#316, J103-AY, J103-AR M6; Python entry 167). Past 512 levels nothing is parsed, with the
+    (#316, J103-AR M6; Python entry 167). Past 512 levels nothing is parsed, with the
     Python package's answer: an MCP frame is `-32700 Parse error`; a tool argument spelled as a JSON
     string stays that string; `chat()` throws `BantamError: chat response is nested too deeply (more
     than 512 levels), so this refuses to read it` (it read to the stack and threw `RangeError` from
@@ -1782,8 +1963,7 @@ Node v26.13.0, with the same input:
     `shiftwork_clock_out` manifest gives clock-out's unreadable-shape refusal. And a frame the
     Python SDK's reader cannot read (a value inside more than 200 containers, pydantic-core's
     limit) is answered `-32600 Invalid Request` as it is there; the port read such a frame.
-43. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316,
-    J103-AY, J103-AR M3; Python entry 168). A declared name is resolved through CPython 3.12's
+43. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316, J103-AR M3; Python entry 168). A declared name is resolved through CPython 3.12's
     registry, as the Python package resolves it, not through `TextDecoder`'s WHATWG labels: a
     single-byte codec is read through CPython's map (`koi8-r`, `iso-8859-9`, `tis-620` and the
     other labels the two registries share now read as the Python package reads them; `cp437`,
@@ -1808,33 +1988,33 @@ Node v26.13.0, with the same input:
     from a git install, where it refused with `--install could not tell how this install was
     made`; inside an `npx` cache it still refuses.
 45. **The CLI of a build with no `package.json` beside it no longer dies with an uncaught
-    `ENOENT`** (#316, J103-AY, J103-AR m2). `--install` needs the version only for an `npx`
+    `ENOENT`** (#316, J103-AR m2). `--install` needs the version only for an `npx`
     cache's kept install and no longer asks for it; a run that needs it (the server,
     `--update`) is refused in one sentence, exit 1, as the CLI's other refusals are:
     `bantamkit-mcp cannot tell its own version: there is no package.json at <path>, which every
     install and checkout of this package has`. It printed Node's stack. The Python package reads
     its version from its own source and cannot reach this state.
 46. **An OS error the errno table did not carry reads as CPython's on macOS, and the code is
-    no longer printed twice** (#316, J103-AY, J103-AR m1). Every errno CPython 3.12 names on macOS
+    no longer printed twice** (#316, J103-AR m1). Every errno CPython 3.12 names on macOS
     is in the table now (86 added, generated from `errno.errorcode` and `os.strerror` on macOS 27:
     `EDQUOT`, `EXDEV`, `ETXTBSY`, `EBUSY`, `EAGAIN` and the rest), so an `--install` write on a
     full quota prints `[Errno 69] Disc quota exceeded: '<p>'` as the Python package does, where it
     printed `[Errno 69] EDQUOT: EDQUOT: disk quota exceeded, open '<p>': '<p>'`; `ECONNRESET`,
     `ETIMEDOUT` and five more name CPython's `OSError` subclass. Elsewhere (Linux, unmeasured here)
     an errno outside the table prints libuv's description once, without the code and call.
-47. **`repoMap` refuses an ill-typed option in one sentence** (#316, J103-AY, J103-AR m4; Python
+47. **`repoMap` refuses an ill-typed option in one sentence** (#316, J103-AR m4; Python
     entry 169). An option that is not a number (`budget: '3'`, `damping: []`, `iterations: {}`),
     a NaN or infinite `iterations`, a NaN `perFile` and a `damping` that leaves a rank NaN or
     infinite throw the Python package's `TypeError` sentence where it answered (coercing the
     value, running no rounds or ranking a file at NaN).
-48. **The XML seam's undefined-entity and unclosed-literal words are expat's** (#316, J103-AY,
+48. **The XML seam's undefined-entity and unclosed-literal words are expat's** (#316,
     J103-AR m3). `parseXml` of `<a>&d;</a>` (or the reference in an attribute) throws
     `undefined entity`, where it said `undefined entity: &d;`; an entity or other declaration
     literal whose quote is never closed throws `unclosed token`, where it said `unterminated
     declaration`. Not visible through `extract`, which words both as the file's `not well-formed
     XML` sentence on both packages.
 
-50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). Entries 50
+50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7). Entries 50
     to 56 are the Python package's entries 120 to 126, the same change on the same input. `clockOut`
     on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
     when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
@@ -1882,11 +2062,11 @@ Node v26.13.0, with the same input:
     honours a flush (libuv's `F_FULLFSYNC` on macOS). An fsync that fails answers
     `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
     the sentence a failed write already gave, and the checkpoint is unchanged.
-57. **A live holder on this host is not taken by its age** (#351, J101-X; the Python package's entry
+57. **A live holder on this host is not taken by its age** (#351; the Python package's entry
     127). A lock naming this host and a pid that is alive was taken over once it was older than 30
     s, so a holder frozen (Ctrl-Z, a debugger, a paused VM) after its last check and before its
     rename overwrote the update of the writer that took it: both answered `ok` and one update was
-    gone (7 of 8 trials, J101-R). Such a lock is now waited on for ten stale windows (5 minutes)
+    gone (7 of 8 trials). Such a lock is now waited on for ten stale windows (5 minutes)
     since its holder last refreshed it; each writer answers `checkpoint locked by another clock-out,
     nothing written: <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a
     pid reused by another process, and the taker removes the old holder's temp before it reads, so
@@ -1894,7 +2074,7 @@ Node v26.13.0, with the same input:
     uncommitted: <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable,
     last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the
     checkpoint as missing when it was the holder's own temp that had been removed.
-58. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X; the Python
+58. **A file beside the checkpoint that is not a lock is never removed** (#351; the Python
     package's entry 129). A checkpoint named `yarn` takes `yarn.lock` as its lock, so
     `clockOut('yarn', ...)` or `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or
     `Cargo.lock`, `Gemfile.lock`, `flake.lock`) older than 30 s judged it a dead writer's lock and
@@ -1903,7 +2083,7 @@ Node v26.13.0, with the same input:
     clock-out writes (anything but empty, `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one
     being written) is now refused at once and left as it is: `checkpoint lock is a file no clock-out
     wrote, nothing written: <lock>` (a new sentence), from `clockOut` and `draft` alike.
-59. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X; the
+59. **A draft to an existing job spelled with a trailing slash is refused** (#351; the
     Python package's entry 130). `draft({ checkpoint: 'cp.json/', write: true })` beside an existing
     `cp.json` overwrote that job (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR)
     while the rename landed on `cp.json`. It now answers `checkpoint cp.json/ already exists;
@@ -1916,17 +2096,17 @@ Node v26.13.0, with the same input:
     before the cut cost one character. Over a project directory named with eight emoji (16 facts,
     `--index-budget 300`): `additionalContext` 659 code points before, 667 now; `out` 392 before,
     400 now.
-61. **The hook log's prompt fingerprint counts code points** (#316, J103-A2): `chars` in the
+61. **The hook log's prompt fingerprint counts code points** (#316): `chars` in the
     `UserPromptSubmit` record is `[...prompt].length`, as the Python package's `len(prompt)`, not
     `prompt.length`. A 62-code-point prompt holding three emoji: 65 before, 62 now; `sha256` and
     `bytes` do not change.
-62. **The hook log's `nativeError` is CPython's OS sentence** (#316, J103-A2; job62's ruled
+62. **The hook log's `nativeError` is CPython's OS sentence** (#316; job62's ruled
     difference superseded). A `SessionStart` export into a directory that is not there
     (`CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`) logs `[Errno 2] No such file or directory: '<dir>/alpha.md'`,
     as the Python package does, where it logged `ENOENT: no such file or directory, open
     '<dir>/alpha.md'`. Every hook log line that holds a caught file-system error (`warn`, `error`,
     `reason`) is spelled the same way.
-63. **A hook cwd holding a NUL logs CPython's `ValueError`** (#316, J103-A2; the owner's G7-2
+63. **A hook cwd holding a NUL logs CPython's `ValueError`** (#316; the owner's G7-2
     ruling of 2026-12-10 superseded). `SessionStart` warns `lstat: embedded null character in
     path` (twice), `UserPromptSubmit` logs `ValueError: lstat: embedded null character in path`
     and `Stop` dream-skips with that text, as the Python package does; they logged `[Errno 0]
@@ -1935,7 +2115,7 @@ Node v26.13.0, with the same input:
     that `ValueError` for a path holding a NUL (`stat: …` when a symlink loop comes first), where
     it answered the path.
 64. **`--install`, `--install-hooks` and `--remove-hooks` give CPython's OS text in a refusal**
-    (#316, J103-A2; the owner's D14 ruling of 2026-12-10 superseded). After `cannot read <path>: `,
+    (#316; the owner's D14 ruling of 2026-12-10 superseded). After `cannot read <path>: `,
     `cannot write <path>: ` and `cannot back up <path>: ` the text is the Python package's:
     `[Errno 13] Permission denied: '<path>'` for a host file at mode 000 (it was `EACCES:
     permission denied, open '<path>'`), and for a directory that cannot be searched (`…, stat
@@ -1944,24 +2124,23 @@ Node v26.13.0, with the same input:
     is a file (`EEXIST: file already exists, mkdir '<dir>'`); `[Errno 13] Permission denied:
     '<path>.backup-<date>'` for a read-only directory, naming the backup only (`EACCES: permission
     denied, copyfile '<path>' -> '<path>.backup-<date>'`).
-65. **`install` refuses a command that is not a string or args that are not a list** (#316,
-    J103-A2): `TypeError: install takes the command as a string and its args as a list`, the
+65. **`install` refuses a command that is not a string or args that are not a list** (#316): `TypeError: install takes the command as a string and its args as a list`, the
     sentence the Python package now raises too (*Changed (Python)*, entry 155), after the
     unknown-host check. `install("cursor", "/x", null)` threw `TypeError: args is not iterable`,
     `install("cursor", "/x", "ab")` `TypeError: args.join is not a function`, `install("cursor",
     null, [])` wrote `"command": null`, and `install("claude", "/x", null)` threw `args is not
     iterable`.
-66. **`memory_compact` and `memory_dream` name one restore command** (#316, J103-A2): their
+66. **`memory_compact` and `memory_dream` name one restore command** (#316): their
     `tools/list` descriptions name only `` `bantamkit-memory restore <name>` ``, and no longer
     `` `python -m bantamkit.memory restore <name>` `` beside it (the descriptions are shared with
     the Python package, *Changed (Python)*, entry 156). The `tools/list` answer line is 61,499
     bytes where it was 61,609, and the vendored `assets/` 307,464 bytes where they were 307,574.
-67. **`Memory.recall()` with no argument refuses as a missing query** (#316, J103-A3, C8): the
+67. **`Memory.recall()` with no argument refuses as a missing query** (#316, C8): the
     query defaults to `null`, so an untyped JavaScript caller's `recall()` throws
     `MemoryValidationError: memory_recall needs a query or a file.`, the Python package's answer
     to `recall()`. On ebd8ae65 it threw `TypeError: Cannot read properties of undefined (reading
     'replace')`.
-68. **Test seams leave the public signatures** (#316, J103-A3, C7; types only, but one). The
+68. **Test seams leave the public signatures** (#316, C7; types only, but one). The
     declared `MemoryOptions` no longer has `today` or `now`, `ClockOptions` (`clockIn`,
     `clockOut`) no longer has `now` or `lockWaitMs`, and `MemoryStore.save` no longer takes a
     ninth `dupExempt` parameter, as the Python package's public signatures never had them. An
@@ -1969,30 +2148,26 @@ Node v26.13.0, with the same input:
     clock calls is answered as before. **A ninth argument to `MemoryStore.save` is now ignored:**
     a save that named the fact it duplicates there was `saved` on ebd8ae65 and is now
     `duplicate` (`similar` names that fact), as the Python package's public `save` answers.
-69. **Nested JSON past 512 levels reads as the Python package reads it** (#316, J103-A3, F11):
+69. **Nested JSON past 512 levels reads as the Python package reads it** (#316, F11):
     `parseJson` stops at the 513th opener with the RangeError it threw past its stack (about 1,562
     levels cold). So a queries sidecar nested 513 levels or more is read as malformed (no queries;
     it was read up to the stack), as are the hook's previous-prompt transcript line, a retention
     line and the skill catalogue's state file at that depth. The hand-written readers (the LLM
     client, `schemaError`, the host installer, the MCP report and the MCP server's argument and
     message reads) keep reading to the stack.
-70. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, J103-A3, F11):
+70. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, F11):
     `checkpoint is nested too deeply (more than 512 levels), so this refuses to read it`, the
     sentence the Python package now answers too (*Changed (Python)*, entry 157). On ebd8ae65 a
     checkpoint nested 2,000 levels was read (and the schema answered) and one nested 9,996 or
     20,000 levels threw `RangeError: Maximum call stack size exceeded`.
-71. **An update record or a package-index answer nested more than 512 levels is refused** (#316,
-    J103-A3, U7): the record is `unreadable` (it was read up to 9,997 levels) and `--update`
+71. **An update record or a package-index answer nested more than 512 levels is refused** (#316, U7): the record is `unreadable` (it was read up to 9,997 levels) and `--update`
     refuses the index's answer as not JSON (an npm answer nested 513 levels or more was read on
     ebd8ae65, `0.41.0`, at any depth up to 100,000 measured). The Python package answers the same
     (*Changed (Python)*, entries 158 and 159).
-72. **Security fix: an API key no HTTP header can carry is refused** (#316, J103-A3, L11):
-    `chat` throws `BantamError: invalid API key: it must be non-empty printable ASCII (tabs
-    allowed) that does not end in a space or tab; nothing was sent` before the first attempt, the
-    Python package's sentence (*Changed (Python)*, entry 160). On ebd8ae65 an empty key was sent as
-    `Bearer`, a key ending in a space or a tab was sent without it, a Latin-1 key was sent in
-    Latin-1, and a key holding a line feed, a carriage return, a NUL, DEL, U+001F or a character
-    past U+00FF threw `TypeError: Invalid character in header content ["authorization"]`.
+72. **An API key no HTTP header can carry is refused** (#316, L11): `chat` throws
+    `BantamError: invalid API key: it must be non-empty printable ASCII (tabs allowed) that does
+    not end in a space or tab; nothing was sent` before the first attempt, the Python package's
+    sentence (*Changed (Python)*, entry 160).
 73. **The document reader's MIME and XML edges answer as the Python package's** (#316, J103-A4,
     J102-A U5 and U6 (a), (b), (c), (e); measured on e02a96dd, the branch base). A `.mht` / `.eml`
     part's type is read off its `Content-Type` as CPython's `email` (`policy.default`) renders it,
@@ -2009,13 +2184,13 @@ Node v26.13.0, with the same input:
     it. And the reader's seams: `pyInt` is exact past 2**53 (a BigInt), a `<?XML?>` processing
     instruction is refused in expat's words for its case and place, and a missing zip member's
     message is quoted as `KeyError`'s.
-74. **A repo map `files` entry ending in `/` is read as the file** (#316, J103-A4, J102-A U2): the
+74. **A repo map `files` entry ending in `/` is read as the file** (#316, J102-A U2): the
     separator is dropped, as `PurePath` drops it, so `files: ['a.py/']` stats `a.py` and counts its
     size under `unknown-language`, the Python package's answer. On e02a96dd it was stat'ed as
     `a.py/` (`ENOTDIR`, size 0).
 
 Entries 75 and 76 come with the grants config read moving to one reader on both packages (owner
-ruling R5, #316, J103-B2):
+ruling R5, #316):
 
 75. **A grants config path holding a NUL is refused as not a list of paths.** `extra_stores:
     [g<NUL>]` raised `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a
@@ -2027,14 +2202,14 @@ ruling R5, #316, J103-B2):
     <path>: Maximum call stack size exceeded`; it is now `... a nested sequence is outside this
     reader`, as every shallower nesting already was. The reader no longer recurses.
 
-Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-A F5):
+Entry 77 comes with the same store change on both packages (#316, J102-A F5):
 
 77. **A fact file whose `name` is a list or a mapping is malformed.** `name:\n- a\n- b` was read
     and printed as `a,b` (the index line `- [[a,b]] (project) — d`), and a mapping as `[object
     Object]`; it is now `malformed fact file seq.md: name is not a scalar`, thrown where any
     malformed fact file is (`listFacts`, `lint`, `compact`, `recall`) and reported as a skipped file
     where one is (`save`, the hot index, the recall tool), as the Python package does. A scalar `name` is still read.
-78. **The fact codec reads back what it writes** (J103-B6), as the Python package now does (its
+78. **The fact codec reads back what it writes**, as the Python package now does (its
     entries 201-202): a description, link or keyword ending in `---` (the reader took that line's
     end for the closing fence: the file was then refused as `malformed fact file <name>.md: 'type'`,
     or `link---` read back as `link`), and a hand-written key holding a list or mapping below one
@@ -2043,28 +2218,28 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     refused. A lone surrogate escape (`"\ud800"`) at any depth of a hand-written key now reads as
     U+FFFD, as the Python package always read it; it was normalised at the top level and in a
     top-level list only. A `SKILL.md` frontmatter is read as before.
-79. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7), as the
+79. **A refused grants config is said to the user** (owner ruling 2026-12-12), as the
     Python package now says it (its entry 203): the session-start hook, and a prompt in a session
     that has not been told, return one `systemMessage` naming the config file and the reader's
     reason; the prompt still recalls nothing; `bantamkit_status` reports a config refused since
     start. The hooks were silent before, on both packages.
-80. **`FactParseError` is named `FactParseError`** (J103-BX). Its `name` was the inherited `Error`,
+80. **`FactParseError` is named `FactParseError`**. Its `name` was the inherited `Error`,
     so `String(e)` and a stack began `Error: expected 3 parts from split('---\\n', 2), got 1`; they
     now begin `FactParseError: `, as the Python package names the class. `instanceof` and the
     message are unchanged. (The generated Python class's `name` attribute moved alike.)
 81. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
-    whose `links` is a number or `true`** (J103-BX), as the Python package (its entry 204):
+    whose `links` is a number or `true`**, as the Python package (its entry 204):
     `description:\n- a\n- b` was printed as `a,b` and a mapping as `[object Object]`, `type:
     [project]` passed `lint`, and `links: 5` threw a `TypeError` out of every read and `save`. Now
     `malformed fact file <file>: description is not a scalar` (`type is not a scalar`, `links is not
     a list`).
-82. **A fact is not written when its frontmatter would not read back** (J103-BX), as the Python
+82. **A fact is not written when its frontmatter would not read back**, as the Python
     package (its entry 205): `formatFact` refuses `{}` at any depth, a list or mapping inside a key
     the store owns, and a root key that is an array index, each in a `cannot emit ...` sentence. Each
     was written, then refused by every read.
-83. **Reply-native is sent beside a refused grants config's notice** (J103-BX), as the Python
+83. **Reply-native is sent beside a refused grants config's notice**, as the Python
     package (its entry 206): it was recorded as sent and never printed.
-84. **The grants config reader refuses what it misread** (J103-BX), as the Python package (its entry
+84. **The grants config reader refuses what it misread**, as the Python package (its entry
     207): an unsupported double-quoted escape, an anchor, alias or tag opening a value or item, a
     nested sequence item and a `-` before a no-break space, each read as a path before.
 
@@ -2089,12 +2264,12 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     where it said `<kind> asset not found: <path>`. `assetsRoot()` is still a string (JS has no path
     type; ruled Q3b).
 92. **`loadTool` over a manifest without a key, or that is not an object, throws as the Python
-    package does** (#316 G11 A2, J103-D3). It returned a tool whose fields were `undefined`; it now
+    package does** (#316 G11 A2). It returned a tool whose fields were `undefined`; it now
     throws `KeyError: 'name'` (or `'description'`, `'parameters'`), `TypeError: list indices must be
     integers or slices, not str` for a list, `TypeError: string indices must be integers, not
     'str'` for a string, and `TypeError: '<type>' object is not subscriptable` for `null` or a
     number (`NoneType`, `int`, `float`, `bool`).
-93. **A JSON asset is read as CPython's `json` reads it** (#316 G11 A3, J103-D3). `NaN`,
+93. **A JSON asset is read as CPython's `json` reads it** (#316 G11 A3). `NaN`,
     `Infinity` and `-Infinity` are read (they were a `SyntaxError`); an integer past 2**53 is the
     exact `BigInt` (it was rounded: `12345678901234567890` read `12345678901234567000`); a
     malformed asset still throws a `SyntaxError`, now with CPython's sentence (`Unexpected UTF-8 BOM
@@ -2120,8 +2295,8 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     point 1114112` (`has a malformed \U escape`). A contract both packages refused before may now
     name an earlier line. A key and a plain value are stripped of spaces only (a trailing no-break
     space is kept, as YAML keeps it).
-95. **`loadContract(name)` builds the path as the Python package does** (#316 G11, J103-D4; the
-    asset loaders' A1 mechanism, J103-D3). `loadContract('nothere/../default')` read the pack's
+95. **`loadContract(name)` builds the path as the Python package does** (#316 G11; the
+    asset loaders' A1 mechanism). `loadContract('nothere/../default')` read the pack's
     `contracts/default.yaml` (`path.join` dropped `nothere/..`) and now throws `AssetNotFound:
     contract asset not found: <pack>/contracts/nothere/../default.yaml`, the OS refusing the
     missing directory; `loadContract('/nonexistent/x')` named `<pack>/contracts/nonexistent/x.yaml`
@@ -2132,7 +2307,7 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     `contract template 'parse_error' wants field 'nope'` and `contract template 'parse_error' has
     an unmatched '{'` (the key read); a lone `}`, which was printed (`got } D`), is refused
     `contract template 'parse_error' has an unmatched '}'`.
-97. **A non-string detail is spelled as Python's `str()`** (#316 G11 C7, J103-D5).
+97. **A non-string detail is spelled as Python's `str()`** (#316 G11 C7).
     `documentError(null)` answered `error: null` and now `error: None`; `true` `True`; `['a', 1]`
     `a,1` and now `['a', 1]`; `{a: 1}` `[object Object]` and now `{'a': 1}`. The same in
     `parseErrorMessage`, `toolFailed`, `documentPage`, `documentOffsetPastEnd`,
@@ -2140,7 +2315,7 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     `documentManifest` lines. A number is the JSON number (`2.0` is `2`: JS holds no float `2.0`,
     a difference the platform forces).
 98. **A record missing a key, or holding a value Python cannot use, throws as Python raises**
-    (#316 G11 C8, J103-D5). `documentManifest` printed a default where Python raised: an omission
+    (#316 G11 C8). `documentManifest` printed a default where Python raised: an omission
     without `size` printed `0 bytes` and now throws `KeyError: 'size'` (without `where` / `what`
     the same, `'where'` / `'what'`); an `unread-page` omission with `show_ops: 'x'` printed `ran
     NaN ... operator(s)` and now throws `ValueError: invalid literal for int() with base 10:
@@ -2153,18 +2328,16 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     whose `name` is the builtin class's (`KeyError`, `TypeError`, `ValueError`, `IndexError`,
     `AttributeError`, `OverflowError`) and whose `message` is CPython's text.
 99. **The contract module gains nine of the sentences only the Python package rendered** (#316
-    G11, J103-D5, J102-C row 17): `schemaInstruction`, `critiqueFeedback`, `jsonAnswerRetry`,
+    G11, J102-C row 17): `schemaInstruction`, `critiqueFeedback`, `jsonAnswerRetry`,
     `loopNote`, `loopWarn`, `documentUnknown`, `documentPaste`, `toolArguments` and
     `toolArgumentTypes` in `dist/contract.js`, with `fillTemplate`, each answering as
     `bantamkit.contract` answers. They are module-internal: the package's `exports` map and
     `index.ts` do not name them (they are not the agent API). `render_evidence` is not ported
     yet (it reads the Python `Message` dataclass; job G).
-100. **`extractJson` with no JSON in the text throws an error named `ValueError`** (#316 G11 C10,
-    J103-D6; CPython's builtin name). `extractJson('')` threw `PyValueError: no JSON object found
+100. **`extractJson` with no JSON in the text throws an error named `ValueError`** (#316 G11 C10; CPython's builtin name). `extractJson('')` threw `PyValueError: no JSON object found
     in output` and now `ValueError: no JSON object found in output`; it is still an instance of
     `PyValueError` (a subclass).
-101. **A pattern with incompatible inline flags is refused in CPython 3.12's words** (#316 G11,
-    J103-D6). `{"pattern": "(?au)x"}` was refused `... is not a regular expression: bad inline
+101. **A pattern with incompatible inline flags is refused in CPython 3.12's words** (#316 G11). `{"pattern": "(?au)x"}` was refused `... is not a regular expression: bad inline
     flag: flags 'a', 'u' and 'L' are incompatible` and now `... bad inline flags: flags 'a', 'u'
     and 'L' are incompatible`, as `re` says it.
 102. **A fenced block whose body starts with U+FEFF keeps it** (#316 G11, J103-D6; `str.strip`
@@ -2226,14 +2399,14 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     `schemaError('null', {$ref: '#'})` threw `RangeError: Maximum call stack size exceeded` and
     now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`, as the Python package does; a schema nested past the stack returns the
     same. Any other `RangeError` still escapes.
-108. **`pyWithSuffix` on a path with no name throws CPython's `ValueError`** (#316 G11, J103-DX,
+108. **`pyWithSuffix` on a path with no name throws CPython's `ValueError`** (#316 G11,
     the driver's row 1). `pyWithSuffix('/', '.t')` returned `/` (likewise `''` and `.` as `.`, `//`
     as `//`) and now throws `ValueError: PurePosixPath('/') has an empty name` (a
     `PyBuiltinValueError`), as `PurePath.with_suffix` raises; `winWithSuffix` the same in the
     Windows flavour (`PureWindowsPath('C:/') has an empty name`). No caller in the package passes
     such a path.
 109. **`bantamkit-memory`'s read commands no longer create the store's directories, and a store at
-    the filesystem root is refused in the Python package's sentence** (#316 G11, J103-DX, the
+    the filesystem root is refused in the Python package's sentence** (#316 G11, the
     driver's row 2). `status`, `list`, `lint`, `archived` and `candidates` without `--apply` read a
     store that is not there as empty and make nothing (they made its directories first). A write at
     `/` (`compact --store /`) said `memory store could not be created: /; the directory is not there
@@ -2242,7 +2415,7 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     Python package does: `pyMkdirParents` is CPython's `Path.mkdir(parents=True, exist_ok=True)`,
     one `mkdir` at a time, where Node's recursive `mkdirSync` reported ENOENT in place of EROFS.
 
-300. **A lock that cannot be written refuses the call** (#351, J101-X; the Python package's entry
+300. **A lock that cannot be written refuses the call** (#351; the Python package's entry
      131). When the pid line could not be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry
      51 removed the lock and went on UNLOCKED, landing `ok` when the checkpoint write then
      succeeded, with no protection from a writer that did hold the lock. `clockOut` and `draft` now
@@ -2252,7 +2425,7 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
      left on device: '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not
      permitted: '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with
      `chflags uchg`).
-301. **A checkpoint path that names a directory takes no lock** (#351, J101-X; the Python package's
+301. **A checkpoint path that names a directory takes no lock** (#351; the Python package's
      entry 132). Entry 50 for `..`, `a/..`, an existing directory and a link to one: `clockOut` took
      `<parent>.lock` beside the directory and swept that directory for temps before the read refused
      the path, so a held file of that name made it wait 5 s and answer `checkpoint locked by another
@@ -2261,13 +2434,13 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
      its `already exists` at once. A draft to `a/..` where `a` did not exist wrote its briefs and
      then answered `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers
      `checkpoint a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
-302. **A draft whose lock was taken writes no checkpoint** (#351, J101-X; the Python package's entry
+302. **A draft whose lock was taken writes no checkpoint** (#351; the Python package's entry
      133). `draft` renamed its checkpoint without checking that it still held the lock, so a draft
      frozen past the stale window could land over a job another writer had made meanwhile. It now
      checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
      not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
 320. **A pack JSON asset or a model output nested past 512 levels throws `ValueError`, as the
-    Python package raises it** (#316 G11 A3 / C9, J103-DM; entry 42's refusals, one class).
+    Python package raises it** (#316 G11 A3 / C9; entry 42's refusals, one class).
     `loadToolAsset` threw entry 42's refusal as `SyntaxError` and `extractJson` as an error named
     `PyValueError` (still an `instanceof PyValueError`); both are named `ValueError` now, the
     sentence unchanged. `loadSchema` refuses too, before parsing: `ValueError: schema asset <path>
@@ -2289,5 +2462,5 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
 compiled-build faults and a fourth in the generated shift work (a lambda made in a generator
-expression read its variable unbound under mypyc, J93-PF). Also not listed are answers recorded in `docs/porting.md` that this note
+expression read its variable unbound under mypyc). Also not listed are answers recorded in `docs/porting.md` that this note
 did not re-run. The migration note says which ones those are.

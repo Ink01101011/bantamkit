@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"61e84f859c4b4569d396aae5d5cb5e1a623213128b459c8806e9ed43e5a23873","functions":[
+{"qualname":"compact_child","line":28,"text":null,"name":"compactChild","length":4},
+{"qualname":"_dream_timeout_ms","line":37,"text":null,"name":"dreamTimeoutMs","length":0},
+{"qualname":"bound_ms","line":44,"text":null,"name":"boundMs","length":2},
+{"qualname":"dream_child","line":52,"text":null,"name":"dreamChild","length":2}
+]}

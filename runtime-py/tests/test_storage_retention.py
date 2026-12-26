@@ -14,12 +14,12 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
 import pytest
 
-from bantamkit import shiftwork
 from bantamkit.storage import retention
 from bantamkit.storage.coldindex import ColdIndex
 
@@ -240,12 +240,12 @@ def test_the_hook_log_folds_to_one_row_per_day_and_keeps_newer_lines_as_read(bed
 
 
 def test_an_archive_write_that_fails_deletes_nothing_and_is_refused(bed, monkeypatch):
-    # J90-3: the archive's write is the `retentionFs` adapter (`retention_fs`), swapped here as
+    # J90-3: the archive's write is `retention_fs`'s `writeArchive`, swapped here as
     # Node's test swaps `retentionFs.writeArchive`; was the module function `_write_archive`.
     def boom(target, data):
         raise OSError("disk full")
 
-    monkeypatch.setattr(retention.retention_fs, "writeArchive", boom)
+    monkeypatch.setitem(retention.retention_fs, "writeArchive", boom)
     before = tree(bed)
     report = _run(bed)
     after = tree(bed)
@@ -316,12 +316,12 @@ def test_a_short_archive_write_renames_nothing_into_place_and_is_refused(tmp_pat
 
 
 def test_an_archive_that_reads_back_wrong_deletes_nothing(bed, monkeypatch):
-    real = retention.retention_fs.writeArchive
+    real = retention.retention_fs["writeArchive"]
 
     def corrupt(target, data):
         real(target, bytes(data) + b" ")
 
-    monkeypatch.setattr(retention.retention_fs, "writeArchive", corrupt)
+    monkeypatch.setitem(retention.retention_fs, "writeArchive", corrupt)
     before = tree(bed)
     report = _run(bed)
     after = tree(bed)
@@ -334,7 +334,7 @@ def test_a_file_written_while_its_job_is_bundled_keeps_the_job_whole(bed, monkey
     """J69-8: a live session that writes a job file between the bundle and the delete. The
     archive no longer holds that file's bytes, so nothing of the job is deleted, the archive
     this run wrote is removed, and the job is refused `changed since bundled`."""
-    real = retention.retention_fs.writeArchive
+    real = retention.retention_fs["writeArchive"]
     note = bed / "a/.shiftwork/notes-closed8/sub/U1.md"
 
     def racing(target, data):
@@ -342,7 +342,7 @@ def test_a_file_written_while_its_job_is_bundled_keeps_the_job_whole(bed, monkey
         if os.path.basename(target) == "closed8.json.gz":
             note.write_bytes(note.read_bytes() + b"written by a live session\n")
 
-    monkeypatch.setattr(retention.retention_fs, "writeArchive", racing)
+    monkeypatch.setitem(retention.retention_fs, "writeArchive", racing)
     report = _run(bed)
     after = tree(bed)
     for rel in ARCHIVED_AWAY - {"a/.shiftwork/checkpoint.json"}:
@@ -360,7 +360,7 @@ def test_a_file_written_while_its_job_is_bundled_keeps_the_job_whole(bed, monkey
 def test_the_archive_reaches_the_disk_before_any_original_is_deleted(bed, monkeypatch):
     """J69-8: a read-back is served from the page cache, so the archive is fsynced (and its
     directory, on POSIX) BEFORE the first original is unlinked."""
-    from bantamkit._generated import _ts2py_adapters as adapters
+    from bantamkit._generated import _crabpot_adapters as adapters
 
     events: list[str] = []
     real_fsync, real_unlink = adapters._uv_fsync, os.unlink
@@ -458,11 +458,10 @@ def test_the_spawned_child_runs_detached_against_the_given_home(bed):
 
 def test_compact_prunes_names_whose_file_is_gone_and_search_finds_archived_lines(bed):
     _run(bed)
-    hits = shiftwork.status(str(bed / "a/.shiftwork/checkpoint-open.json"), search="release notes")
-    assert hits["search"] == [
+    open_job = str(bed / "a/.shiftwork/checkpoint-open.json")
+    assert retention.search_archived(open_job, "release notes", str(bed / "home")) == [
         {"job": "closed8", "file": ".shiftwork/briefs-closed8/U1.md", "line": 1},
     ]
-    assert "search" not in shiftwork.status(str(bed / "a/.shiftwork/checkpoint-open.json"))
     cold = retention.shiftwork_cold(bed / "home", bed / "a")
     assert sorted(cold.docs()) == [
         "checkpoint",
@@ -582,6 +581,32 @@ def test_an_audit_that_raises_anything_costs_neither_the_exit_nor_the_sweep(tmp_
     assert state["ran_at"] == NOW and "report" in state and "error" not in state
 
 
+def test_the_child_runs_the_audit_then_the_miner_and_an_audit_that_raises_skips_it(
+    tmp_path, monkeypatch
+):
+    from bantamkit import skillmine, skillreport
+
+    monkeypatch.setenv(retention.RETENTION_ENV, "off")
+    monkeypatch.setenv(retention.SKILL_AUDIT_ENV, "on")
+    ran = []
+    for name, broken in (("one", False), ("two", True)):
+        home, root = tmp_path / name / "home", tmp_path / name / "root"
+        (home / ".bantamkit").mkdir(parents=True)
+        root.mkdir()
+
+        def audit(*got, broken=broken):
+            ran.append(("audit", *got))
+            if broken:
+                raise KeyError("audit broke")
+
+        monkeypatch.setattr(skillreport, "daily", audit)
+        monkeypatch.setattr(skillmine, "daily", lambda *got: ran.append(("miner", *got)))
+        assert retention.child_main([str(root), str(home)], now=NOW) == 0
+    one = (str(tmp_path / "one/home"), str(tmp_path / "one/root"), NOW)
+    two = (str(tmp_path / "two/home"), str(tmp_path / "two/root"), NOW)
+    assert ran == [("audit", *one), ("miner", *one), ("audit", *two)]
+
+
 def test_a_run_removes_the_stale_temps_a_killed_run_left_and_nothing_else(tmp_path, monkeypatch):
     """J90-3F: a writer killed between a temp's write and its rename left `<file>.<pid>.tmp` forever
     (red on 2cca2564). A run removes the archive and state temps it owns once older than the
@@ -594,20 +619,43 @@ def test_a_run_removes_the_stale_temps_a_killed_run_left_and_nothing_else(tmp_pa
     (home / ".bantamkit").mkdir(parents=True)
     old = time.time() - 3600
     for d, name, stale in (
-        (arch, "a.json.gz.4242.tmp", True),
-        (arch, "b.json.gz.4243.tmp", False),
-        (arch, "notes.md.4242.tmp", True),
+        (arch, "a.json.gz.2000004242.tmp", True),
+        (arch, "b.json.gz.2000004243.tmp", False),
+        (arch, "notes.md.2000004242.tmp", True),
         (arch, "c.json.gz.tmp", True),
-        (home / ".bantamkit", "retention.json.77.tmp", True),
-        (home / ".bantamkit", "retention.json.78.tmp", False),
+        (home / ".bantamkit", "retention.json.2000000077.tmp", True),
+        (home / ".bantamkit", "retention.json.2000000078.tmp", False),
     ):
         (d / name).write_bytes(b"partial")
         if stale:
             os.utime(d / name, (old, old))
     report = retention.run_retention(home, [root], NOW)
     assert report["deleted"] == [
-        str(home / ".bantamkit" / "retention.json.77.tmp"),
-        str(arch / "a.json.gz.4242.tmp"),
+        str(home / ".bantamkit" / "retention.json.2000000077.tmp"),
+        str(arch / "a.json.gz.2000004242.tmp"),
     ]
-    assert sorted(os.listdir(arch)) == ["b.json.gz.4243.tmp", "c.json.gz.tmp", "notes.md.4242.tmp"]
-    assert sorted(os.listdir(home / ".bantamkit")) == ["retention.json.78.tmp"]
+    assert sorted(os.listdir(arch)) == [
+        "b.json.gz.2000004243.tmp",
+        "c.json.gz.tmp",
+        "notes.md.2000004242.tmp",
+    ]
+    assert sorted(os.listdir(home / ".bantamkit")) == ["retention.json.2000000078.tmp"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a directory link needs a privilege there")
+def test_jobs_go_into_no_archive_that_is_a_link(bed):
+    out = bed / "out"
+    out.mkdir()
+    archive = bed / "a" / ".shiftwork" / "archive"
+    shutil.rmtree(archive)
+    archive.symlink_to(out)
+    stale = out / ".x.json.gz.aaaaaaaaaaaa.tmp"
+    stale.touch()
+    os.utime(stale, (1, 1))
+    before = tree(bed)
+    report = _run(bed)
+    after = tree(bed)
+    assert {rel: after[rel] for rel in ARCHIVED_AWAY} == {rel: before[rel] for rel in ARCHIVED_AWAY}
+    assert list(out.iterdir()) == [stale]
+    refused = {"path": str(archive), "reason": "archive is a link"}
+    assert refused in report["refused"]

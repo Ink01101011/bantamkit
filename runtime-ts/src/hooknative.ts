@@ -24,6 +24,7 @@ import * as path from 'node:path';
 import { DURABLE_TYPES, MemoryStore, pyEqualValue, pyText } from './memory/store.js';
 import type { Fact } from './memory/store.js';
 import { message } from './hookmessage.js';
+import { pyRealpath } from './memory/pyfs.js';
 import { UsageLedger } from './memory/usage.js';
 
 /**
@@ -48,6 +49,28 @@ export function realDir(p: string): string {
   } catch {
     return path.resolve(p);
   }
+}
+
+/**
+ * The realpath of a path that may not exist (J74-4), for the native-mirror check: `os.path.realpath`,
+ * which `pyRealpath` is on both runtimes.
+ *
+ * NOT `realDir`, measured twice on one bed: (1) for a path whose tail does not exist it falls back to
+ * `path.resolve` and keeps every link in the prefix (`/tmp` stays `/tmp` on macOS), so an Edit of a
+ * missing file under a linked native directory was `not-native`; (2) on a case-insensitive volume it
+ * answers the ON-DISK spelling, so `HOST/memory/x.md` was mirrored where CPython's realpath, which
+ * never changes case, said `not-native`. Windows keeps `realDir` (owner ruling 2026-12-05).
+ */
+export function nativeRealpath(filename: string): string {
+  return path.sep === '\\' ? realDir(filename) : pyRealpath(filename);
+}
+
+/**
+ * Whether SessionStart's project store is the profile store: a realpath of each, compared (owner
+ * ruling G7-1, 2026-12-10), so a store reached through a link is the store it links to.
+ */
+export function sameStore(store: string, profile: string): boolean {
+  return nativeRealpath(store) === nativeRealpath(profile);
 }
 
 // ------------------------------------- the host's auto-memory directory, and A's export
@@ -126,7 +149,7 @@ export interface NativeMemory {
   tried: string[];
 }
 
-// `fs.constants.R_OK` (4 on every OS Node runs on, as `access(2)` defines it), spelled out: ts2py
+// `fs.constants.R_OK` (4 on every OS Node runs on, as `access(2)` defines it), spelled out: crabpot
 // reads no `fs.constants` (`touch/repo.ts` spells `X_OK` the same way).
 const R_OK = 4;
 

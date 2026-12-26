@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/Ink01101011/bantamkit/main/docs/images/bantamkit-logo.png" alt="bantamkit logo: a rooster" width="180"></p>
+
 # bantamkit — memory MCP server for Claude Code, Cursor, VS Code Copilot and Claude Desktop (Python)
 
 [![npm version](https://img.shields.io/npm/v/bantamkit-mcp?logo=npm&label=npm)](https://www.npmjs.com/package/bantamkit-mcp)
@@ -7,6 +9,9 @@
 [![License: MIT](https://img.shields.io/github/license/Ink01101011/bantamkit)](https://github.com/Ink01101011/bantamkit/blob/main/LICENSE)
 [![npm downloads](https://img.shields.io/npm/dm/bantamkit-mcp?label=npm%20downloads)](https://npm-stat.com/charts.html?package=bantamkit-mcp)
 [![PyPI downloads](https://img.shields.io/pypi/dm/bantamkit?label=PyPI%20downloads)](https://pypistats.org/packages/bantamkit)
+
+Coding agents forget everything when the session ends, so you explain the same preferences,
+decisions and fixes every time.
 
 **Give your coding agent a memory that outlasts the session.** bantamkit is a Python MCP server:
 the agent saves what is worth keeping — a preference you stated, a decision, the fix that worked
@@ -18,6 +23,11 @@ with `pip install "bantamkit[mcp]"`; after one install it starts **offline**.
 server in pure Node is on npm as [`bantamkit-mcp`](https://www.npmjs.com/package/bantamkit-mcp);
 it is named where the two differ, but its own install, update and CLI commands live on its page;
 run them here and you get nothing.
+
+<p align="center"><img src="https://raw.githubusercontent.com/Ink01101011/bantamkit/main/docs/images/bantamkit-hero.png" alt="Session 1: you say &quot;use pnpm&quot; and the agent calls memory_save. Session 2: the agent calls memory_recall and uses pnpm without asking. In between, the bantamkit MCP server keeps plain Markdown facts in three layers: project (.bantamkit/memory), granted (other stores, read-only) and profile (~/.bantamkit/memory). It works in Claude Code, Claude Desktop, Cursor, VS Code Copilot and any stdio MCP client." width="800"></p>
+
+In the picture: you say "use pnpm" once, the agent stores it with `memory_save`, and in the next
+session `memory_recall` brings it back, so the agent uses pnpm without asking.
 
 ## 🚀 Quick start
 
@@ -32,35 +42,14 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 
 ## ✨ What you get
 
-- **Memory that persists.** Facts are plain Markdown files under `.bantamkit/memory`, deduped
-  and held to a byte budget. `memory_save` and `memory_recall` do the work; `memory_compact` and
-  `memory_dream` keep the store tidy.
-- **Layered by default.** Recall reads the project store, any stores you grant in
-  `.bantamkit/config.yaml`, and your profile store `~/.bantamkit/memory`. Saves go to the
-  project store.
-- **One command per host.** `--install` writes the entry for Claude Code, Claude Desktop, Cursor
-  or VS Code Copilot, backs up any file it edits, and never prompts.
-- **Offline after one install.** `--install` records the venv's console script by absolute path,
-  so no launch needs the network or your shell's PATH.
-- **Claude Code hooks, if you want them.** `--install-hooks` puts the memory index in front of
-  each new session, surfaces matching facts on each prompt, and nudges a save at the end of a
-  long session that saved nothing
-  ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
-- **More than memory.** JSON Schema validation, a token ledger read off the host's transcripts,
-  a skill-catalogue audit, and shift-work tools that plan and hand off multi-step jobs —
-  [the sixteen tools](#-what-it-serves).
-- **Same answers as the Node server.** The two share a memory store on disk, and every surface
-  is compared between both runtimes by a conformance suite (`node tools/conformance/run.mjs
-  --all` in the repository), so install whichever your host makes easy. Much of this package's
-  core (the memory store, recall, the storage layer, the fact-file codec, the event log, the token
-  ledger, the work planner) is compiled from the Node server's TypeScript by a Rust compiler in
-  the repository and shipped as Python under `bantamkit/_generated/`: `pip install` needs no Rust
-  and no C compiler, and the public Python API is unchanged. On macOS (Apple silicon) and glibc
-  Linux (x86_64, aarch64), CPython 3.11–3.14, pip picks a wheel whose generated modules are also
-  compiled with mypyc (faster, same answers); everywhere else, Windows included, it installs the
-  pure-Python wheel. `build_identity`'s `compiled` field says which one runs.
-- **A Python library for small models, too.** `import bantamkit` lifts small-model agents
-  (~1B–8B, any OpenAI-compatible endpoint) — see [Module API](#-module-api).
+- **Memory that persists:** facts are plain Markdown files you can read and edit.
+- **Layered recall:** the project store, the stores you grant, and your own profile store.
+- **One command per host:** `--install` sets up Claude Code, Claude Desktop, Cursor or VS Code Copilot.
+- **Offline after one install:** no launch needs the network or your shell's PATH.
+- **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
+
+There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+[under the hood](#-under-the-hood).
 
 ## 📑 Contents
 
@@ -78,12 +67,13 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 | [Configuration](#-configuration) | Every flag and variable, with its default |
 | [Update](#-update) | `--update`, pipx, uv, then restart |
 | [Troubleshooting](#-troubleshooting) | Timeouts, refusals, the wrong store |
-| [What it serves](#-what-it-serves) | 16 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
 | [Requirements](#-requirements) | Python and dependencies |
 | [The asset pack](#-the-asset-pack) | `--assets-root`, `BANTAMKIT_ASSETS` |
-| [The operator CLI: `bantamkit-memory`](#-the-operator-cli-bantamkit-memory) | status, lint, compact, archived, archive, restore |
+| [The operator CLI: `bantamkit-memory`](#-the-operator-cli-bantamkit-memory) | status, list, lint, compact, candidates, merge, archived, archive, restore |
 | [Where the Python and Node servers differ](#-where-the-python-and-node-servers-differ) | One store; pdf/.doc/.rtf, CLI name, `build_id`, YAML only PyYAML reads |
-| [Module API](#-module-api) | `import bantamkit`: the library half, measured from the wheel |
+| [Module API](#-module-api) | `import bantamkit`: the library half |
+| [Under the hood](#-under-the-hood) | The store, the hooks, the generated modules, the wheels |
 | [Development](#-development) | Clone, test, lint, conformance |
 | [Documentation](#-documentation) | The full docs on GitHub |
 
@@ -139,6 +129,10 @@ No venv to keep, but offline it works **only while pipx's cache lasts**: with th
 exited 1 on a cold pipx home and 0 after one online run
 ([measured](https://github.com/Ink01101011/bantamkit/blob/main/docs/install.md#pipx-run-launches-online-and-is-offline-only-while-pipxs-cache-lasts)).
 For Claude Code: `claude mcp add bantamkit -s user -- pipx run --spec "bantamkit[mcp]" bantamkit-mcp`.
+
+**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run this release there. If something fails, open an
+[issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
 
 ## 🔌 Connect it to a host
 
@@ -254,7 +248,7 @@ Flags go in the entry's `args`; environment variables in its `env` block (or
 | `--k K` | Default recall budget | `3` | `"--k", "5"` |
 | `--index-budget BYTES` | Memory index byte budget | `24000` | `"--index-budget", "32000"` |
 | `BANTAMKIT_EVENT_LOG` | Logs tool outcomes as JSONL | off; `on` → `<store>/events/mcp.jsonl`; other values are a path | `"env": {"BANTAMKIT_EVENT_LOG": "on"}` |
-| `BANTAMKIT_SKILL_AUTO` | Skills from experience (#206): lets the daily run install a skill it mined, make low-risk edits to installed skills and promote a much-used one to a native link on its own. Off, the same work waits for you as proposals in the `skill_propose` prompt | **off** in 0.37.0; `on` (or `1`/`true`/`yes`) opts in | `"env": {"BANTAMKIT_SKILL_AUTO": "on"}` |
+| `BANTAMKIT_SKILL_AUTO` | Skills from experience (#206): lets the daily run install a skill it mined from your own sessions, make low-risk edits to installed skills and promote a much-used one to a native link on its own. Off, the same work waits for you as proposals in the `skill_propose` prompt | **off**; `on` (or `1`/`true`/`yes`) opts in | `"env": {"BANTAMKIT_SKILL_AUTO": "on"}` |
 | `BANTAMKIT_SKILL_TRIGGERS` | Skills from experience (#301): lets recall append one `[skill]` line when a trigger phrase mined from your own past prompts appears in the prompt; the top hits are unchanged | **off**; `on` (or `1`/`true`/`yes`) turns it on | `"env": {"BANTAMKIT_SKILL_TRIGGERS": "on"}` |
 | `BANTAMKIT_ASSETS` | Your own asset pack (skills, rubrics, schemas) | the pack inside the package | `"env": {"BANTAMKIT_ASSETS": "/abs/my-assets"}` |
 | `BANTAMKIT_HOST_LOG_ROOT` | Where `--mcp-report` finds the host's MCP logs | macOS `~/Library/Caches/claude-cli-nodejs`; elsewhere unset | `BANTAMKIT_HOST_LOG_ROOT=/abs/logs bantamkit-mcp --mcp-report` |
@@ -305,7 +299,7 @@ you**; a new version with an old `build_id` means an old process.
 
 ## 🧰 What it serves
 
-It serves 16 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
+It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`):
 
 | Tool | What it does |
@@ -317,23 +311,28 @@ It serves 16 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_
 | `memory_queries` | list the facts that have no likely-prompt queries yet, and store the queries written for them; recall matches a prompt against them |
 | `validate_json` | validate a document against a JSON Schema |
 | `skill_audit` | audit a skill catalogue for findings |
-| `shiftwork_clock_in` | open a unit of work and get its brief |
-| `shiftwork_clock_out` | close a unit with status and accounting |
-| `shiftwork_status` | read-only progress summary of a checkpoint |
-| `shiftwork_plan` | read-only: which units of a checkpoint its `depends_on` graph permits to run at once. Never moves the cursor |
 | `work_plan` | turn any `{id, depends_on, priority}` graph into the batches that may run in parallel, plus the widest fan-out |
-| `shiftwork_draft` | turn settled tickets into a new job: a schema-valid checkpoint plus one brief file per ticket, before the first clock-in |
+| `workflow_draft` | open a job from units, or convert a Shiftwork checkpoint; a dry run unless `write: true` |
+| `workflow_plan` | read-only: what is ready, held, running or asked |
+| `workflow_next` | delete left-over paths, start units and give each its brief |
+| `workflow_complete` | record how a run ended, with follow-ups, lessons and usage |
+| `workflow_status` | read-only: one job, or all jobs of a repository; searches archived jobs |
+| `workflow_change` | every other change to a job, one `op` per call |
 | `token_ledger` | what a session cost, read off the host's transcripts |
 | `bantamkit_status` | is bantamkit working, and which build: version, `build_id`, store health against its budget |
 | `build_identity` | report the fingerprint of the source on disk, not the executing code — useful when a machine carries two installs under one name |
+
+The six `workflow_*` tools run a job of many agents from one file; [docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md) is the guide.
+The five `shiftwork_*` names they replace are still listed in 1.0.x, which makes the 22: each writes nothing and
+answers with the new name. They are removed in 1.1.0.
 
 The document reader `bantamkit_read` is no longer served; it stays in the library as
 `bantamkit.docread`.
 
 ## 📋 Requirements
 
-Python 3.11 or newer. Three runtime dependencies — `httpx`, `jsonschema`, `pyyaml` — plus `mcp`
-under the `[mcp]` extra.
+Python 3.11 or newer. Four runtime dependencies — `httpx`, `jsonschema`, `pyyaml` and
+`crabpot-runtime` (what the generated modules run on) — plus `mcp` under the `[mcp]` extra.
 
 ## 📦 The asset pack
 
@@ -354,11 +353,15 @@ bantamkit-memory compact    # archive the stalest facts
 bantamkit-memory archived   # list what compaction has moved out
 bantamkit-memory archive <name>
 bantamkit-memory restore <name>
+bantamkit-memory list       # one line per live fact; filter with --type, --outcome, --status
+bantamkit-memory candidates # facts that look finished; --apply archives them
+bantamkit-memory merge --names <a> <b> --name <new> --type <type> --description <text> --body <text>
 ```
 
 `python -m bantamkit.memory …` runs the same CLI when the script is not on `PATH`.
 
-`archive` moves a fact out without deleting it; `restore` brings it back by name.
+`archive` moves a fact out without deleting it; `restore` brings it back by name. `merge` turns the
+named facts into one new fact and archives the originals; it is a dry run unless you add `--apply`.
 Full reference: [docs/memory.md → The operator CLI](https://github.com/Ink01101011/bantamkit/blob/main/docs/memory.md#the-operator-cli).
 
 ## 🔀 Where the Python and Node servers differ
@@ -383,11 +386,8 @@ a conformance case compares their answers. Three differences are deliberate, eac
 The package is a server first, but it is importable too: `import bantamkit` is a supported call,
 and the names behind it are part of what is published.
 
-Everything in this section was measured against the **wheel**, not the source tree: a
-`bantamkit-0.35.9-py3-none-any.whl` built from this tree with `pip wheel --no-deps
---no-build-isolation`, installed into a throwaway venv, and imported from a working directory
-outside the checkout (2026-10-15). A name that only exists in `src/` is not API; this
-is what an importer gets.
+The table below is what `import bantamkit` gives you. A name that only exists in a submodule is not
+API.
 
 **There is no `exports` map in Python, so nothing is sealed.** Every module in the wheel is
 deep-importable — `from bantamkit.mcpserver import main` resolves, and so does
@@ -396,12 +396,8 @@ declares a single `.` entry point and refuses every deep import with
 `ERR_PACKAGE_PATH_NOT_EXPORTED`. Only the names below are *intended* as API; the rest are
 reachable because Python has no way to say otherwise.
 
-**`import bantamkit` binds 51 names, of which 30 are values.** The other 21 are submodules bound
-as a side effect of the package's own imports (`agent`, `assets`, `budget`, `client`, `contract`,
-`critique`, `docmanifest`, `docread`, `evalrun`, `filegraph`, `loopguard`, `memory`, `pdfread`,
-`profile`, `replynative`, `skillfile`, `skillinstall`, `skillmine`, `storage`, `textutil`,
-`touch`). There is no `__all__`, so `from bantamkit import *` takes all 51. (Recounted for #333
-off a 0.40.0 wheel built from this tree; the 0.35.9 wheel above bound 45, 15 of them submodules.)
+Submodules are also bound as a side effect of the package's own imports; they are not part of the
+list. There is no `__all__`, so `from bantamkit import *` takes them too.
 
 | Module behind it | What it is | Names |
 | --- | --- | --- |
@@ -414,15 +410,11 @@ off a 0.40.0 wheel built from this tree; the 0.35.9 wheel above bound 45, 15 of 
 | `bantamkit.loopguard` | the repetition cut-off | `LoopGuard` |
 | `bantamkit.filegraph` | the file-access graph | `FileAccessGraph` |
 | `bantamkit.memory` | the memory store | `Memory`, `MemoryStore` |
-| **9 modules** | | **30 values, no `__all__`** |
 
-**This is not the npm package's export surface.** Both runtimes serve the same sixteen MCP
-tools, but what each one exports *to an importer* is a different product: here it is the
-agent/critique/eval library above; there it is the memory store, the asset pack, the event log,
-the shift-work tools and a set of CPython-semantics shims — 141 values behind one entry point. Of
-these 30 names exactly **three** are spelled the same on the npm side (`BantamError`, `Memory`,
-`MemoryStore`), and a spelling is not a promise about behaviour. A parity claim about the MCP
-tools is not a parity claim about these.
+**This is not the npm package's export surface.** Both runtimes serve the same 22 MCP tools, but
+what each one exports *to an importer* differs: npm also exports the memory store's file
+functions, the asset pack and the event log. A name spelled the same on both sides is no promise
+about behaviour, and a parity claim about the MCP tools is not a parity claim about these.
 
 **A worked start.** Copy-paste examples:
 [`examples/`](https://github.com/Ink01101011/bantamkit/tree/main/examples).
@@ -457,21 +449,38 @@ print(result.output, result.usage.total)
 Which options are worth attaching, measured over 528 runs per model:
 [docs/usage.md → Recommended defaults](https://github.com/Ink01101011/bantamkit/blob/main/docs/usage.md#recommended-defaults).
 
-**Rerun the numbers.** Against the published wheel, in a throwaway venv:
+## 🧱 Under the hood
 
-```bash
-python -m venv /tmp/bk && /tmp/bk/bin/pip install bantamkit
-/tmp/bk/bin/python -c "import bantamkit; print(len([n for n in dir(bantamkit) if not n.startswith('_')]))"
-```
-
-It prints `45`. The 30 values alone, without the submodules:
-
-```bash
-/tmp/bk/bin/python -c "import bantamkit, types; print(sorted(n for n in dir(bantamkit) if not n.startswith('_') and not isinstance(getattr(bantamkit, n), types.ModuleType)))"
-```
-
-Both numbers move whenever `src/bantamkit/__init__.py` does, which is why they are quoted with
-the command that prints them rather than kept in prose.
+- **The store.** Facts live under `.bantamkit/memory`, deduped and held to a byte budget.
+  `memory_save` and `memory_recall` do the work; `memory_compact` and `memory_dream` keep the store
+  tidy.
+- **The layers.** Recall reads the project store, any stores you grant in `.bantamkit/config.yaml`,
+  and your profile store `~/.bantamkit/memory`. Saves go to the project store.
+- **The installer.** `--install` backs up any file it edits and never prompts.
+- **The hooks.** `--install-hooks` puts the memory index in front of each new session, surfaces
+  matching facts on each prompt, mirrors each fact Claude Code writes into its own auto-memory into
+  the project store (one way, new writes only), and nudges a save at the end of a long session that
+  saved nothing ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
+- **More than memory.** JSON Schema validation, a token ledger read off the host's transcripts, a
+  skill-catalogue audit, and workflow tools that plan and hand off multi-step jobs. The rules of a
+  job come from [ex-workflow](https://github.com/Ink01101011/ex-workflow)
+  ([docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md)).
+- **Offline.** `--install` records the venv's console script by absolute path.
+- **Same answers as the Node server.** The two share a memory store on disk, and every surface is
+  compared between both runtimes by a conformance suite (`node tools/conformance/run.mjs --all` in
+  the repository), so install whichever your host makes easy.
+- **One source.** Much of this package's core (the memory store, recall, the storage layer, the
+  fact-file codec, the event log, the token ledger, the work planner, the workflow jobs) is compiled
+  from the Node server's TypeScript by [crabpot](https://github.com/Ink01101011/crabpot), a Rust
+  compiler in its own repository, and shipped as Python under `bantamkit/_generated/`. It runs on
+  the `crabpot-runtime` package. `pip install` needs no Rust and no C compiler, and the public
+  Python API is unchanged.
+- **Two kinds of wheel.** On macOS (Apple silicon) and glibc Linux (x86_64, aarch64), CPython
+  3.11–3.14, pip picks a wheel in which most generated modules are also compiled with mypyc (faster,
+  same answers; the workflow tools stay interpreted). Everywhere else, Windows included, it installs
+  the pure-Python wheel. `build_identity`'s `compiled` field says which one runs.
+- **A Python library for small models, too.** `import bantamkit` lifts small-model agents
+  (~1B–8B, any OpenAI-compatible endpoint) — see [Module API](#-module-api).
 
 ## 🧪 Development
 

@@ -43,8 +43,8 @@ function plantTemps(dir, list) {
   }
 }
 const COLD_TEMPS = [
-  ['shard-03.json.4242.tmp', 'old'], ['seg-000009.json.17.tmp', 'old'], ['manifest.json.4243.tmp', 'fresh'],
-  ['notes.txt.4242.tmp', 'old'], ['shard-03.json.x1.tmp', 'old'], ['shard-03.json.tmp', 'old'],
+  ['shard-03.json.2000004242.tmp', 'old'], ['seg-000009.json.2000000017.tmp', 'old'], ['manifest.json.2000004243.tmp', 'fresh'],
+  ['notes.txt.2000004242.tmp', 'old'], ['shard-03.json.x1.tmp', 'old'], ['shard-03.json.tmp', 'old'],
   ['manifest.json.99.tmp', 'olddir'],
 ];
 
@@ -148,8 +148,8 @@ async function index(runtimeTs, d) {
     const head = basename(hi.path);
     const sha = head.slice(0, -5);
     plantTemps(dir, [
-      [`${head}.31.tmp`, 'old'], [`${sha}.postings-00.json.32.tmp`, 'old'], [`${head}.33.tmp`, 'fresh'],
-      ['0000000000000000.json.34.tmp', 'old'], [`${sha}.txt.35.tmp`, 'old'],
+      [`${head}.2000000031.tmp`, 'old'], [`${sha}.postings-00.json.2000000032.tmp`, 'old'], [`${head}.2000000033.tmp`, 'fresh'],
+      ['0000000000000000.json.2000000034.tmp', 'old'], [`${sha}.txt.2000000035.tmp`, 'old'],
     ]);
     writeFileSync(join(root, 'facts', 'gamma.md'), FACT('gamma', 'gamma word'), 'utf8');
     const again = new h.HotIndex(root, 'facts', home);
@@ -229,7 +229,7 @@ async function index(runtimeTs, d) {
   const named = (link, target) => {
     const p = join(d, 'links', link);
     const real = new h.HotIndex(p, 'facts', join(d, 'links-home')).real;
-    return [real.slice(real.lastIndexOf('/') + 1), h.sha16(p) === h.sha16(join(d, 'links', target))];
+    return [basename(real), h.sha16(p) === h.sha16(join(d, 'links', target))];
   };
   // J90-3: a path BELOW the dangling link, and the live directory spelled in another case (a
   // case-insensitive filesystem resolves it to the spelling on disk; a case-sensitive one has none).
@@ -335,7 +335,7 @@ async function cold(runtimeTs, d) {
   const before = temps();
   ci.addDocs(new Map([['gamma', doc('gamma', 'word three')]]));
   const add = temps();
-  plantTemps(ci.dir, [['seg-000001.json.18.tmp', 'old']]);
+  plantTemps(ci.dir, [['seg-000001.json.2000000018.tmp', 'old']]);
   const compacted = ci.compact();
   out.temps = { before, add, compact: temps(), compacted, query: ci.query(['word']) };
   // J90-P7B: a shard read again is parsed again unless its text is the one last parsed: a rewrite
@@ -433,10 +433,10 @@ async function retention(runtimeTs, d) {
     // nothing else (a fresh one, a name it does not write, no pid).
     [home, root] = bed('temps');
     plantTemps(join(root, '.shiftwork', 'archive'), [
-      ['old.json.gz.4242.tmp', 'old'], ['new.json.gz.4243.tmp', 'fresh'], ['notes.md.4242.tmp', 'old'], ['x.json.gz.12a.tmp', 'old'],
+      ['old.json.gz.2000004242.tmp', 'old'], ['new.json.gz.2000004243.tmp', 'fresh'], ['notes.md.2000004242.tmp', 'old'], ['x.json.gz.12a.tmp', 'old'],
     ]);
     plantTemps(join(home, '.bantamkit'), [
-      ['retention.json.77.tmp', 'old'], ['retention.json.78.tmp', 'fresh'], ['other.json.79.tmp', 'old'],
+      ['retention.json.2000000077.tmp', 'old'], ['retention.json.2000000078.tmp', 'fresh'], ['other.json.2000000079.tmp', 'old'],
     ]);
     const tmpsIn = (x) => readdirSync(x).filter((n) => n.endsWith('.tmp')).sort();
     out.temps = {
@@ -561,9 +561,9 @@ const EMPTY_REPORT = { archived: [], compacted: [], deleted: [], folded: [], ref
 /** J90-3F: the shard `word` hashes to, and the cold `temps` probe's answer. */
 const COLD_WORD_SHARD = '14';
 const COLD_TEMPS_AFTER = {
-  before: ['manifest.json.4243.tmp', 'manifest.json.99.tmp', 'notes.txt.4242.tmp', 'seg-000009.json.17.tmp', 'shard-03.json.4242.tmp', 'shard-03.json.tmp', 'shard-03.json.x1.tmp'],
-  add: ['manifest.json.4243.tmp', 'manifest.json.99.tmp', 'notes.txt.4242.tmp', 'shard-03.json.tmp', 'shard-03.json.x1.tmp'],
-  compact: ['manifest.json.4243.tmp', 'manifest.json.99.tmp', 'notes.txt.4242.tmp', 'shard-03.json.tmp', 'shard-03.json.x1.tmp'],
+  before: ['manifest.json.2000004243.tmp', 'manifest.json.99.tmp', 'notes.txt.2000004242.tmp', 'seg-000009.json.2000000017.tmp', 'shard-03.json.2000004242.tmp', 'shard-03.json.tmp', 'shard-03.json.x1.tmp'],
+  add: ['manifest.json.2000004243.tmp', 'manifest.json.99.tmp', 'notes.txt.2000004242.tmp', 'shard-03.json.tmp', 'shard-03.json.x1.tmp'],
+  compact: ['manifest.json.2000004243.tmp', 'manifest.json.99.tmp', 'notes.txt.2000004242.tmp', 'shard-03.json.tmp', 'shard-03.json.x1.tmp'],
   compacted: '000004',
   query: [['alpha', '000004', 1], ['beta', '000004', 1], ['gamma', '000004', 1]],
 };
@@ -646,7 +646,7 @@ export function j90Cases(section, { py, nd, dirs }) {
     // J90-3F: a persist removes its own index's stale temps, no other index's (red on 2cca2564).
     same('J90-3F a hot index persist removes its own stale temps and nothing else', py.temps, nd.temps);
     lit('J90-3F a hot index persist removes its own stale temps and nothing else', {
-      left: ['0000000000000000.json.34.tmp', '<sha>.json.33.tmp', '<sha>.txt.35.tmp'], names: ['alpha', 'beta', 'gamma'],
+      left: ['0000000000000000.json.2000000034.tmp', '<sha>.json.2000000033.tmp', '<sha>.txt.2000000035.tmp'], names: ['alpha', 'beta', 'gamma'],
     }, py.temps, nd.temps);
     same('J90-P7B a write reuses the second line only when this process wrote that text', py.tail, nd.tail);
     lit('J90-P7B a write reuses the second line only when this process wrote that text', {
@@ -735,9 +735,9 @@ export function j90Cases(section, { py, nd, dirs }) {
     // stale, and reports them deleted (red on 2cca2564 on both sides: every temp stayed).
     same('J90-3F a run removes the stale archive and state temps it owns, and nothing else', P(py.temps), N(nd.temps));
     lit('J90-3F a run removes the stale archive and state temps it owns, and nothing else', {
-      run: { ...EMPTY_REPORT, deleted: ['<dir>/temps/home/.bantamkit/retention.json.77.tmp', '<dir>/temps/root/.shiftwork/archive/old.json.gz.4242.tmp'] },
-      archive: ['new.json.gz.4243.tmp', 'notes.md.4242.tmp', 'x.json.gz.12a.tmp'],
-      state: ['other.json.79.tmp', 'retention.json.78.tmp'],
+      run: { ...EMPTY_REPORT, deleted: ['<dir>/temps/home/.bantamkit/retention.json.2000000077.tmp', '<dir>/temps/root/.shiftwork/archive/old.json.gz.2000004242.tmp'] },
+      archive: ['new.json.gz.2000004243.tmp', 'notes.md.2000004242.tmp', 'x.json.gz.12a.tmp'],
+      state: ['other.json.2000000079.tmp', 'retention.json.2000000078.tmp'],
     }, P(py.temps), N(nd.temps));
     // J90-3F: an audit that raises what is not an OSError costs neither the child's exit nor the
     // sweep's record (the shim's `child_main` caught only OSError: red on 2cca2564's Python).

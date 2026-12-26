@@ -385,7 +385,7 @@ def test_compiled_counts_an_extension_module_the_import_system_would_load(tmp_pa
     )
     probe = (
         "import importlib, importlib.machinery, pathlib, sys\n"
-        "import bantamkit.mcpserver as m\n"
+        "import bantamkit._mcp_identity as m\n"
         "gen = pathlib.Path(m.find_spec('bantamkit._generated').submodule_search_locations[0])\n"
         "free = [p.stem for p in sorted(gen.glob('*.py')) if p.stem != '__init__'\n"
         "        and 'bantamkit._generated.' + p.stem not in sys.modules]\n"
@@ -682,3 +682,33 @@ def test_pip_byte_compiling_the_packs_fixtures_is_not_a_different_pack(pristine,
     assert compiled["assets_files"] == clean["assets_files"] == pristine["assets_files"]
     assert compiled["assets_digest"] == clean["assets_digest"] == pristine["assets_digest"]
     assert compiled["build_id"] == clean["build_id"] == pristine["build_id"]
+
+
+def test_a_name_that_is_not_utf8_is_hashed_as_its_bytes(tmp_path, monkeypatch):
+    """The digest takes the name's real bytes, on Node too (`identity-names.test.mjs`). It raised
+    `UnicodeEncodeError` out of the tool before. APFS refuses such a name; ext4 creates it."""
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    name = b"a\xff.py"
+    try:
+        with open(os.fsencode(pack) + b"/" + name, "wb") as handle:
+            handle.write(b"x")
+    except OSError:
+        pytest.skip("this filesystem takes no name that is not UTF-8")
+    monkeypatch.setenv("BANTAMKIT_ASSETS", str(pack))
+    expected = hashlib.sha256(name + b"\x001\x00" + b"x").hexdigest()
+    assert build_identity()["assets_digest"] == f"sha256:{expected}"
+
+
+def test_a_link_to_nothing_and_a_folder_named_like_code_are_not_source(tmp_path):
+    """Only files are code. Both made `code_digest` unavailable on Python alone (J105-PT37)."""
+    from bantamkit._generated import identitycore
+
+    (tmp_path / "a.py").write_bytes(b"x")
+    before = identitycore.tree_digest(str(tmp_path))
+    (tmp_path / "gone.py").symlink_to("nowhere")
+    (tmp_path / "folder.py").mkdir()
+    assert identitycore.tree_digest(str(tmp_path)) == before == {
+        "digest": "sha256:" + hashlib.sha256(b"a.py\x001\x00x").hexdigest(),
+        "files": 1,
+    }

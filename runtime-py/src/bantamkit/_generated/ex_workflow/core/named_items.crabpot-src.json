@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"caafa2ccd5989654def63ebbc2d7ee162b89f25c80a731cc481af9adf110b68e","functions":[
+{"qualname":"named_ids","line":41,"text":null,"name":"namedIds","length":2},
+{"qualname":"refused_named","line":69,"text":null,"name":"refusedNamed","length":3},
+{"qualname":"_waits","line":88,"text":null,"name":"waits","length":2},
+{"qualname":"kept_waiting","line":92,"text":null,"name":"keptWaiting","length":2}
+]}

@@ -8,9 +8,9 @@ width, `held`, and the four refusals with their exact sentences — are specifie
 
 **Generated, not hand-written (#314).** The planner itself is
 `bantamkit/_generated/workplan.py`, compiled from `runtime-ts/src/workplan.ts` by
-`tools/ts2py`, with its JavaScript-semantics support in
-`bantamkit/_generated/_ts2py_runtime.py`. Both files are committed, so building or
-installing this package needs no Rust. `runtime-py/tests/test_ts2py_fresh.py` fails
+crabpot, with its JavaScript-semantics support in the package `crabpot_runtime` (a
+dependency). The generated file is committed, so building or installing this package
+needs no Rust. `runtime-py/tests/test_crabpot_fresh.py` fails
 when the committed module's `# source-sha256:` header no longer names the TypeScript
 on disk; regenerate with the command in `docs/porting.md` (*Generated modules*). Do not
 edit the generated files.
@@ -22,7 +22,7 @@ This module keeps the public surface the hand-written planner had — `plan` and
   function names it `input`, after the TypeScript).
 - A top-level `tuple` of nodes is still accepted, as the hand-written planner accepted
   any sequence: it is handed over as a `list`, because the generated code follows JS
-  and a tuple is not an array there (`tools/ts2py/SUBSET.md`, Values). Nested values
+  and a tuple is not an array there (crabpot's `docs/compiler/subset.md`, Values). Nested values
   are passed through untouched; every caller hands JSON-decoded data, which has no
   tuples.
 

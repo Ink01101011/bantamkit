@@ -390,6 +390,7 @@ test('a numeric name and its string spelling are TWO facts across layers, not on
     one: ['1', 'shared'],
   });
   writeFileSync(join(project, '.bantamkit', 'config.yaml'), `extra_stores:\n- ${grant}\n`);
+  writeFileSync(join(home, '.bantamkit', 'config.yaml'), `extra_stores:\n- ${grant}\n`);
 
   const saved = { [MEMORY_DIR_ENV]: process.env[MEMORY_DIR_ENV], HOME: process.env.HOME };
   delete process.env[MEMORY_DIR_ENV];

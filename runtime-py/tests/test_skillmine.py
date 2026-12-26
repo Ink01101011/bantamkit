@@ -13,6 +13,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from _workdone import done_here
 
 from bantamkit import skillmine
 from bantamkit.skillmine import Piece, Signature, doc_freq, meets, signature, similarity
@@ -432,9 +433,10 @@ def test_session_bar_at_four_and_five() -> None:
     assert got["bravo"]["bar"] == 5 and not got["bravo"]["auto_eligible"]
 
 
-def test_auto_bar_is_twice_the_bar() -> None:
+def test_auto_bar_is_twice_the_bar_and_only_of_sessions() -> None:
     sw = _by_word(skillmine.mine(_corpus([("alpha", 5, 0), ("bravo", 6, 0)], fillers=8), None, NOW))
-    assert not sw["alpha"]["auto_eligible"] and sw["bravo"]["auto_eligible"]
+    assert not sw["alpha"]["auto_eligible"] and not sw["bravo"]["auto_eligible"]
+    assert sw["bravo"]["eligible"] and sw["bravo"]["auto_bar"] == 6
     se = _by_word(
         skillmine.mine(_corpus([("alpha", 9, 0), ("bravo", 10, 0)], "session", 4), None, NOW)
     )
@@ -959,6 +961,39 @@ def test_a_prompt_is_cut_to_evidence_prompt_chars(tmp_path: Path) -> None:
     assert p["prompt"] == "😀" * 400 + "a" * 100
 
 
+def test_a_job_unit_counts_when_its_last_run_ended_on_this_machine(tmp_path: Path) -> None:
+    home, repo = _home(tmp_path)
+    sw = repo / ".shiftwork"
+    sw.mkdir()
+
+    def put(job: str, units: list[tuple[str, str, str]], when: int) -> None:
+        (sw / f"checkpoint-{job}.json").write_text(_ckpt(job, units), encoding="utf-8")
+        ledger = "".join(_line(u[0], "done", _ts(when + i)) + "\n" for i, u in enumerate(units))
+        (sw / f"checkpoint-{job}.json.log.jsonl").write_text(ledger, encoding="utf-8")
+
+    def mined() -> list[tuple[str, str]]:
+        cache = MinerCache.for_home(home)
+        got = miner_pieces(home, repo, ClaudeCodeAdapter(), parse_now(NOW), cache)
+        return [(p.id, p.prompt) for p in got]
+
+    own = [("U1", "port it", "b.md")]
+    (repo / "b.md").write_text("the brief\n", encoding="utf-8")
+    put("job9", own, 3)
+    done_here(home, repo)
+    ((uid, prompt),) = mined()
+    assert uid == "job9/U1" and prompt.startswith("port it\n") and "the brief" in prompt
+    # another job, and another unit of the same job, that no run ended here
+    put("job8", own, 3)
+    put("job9", [*own, ("U2", "port that", "b.md")], 3)
+    assert mined() == [("job9/U1", prompt)]
+    # a brief that is another one now is left out, and its unit still counts
+    (repo / "b.md").write_text("words of another\n", encoding="utf-8")
+    assert mined() == [("job9/U1", "port it")]
+    # the same unit with another end is not the run that ended here
+    put("job9", own, 4)
+    assert mined() == []
+
+
 def test_miner_pieces_adds_the_window_repo_tops(tmp_path: Path) -> None:
     home, repo = _home(tmp_path)
     _T(SID, str(repo / "src")).prompt(_ts(1), "fix").call(_ts(2), "Read", {}, "t").write(
@@ -972,9 +1007,15 @@ def test_miner_pieces_adds_the_window_repo_tops(tmp_path: Path) -> None:
     (sw / "checkpoint-job9.json.log.jsonl").write_text(ledger, encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    cache = MinerCache.for_home(home)
-    got = miner_pieces(home, elsewhere, ClaudeCodeAdapter(), parse_now(NOW), cache)
-    assert [(p.source, p.id) for p in got] == [("shiftwork", "job9/U1"), ("session", "sa1b2c3d4#1")]
+
+    def pieces() -> list[tuple[str, str]]:
+        cache = MinerCache.for_home(home)
+        got = miner_pieces(home, elsewhere, ClaudeCodeAdapter(), parse_now(NOW), cache)
+        return [(p.source, p.id) for p in got]
+
+    assert pieces() == [("session", "sa1b2c3d4#1")]
+    done_here(home, repo)
+    assert pieces() == [("shiftwork", "job9/U1"), ("session", "sa1b2c3d4#1")]
 
 
 @pytest.mark.parametrize(
@@ -1381,3 +1422,25 @@ def test_share_cut_at_exactly_one_half_keeps_and_one_fewer_drops() -> None:
         noise = [_tp(10 + i, f"noise item{i}") for i in range(30)]
         df, n = skillmine.phrase_doc_freq(members + noise)
         assert skillmine.cluster_triggers(members, df, n) == want
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symlinks and POSIX modes")
+@pytest.mark.parametrize("which", ["proposals", "cache"])
+def test_a_link_planted_at_a_guessable_temp_name_is_not_written_through(
+    tmp_path: Path, which: str
+) -> None:
+    cache = MinerCache.for_home(tmp_path)
+    file = skillmine.proposals_path(tmp_path) if which == "proposals" else Path(cache.path)
+    victim = tmp_path / "user.md"
+    victim.write_text("keep", encoding="utf-8")
+    file.parent.mkdir(parents=True)
+    planted = Path(f"{file}.{os.getpid()}.tmp")
+    planted.symlink_to(victim)
+    if which == "proposals":
+        skillmine.write_proposals(tmp_path, skillmine.mine([], None, NOW))
+    else:
+        cache.save()
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert planted.is_symlink()
+    assert not file.is_symlink() and file.stat().st_mode & 0o777 == 0o600
+    assert sorted(file.parent.iterdir()) == sorted([file, planted])

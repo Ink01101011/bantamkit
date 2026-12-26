@@ -3,8 +3,8 @@
 Two SDK changes, both measured under `mcp` 2.3.0 before the fix:
 
 - A tool crash answered `Error executing tool <name>` with no `: <exc>` suffix
-  (`UnexpectedToolError` in `mcp/server/mcpserver/tools/base.py`). `mcpserver._Tool.run`
-  re-attaches it; the port (`runtime-ts/src/mcp/server.ts`) always carried it.
+  (`UnexpectedToolError` in `mcp/server/mcpserver/tools/base.py`). `mcpserver._Server._answer_tool`
+  keeps it; the port (`runtime-ts/src/mcp/server.ts`) always carried it.
 - `initialize` stopped advertising `capabilities.experimental: {}`: 2.0.x defaulted a missing
   `experimental_capabilities` to `{}`, 2.3.0 passes `None` through. `mcpstdio.serve_stdio`
   passes `{}`; the port declares it.

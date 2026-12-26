@@ -12,20 +12,22 @@
  * `pyDecodeUtf8` (Python's strict decode: a leading BOM is kept as U+FEFF, so the parse refuses
  * it and the sidecar is malformed, as in the reference). Written with Python's `dumps` options
  * (sorted keys by code point, `ensure_ascii=False`, compact) under the storage lock, through a
- * `<name>.<pid>.tmp` file and a rename. A text Python's UTF-8 encoder would refuse (a lone
+ * temp file and a rename (`replaceFile`). A text Python's UTF-8 encoder would refuse (a lone
  * surrogate) is refused here too rather than written as U+FFFD.
  */
 import { createHash } from 'node:crypto';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { dumpJson, encodeBasestringAscii, parseJson, type PyValue } from '../pyjson.js';
 import { cmpCodepoint } from '../pysem.js';
+import { readRegular } from '../regularfile.js';
 import { INDEX_DIR_ENV, sha16 } from '../storage/hotindex.js';
 import { exclusive } from '../storage/lock.js';
+import { replaceFile } from '../storage/tempfile.js';
 import { asPyOSError, pyDecodeUtf8, PyOSError, pyOSErrorText } from './pyfs.js';
 import { stripNospace, tokenizeV2 } from './retrieval.js';
-import { loneSurrogate, MemoryValidationError } from './store.js';
+import { loneSurrogate, refusedByStore } from './store.js';
 
 export const SIDECAR_VERSION = 1;
 export const MAX_QUERIES = 8;
@@ -38,7 +40,7 @@ export const WRITE_FAILED = 'the sidecar could not be saved';
 /**
  * Any failure to write a sidecar: the reference's `OSError` / `UnicodeError` there. `name` is a
  * class field: an own, writable, enumerable property set once `super` returns, the property
- * `this.name = ...` in a constructor sets (J89-5a: a field is what ts2py compiles).
+ * `this.name = ...` in a constructor sets (J89-5a: a field is what crabpot compiles).
  */
 export class SidecarWriteError extends Error {
   override name = 'SidecarWriteError';
@@ -358,17 +360,11 @@ export function layerTerms(home: string, root: string): Map<string, Row> {
   if (got !== null) return got;
   const facts = new Map<string, [number, Map<string, number>]>();
   for (const [name, qs] of sidecarEntries(raw)) facts.set(name, countsOf(qs));
-  const tmp = path.join(path.dirname(cache), `${path.basename(cache)}.${process.pid}.tmp`);
   try {
     fs.mkdirSync(path.dirname(cache), { recursive: true });
-    fs.writeFileSync(tmp, dumpTerms(facts, sha), 'utf8');
-    fs.renameSync(tmp, cache);
+    replaceFile(cache, dumpTerms(facts, sha));
   } catch {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      /* best-effort: the rows below are the answer either way */
-    }
+    /* best-effort: the rows below are the answer either way */
   }
   const out = new Map<string, Row>();
   for (const [n, row] of facts) out.set(n, [row[1], row[0]]);
@@ -384,15 +380,15 @@ const cps = (s: string): number => {
 /** Q5's limits, in the spec's sentences (S1, S2, S3). Lengths are code points. */
 export function checkQueries(queries: unknown): string[] {
   if (!Array.isArray(queries) || !queries.every((x) => typeof x === 'string')) {
-    throw new MemoryValidationError('queries must be a list of strings');
+    throw refusedByStore('queries must be a list of strings');
   }
   if (queries.length > MAX_QUERIES) {
-    throw new MemoryValidationError(`queries: at most ${MAX_QUERIES} per fact, got ${queries.length}`);
+    throw refusedByStore(`queries: at most ${MAX_QUERIES} per fact, got ${queries.length}`);
   }
   queries.forEach((x: string, i) => {
     const n = cps(x);
     if (n > MAX_QUERY_CHARS) {
-      throw new MemoryValidationError(
+      throw refusedByStore(
         `queries: each at most ${MAX_QUERY_CHARS} characters; query ${i + 1} has ${n}`,
       );
     }
@@ -404,7 +400,7 @@ export function checkQueries(queries: unknown): string[] {
 export function factSha(p: string | null | undefined): string {
   if (p === null || p === undefined) return '';
   try {
-    return createHash('sha1').update(fs.readFileSync(p)).digest('hex');
+    return createHash('sha1').update(readRegular(p)).digest('hex');
   } catch {
     return '';
   }
@@ -444,22 +440,14 @@ export function writeEntries(p: string, entries: ReadonlyMap<string, readonly [r
         });
       }
     }
-    const tmp = path.join(path.dirname(p), `${path.basename(p)}.${process.pid}.tmp`);
+    const text = dumpJson({ t: 'dict', v: doc }, { sortKeys: true, ensureAscii: false, separators: [',', ':'] });
+    // Python's `write_text(encoding="utf-8")` raises on a lone surrogate; Buffer would write U+FFFD.
+    const bad = loneSurrogate(text);
+    if (bad !== null) throw new SidecarWriteError(`'utf-8' codec can't encode character ${bad}`);
     try {
-      const text = dumpJson({ t: 'dict', v: doc }, { sortKeys: true, ensureAscii: false, separators: [',', ':'] });
-      // Python's `write_text(encoding="utf-8")` raises on a lone surrogate; Buffer would write U+FFFD.
-      const bad = loneSurrogate(text);
-      if (bad !== null) throw new SidecarWriteError(`'utf-8' codec can't encode character ${bad}`);
-      fs.writeFileSync(tmp, text, 'utf8');
-      fs.renameSync(tmp, p);
+      replaceFile(p, text);
     } catch (e) {
-      try {
-        fs.rmSync(tmp, { force: true });
-      } catch {
-        /* nothing more to remove */
-      }
-      if (e instanceof SidecarWriteError) throw e;
-      throw writeFailed(e, tmp);
+      throw writeFailed(e, p);
     }
   });
 }

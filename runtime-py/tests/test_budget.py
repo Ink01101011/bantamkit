@@ -1,9 +1,15 @@
+import pickle
+from types import SimpleNamespace
+
 import pytest
 from conftest import FakeClient, assistant, call
 
 from bantamkit.agent import Agent, ToolDef
 from bantamkit.budget import TokenBudget, _BudgetedClient
-from bantamkit.client import Tool, Usage
+from bantamkit.client import BantamError, OpenAICompatible, Tool, Usage
+from bantamkit.critique import CritiqueGate, GroundedCritiqueGate
+from bantamkit.loopguard import LoopGuard
+from bantamkit.structured import JsonAnswerGate
 
 
 def lookup_tool():
@@ -283,3 +289,165 @@ def test_a_budget_that_never_denies_changes_no_request():
     governed_result, governed_calls = run(with_budget=True)
     assert governed_result.output == bare_result.output
     assert governed_calls == bare_calls
+
+
+# ---- J105-PT52: compiled from budget.ts; what a Python caller sees is what it saw before ----
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "cutoff", "spent", "required", "optional"),
+    [
+        (100.0, 0.75, 75, True, False),
+        (0.5, 0.75, 0, True, True),
+        (True, 0.75, 0, True, True),
+        (False, 0.75, 0, False, False),
+        (0, 0.75, 0, False, False),
+        (-5, 0.75, 0, False, False),
+        (float("inf"), 0.75, 10**30, True, True),
+        (float("nan"), 0.75, 10**30, True, False),
+        # Past 2**53 an int is exact: a double would call these two equal.
+        (2**53 + 1, 1, 2**53, True, True),
+        (2**53 + 1, 1, 2**53 + 1, False, False),
+    ],
+)
+def test_a_ceiling_of_any_number_is_compared_as_python_compares_it(
+    ceiling, cutoff, spent, required, optional
+):
+    budget = TokenBudget(ceiling, cutoff)
+    assert budget.ceiling is ceiling
+    budget.record(Usage(spent, 0))
+    assert budget.allow("required") is required
+    assert budget.allow("optional") is optional
+
+
+def test_an_argument_or_a_usage_that_is_no_number_raises_pythons_own_error():
+    refused = r"^'>=' not supported between instances of 'int' and 'str'$"
+    with pytest.raises(TypeError, match=refused):
+        TokenBudget(ceiling="100").allow("required")
+    budget = TokenBudget(ceiling=100)
+    refused = r"^unsupported operand type\(s\) for \+: 'NoneType' and 'int'$"
+    with pytest.raises(TypeError, match=refused):
+        budget.record(Usage(None, 3))
+    with pytest.raises(AttributeError, match=r"^'NoneType' object has no attribute 'total'$"):
+        budget.record(None)
+    assert budget.spent == 0
+    with pytest.raises(ValueError, match=r"^unknown budget priority None$"):
+        budget.allow(None)
+
+
+def test_the_class_keeps_its_attributes_its_repr_and_its_answers():
+    budget = TokenBudget(5)
+    assert vars(budget) == {
+        "ceiling": 5,
+        "optional_cutoff": 0.75,
+        "spent": 0,
+        "exhausted": False,
+    }
+    assert repr(budget).startswith("<bantamkit.budget.TokenBudget object at 0x")
+    assert budget.record(Usage(1, 2)) is None
+    copied = pickle.loads(pickle.dumps(budget))
+    assert type(copied) is TokenBudget and vars(copied) == vars(budget)
+
+
+def test_a_subclass_that_overrides_record_and_allow_is_the_one_asked():
+    class Spy(TokenBudget):
+        def __init__(self):
+            super().__init__(ceiling=10)
+            self.seen = []
+
+        def record(self, usage):
+            self.seen.append(usage.total)
+            super().record(usage)
+
+        def allow(self, priority):
+            self.seen.append(priority)
+            return True
+
+    budget = Spy()
+    client = FakeClient([assistant(tool_calls=[call("lookup", {"item": "x"})]), assistant("done")])
+    assert Agent(client=client, tools=[lookup_tool()]).use(budget).run("task").output == "done"
+    assert budget.seen == ["required", 15, "required", 15]
+    assert budget.spent == 30
+
+
+def test_setup_and_record_take_a_callers_own_agent_and_usage():
+    inner = FakeClient([])
+    agent = SimpleNamespace(client=inner)
+    budget = TokenBudget(ceiling=10)
+    assert budget.setup(agent) is None
+    assert type(agent.client) is _BudgetedClient
+    assert agent.client.inner is inner and agent.client.budget is budget is agent.budget
+    budget.record(SimpleNamespace(total=4))
+    assert budget.spent == 4
+
+
+# J105-PT113.
+
+
+@pytest.mark.parametrize("total", [-1000, -0.5, float("nan"), float("-inf")])
+def test_a_negative_or_nan_total_never_lowers_what_is_spent(total):
+    budget = TokenBudget(ceiling=10)
+    budget.record(Usage(6, 0))
+    budget.record(SimpleNamespace(total=total))
+    assert budget.spent == 6
+    budget.record(Usage(4, 0))
+    assert budget.allow("required") is False
+
+
+@pytest.mark.parametrize("total", [10**400, float("inf")])
+def test_a_huge_total_ends_the_run(total):
+    budget = TokenBudget(ceiling=10)
+    budget.record(SimpleNamespace(total=total))
+    assert budget.allow("required") is False
+
+
+class _AsyncBudget:
+    """`allow` is `async def` for the priorities named."""
+
+    def __init__(self, *priorities):
+        self.priorities = priorities
+
+    def allow(self, priority):
+        async def no():
+            return False
+
+        return no() if priority in self.priorities else True
+
+
+def test_an_async_allow_is_refused_and_not_taken_for_a_yes(recwarn):
+    client = FakeClient([assistant(content="x")])
+    with pytest.raises(BantamError, match="the budget's allow\\(\\) answered an awaitable"):
+        Agent(client, budget=_AsyncBudget("required")).run("q")
+    assert client.calls == []
+    critic = FakeClient([assistant(content='{"score": 1, "feedback": "f"}')])
+    gate = CritiqueGate("task-completion", client=critic)
+    with pytest.raises(BantamError, match="the budget's allow\\(\\) answered an awaitable"):
+        Agent(client, budget=_AsyncBudget("optional")).use(gate).run("q")
+    assert critic.calls == []
+    assert [str(w.message) for w in recwarn] == []
+
+
+def _strict(cls, *names):
+    """A subclass of `cls` whose attributes `names` refuse anything but a number."""
+
+    def checked(name):
+        def write(self, value):
+            if not isinstance(value, (int, float)):
+                raise TypeError(f"{name}: {value!r}")
+            self.__dict__[f"own_{name}"] = value
+
+        return property(lambda self: self.__dict__[f"own_{name}"], write)
+
+    return type(f"Strict{cls.__name__}", (cls,), {name: checked(name) for name in names})
+
+
+def test_a_subclass_with_a_validating_setter_is_built():
+    assert _strict(TokenBudget, "ceiling", "optional_cutoff", "spent")(5).ceiling == 5
+    assert _strict(LoopGuard, "inject_at", "warn_at")(2, 3).warn_at == 3
+    assert _strict(JsonAnswerGate, "max_attempts", "retries_used", "_attempts")(2).max_attempts == 2
+    names = ("max_rounds", "_rounds", "rounds_used")
+    assert _strict(CritiqueGate, *names)("task-completion", max_rounds=2).max_rounds == 2
+    grounded = _strict(GroundedCritiqueGate, *names, "evidence_budget")(evidence_budget=9)
+    assert grounded.evidence_budget == 9
+    client = _strict(OpenAICompatible, "max_retries")("http://h/v1", "m", max_retries=2)
+    assert client.max_retries == 2

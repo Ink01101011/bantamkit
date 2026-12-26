@@ -1,6 +1,6 @@
 """The fact-file codec runtime-py reads and writes through: the GENERATED one, alone (R5, #316).
 
-`bantamkit._generated.factfile` and `bantamkit._generated.pyyaml` are compiled by `tools/ts2py`
+`bantamkit._generated.factfile` and `bantamkit._generated.pyyaml` are compiled by crabpot
 from `runtime-ts/src/memory/factfile.ts` and `pyyaml.ts`, the codec the Node server uses, so
 both runtimes read and write a fact file through ONE source. This module is the seam between
 that code and the Python API (`Fact` of Python values, `load_frontmatter`).
@@ -36,6 +36,17 @@ from bantamkit._generated import pyyaml as _genyaml
 if TYPE_CHECKING:
     from .store import Fact
 
+__all__ = [
+    "fact_text",
+    "held_fact_text",
+    "held_frontmatter",
+    "held_meta",
+    "held_values",
+    "load_frontmatter",
+    "native_value",
+    "safe_load",
+]
+
 # The frontmatter keys a fact owns; every other key rides in `Fact.extra` (`store.OWNED_KEYS`).
 _OWNED = frozenset(_gen.OWNED_KEYS)
 
@@ -59,7 +70,7 @@ def load_frontmatter(text: str) -> Any:
     held = _READ.get(text)
     if held is not None:
         return _fresh(held)
-    meta = _gen.parse_frontmatter(text)
+    meta = _gen.parse_frontmatter_codec(text)
     if not meta:
         return None
     # The store's own normalisation as well as the codec's (#212): idempotent, and it is the one
@@ -184,7 +195,7 @@ def fact_text(fact: Fact) -> str:
         "extra": [[k, _scalar(v, memo)] for k, v in fact.extra.items() if k not in _OWNED],
         "body": fact.body,
     }
-    return _gen.format_fact(held)
+    return _gen.format_fact_codec(held)
 
 
 def _scalar(value: Any, memo: dict[int, Any]) -> Any:
@@ -392,7 +403,7 @@ def held_frontmatter(text: str) -> Any:
     the codec's own `FactParseError`; any other exception the read raises is a JS Error carrying
     its `str(e)`; an answer that is not a mapping is `frontmatter is not a mapping`, the store's
     own sentence."""
-    from bantamkit._generated._ts2py_runtime import _JsError
+    from crabpot_runtime import _JsError
 
     try:
         meta = load_frontmatter(text)
@@ -410,7 +421,7 @@ def held_fact_text(fact: Any) -> str:
     dict in the codec's shape), so the bytes are the ones `fact_text` writes for the same values."""
     from types import SimpleNamespace
 
-    from bantamkit._generated._ts2py_runtime import _JS_UNDEFINED
+    from crabpot_runtime import _JS_UNDEFINED
 
     def get(key: str, default: Any = None) -> Any:
         value = fact.get(key, default)

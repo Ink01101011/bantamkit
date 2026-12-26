@@ -21,7 +21,9 @@
 # python.org's own arm64 builds carry, so the wheel is the same tag a CI build would produce.
 #
 # WHAT EACH WHEEL IS. `BANTAMKIT_MYPYC=1` turns on the compile in runtime-py/hatch_build.py, in an
-# isolated build that installs mypy==2.4.1 (the compiler J90-P7 measured). Built FROM THE SDIST,
+# isolated build that installs mypy==2.4.1 (the compiler J90-P7 measured) and the pinned
+# crabpot-runtime, which mypy must see (#375). That wheel comes from the wheelhouse
+# (stage-runtime.sh), not from PyPI: pip takes a --find-links file before an index's. Built FROM THE SDIST,
 # never from the checkout, so the sdist is proven to build a platform wheel and no `.so` ever
 # lands in the source tree. cibuildwheel then imports each Linux wheel in a fresh venv inside the
 # image and refuses one whose generated modules are not compiled; publish.sh's phase 3 installs
@@ -31,7 +33,7 @@
 #   tools/release/build-wheels.sh --sdist FILE --out DIR [--only macos|linux]
 #   tools/release/build-wheels.sh --list VERSION [--only macos|linux]   # the exact file names
 #
-# Needs: uv (or UV=/path/to/uv), Docker (for linux), network (isolated builds fetch hatchling and
+# Needs: the wheelhouse (tools/crabpot/provision.sh), uv (or UV=/path/to/uv), Docker (for linux), network (isolated builds fetch hatchling and
 # mypy from PyPI). Interpreters and the cibuildwheel venv are cached under
 # ${BANTAMKIT_WHEEL_CACHE:-<repo>/.release/cache}, never in the user's own uv store.
 
@@ -123,11 +125,13 @@ build_macos() {
     py="$("$uv" python find --no-config --managed-python "$v")"
     venv="$WORK/mac-$cp"
     "$py" -m venv "$venv"
+    bash "$SCRIPT_DIR/stage-runtime.sh" "$venv/bin/python" "$WORK/runtime" || return 1
     "$venv/bin/python" -m pip install --quiet --disable-pip-version-check build
     src="$WORK/mac-$cp-src"
     mkdir -p "$src"
     tar -xzf "$SDIST" -C "$src"
     env BANTAMKIT_MYPYC=1 MACOSX_DEPLOYMENT_TARGET=11.0 \
+      PIP_FIND_LINKS="$WORK/runtime ${PIP_FIND_LINKS:-}" \
       "$venv/bin/python" -m build --wheel --outdir "$OUT" "$src/$NAME" >"$WORK/mac-$cp.log" 2>&1 || {
         tail -40 "$WORK/mac-$cp.log" >&2
         echo "REFUSED: the $cp macOS wheel did not build (log above)." >&2
@@ -158,14 +162,17 @@ build_linux() {
     "$REPO/.venv/bin/python" -m venv "$CACHE/cibw"
     "$CACHE/cibw/bin/python" -m pip install --quiet --disable-pip-version-check "$CIBUILDWHEEL_REQUIREMENT"
   fi
+  bash "$SCRIPT_DIR/stage-runtime.sh" "$REPO/.venv/bin/python" "$WORK/runtime" || return 1
   start=$SECONDS
+  # The pinned runtime is mounted into the image: the isolated build and the test venv both find it.
   # The test runs inside the image, in a fresh venv holding only the built wheel: it is the
   # cheapest place to refuse a wheel that built but would run the pure modules.
   env \
     CIBW_BUILD="cp311-* cp312-* cp313-* cp314-*" \
     CIBW_SKIP="*-musllinux_*" \
     CIBW_ARCHS_LINUX="aarch64 x86_64" \
-    CIBW_ENVIRONMENT="BANTAMKIT_MYPYC=1" \
+    CIBW_CONTAINER_ENGINE="docker; create_args: --volume=$WORK/runtime:/crabpot-runtime:ro" \
+    CIBW_ENVIRONMENT="BANTAMKIT_MYPYC=1 PIP_FIND_LINKS=/crabpot-runtime" \
     CIBW_TEST_EXTRAS="mcp" \
     CIBW_TEST_COMMAND="python -c \"import bantamkit.mcpserver as m; c = m._compiled_build(); print(c); assert c.startswith('mypyc (') and c.endswith(' compiled, 1 interpreted)'), c\"" \
     "$CACHE/cibw/bin/cibuildwheel" --platform linux --output-dir "$OUT" "$SDIST" || {

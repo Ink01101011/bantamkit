@@ -28,6 +28,7 @@ import codecs
 import encodings
 import encodings.aliases
 import json
+import os
 import pkgutil
 import subprocess
 import sys
@@ -90,6 +91,8 @@ def main() -> None:
     # Whatever went wrong now arrives as data the suite can turn into a failing CASE.
     done = subprocess.run(
         [sys.executable, str(GENERATOR)],
+        # The generated header includes an em dash. The pipe has no console encoding.
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         capture_output=True,
         text=True,
         encoding="utf-8",

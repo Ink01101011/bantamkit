@@ -781,7 +781,7 @@ def run_j95b(req: dict[str, Any]) -> dict[str, Any]:
             out.append({"ok": _j95b_call(fn, args)})
         except Exception as e:  # noqa: BLE001 - the refusal's class is the compared answer
             # J95-1C: a generated module's JS error answers its JS class name (`RangeError`, as
-            # Node's `e.name`), the way `ts2py_codec_ref._err` spells it; a Python exception its
+            # Node's `e.name`), the way `crabpot_codec_ref._err` spells it; a Python exception its
             # own class name.
             name = getattr(type(e), "_js_name", None)
             out.append({"threw": name if isinstance(name, str) else type(e).__name__})
@@ -801,7 +801,7 @@ SUITES = {
 
 
 def main() -> None:
-    req = json.loads(sys.stdin.read())
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     suite = req.get("suite")
     if suite not in SUITES:
         raise SystemExit(f"touch_ref: unknown suite {suite!r}")

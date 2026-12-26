@@ -248,10 +248,7 @@ def run_dispatch_arm(arm: dict) -> dict:
         os.environ["HOME"] = str(arm["home"])
         os.environ["USERPROFILE"] = str(arm["home"])
         sys.stdout, sys.stderr = wrappers
-        try:
-            mcpserver._run_update()
-        except SystemExit as exc:
-            code = int(exc.code) if isinstance(exc.code, int) else 1
+        code = mcpserver._run_update()
     finally:
         for wrapper in wrappers:
             wrapper.flush()
@@ -285,7 +282,7 @@ def dispatch(payload: dict) -> dict:
 
 
 def main() -> None:
-    payload = json.load(sys.stdin)
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if "dispatch" in payload:
         if selfupdate is None:
             gone = f"THE REFERENCE HAS NO --update: {IMPORT_ERROR}"

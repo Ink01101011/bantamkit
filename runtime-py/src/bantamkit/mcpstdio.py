@@ -1,38 +1,20 @@
-"""The stdio transport, with the one frame the SDK drops answered (job65/#160).
+"""The stdio transport, with the frames the SDK drops answered (#148, #160).
 
-WHY THIS EXISTS. JSON can spell a lone surrogate (`"\\ud800"`), and a client that sends one in
-a tool argument used to get NO ANSWER AT ALL from this server: the SDK's stdin reader parses
-each line with pydantic's JSON parser, which rejects the escape as invalid JSON, hands the
-exception to the session and moves on -- no id was read, so nothing is ever sent back and the
-caller waits forever (measured: `tools/call` timed out at 8 s, a later `ping` on the same pipe
-answered). The port, meanwhile, accepted the argument and wrote U+FFFD into the fact file.
+WHY THIS EXISTS. The SDK's stdin reader hands a line it cannot read to the session as an exception
+and nothing is ever sent back, so the client waits for ever: a lone surrogate in a tool argument
+(#160), a line that is not JSON, JSON that is no JSON-RPC message (#148). So every line is decided
+first, by `runtime-ts/src/mcp/frames.ts` (compiled to `_generated.frames`), which the port's
+transport runs too: the line goes to the SDK byte for byte, or is answered here, or is dropped.
 
-Both runtimes now refuse it by name, as a tool error: `Error executing tool <name>: argument
-'<path>' holds a lone surrogate (U+XXXX), which is not text; nothing was done`. The port says it
-from `runtime-ts/src/mcp/pyargs.ts` (`loneSurrogateArgument`, the same walk). Here it has to be
-said BEFORE the SDK parses the line, so the reader is wrapped: a line is looked at only when it
-carries a `\\uD8..`-`\\uDF..` escape, re-read with the standard library's `json` (which keeps a
-lone surrogate as a code point), and answered only when it is a `tools/call` request with an id,
-for a tool this server serves, whose arguments hold one. Every other line goes to the SDK
-byte for byte, as before -- including a lone surrogate anywhere else in a frame, which the SDK
-still drops (the malformed-frame class, not this one).
+WHAT WAS READ IS CARRIED OUT AND ANSWERED (#316). The SDK cancels every request in hand when stdin
+ends, so a `memory_save` followed at once by the end of stdin saved nothing. The end is therefore
+held back from the SDK until the requests are answered (`_Taken`). The port does the same, by the
+same rules (`runtime-ts/src/mcp/transport.ts`, `finish`): a request that waits for the client's own
+answer is given up at once, and a wait in which nothing is finished ends after `END_WAIT_S`.
 
-TWO MORE FRAMES THE SDK DROPPED ARE ANSWERED (job66/#148). A line that is not JSON, or JSON
-that is not a JSON-RPC message (a batch array, a bare number, a request with no `jsonrpc`), went
-the same way: the reader's parse failed, the exception went to the session, nothing was sent.
-JSON-RPC 2.0 section 5.1 prescribes an answer with `id: null`, so the wrapper now asks the SDK's
-own adapter first and, where the SDK would drop the line, answers `-32700 Parse error` (the
-standard library's `json` cannot read it either) or `-32600 Invalid Request` (it can). The
-port writes the same two frames from `runtime-ts/src/mcp/transport.ts`; the `wire` suite
-compares them. A blank line still goes to the SDK and is still dropped, as the port skips it.
-
-A HOST THAT CLOSED ITS READ END ENDS THE SESSION QUIETLY (job66/#181). Measured before this
-change: a 3 MB answer written to a closed stdout raised `BrokenPipeError` out of the SDK's writer,
-and the process then HUNG until stdin closed -- the reader is a blocking `readline` on an anyio
-worker thread, which a cancelled task group must wait for -- and only then died, exit 1, with an
-exception-group traceback. Stdin is now read on a DAEMON thread, so a cancelled reader is
-abandoned rather than awaited, and the broken pipe is caught: exit 0, nothing on stderr, the
-same as the port and the same as stdin EOF.
+A HOST THAT CLOSED ITS READ END ENDS THE SESSION QUIETLY (job66/#181): exit 0, nothing on stderr,
+the same as the port and the same as stdin EOF. Stdin is read on a DAEMON thread, because a blocking
+`readline` on an anyio worker thread is one a cancelled task group must wait for.
 
 PRIVATE SDK NAMES, ON PURPOSE. `_claim_fd`, `_open_stdin_diversion`, `_UnownedTextWrapper`
 and `MCPServer._lowlevel_server` are not public API. They are what `stdio_server()` and
@@ -44,144 +26,53 @@ child a handler spawns. A rename inside the cap fails at import or at first use,
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
+import contextvars
 import os
-import re
 import sys
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import replace
 from typing import Any
 
 import anyio
 import mcp_types as types
 from mcp.server import stdio as _sdk_stdio
+from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
-from . import stdlib312 as _stdlib312
-from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than
+from ._generated import frames as _frames
+from ._generated import lineage as _lineage
+from ._generated._crabpot_adapters import from_js as _from_js
 
-# A surrogate code point that survives `json.loads` is lone: a pair becomes one code point.
-_LONE = re.compile("[\ud800-\udfff]")
-# Only a line spelling a surrogate escape can hold one; every other line skips the re-read.
-_ESCAPE = re.compile(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
+__all__ = [
+    "lone_surrogate_argument",
+    "serve_stdio",
+]
+
+
+#: The waits of `frames.ts`, in seconds: after the end of stdin, after the reader of stdout left,
+#: and between two looks.
+END_WAIT_S = _frames.END_WAIT_MS / 1000
+LAST_LINES_S = _frames.LAST_LINES_MS / 1000
+_POLL_S = _frames.POLL_MS / 1000
 
 
 def lone_surrogate_argument(arguments: Any) -> str | None:
-    """The refusal sentence for the first lone surrogate in `arguments`, or `None`.
-
-    `<path>` is the top-level argument, then `[i]` for a list item and `.key` for a dict
-    member, first in document order. Keys are not inspected.
-    """
-
-    def walk(value: Any, where: str) -> str | None:
-        if isinstance(value, str):
-            found = _LONE.search(value)
-            if found is None:
-                return None
-            return (
-                f"argument '{where}' holds a lone surrogate (U+{ord(found.group()):04X}), "
-                f"which is not text; nothing was done"
-            )
-        if isinstance(value, list):
-            for i, item in enumerate(value):
-                if (hit := walk(item, f"{where}[{i}]")) is not None:
-                    return hit
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if (hit := walk(item, f"{where}.{key}")) is not None:
-                    return hit
-        return None
-
-    if not isinstance(arguments, dict):
-        return None
-    for key, item in arguments.items():
-        if (hit := walk(item, key)) is not None:
-            return hit
-    return None
+    """The refusal sentence for the first lone surrogate in `arguments`, or `None`."""
+    return _frames.lone_surrogate_argument(_from_js(arguments))
 
 
-def refusal_for(line: str, tools: frozenset[str]) -> types.JSONRPCResponse | None:
-    """The response for a `tools/call` frame carrying a lone surrogate, or `None`."""
-    if _ESCAPE.search(line) is None:
-        return None
-    # #316 J103-AY: past the generated `PARSE_JSON_DEPTH` the line is not read (`_is_strict_json`).
-    if nested_deeper_than(line, PARSE_JSON_DEPTH):
-        return None
-    try:
-        frame = _stdlib312.json_loads(line)
-    except ValueError:
-        return None
-    if not isinstance(frame, dict) or frame.get("method") != "tools/call" or "id" not in frame:
-        return None
-    request_id = frame["id"]
-    if not isinstance(request_id, (str, int)) or isinstance(request_id, bool):
-        return None
-    params = frame.get("params")
-    if not isinstance(params, dict) or params.get("name") not in tools:
-        return None
-    sentence = lone_surrogate_argument(params.get("arguments"))
-    if sentence is None:
-        return None
-    # Built as the SDK's own tool-error frame is serialised (`text` before `type`), so the
-    # bytes on the wire are the ones every other tool error carries.
-    return types.JSONRPCResponse(
-        jsonrpc="2.0",
-        id=request_id,
-        result={
-            "content": [
-                {"text": f"Error executing tool {params['name']}: {sentence}", "type": "text"}
-            ],
-            "isError": True,
-        },
-    )
+class _Answer:
+    """A frame `frames.ts` wrote, in the one place the SDK's writer asks a message for its JSON."""
 
+    def __init__(self, text: str) -> None:
+        self._text = text
 
-def _no_constant(name: str) -> Any:
-    raise ValueError(f"not JSON: {name}")
-
-
-def malformed_frame_error(line: str) -> types.JSONRPCError | None:
-    """The `id: null` error for a line the SDK's reader would drop, or `None` (#148).
-
-    `-32700` when the line is not JSON at all -- `NaN` and `Infinity` included, which
-    `json.loads` would otherwise accept and JSON does not -- and `-32600` when it is JSON
-    but not a message the SDK's own adapter accepts. A blank line is `None`: it is skipped,
-    not answered, on both runtimes.
-    """
-    if not line.strip():
-        return None
-    # pydantic's parser reads `NaN` and `Infinity` where JSON has none; the port's
-    # `JSON.parse` does not. Only a line spelling one can hold one, so only that line pays.
-    if ("NaN" in line or "Infinity" in line) and not _is_strict_json(line):
-        return _error(-32700, "Parse error")
-    try:
-        types.jsonrpc_message_adapter.validate_json(line, by_name=False)
-    except Exception:  # noqa: BLE001 - the SDK's reader catches exactly this broadly
-        pass
-    else:
-        return None
-    # A lone surrogate lands here too: `json` reads it, pydantic's parser does not.
-    if _is_strict_json(line):
-        return _error(-32600, "Invalid Request")
-    return _error(-32700, "Parse error")
-
-
-def _is_strict_json(line: str) -> bool:
-    # #316 J103-AY (J103-AR M6): a line nested past the generated `PARSE_JSON_DEPTH` is not read:
-    # `-32700`, as `transport.ts` answers it. Before, `json.loads` recursed to CPython's limit and
-    # its RecursionError, not a `ValueError`, ended the server (~9,990 levels on 3.12).
-    if nested_deeper_than(line, PARSE_JSON_DEPTH):
-        return False
-    try:
-        _stdlib312.json_loads(line, parse_constant=_no_constant)
-    except ValueError:
-        return False
-    return True
-
-
-def _error(code: int, message: str) -> types.JSONRPCError:
-    error = types.ErrorData(code=code, message=message)
-    return types.JSONRPCError(jsonrpc="2.0", id=None, error=error)
+    def model_dump_json(self, **_options: Any) -> str:
+        return self._text
 
 
 class _DaemonLines:
@@ -194,6 +85,12 @@ class _DaemonLines:
 
     def __init__(self, text: Any) -> None:
         self._text = text
+        self._stop: Callable[[], None] | None = None
+
+    def stop(self) -> None:
+        """Nobody reads the answers any more: take the lines that are there already, and end."""
+        if self._stop is not None:
+            self._stop()
 
     def __aiter__(self) -> AsyncIterator[str]:
         return self._lines()
@@ -202,30 +99,139 @@ class _DaemonLines:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=1)
 
+        def hand(line: str | None) -> concurrent.futures.Future[None]:
+            put = queue.put(line)
+            try:
+                return asyncio.run_coroutine_threadsafe(put, loop)
+            except RuntimeError:  # the loop is closed, and an unused coroutine warns on stderr
+                put.close()
+                raise
+
         def pump() -> None:
             try:
                 for line in self._text:
-                    asyncio.run_coroutine_threadsafe(queue.put(line), loop).result()
-            except (OSError, ValueError, RuntimeError):
+                    hand(line).result()
+            except (OSError, ValueError, RuntimeError, concurrent.futures.CancelledError):
                 pass  # the fd was released or the loop is gone: nobody is reading any more
             finally:
                 try:
-                    asyncio.run_coroutine_threadsafe(queue.put(None), loop)
+                    hand(None)
                 except RuntimeError:
                     pass
 
+        silence: asyncio.TimerHandle | None = None
+        until = 0.0
+
+        def close() -> None:
+            if queue.empty():
+                queue.put_nowait(None)
+            else:
+                wait()  # a line is there, and the loop has not taken it yet
+
+        def wait() -> None:
+            nonlocal silence
+            if silence is not None:
+                silence.cancel()
+            silence = loop.call_later(LAST_LINES_S, close)
+
+        def stop() -> None:
+            nonlocal until
+            until = loop.time() + END_WAIT_S
+            wait()
+
+        self._stop = stop
         threading.Thread(target=pump, name="bantamkit-stdin", daemon=True).start()
-        while (line := await queue.get()) is not None:
-            yield line
+        try:
+            while (line := await queue.get()) is not None:
+                if silence is not None:
+                    if loop.time() > until:
+                        return
+                    wait()
+                yield line
+        finally:
+            self._stop = None
+            if silence is not None:
+                silence.cancel()
+
+
+class _Request:
+    """One request that was handed to the SDK and is not answered yet."""
+
+    __slots__ = ("asked", "runs")
+
+    def __init__(self) -> None:
+        #: The id of the question it put to the client (`sampling/createMessage`), while it waits.
+        self.asked: Any = None
+        #: Whether it runs a tool or reads a resource: work of this process, which ends by itself
+        #: and which neither runtime can stop.
+        self.runs = False
+
+
+#: The request a task works for. The SDK starts a handler in the context its message was sent in, so
+#: what `_Lines` sets for a line is what `_guard` and `_Writes` read for its request.
+_WORKS_FOR: contextvars.ContextVar[_Request | None] = contextvars.ContextVar(
+    "bantamkit_request", default=None
+)
+_OWN_WORK = frozenset({"tools/call", "resources/read"})
+
+
+class _Taken:
+    """What the client is still owed: the requests in hand, and the frames not yet written."""
+
+    def __init__(self) -> None:
+        self._requests: set[_Request] = set()
+        self._frames = 0
+        self._finished = 0
+
+    def take(self) -> _Request:
+        request = _Request()
+        self._requests.add(request)
+        return request
+
+    def settle(self, request: _Request | None) -> None:
+        """`request` is answered, or was cancelled and never will be."""
+        if request in self._requests:
+            self._requests.discard(request)
+            self._finished += 1
+
+    def answered(self, asked: Any) -> None:
+        """The client answered the question `asked`: the request that put it goes on."""
+        for request in self._requests:
+            if request.asked == asked:
+                request.asked = None
+
+    def sent(self) -> None:
+        self._frames += 1
+
+    def written(self) -> None:
+        self._frames -= 1
+        self._finished += 1
+
+    async def finish(self) -> bool:
+        """Wait until the client is owed nothing. False: nothing was finished for `END_WAIT_S`."""
+        finished, since = self._finished, anyio.current_time()
+        while True:
+            owed = [r for r in self._requests if r.asked is None]
+            if not owed and self._frames <= 0:
+                return True
+            if self._finished != finished or any(r.runs for r in owed):
+                finished, since = self._finished, anyio.current_time()
+            elif anyio.current_time() - since > END_WAIT_S:
+                return False
+            await anyio.sleep(_POLL_S)
 
 
 class _Lines:
-    """The SDK's stdin, with the lone-surrogate `tools/call` frames answered and withheld,
-    and the frames the SDK would drop answered `-32700`/`-32600` (#148)."""
+    """The SDK's stdin, less the lines `frames.ts` answers or drops (#148, #160)."""
 
-    def __init__(self, inner: Any, tools: frozenset[str]) -> None:
+    def __init__(
+        self, inner: Any, tools: frozenset[str], taken: _Taken | None = None, leave: Any = None
+    ) -> None:
         self._inner = inner
-        self._tools = tools
+        self._serves = lambda name, *_: name in tools
+        self._taken = _Taken() if taken is None else taken
+        self._waits = taken is not None  # else nobody answers what these lines hold
+        self._leave = leave
         self.write_stream: Any = None
 
     def __aiter__(self) -> AsyncIterator[str]:
@@ -233,13 +239,65 @@ class _Lines:
 
     async def _lines(self) -> AsyncIterator[str]:
         async for line in self._inner:
-            response: types.JSONRPCResponse | types.JSONRPCError | None = None
-            if self.write_stream is not None:
-                response = refusal_for(line, self._tools) or malformed_frame_error(line)
-            if response is None:
+            if self.write_stream is None:
                 yield line
-            else:
-                await self.write_stream.send(SessionMessage(response))
+                continue
+            decision = _frames.decide_frame(line, self._serves)
+            if decision["act"] == "pass":
+                kind = decision["kind"]
+                _WORKS_FOR.set(self._taken.take() if kind == "request" else None)
+                if kind in ("response", "error"):
+                    self._taken.answered(decision["members"]["id"])
+                yield line
+            elif decision["act"] == "answer":
+                await self.write_stream.send(SessionMessage(_Answer(decision["frame"])))  # type: ignore[arg-type]
+        if self._waits and not await self._taken.finish() and self._leave is not None:
+            self._leave()
+
+
+def _guard(arguments_of: dict[str, list[str]], taken: _Taken) -> Any:
+    """The middleware that asks `runtime-ts/src/mcp/lineage.ts` about each request first (F23).
+
+    The port asks the same code, so the version negotiated, the refusals and the order of the keys
+    are one answer whatever the two SDKs do. One guard serves one connection. A connection of the
+    2026-07-28 protocol, which only this SDK speaks, is left to the SDK, and so is a notification.
+    """
+    session = {"opened": False, "accepted": False}
+
+    async def guard(ctx: Any, call_next: Any) -> Any:
+        request = _WORKS_FOR.get()
+        if request is None:
+            return await decided(ctx, call_next)
+        request.runs = ctx.method in _OWN_WORK
+        try:
+            return await decided(ctx, call_next)
+        finally:
+            request.runs = False
+            # The client cancelled it, and a cancelled request is not answered. The tool that ran to
+            # its end in a worker thread returns here as if nothing had happened.
+            if anyio.current_effective_deadline() == float("-inf"):
+                taken.settle(request)
+
+    async def decided(ctx: Any, call_next: Any) -> Any:
+        if ctx.request_id is None or ctx.protocol_version in MODERN_PROTOCOL_VERSIONS:
+            return await call_next(ctx)
+        params = None if ctx.params is None else dict(ctx.params)
+        decision = _lineage.decide_request(ctx.method, params, False, arguments_of, session)
+        if decision["act"] == "refuse":
+            refused = decision["error"]
+            answer = MCPError(refused["code"], refused["message"])
+            if refused["hasData"]:
+                # Set, even to `None`: the frame then carries the `data` member the port's has.
+                answer.error = types.ErrorData(
+                    code=refused["code"], message=refused["message"], data=refused["data"]
+                )
+            raise answer
+        result = await call_next(replace(ctx, params=decision["params"]))
+        if not isinstance(result, Mapping):
+            return result
+        return _lineage.ordered_result(ctx.method, result)
+
+    return guard
 
 
 class _Writes:
@@ -250,7 +308,7 @@ class _Writes:
     `sampling/createMessage` (`mcpserver._sample`), carried `"_meta": {}`. 2.3.0 writes it only
     when non-empty and otherwise pops it (`jsonrpc_dispatcher.py:394-397`), so passing
     `_meta={}` from the caller cannot keep it. The port sends it on purpose
-    (`runtime-ts/src/mcp/server.ts`, `sample`) and `--suite skill-propose` (`wire sampled`)
+    (`runtime-ts/src/mcp/sampling.ts`) and `--suite skill-propose` (`wire sampled`)
     compares the request. Here, after the dispatcher, a `sampling/createMessage` request whose
     params lack `_meta` gets `"_meta": {}` as the first key, where the port puts it; every other
     frame passes through untouched.
@@ -258,13 +316,20 @@ class _Writes:
     Dropping the empty `_meta`, as the SDK now does, is a wire change that has to land in BOTH
     runtimes together with the conformance case; it is a deliberate follow-up to #268, not a
     bug in this class.
+
+    Every frame passes here, so it is also counted here for `_Taken`: an answer settles its request,
+    and a question to the client makes its request one that waits.
     """
 
-    def __init__(self, inner: Any) -> None:
+    def __init__(self, inner: Any, taken: _Taken) -> None:
         self._inner = inner
+        self._taken = taken
 
     async def send(self, item: SessionMessage) -> None:
         msg = item.message
+        request = _WORKS_FOR.get()
+        if request is not None and isinstance(msg, types.JSONRPCRequest):
+            request.asked = msg.id
         if (
             isinstance(msg, types.JSONRPCRequest)
             and msg.method == "sampling/createMessage"
@@ -272,7 +337,15 @@ class _Writes:
             and "_meta" not in msg.params
         ):
             msg.params = {"_meta": {}, **msg.params}
-        await self._inner.send(item)
+        self._taken.sent()
+        try:
+            await self._inner.send(item)
+        except BaseException:
+            self._taken.written()  # it never will be
+            raise
+        finally:
+            if isinstance(msg, types.JSONRPCResponse | types.JSONRPCError):
+                self._taken.settle(request)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -285,34 +358,83 @@ class _Writes:
         return await self._inner.__aexit__(*exc)
 
 
-async def serve_stdio(server: Any) -> None:
+def _frames_out(buffer: Any) -> Any:
+    """The text layer frames are written through. LF on every platform, as the port writes and as
+    MCP's stdio transport delimits messages; the default would be CRLF on Windows."""
+    return _sdk_stdio._UnownedTextWrapper(buffer, encoding="utf-8", newline="\n")
+
+
+class _Stdout:
+    """`text`, the frames' stream, once its reader may leave (#181): the session then ends, and what
+    is still written goes nowhere. `flush` ends each frame, as the SDK's writer calls it."""
+
+    def __init__(self, text: Any, written: Callable[[], None], left: Callable[[], None]) -> None:
+        self._text = text
+        self._written = written
+        self._left = left
+
+    def write(self, frame: str) -> int:
+        with self._reader():
+            return int(self._text.write(frame))
+        return len(frame)
+
+    def flush(self) -> None:
+        with self._reader():
+            self._text.flush()
+        self._written()
+
+    @contextlib.contextmanager
+    def _reader(self) -> Any:
+        try:
+            yield
+        except (BrokenPipeError, ConnectionResetError):
+            _quiet_dead_pipe(self._text)
+            self._left()
+
+
+async def serve_stdio(server: Any, *, leave: Callable[[], None] | None = None) -> None:
     """`server.run_stdio_async()`, with the reader wrapped (see the module docstring) and the
-    writer wrapped (`_Writes`)."""
+    writer wrapped (`_Writes`).
+
+    `leave` is called when stdin has ended and the requests still in hand did not finish within
+    `END_WAIT_S`. Without it they are cancelled, and a worker thread of theirs is waited for.
+    """
     tools = frozenset(tool.name for tool in await server.list_tools())
     buffer, release = _sdk_stdio._claim_fd(0, sys.stdin, "rb", _sdk_stdio._open_stdin_diversion)
     out_buffer, out_release = None, None
     try:
         text = _sdk_stdio._UnownedTextWrapper(buffer, encoding="utf-8", errors="replace")
-        lines = _Lines(_DaemonLines(text), tools)
+        loop = asyncio.get_running_loop()
+        reader, taken = _DaemonLines(text), _Taken()
+        lines = _Lines(reader, tools, taken, leave)
         # fd 1 is claimed HERE, exactly as `stdio_server()` claims it when handed no stdout, so
         # the buffer the frames go through is one this function can reach afterwards (#181,
         # J90-P8F: `_quiet_dead_pipe`).
         out_buffer, out_release = _sdk_stdio._claim_fd(1, sys.stdout, "wb", _stdout_diversion)
-        stdout = anyio.wrap_file(_sdk_stdio._UnownedTextWrapper(out_buffer, encoding="utf-8"))
+        frames = _Stdout(
+            _frames_out(out_buffer),
+            lambda: loop.call_soon_threadsafe(taken.written),
+            lambda: loop.call_soon_threadsafe(reader.stop),
+        )
+        stdout: Any = anyio.wrap_file(frames)  # type: ignore[call-overload]
         async with _sdk_stdio.stdio_server(stdin=lines, stdout=stdout) as (  # type: ignore[arg-type]
             read_stream,
             write_stream,
         ):
-            lines.write_stream = write_stream
+            writes = _Writes(write_stream, taken)
+            lines.write_stream = writes
             lowlevel = server._lowlevel_server
             # `experimental: {}` is advertised on purpose; the port declares it too
             # (runtime-ts/src/mcp/server.ts). `mcp` 2.0.x defaulted a missing argument to `{}`;
             # 2.3.0 passes `None` through and the key vanishes from `initialize` (#268).
             options = lowlevel.create_initialization_options(experimental_capabilities={})
-            await lowlevel.run(read_stream, _Writes(write_stream), options)
-    except* (BrokenPipeError, ConnectionResetError):
-        # The host closed its read end (#181): the session is over, exactly as on stdin EOF.
-        _quiet_dead_pipe(out_buffer)
+            prompts = {
+                p.name: [a.name for a in p.arguments or []] for p in await server.list_prompts()
+            }
+            # Behind the SDK's telemetry, before its other middleware: that one refuses a
+            # `requestState`, a member of a protocol this connection does not speak.
+            lowlevel.middleware.insert(1, _guard(prompts, taken))
+            await lowlevel.run(read_stream, writes, options)
     finally:
         if out_release is not None:
             out_release()

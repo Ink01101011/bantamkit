@@ -1,0 +1,12 @@
+{"crabpot_function_sources":1,"source_sha256":"c40b7dd32009d93809b96e2cb3625c2d0f2ebdbecf3805fb5b3f93e905d880d1","functions":[
+{"qualname":"serialize_ex_flow_error","line":37,"text":null,"name":"serializeExFlowError","length":1},
+{"qualname":"_normalize_value","line":47,"text":null,"name":"normalizeValue","length":1},
+{"qualname":"create_diagnostics_mapper","line":55,"text":null,"name":"createDiagnosticsMapper","length":0},
+{"qualname":"create_diagnostics_mapper.<locals>.map_key","line":73,"text":null,"name":"mapKey","length":1},
+{"qualname":"create_diagnostics_mapper.<locals>.put","line":76,"text":null,"name":"put","length":5},
+{"qualname":"create_diagnostics_mapper.<locals>._js_fn0","line":83,"text":null,"name":"","length":1},
+{"qualname":"to_open_telemetry_attributes","line":99,"text":null,"name":"toOpenTelemetryAttributes","length":1},
+{"qualname":"to_open_telemetry_attributes.<locals>._js_fn5","line":100,"text":null,"name":"valueTransform","length":2},
+{"qualname":"to_datadog_log_fields","line":108,"text":null,"name":"toDatadogLogFields","length":1},
+{"qualname":"to_datadog_log_fields.<locals>._js_fn6","line":109,"text":null,"name":"valueTransform","length":2}
+]}

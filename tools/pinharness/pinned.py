@@ -58,6 +58,10 @@ CAL-GREEN was consumed by the fix it was a control for and now reads PINNED ther
 HEAD that ledger is a positive control and nothing else. `calibration-head.json` is the
 pair that still works at HEAD, and it is the one to run beside the contract ledger.
 
+A claim about the critic replay mutates the file pytest runs: since 2026-12-26 most of that
+code is TypeScript compiled into `runtime-py/src/bantamkit/_generated/`, and only the host's
+parts are in `criticreplay.py`. The sweep reads the COMMITTED files of `commit`.
+
 Usage, from the repo root:
     .venv/bin/python tools/pinharness/pinned.py . 3981efd tools/pinharness/calibration.json
     .venv/bin/python tools/pinharness/pinned.py . HEAD tools/pinharness/calibration-head.json
@@ -91,14 +95,15 @@ class Claim:
     pins: list | None = None  # node ids (or id substrings) ENTITLED to pin this claim
     anchor: str = ""  # text that must appear exactly once
     replacement: str = ""  # what makes the claim false
-    edits: list | None = None  # [{anchor, replacement}, ...] when one edit is not enough
+    edits: list | None = None  # [{anchor, replacement, path?}, ...] when one edit is not enough
     expect: str = ""  # "pinned" | "unpinned" for a CALIBRATION claim; "" = a measurement
     note: str = ""
 
-    def edit_list(self) -> list[tuple[str, str]]:
+    def edit_list(self) -> list[tuple[str, str, str]]:
+        """(path, anchor, replacement); an edit names its own path when it is not the claim's."""
         if self.edits:
-            return [(e["anchor"], e["replacement"]) for e in self.edits]
-        return [(self.anchor, self.replacement)]
+            return [(e.get("path", self.path), e["anchor"], e["replacement"]) for e in self.edits]
+        return [(self.path, self.anchor, self.replacement)]
 
     def killed_by_its_own(self, failed: list[str]) -> list[str]:
         """The failing nodes this claim NAMED. A killer outside this set pins nothing here."""
@@ -115,7 +120,7 @@ def load_ledger(p: Path) -> list[Claim]:
     for c in claims:
         if c.kind not in ("behaviour", "prose"):
             raise ValueError(f"{c.cid}: kind must be behaviour or prose, got {c.kind!r}")
-        for anchor, replacement in c.edit_list():
+        for _path, anchor, replacement in c.edit_list():
             if not anchor or anchor == replacement:
                 raise ValueError(f"{c.cid}: an edit mutates nothing — anchor == replacement")
         # L6, 2026-08-14. A claim that names no node cannot be checked against its killer,
@@ -157,29 +162,29 @@ def drop_worktree(repo: Path, dest: Path) -> None:
 
 
 def apply_mutation(wt: Path, c: Claim) -> None:
-    f = wt / c.path
-    text = f.read_text(encoding="utf-8")
-    for idx, (anchor, replacement) in enumerate(c.edit_list()):
+    for idx, (path, anchor, replacement) in enumerate(c.edit_list()):
+        f = wt / path
+        text = f.read_text(encoding="utf-8")
         n = text.count(anchor)
         if n == 0:
             raise MutationError(
-                f"{c.cid}: edit {idx} anchor not found in {c.path} — the ledger is stale"
+                f"{c.cid}: edit {idx} anchor not found in {path} — the ledger is stale"
             )
         if n > 1:
             raise MutationError(
-                f"{c.cid}: edit {idx} anchor appears {n}x in {c.path} — ambiguous, tighten it"
+                f"{c.cid}: edit {idx} anchor appears {n}x in {path} — ambiguous, tighten it"
             )
         after = text.replace(anchor, replacement)
         if after == text:
             raise MutationError(f"{c.cid}: edit {idx} produced identical text")
-        text = after
-    f.write_text(text, encoding="utf-8")
+        f.write_text(after, encoding="utf-8")
 
 
-def revert(wt: Path, path: str) -> None:
-    r = run(["git", "checkout", "--", path], wt)
+def revert(wt: Path, c: Claim) -> None:
+    paths = sorted({path for path, _anchor, _replacement in c.edit_list()})
+    r = run(["git", "checkout", "--", *paths], wt)
     if r.returncode:
-        raise RuntimeError(f"revert of {path} failed: {r.stderr}")
+        raise RuntimeError(f"revert of {paths} failed: {r.stderr}")
 
 
 def pytest_run(wt: Path) -> tuple[int, list[str], str]:
@@ -209,11 +214,10 @@ def assert_anchors_apply(wt: Path, claims: list[Claim]) -> None:
     """
     stale = []
     for c in claims:
-        text = (wt / c.path).read_text(encoding="utf-8")
-        for index, (anchor, _replacement) in enumerate(c.edit_list()):
-            n = text.count(anchor)
+        for index, (path, anchor, _replacement) in enumerate(c.edit_list()):
+            n = (wt / path).read_text(encoding="utf-8").count(anchor)
             if n != 1:
-                stale.append(f"{c.cid} edit {index}: anchor appears {n}x in {c.path}")
+                stale.append(f"{c.cid} edit {index}: anchor appears {n}x in {path}")
     if stale:
         raise MutationError(
             "the ledger is stale before the sweep even starts:\n  " + "\n  ".join(stale)
@@ -317,7 +321,7 @@ def main() -> int:
         for c in claims:
             apply_mutation(wt, c)
             rc, failed, tail = pytest_run(wt)
-            revert(wt, c.path)
+            revert(wt, c)
             rows.append((c, verdict_of(c, rc, failed), failed, tail))
             print(f"  {rows[-1][1]:<12} {c.cid:<8} {c.kind:<9} {c.claim[:60]}", flush=True)
 

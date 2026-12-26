@@ -1,7 +1,7 @@
 """bantamkit's own learned skills as a read-only recall layer, tagged `[skill]` (#206, X8).
 
 **Generated, not hand-written (#316 G6, J94-6).** Every rule is `bantamkit/_generated/skills.py`,
-compiled from `runtime-ts/src/memory/skills.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/memory/skills.ts` by crabpot (`docs/porting.md`, *Generated
 modules*; do not edit it, regenerate it), so the two runtimes run one source. This module is the
 SHIM: `SkillStore` keeps the Python surface it had (`Path` roots, `Fact` / `Pool` dataclasses, the
 reference's `(facts, {name: phrases})` offer with each phrase a tuple, the static `fire`, the
@@ -50,8 +50,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsMap, _JsSet
+
 from bantamkit._generated import skills as _g
-from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
 
 from .store import Fact, Pool, _bare_methods, _fact_out, _pool_out, _undefined
 

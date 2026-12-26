@@ -584,7 +584,7 @@ def test_no_float_summation_or_rounding_in_the_source():
     # in any output this suite can compare, so nothing but reading the source catches a
     # reintroduction.
     #
-    # Since #316 G8 (J96-3) `repomap.py` is a shim and the rank is the module ts2py compiles
+    # Since #316 G8 (J96-3) `repomap.py` is a shim and the rank is the module crabpot compiles
     # from `repomap.ts`, so the guard reads the code that runs: both generated bodies (the
     # typed variant and the generic one) and the shim's `pagerank` wrapper.
     generated = (REPO / "runtime-py" / "src" / "bantamkit" / "_generated" / "repomap.py").read_text(

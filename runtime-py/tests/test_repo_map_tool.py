@@ -38,9 +38,10 @@ pytestmark = pytest.mark.skip(
 from mcp import Client  # noqa: E402
 
 from bantamkit import repomap  # noqa: E402
+from bantamkit._generated.reporttools import REPO_MAP_EMPTY, REPO_MAP_TAIL  # noqa: E402
 from bantamkit.assets import load_tool_asset  # noqa: E402
 from bantamkit.eventlog import EventLog  # noqa: E402
-from bantamkit.mcpserver import REPO_MAP_EMPTY, REPO_MAP_TAIL, build_server  # noqa: E402
+from bantamkit.mcpserver import build_server  # noqa: E402
 from bantamkit.memory import Memory  # noqa: E402
 
 FIXED_MS = 1756029153412

@@ -134,10 +134,10 @@ def test_a_write_removes_its_own_stale_temps_and_nothing_else(tmp_path):
     cold.add({"a": _doc("a", "release")})
     old = os.stat(cold.manifest_path).st_mtime - 3600
     plant = {
-        "shard-03.json.4242.tmp": True,
-        "seg-000009.json.17.tmp": True,
-        "manifest.json.4243.tmp": False,
-        "notes.txt.4242.tmp": True,
+        "shard-03.json.2000004242.tmp": True,
+        "seg-000009.json.2000000017.tmp": True,
+        "manifest.json.2000004243.tmp": False,
+        "notes.txt.2000004242.tmp": True,
         "shard-03.json.tmp": True,
     }
     for name, stale in plant.items():
@@ -149,15 +149,15 @@ def test_a_write_removes_its_own_stale_temps_and_nothing_else(tmp_path):
     cold.add({"b": _doc("b", "release")})
     left = sorted(n for n in os.listdir(cold.dir) if n.endswith(".tmp"))
     assert left == [
-        "manifest.json.4243.tmp",
+        "manifest.json.2000004243.tmp",
         "manifest.json.99.tmp",
-        "notes.txt.4242.tmp",
+        "notes.txt.2000004242.tmp",
         "shard-03.json.tmp",
     ]
-    (cold.dir / "seg-000001.json.18.tmp").write_bytes(b"partial")
-    os.utime(cold.dir / "seg-000001.json.18.tmp", (old, old))
+    (cold.dir / "seg-000001.json.2000000018.tmp").write_bytes(b"partial")
+    os.utime(cold.dir / "seg-000001.json.2000000018.tmp", (old, old))
     assert cold.compact() == "000003"
-    assert not (cold.dir / "seg-000001.json.18.tmp").exists()
+    assert not (cold.dir / "seg-000001.json.2000000018.tmp").exists()
     assert cold.query(["release"]) == [("a", "000003", 1), ("b", "000003", 1)]
 
 

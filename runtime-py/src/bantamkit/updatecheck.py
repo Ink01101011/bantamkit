@@ -118,20 +118,17 @@ to be called from `mcpserver.bantamkit_status`. It imports no `mcp` and reaches 
 
 ## Generated (#316 G9, J97-2)
 
-The reader is `runtime-ts/src/updatecheck.ts` compiled by ts2py (`_generated/updatecheck.py`,
-over `_generated/versioncmp.py`); this module is its shim. The read, the JSON parse, the strip,
-the `str.format` and the update command are the seams of `runtime-ts/src/updateseams.ts` (the
-version key and part order those of `versionseams.ts`), each an adapter row whose Python half is
-the code this module and `selfupdate` held. U1-U4 and V1-V4 of J97-1 are as the owner ruled
+The reader is `runtime-ts/src/updatecheck.ts` compiled by crabpot (`_generated/updatecheck.py`,
+over `_generated/versioncmp.py` and `_generated/versionseams.py`); this module is its shim. The
+read, the JSON parse and the update command are the seams of `runtime-ts/src/updateseams.ts`,
+each an adapter row with a Python half; the strip, the sentence filling and the version order are
+compiled. U1-U4 and V1-V4 of J97-1 are as the owner ruled
 them on 2026-12-10 (J97-L; `docs/porting.md`, "G9 as it stands").
 
 What stays here: the public names and their signatures, `UpdateStatus`, the path
-(`_home() / RECORD_DIR / RECORD_NAME`, a `Path`, never Node's normalising join), the command
-(`update_command`), and the call-time reads the hand-written module made. Every module-level
-name a function of the hand-written module read at call time still reaches the decision when a
-caller rebinds it here: `_sync` hands the generated module each constant, and each rebound
-function or pattern through a bridge (a `[[rebound]]` row each, so the compiled module reads
-it). `runtime-py/tests/test_shim_rebinds_updatecheck.py` holds them to e2aabb5f's answers.
+(`_home() / RECORD_DIR / RECORD_NAME`, a `Path`, never Node's normalising join) and the command
+(`update_command`). Since #316 J105-PT19 (ruling R3) assigning a name of this module does not
+reach the compiled decision.
 
 The import cycle is gone: the hand-written module imported `PROGRAM` and `compare_versions` from
 `selfupdate`, which imported this module inside `record_update`; this shim imports nothing from
@@ -140,29 +137,17 @@ The import cycle is gone: the hand-written module imported `PROGRAM` and `compar
 
 from __future__ import annotations
 
-import re
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JS_UNDEFINED
+
 import bantamkit.stdlib312 as _stdlib312  # noqa: F401  (a name of the hand-written module)
 from bantamkit._generated import updatecheck as _g
-from bantamkit._generated._ts2py_runtime import _JS_UNDEFINED
-from bantamkit._generated.versioncmp import compare_versions
-
-# J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
-# caller rebinds here on the generated module (a constant, or a bridge back into this module), and
-# `importlib.reload` re-runs this file against it: every capture below (`_G_*`, the constants, the
-# originals `_resync` compares with) must read the generated names, not what a rebinding left there,
-# or a reload calls its own bridge (`RecursionError`) and keeps the rebound values. So they are put
-# back first, and a reload answers as a fresh import.
-for _name, _value in vars(_g).setdefault(
-    "__bantamkit_generated__", {k: v for k, v in vars(_g).items() if not k.startswith("__")}
-).items():
-    if vars(_g).get(_name) is not _value:
-        setattr(_g, _name, _value)
-del _name, _value
+from bantamkit._generated.versioncmp import compare_versions  # noqa: F401 - public re-export
 
 __all__ = [
     "PROGRAM",
@@ -226,18 +211,6 @@ SOURCE_ABSENT: str = _g.SOURCE_ABSENT
 SOURCE_UNREADABLE: str = _g.SOURCE_UNREADABLE
 SOURCE_RECORD: str = _g.SOURCE_RECORD
 
-#: The two shapes, as the hand-written module spelled them. The generated module checks its own
-#: (`VERSION`, `DATE_PREFIX` in the TypeScript, the same classes); these are read only when a
-#: caller rebinds one here, through the `_version_shaped` / `_date_prefix` bridges below.
-_VERSION = re.compile(r"^[0-9]+(?:\.[0-9A-Za-z_+-]+)*$")
-_DATE_PREFIX = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})")
-
-#: The generated module's own entry and stamp readers (the hand-written `_latest_in` and
-#: `_checked_date`), here so that a caller may rebind them as before.
-_latest_in = _g._latest_in
-_checked_date = _g._checked_date
-
-
 @dataclass(frozen=True)
 class UpdateStatus:
     """Which of the five states, and the one line that says so.
@@ -281,7 +254,6 @@ def load_record(path: Path | None = None) -> tuple[str, dict[str, Any] | None]:
     `Infinity` (U1), or nested deeper than 9,997 levels or past the interpreter's limit (U4), is
     UNREADABLE (ruled 2026-12-10, J97-L; the last raised `RecursionError` before).
     """
-    _sync()
     target = record_path() if path is None else Path(path)
     found = _g.load_record(target)
     return (found["source"], found["record"])
@@ -300,14 +272,29 @@ def read_record(path: Path | None = None) -> dict[str, Any] | None:
 def update_command() -> str:
     """The command `UPDATE_AVAILABLE` tells the operator to run: THIS interpreter, absolute.
 
-    job66/#171. `sys.executable`, double-quoted, then `-m bantamkit.mcpserver --update` --
-    the interpreter that is running this server, so the command needs no PATH (a host
-    launched from a GUI gets `/usr/bin:/bin`) and runs the same install that answered. The
+    job66/#171. `sys.executable`, double-quoted, then the arguments the installer records
+    (`-E -P -m bantamkit.mcpserver`, without `-E` where `PYTHONPATH` is what finds this package)
+    and `--update` -- the interpreter that is running this server, so the command needs no PATH (a
+    host launched from a GUI gets `/usr/bin:/bin`) and runs the same install that answered. The
     quotes hold a home directory with a space in it. The port fills in `process.execPath`
     and its own `cli.js` instead. The generated decision asks this function (the
     `updateCommand` seam), so rebinding it here reaches the sentence.
     """
-    return f'"{sys.executable}" -m bantamkit.mcpserver --update'
+    flags = "-P" if _on_pythonpath() else "-E -P"
+    return f'"{sys.executable}" {flags} -m bantamkit.mcpserver --update'
+
+
+def _on_pythonpath() -> bool:
+    """Whether this process may have found bantamkit, or a package it needs, through the
+    environment that `-E` leaves out. Read from the environment and the loaded modules: no process
+    is started, since a hook asks at every session start."""
+    if os.environ.get("PYTHONHOME"):
+        return True
+    named = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+    entries = {os.path.realpath(entry) for entry in named if entry}
+    needs = ("bantamkit", "crabpot_runtime", "mcp", "httpx", "jsonschema", "yaml")
+    found = (getattr(sys.modules.get(name), "__file__", None) for name in needs)
+    return any(os.path.realpath(os.path.join(f, "..", "..")) in entries for f in found if f)
 
 
 #: An entry the generated code reads as JS reads a JSON value; anything else is handed over as
@@ -341,17 +328,19 @@ def decide(
     directly and so the only thing that touches a disk is `load_record`. The generated `decide`;
     a `record` that is not a dict is no record, as the hand-written `isinstance` made it.
     """
-    _sync()
     if not isinstance(record, dict):
         record = None
-    elif source == SOURCE_RECORD and _latest_in is _LATEST_IN and _checked_date is _CHECKED_DATE:
+    elif source == SOURCE_RECORD:
         if type(key) is not str:
             record, key = _entry_view(record, key), _VIEW
         else:
             entry = record.get(key)
             if entry is not None and not isinstance(entry, _JSON_VALUE):
                 record, key = _entry_view(record, key), _VIEW
-    found = _g.decide(installed, source, record, key, _JS_UNDEFINED if command is None else command)
+    # `format`, as `str.format` rendered a command that is no `str`; the compiled fill would
+    # render it as JS does (`1.0` as `1`).
+    command = _JS_UNDEFINED if command is None else format(command)
+    found = _g.decide(installed, source, record, key, command)
     return UpdateStatus(found["state"], found["line"])
 
 
@@ -375,116 +364,3 @@ def update_line(
     """Exactly one of the five sentences. Always a line: there is no silent state here."""
     return update_status(installed, key, path, command).line
 
-
-# --- what a caller may rebind (J97-2) -----------------------------------------------------
-#
-# Every module-level name of the hand-written module that one of its functions read at call
-# time reaches the generated module as it reached the hand-written one: `_sync` hands it each
-# constant and, for a function or pattern a caller has rebound here, a bridge the generated
-# code calls by that name (a `[[rebound]]` row each, so the compiled module reads it too). The
-# names this module reads itself (`_home`, `RECORD_DIR`, `RECORD_NAME`, `record_path`,
-# `load_record`, `decide`, `update_status`, `update_command`, `UpdateStatus`) need no bridge.
-
-
-def _version_shaped_bridge(text: str) -> bool:
-    """`_latest_in`'s shape check, asked of a `_VERSION` a caller rebound here."""
-    return bool(_VERSION.match(text))
-
-
-def _date_prefix_bridge(text: str) -> str | None:
-    """`_checked_date`'s prefix, asked of a `_DATE_PREFIX` a caller rebound here."""
-    found = _DATE_PREFIX.match(text)
-    return found.group(1) if found else None
-
-
-def _compare_versions_bridge(installed: str, latest: str) -> int:
-    """A `compare_versions` a caller rebound here, asked as the hand-written `decide` asked it:
-    `order < 0`, then `order == 0`, by Python's rules (so `False` is current and `None` raises
-    `TypeError`), handed to the generated decision as the -1, 0 or 1 it compares by JS's."""
-    order = compare_versions(installed, latest)
-    if order < 0:
-        return -1
-    return 0 if order == 0 else 1
-
-
-#: Constants the generated module holds this module's value of.
-_SYNCED = (
-    "PROGRAM",
-    "UPDATE_NEVER",
-    "UPDATE_AVAILABLE",
-    "UPDATE_CURRENT",
-    "UPDATE_AHEAD",
-    "UPDATE_UNREADABLE",
-    "STATE_NEVER",
-    "STATE_AVAILABLE",
-    "STATE_CURRENT",
-    "STATE_AHEAD",
-    "STATE_UNREADABLE",
-    "SOURCE_ABSENT",
-    "SOURCE_UNREADABLE",
-    "SOURCE_RECORD",
-)
-
-#: `(name here, generated name, bridge)`: while `name` is not this module's own, the generated
-#: module calls `bridge` by its name (`None`: the caller's function itself).
-_BRIDGED = (
-    ("_latest_in", "_latest_in", None),
-    ("_checked_date", "_checked_date", None),
-    ("compare_versions", "compare_versions", _compare_versions_bridge),
-    ("_VERSION", "_version_shaped", _version_shaped_bridge),
-    ("_DATE_PREFIX", "_date_prefix", _date_prefix_bridge),
-)
-
-_LATEST_IN = _latest_in
-_CHECKED_DATE = _checked_date
-_ORIGINAL = {name: globals()[name] for name in (*_SYNCED, *(n for n, _, _ in _BRIDGED))}
-_GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}
-
-
-def _sync() -> None:
-    """Hand the generated module every name above a caller may have set here, when one was.
-
-    Asked on every call into the generated module, so it costs one global read until a name of
-    this module is set or deleted (`_Shim` marks it); then `_resync` runs once."""
-    if _DIRTY:
-        _resync()
-
-
-def _resync() -> None:
-    """Hand the generated module every name above a caller may have set here."""
-    global _DIRTY
-    _DIRTY = False
-    names = globals()
-    original = _ORIGINAL
-    for name in _SYNCED:
-        value = names[name]
-        if getattr(_g, name) is not value:
-            setattr(_g, name, value)
-    for name, target, bridge in _BRIDGED:
-        value = names[name]
-        if value is original[name]:
-            want = _GENERATED[target]
-        else:
-            want = value if bridge is None else bridge
-        if getattr(_g, target) is not want:
-            setattr(_g, target, want)
-
-
-class _Shim(type(sys)):  # type: ignore[misc]
-    """This module's own class: setting or deleting any of its names (`setattr`,
-    `monkeypatch.setattr`, `delattr`) marks it for `_sync`, which then hands the generated module
-    the names again; a name set back to its original hands back the generated one. A write into
-    `vars()` / `globals()` from outside bypasses it, and is not a rebinding this module supports."""
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        super().__setattr__(name, value)
-        self.__dict__["_DIRTY"] = True
-
-    def __delattr__(self, name: str) -> None:
-        super().__delattr__(name)
-        self.__dict__["_DIRTY"] = True
-
-
-#: Whether a name was set since the generated module was last handed them (`_Shim`).
-_DIRTY = True
-sys.modules[__name__].__class__ = _Shim

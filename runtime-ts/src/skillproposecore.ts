@@ -1,8 +1,8 @@
 /**
- * #206 Task 11: the synchronous half of the `skill_propose` prompt and the skills SessionStart
- * line (#316 G6, J94-9: split out of skillpropose.ts statement for statement, as J94-7 split the
- * drafter). Compiled by ts2py into `bantamkit/_generated/skillproposecore.py`; `skillpropose.ts`
- * re-exports it and keeps the awaited half (`render` and the three approves that await a drafter).
+ * #206 Task 11: the `skill_propose` prompt and the skills SessionStart line. Compiled by crabpot
+ * into `bantamkit/_generated/skillproposecore.py` (#316 G6): the list, `render`, the three
+ * approves that draft (J105-PT14) and the line. `render` and the approves are async because the
+ * drafter's chain is; in Python they are plain functions. `skillpropose.ts` re-exports it.
  */
 
 import * as fs from 'node:fs';
@@ -10,13 +10,33 @@ import * as path from 'node:path';
 
 import { isOsError } from './oserror.js';
 import { cmpCodepoint } from './pysem.js';
-import { bundleJson, TUNE_KINDS, type Handoff } from './skilldraftcore.js';
-import { backupDir, backupRoot, readState, SkillFileError, updateState, type SkillsState } from './skillfile.js';
+import { pyDecodeUtf8 } from './memory/pyfs.js';
+import { readRegular } from './regularfile.js';
+import {
+  bundle,
+  bundleJson,
+  defaultChain,
+  draft,
+  DRAFTER_HOST,
+  draftsLog,
+  gate,
+  improve,
+  improveBundle,
+  improveCheck,
+  logLine,
+  TUNE_KINDS,
+  type Handoff,
+  type Stopped,
+} from './skilldraftcore.js';
+import { backupRoot, parseSkill, readState, SKILL_FILE, SkillFileError, statePath, undoDir, updateState, type SkillsState } from './skillfile.js';
 import { HOST_CLAUDE_CODE, selectAdapter } from './skillhost.js';
-import { install, installRoot, newVersion, removeDir, skillText, undo } from './skillinstallcore.js';
+import { applyText, csv, draftEntry, draftText, install, installRoot, liveText, newVersion, removeDir, skillText, takeAway, tally, undo, type Installed } from './skillinstallcore.js';
+import { BackOutError, backUp, dropBackup, dropEmptyBackups, noted, sweepLeft, whyOf } from './skillleft.js';
 import { PENDING_MAX, ProposalsError, readProposals, writeProposals } from './skillminecore.js';
 import { codeOf, demote, linkPath, promote, recordRefusal, type PromoteResult } from './skillpromote.js';
+import { LogSegment } from './storage/logsegment.js';
 import { auditEnabled } from './storage/retention.js';
+import { oneLine } from './textutil.js';
 
 
 export type Rec = Record<string, unknown>;
@@ -42,10 +62,10 @@ export const LINE_MAX_BYTES = 200;
 
 export const EMPTY =
   'bantamkit skill proposals: nothing is pending and no skill is installed. The daily run ' +
-  'proposes a skill once the same work has succeeded 3 times in shiftwork units or 5 times ' +
+  'proposes a skill once the same work has succeeded 3 times in shiftwork or workflow units or 5 times ' +
   'in sessions.';
 
-/** Keys read through a binding: `with`, `names`, `events` and `at` are method names ts2py will not read as a value. */
+/** Keys read through a binding: `with`, `names`, `events` and `at` are method names crabpot will not read as a value. */
 const WITH = 'with';
 const NAMES = 'names';
 const EVENTS = 'events';
@@ -152,7 +172,7 @@ function proposalLines(r: Rec): string[] {
     `  pitfalls: ${pitfalls.join('; ') || '-'}`,
     `  evidence: ${ids.join(', ') || '-'}`,
     `  approve: ${COMMAND} approve ${id}   reject: ${COMMAND} reject ${id}`,
-  ];
+  ].map((line) => oneLine(line));
 }
 
 function waitingLines(name: string, p: Rec): string[] {
@@ -166,9 +186,9 @@ function waitingLines(name: string, p: Rec): string[] {
           ? `split it in two, drafted from clusters ${strs(p['into']).join(' and ') || '?'} ` +
             `(${num(p['successes'])} successes in the two clusters)`
           : `a proposed ${p['kind'] as string} change`;
-  const out = [`- ${name}: ${what}`];
+  const out = [oneLine(`- ${name}: ${what}`)];
   const diff = p['diff'];
-  if (str(diff) && diff) out.push('  ```diff', ...diff.split('\n').map((line) => `  ${line}`), '  ```');
+  if (str(diff) && diff) out.push('  ```diff', ...diff.split('\n').map((line) => `  ${oneLine(line)}`), '  ```');
   out.push(`  approve: ${COMMAND} approve ${name}   reject: ${COMMAND} reject ${name}`);
   return out;
 }
@@ -181,7 +201,7 @@ function skillLine(name: string, e: Rec): string {
   if (isObj(promoted)) parts.push(`promoted (${str(promoted['mode']) ? promoted['mode'] : '?'})`);
   const refused = e['promote_refused'];
   if (isObj(refused) && str(refused['reason'])) parts.push(`promotion refused: ${refused['reason']}`);
-  return parts.join(', ');
+  return oneLine(parts.join(', '));
 }
 
 export function renderList(home: string): string {
@@ -251,7 +271,7 @@ export function handoffText(rec: Rec, handoff: Handoff, home: string): string {
 }
 
 export const gateFailed = (where: string, reasons: readonly string[], tail: string): string =>
-  [`${where} did not pass the gate, so nothing was installed:`, ...reasons.map((r) => `- ${r}`), tail].join('\n');
+  [`${where} did not pass the gate, so nothing was installed:`, ...reasons.map((r) => `- ${oneLine(r)}`), tail].join('\n');
 
 export function installNow(
   rec: Rec,
@@ -283,11 +303,19 @@ export function installNow(
   try {
     got = install(rec, text, level, home, now, false);
   } catch (e) {
+    const stray = strayOf(rec, level, null, home);
+    if (stray !== null) return `could not install proposal ${id}: ${whyOf(e)}\n- ${stray}`;
     if (!(e instanceof SkillFileError)) throw e;
     return `could not install proposal ${id}: ${e.message}`;
   }
-  writeProposals(home, doc);
-  fs.rmSync(path.dirname(handoffPath(home, id)), { recursive: true, force: true });
+  try {
+    writeProposals(home, doc);
+  } catch (e) {
+    const left = takeOut(got, home);
+    if (left === null) throw e;
+    return `could not install proposal ${id}: ${whyOf(e)}\n- ${left}`;
+  }
+  dropHandoff(handoffPath(home, id));
   // Approve is the user's say-so, so it promotes at once, not gated by BANTAMKIT_SKILL_AUTO.
   let p: PromoteResult;
   try {
@@ -296,10 +324,17 @@ export function installNow(
     // The install already happened, so a promote that throws (the link's parent cannot be
     // made, the copy fallback fails) is a refusal like any other, not a lost reply (#301).
     if (!isOsError(e) && !(e instanceof SkillFileError)) throw e;
-    const code = isOsError(e) ? codeOf(e) : 'EUNKNOWN';
+    const code = e instanceof BackOutError ? e.message : isOsError(e) ? codeOf(e) : 'EUNKNOWN';
     p = { ok: false, mode: null, reason: `could not link ${linkPath(got.path)}: ${code}` };
   }
-  if (!p.ok) recordRefusal(home, got.name, now, p.reason);
+  if (!p.ok) {
+    try {
+      recordRefusal(home, got.name, now, p.reason);
+    } catch (e) {
+      // the skill is in place: only the note that keeps the daily run from trying again today is lost
+      if (!isOsError(e) && !(e instanceof SkillFileError)) throw e;
+    }
+  }
   const said = p.ok ? p.reason : `not promoted: ${p.reason}`;
   return `installed skill ${got.name} at ${got.path} (${got.level} level).\n${said}\nundo: ${COMMAND} undo ${got.name}`;
 }
@@ -319,8 +354,6 @@ export function tuneHandoffText(name: string, handoff: Handoff, p: string): stri
 }
 
 export const applyFailed = (s: string): string => s.replace('nothing was installed', 'nothing was applied');
-
-/** The reference's `_approve_tune`. */
 
 export function dropTune(home: string, name: string): void {
   updateState(home, (fresh) => {
@@ -383,10 +416,8 @@ export const isDirAt = (p: string): boolean => {
   }
 };
 
-/** #247: a split approved (see `skillpropose.py`'s `_approve_split`). */
-
 /** One half of an undone split moved to `removed` (its proposal dropped); hoisted out of
- * `undoSplit`'s loop (a closure ts2py does not define inside a loop). */
+ * `undoSplit`'s loop (a closure crabpot does not define inside a loop). */
 function retireHalf(home: string, half: string): void {
   updateState(home, (fresh) => {
     const got = fresh.skills[half];
@@ -411,8 +442,7 @@ export function undoSplit(name: string, split: Rec, home: string, now: string): 
       if (isObj(e['promoted'])) demote(half, home);
       const target = e['path'];
       if (isDirAt(target)) {
-        backupDir(backupRoot(home), target, now);
-        removeDir(target);
+        takeAway(home, half, target, now);
       }
       retireHalf(home, half);
     }
@@ -482,8 +512,7 @@ export function approveItem(name: string, p: Rec, home: string, now: string): st
       isDir = false;
     }
     if (target !== null && isDir) {
-      backupDir(backupRoot(home), target, now);
-      removeDir(target);
+      takeAway(home, name, target, now);
     }
     updateState(home, (fresh) => {
       const gone = fresh.skills[name];
@@ -514,9 +543,572 @@ export function approveItem(name: string, p: Rec, home: string, now: string): st
   return said;
 }
 
+// ------------------------------------------------------------------------- the three approves
+//
+// Each backs out on any error, then hands that error on; what a back-out could not undo is said in
+// the reply, with the first error (#316 J105-PT87). A killed approve backs nothing out: the next one
+// finds what it left (`leftOf`) and says what to remove.
+
+/** A skill this approve installed taken out again; what is left of it and where, null when nothing. */
+function takeOut(got: Installed, home: string): string | null {
+  try {
+    undo(got.name, home);
+    return null;
+  } catch (e) {
+    const where = isDirAt(got.path) ? `installed at ${got.path}` : `listed in ${statePath(home)}`;
+    return `${got.name} is still ${where}: ${whyOf(e)}`;
+  }
+}
+
+/**
+ * What stands in the way of a skill for cluster `rec`, and how it is removed; null when nothing does:
+ * a skill of that cluster other than `except`, or one the state does not know (a kill between the two
+ * writes of an install). An entry whose directory is gone is no skill: it goes to `removed`.
+ */
+function leftOf(rec: Rec, level: string | null, except: string | null, home: string): string | null {
+  const cid = rec['id'] as string;
+  const live = skills(stateOrNull(home));
+  for (const [name, entry] of live) {
+    if (name === except || entry['cluster'] !== cid || !str(entry['path'])) continue;
+    if (isDirAt(entry['path'])) {
+      return `cluster ${cid} already has the skill ${name} at ${entry['path']} (${COMMAND} undo ${name} removes it)`;
+    }
+    retireHalf(home, name);
+  }
+  return strayOf(rec, level, except, home);
+}
+
+/** A skill directory of cluster `rec` that the state does not know, as `leftOf` says it. */
+function strayOf(rec: Rec, level: string | null, except: string | null, home: string): string | null {
+  const cid = rec['id'] as string;
+  let live: Map<string, Rec>;
+  let root: string;
+  let names: string[];
+  try {
+    live = skills(stateOrNull(home));
+    [, root] = installRoot(rec, level, home);
+    names = fs.readdirSync(root).sort(cmpCodepoint);
+  } catch (e) {
+    if (!isOsError(e) && !(e instanceof SkillFileError)) throw e;
+    return null;
+  }
+  for (const name of names) {
+    // a name with a dot is a temp or a set-aside directory, never a skill's
+    if (name === except || live.has(name) || name.includes('.')) continue;
+    const at = path.join(root, name);
+    if (clusterOf(path.join(at, SKILL_FILE)) === cid) {
+      return `${at} holds a skill of cluster ${cid} that is not installed (delete that directory)`;
+    }
+  }
+  return null;
+}
+
+/** The cluster the SKILL.md at `p` was made from; null when it names none or cannot be read. */
+function clusterOf(p: string): unknown {
+  const text = stagedText(p);
+  if (text === null) return null;
+  try {
+    return parseSkill(text).metadata['bantamkit-cluster'] ?? null;
+  } catch (e) {
+    if (!(e instanceof SkillFileError)) throw e;
+    return null;
+  }
+}
+
+const removeFirst = (parts: readonly string[], target: string): string =>
+  `${parts.join(' and ')}; remove that, then run ${COMMAND} approve ${target} again`;
+
+/** The text of the SKILL.md the host agent staged at `p`; null when it cannot be read as UTF-8. */
+function stagedText(p: string): string | null {
+  try {
+    return pyDecodeUtf8(readRegular(p));
+  } catch {
+    return null;
+  }
+}
+
+/** The directory of a used hand-off file removed: the skill is already in place. */
+const dropHandoff = (p: string): void => removeTree(path.dirname(p));
+
+/** A directory nothing needs any more removed, best effort. */
+function removeTree(p: string): void {
+  try {
+    fs.rmSync(p, { recursive: true, force: true });
+  } catch {
+    /* left behind, it does no harm */
+  }
+}
+
+/** Whether anything is at `p`, a dangling link included. */
+function isThere(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What puts a skill whose files are gone back (a kill while they were replaced): `undo`, when its
+ * newest backup holds them; "" when none does. */
+function comesBack(name: string, entry: Rec, home: string): string {
+  const dir = path.join(backupRoot(home), name);
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).sort(cmpCodepoint);
+  } catch {
+    return '';
+  }
+  if (names.length === 0 || !isFileAt(path.join(dir, names[names.length - 1]!, SKILL_FILE))) return '';
+  const twice = isObj(entry['promoted']) ? ' twice (the first only demotes it)' : '';
+  return `; run ${COMMAND} undo ${name}${twice} to put it back from its backup, then approve ${name} again`;
+}
+
+/** A proposal approved: its stored draft, else the host agent's staged file, else the chain. */
+async function approveProposal(
+  rec: Rec,
+  doc: Rec,
+  level: string | null,
+  home: string,
+  cwd: string | null,
+  now: string,
+  sampler: Sampler | null,
+  stopped: Stopped | undefined,
+): Promise<string> {
+  const cid = rec['id'] as string;
+  if (rec['status'] === 'installed') return `proposal ${cid} is already installed`;
+  const inTheWay = leftOf(rec, level, null, home);
+  if (inTheWay !== null) return `could not install proposal ${cid}: ${removeFirst([inTheWay], cid)}`;
+  if (rec['eligible'] !== true) {
+    return `proposal ${cid} has not cleared its bar: ${num(rec['successes'])} of ${num(rec['bar'])} successes`;
+  }
+  const stored = draftText(rec);
+  if (stored !== null) {
+    const g = gate(stored, bundle(rec), home, cwd);
+    if (!g.ok) {
+      // A draft that passed when mined can fail now (a skill took its name since). Kept, it
+      // would be refused on every approve; discarded, the next approve drafts anew.
+      const was = rec['draft'] as Rec;
+      delete rec['draft'];
+      const drafter = typeof was['drafter'] === 'string' ? was['drafter'] : null;
+      const outcome = { drafter, ok: false, text: null, reasons: g.reasons, unreachable: [], handoff: null };
+      new LogSegment(draftsLog(home)).append(logLine(outcome, now, cid));
+      writeProposals(home, doc);
+      return gateFailed(
+        'The stored draft',
+        g.reasons,
+        `It was discarded and logged; run ${COMMAND} approve ${cid} again to draft anew.`,
+      );
+    }
+    return installNow(rec, doc, stored, level, home, cwd, now);
+  }
+  const staged = handoffPath(home, cid);
+  if (isFileAt(staged)) {
+    const text = stagedText(staged);
+    if (text === null) return `${staged} is not UTF-8 text; nothing was installed`;
+    const g = gate(text, bundle(rec), home, cwd);
+    const outcome = { drafter: DRAFTER_HOST, ok: g.ok, text: g.ok ? text : null, reasons: g.reasons, unreachable: [], handoff: null };
+    new LogSegment(draftsLog(home)).append(logLine(outcome, now, cid));
+    if (!g.ok) return gateFailed(`The SKILL.md at ${staged}`, g.reasons, `Fix it and run ${COMMAND} approve ${cid} again.`);
+    return installNow(rec, doc, text, level, home, cwd, now);
+  }
+  const out = await draft(rec, defaultChain(sampler, true), home, cwd, now, null, stopped);
+  if (out.handoff !== null) return handoffText(rec, out.handoff, home);
+  if (!out.ok || out.text === null) {
+    return gateFailed(`The draft from ${String(out.drafter)}`, out.reasons, `It was discarded and logged; proposal ${cid} stays as it is.`);
+  }
+  rec['draft'] = draftEntry(out.drafter, out.text, now);
+  writeProposals(home, doc);
+  return installNow(rec, doc, out.text, level, home, cwd, now);
+}
+
+/** A tune that failed on the way undone: the proposed change dropped, or the SKILL.md at `target` back at
+ * `raw`. What is left and where, null when nothing. */
+function putBack(name: string, target: string, raw: Uint8Array, event: string | null, home: string): string | null {
+  let left = `the proposed change to ${name} is still in ${statePath(home)}`;
+  try {
+    if (event !== null && !event.startsWith('improved skill ')) {
+      dropProposal(home, name);
+      return null;
+    }
+    if (!isFileAt(path.join(target, SKILL_FILE))) return `${name} is no longer at ${target}; its files are beside it, in ${name}.old-<number>-<number>`;
+    left = `${name} keeps its tuned description at ${target}`;
+    if (!fs.readFileSync(path.join(target, SKILL_FILE)).equals(raw)) undo(name, home);
+    return null;
+  } catch (e) {
+    return `${left}: ${whyOf(e)}`;
+  }
+}
+
+/** A description tune the daily run could not draft: drafted here, gated, and applied without asking (it
+ * is low risk); on a skill edited by hand it becomes a proposed change instead. */
+async function approveTune(name: string, entry: Rec, t: Rec, home: string, cwd: string | null, now: string, sampler: Sampler | null, stopped: Stopped | undefined): Promise<string> {
+  const kinds = tuneKinds(t);
+  const live = liveText(entry);
+  if (live === null) {
+    return `skill ${name} has no SKILL.md at ${entry['path'] === undefined || entry['path'] === null ? 'None' : String(entry['path'])}${comesBack(name, entry, home)}`;
+  }
+  const [target, raw] = live;
+  let text: string;
+  let ids: string[];
+  try {
+    text = pyDecodeUtf8(raw);
+  } catch {
+    return `skill ${name} is not UTF-8 text`;
+  }
+  try {
+    ids = csv(parseSkill(text).metadata['bantamkit-evidence']);
+  } catch (e) {
+    if (e instanceof SkillFileError) return `could not read skill ${name}: ${e.message}`;
+    throw e;
+  }
+  const cid = str(entry['cluster']) ? entry['cluster'] : '';
+  let doc: Rec | null = null;
+  try {
+    doc = readProposals(home);
+  } catch (e) {
+    if (!(e instanceof ProposalsError)) throw e;
+  }
+  const rec = records(doc).find((r) => r['id'] === cid) ?? null;
+  const b = improveBundle(rec, cid, ids);
+  const versions = isObj(entry['versions']) ? entry['versions'] : {};
+  const vk = String(int(entry['version']));
+  const v: Rec = Object.hasOwn(versions, vk) && isObj(versions[vk]) ? (versions[vk] as Rec) : {};
+  const counts = { false_fires: tally(v, 'false_fires'), injects: tally(v, 'injects'), misses: tally(v, 'misses') };
+  const staged = handoffPath(home, TUNE_HANDOFF + name);
+  let final: string;
+  if (isFileAt(staged)) {
+    const answer = stagedText(staged);
+    if (answer === null) return `${staged} is not UTF-8 text; nothing was applied`;
+    const [got, reasons] = improveCheck(answer, text, b, home, cwd, target);
+    const outcome = { drafter: DRAFTER_HOST, ok: got !== null, text: got, reasons, unreachable: [], handoff: null };
+    new LogSegment(draftsLog(home)).append(logLine(outcome, now, b.cluster));
+    if (got === null) return applyFailed(gateFailed(`The SKILL.md at ${staged}`, reasons, `Fix it and run ${COMMAND} approve ${name} again.`));
+    final = got;
+  } else {
+    const out = await improve(kinds, text, b, counts, defaultChain(sampler, true), home, cwd, now, target, stopped);
+    if (out.handoff !== null) return tuneHandoffText(name, out.handoff, staged);
+    if (!out.ok || out.text === null) {
+      return applyFailed(gateFailed(`The draft from ${String(out.drafter)}`, out.reasons, `It was discarded and logged; the tune of ${name} still waits.`));
+    }
+    final = out.text;
+  }
+  let event: string | null = null;
+  let reasons: string[] = [];
+  try {
+    [event, reasons] = applyText(name, final, home, cwd, now, b);
+    if (event !== null) dropTune(home, name);
+  } catch (e) {
+    const left = putBack(name, target, raw, event, home);
+    // put back here after all: what `newVersion` could not do is done
+    if (left === null) throw e instanceof BackOutError ? e.first : e;
+    return `could not apply the tune of ${name}: ${whyOf(e)}\n- ${left}`;
+  }
+  if (event === null) return [`could not apply the tune of ${name}:`, ...reasons.map((r) => `- ${oneLine(r)}`)].join('\n');
+  dropHandoff(staged);
+  if (event.startsWith('improved skill ')) return `${event}, its description tuned (${kinds.join(' and ')})`;
+  return `${name} was edited by hand, so its tuned description waits on you as a proposed change: ${COMMAND} list shows it`;
+}
+
+/** #247: a split approved. Each of the two clusters is drafted like a proposal, gated with the skill being
+ * split as `own` (it is going away), the first installed before the second is gated (so the two cannot share
+ * a name or a trigger), then the skill is removed with a backup. Anything that fails leaves the skill as it
+ * was and nothing of the split installed; the state is written last, so what fails after it cannot. */
+async function approveSplit(name: string, p: Rec, home: string, cwd: string | null, now: string, sampler: Sampler | null, stopped: Stopped | undefined): Promise<string> {
+  const entry = skills(stateOrNull(home)).get(name) ?? {};
+  const own = str(entry['path']) ? entry['path'] : null;
+  const into = strs(p['into']);
+  let doc: Rec | null;
+  try {
+    doc = readProposals(home);
+  } catch (e) {
+    if (!(e instanceof ProposalsError)) throw e;
+    return `could not split ${name}: ${e.message}`;
+  }
+  const recs = into.map((cid) => records(doc).find((r) => r['id'] === cid));
+  const back = own !== null && !isDirAt(own) ? comesBack(name, entry, home) : '';
+  if (back !== '') return `could not split ${name}: ${String(own)} is gone${back}`;
+  if (own === null || !isDirAt(own) || into.length !== 2 || doc === null || recs.some((r) => r === undefined)) {
+    return `the split of ${name} no longer matches the mined clusters; ${COMMAND} reject ${name} drops it`;
+  }
+  const level = entry['level'] === 'project' || entry['level'] === 'user' ? entry['level'] : null;
+  const inTheWay = (recs as Rec[]).map((rec) => leftOf(rec, level, name, home)).filter((x): x is string => x !== null);
+  if (inTheWay.length > 0) return `could not split ${name}: ${removeFirst(inTheWay, name)}`;
+  const texts: Array<string | null> = [];
+  const kept: boolean[] = [];
+  let at = -1; // the half whose stored draft the gate refused
+  const todo: Array<[string, Handoff]> = [];
+  for (const rec of recs as Rec[]) {
+    const cid = rec['id'] as string;
+    let text = draftText(rec);
+    const staged = handoffPath(home, cid);
+    let drafter: string | null = null;
+    if (text === null && isFileAt(staged)) {
+      text = stagedText(staged);
+      if (text === null) return `${staged} is not UTF-8 text; nothing was split`;
+      drafter = DRAFTER_HOST;
+    }
+    let stored = text !== null;
+    if (text === null) {
+      const out = await draft(rec, defaultChain(sampler, true), home, cwd, now, own, stopped);
+      if (out.handoff !== null) {
+        todo.push([cid, out.handoff]);
+        texts.push(null);
+        kept.push(false);
+        continue;
+      }
+      if (!out.ok || out.text === null) {
+        return gateFailed(`The draft of cluster ${cid} from ${String(out.drafter)}`, out.reasons, `It was discarded and logged; ${name} stays as it is.`);
+      }
+      rec['draft'] = draftEntry(out.drafter, out.text, now);
+      text = out.text;
+      stored = true;
+    } else if (drafter !== null) {
+      const g = gate(text, bundle(rec), home, cwd, own);
+      const outcome = { drafter, ok: g.ok, text: g.ok ? text : null, reasons: g.reasons, unreachable: [], handoff: null };
+      new LogSegment(draftsLog(home)).append(logLine(outcome, now, cid));
+    }
+    texts.push(text);
+    kept.push(stored);
+  }
+  if (todo.length > 0) {
+    writeProposals(home, doc);
+    return splitHandoffText(name, todo, home);
+  }
+  const done: Installed[] = [];
+  // `install` marks its record `installed` in the in-memory doc; a back-out puts it back,
+  // or a later write would persist a cluster as installed that has no skill on disk
+  const before = recs.map((rec) => [rec as Rec, Object.hasOwn(rec as Rec, 'status'), (rec as Rec)['status']] as const);
+  const promoted = isObj(entry['promoted']);
+  let written = false;
+  let backup: string | null = null;
+  let demoting = false;
+  let removed = false;
+  /** Everything undone, last step first; a line for each thing that could not be. */
+  const backOut = (): string[] => {
+    const left: string[] = [];
+    if (removed) {
+      try {
+        noted(home, name, own, () => undoDir(backupRoot(home), name, own));
+        dropEmptyBackups(home, name);
+      } catch (e) {
+        left.push(`${name} is no longer at ${own}, its files are in ${String(backup)}: ${whyOf(e)}`);
+      }
+    } else if (backup !== null) dropBackup(backup);
+    for (const got of [...done].reverse()) {
+      const still = takeOut(got, home);
+      if (still !== null) left.push(still);
+    }
+    // the half whose own install failed and could not take its directory back
+    for (const rec of recs as Rec[]) {
+      const stray = strayOf(rec, level, name, home);
+      if (stray !== null) left.push(stray);
+    }
+    for (const [rec, had, status] of before) {
+      if (had) rec['status'] = status;
+      else delete rec['status'];
+    }
+    if (written) {
+      try {
+        writeProposals(home, doc);
+      } catch (e) {
+        left.push(`the clusters ${into.join(' and ')} are still marked installed: ${whyOf(e)}`);
+      }
+    }
+    // a demote that was refused left the link in place; one that removed it is made good
+    if (demoting && !isThere(linkPath(own))) {
+      const why = promoteAgain(name, home, cwd, now);
+      if (why !== null) left.push(`${name} is no longer promoted: ${why}`);
+    }
+    return left;
+  };
+  let refused: string | null = null;
+  try {
+    for (let i = 0; i < recs.length; i++) {
+      const rec = recs[i] as Rec;
+      const text = texts[i] as string;
+      const g = gate(text, bundle(rec), home, cwd, own);
+      if (!g.ok) {
+        if (kept[i]) at = i;
+        refused = gateFailed(`The SKILL.md for cluster ${rec['id'] as string}`, g.reasons, `Nothing was split; ${name} stays as it is.`);
+        break;
+      }
+      done.push(install(rec, text, level, home, now, false));
+    }
+    if (refused === null) {
+      writeProposals(home, doc);
+      written = true;
+      backup = noted(home, name, own, () => backUp(home, own, now));
+      if (promoted) {
+        demoting = true;
+        demote(name, home);
+      }
+      noted(home, name, own, () => removeDir(own));
+      removed = true;
+      // the last step: once the state holds the split, it is done
+      const split = { at: now, into, names: done.map((got) => got.name), successes: Object.hasOwn(p, 'successes') ? p['successes'] : null };
+      retireSplit(home, name, split);
+    }
+  } catch (e) {
+    const left = backOut();
+    if (left.length === 0 && !(e instanceof SkillFileError)) throw e;
+    return [`could not split ${name}: ${whyOf(e)}`, ...left.map((l) => `- ${l}`)].join('\n');
+  }
+  if (refused !== null) {
+    const left = backOut();
+    if (at >= 0) {
+      // kept, it would be refused on every approve; dropped, the next one drafts anew
+      delete (recs[at] as Rec)['draft'];
+      writeProposals(home, doc);
+    }
+    return [refused, ...left.map((l) => `- ${l}`)].join('\n');
+  }
+  for (const cid of into) dropHandoff(handoffPath(home, cid));
+  return `split skill ${name} into ${done.map((got) => got.name).join(' and ')}.\nundo: ${COMMAND} undo ${name}`;
+}
+
+/** The split skill's entry moved to `removed`, with what it became. */
+function retireSplit(home: string, name: string, split: Rec): void {
+  updateState(home, (fresh) => {
+    const gone = fresh.skills[name];
+    delete fresh.skills[name];
+    if (isObj(gone)) {
+      delete gone['proposal'];
+      gone['split'] = split;
+      if (!isObj(fresh['removed'])) fresh['removed'] = {};
+      (fresh['removed'] as Rec)[name] = gone;
+    }
+  });
+}
+
+/** A backed-out split's skill promoted as it was; why not, or null when it is. */
+function promoteAgain(name: string, home: string, cwd: string | null, now: string): string | null {
+  try {
+    const p = promote(name, home, cwd, now);
+    return p.ok ? null : p.reason;
+  } catch (e) {
+    return whyOf(e);
+  }
+}
+
 // ------------------------------------------------------------------------------- render
 
-/** The text of the one user message `prompts/get skill_propose` answers; never throws for input. */
+/** The text of the one user message `prompts/get skill_propose` answers; never throws for input. Once
+ * `stopped`, a drafter that was asked ends it with `Cancelled`, and nothing more is written. */
+export async function render(
+  actionIn: unknown,
+  targetIn: unknown,
+  levelIn: unknown,
+  home: string,
+  cwd: string | null,
+  now: string,
+  sampler: Sampler | null = null,
+  stopped?: Stopped,
+): Promise<string> {
+  const action = arg(actionIn, 'action') ?? 'list';
+  const target = arg(targetIn, 'target');
+  const level = arg(levelIn, 'level');
+  if (!ACTIONS.includes(action)) return `unknown action '${action}'; one of ${ACTIONS.join(', ')}`;
+  if (action === 'list') return renderList(home);
+  if (target === null) return `action ${action} needs a target: ${COMMAND} ${action} <id or name>`;
+  if (level !== null && level !== 'project' && level !== 'user') return 'level must be project or user';
+  if (action === 'approve' || action === 'reject') {
+    let doc: Rec | null;
+    try {
+      doc = readProposals(home);
+    } catch (e) {
+      if (!(e instanceof ProposalsError)) throw e;
+      return `could not ${action} ${target}: ${e.message}`;
+    }
+    const rec = records(doc).find((r) => r['id'] === target);
+    if (rec !== undefined && doc !== null) {
+      if (action === 'approve') return await approveProposal(rec, doc, level, home, cwd, now, sampler, stopped);
+      if (rec['status'] === 'installed') return `proposal ${target} is installed; ${COMMAND} undo <name> removes its skill`;
+      const successes = int(rec['successes']) ?? 0;
+      rec['status'] = 'rejected';
+      rec['rejected_at'] = successes;
+      writeProposals(home, doc);
+      return `rejected proposal ${target}; it is offered again once it has ${2 * successes} successes`;
+    }
+    const st = stateOrNull(home);
+    const item = new Map(waiting(st)).get(target);
+    if (item === undefined) {
+      const t = tuning(st).get(target);
+      if (t === undefined) return `no pending proposal or change is named '${target}'`;
+      if (action === 'approve') {
+        sweepLeft(home, target);
+        return await approveTune(target, skills(st).get(target)!, t, home, cwd, now, sampler, stopped);
+      }
+      dropTune(home, target);
+      return `kept skill ${target} as it is; the tune of its description is dropped`;
+    }
+    if (action === 'approve') {
+      sweepLeft(home, target);
+      if (item['kind'] === 'split') return await approveSplit(target, item, home, cwd, now, sampler, stopped);
+      return approveItem(target, item, home, now);
+    }
+    dropProposal(home, target, 'rejected');
+    if (item['kind'] === 'split') {
+      rejectSplit(home, target, item);
+      return (
+        `kept skill ${target}; the proposed split is dropped and offered again once ` +
+        `${2 * (int(item['successes']) ?? 0)} successes are in the two clusters`
+      );
+    }
+    return `kept skill ${target}; the proposed ${item['kind'] as string} change is dropped`;
+  }
+  if (action === 'promote') {
+    try {
+      return promote(target, home, cwd, now).reason;
+    } catch (e) {
+      if (!(e instanceof SkillFileError)) throw e;
+      return e.message;
+    }
+  }
+  if (action === 'demote') {
+    try {
+      return demote(target, home);
+    } catch (e) {
+      if (!(e instanceof SkillFileError)) throw e;
+      return e.message;
+    }
+  }
+  // undo: a promoted skill is demoted first; else the newest backup is put back. An install
+  // undone marks its proposal rejected, so the daily run does not install it again.
+  const entry = skills(stateOrNull(home)).get(target);
+  const st = stateOrNull(home);
+  const goneMap = st !== null && isObj(st['removed']) ? (st['removed'] as Rec) : {};
+  const gone = Object.hasOwn(goneMap, target) ? goneMap[target] : undefined;
+  if (entry === undefined && isObj(gone) && isObj(gone['split'])) return undoSplit(target, gone['split'], home, now);
+  let said: string;
+  try {
+    if (entry !== undefined && isObj(entry['promoted'])) return demote(target, home);
+    said = undo(target, home);
+  } catch (e) {
+    if (!(e instanceof SkillFileError)) throw e;
+    return e.message;
+  }
+  if (entry !== undefined && !skills(stateOrNull(home)).has(target)) {
+    const cid = entry['cluster'];
+    let doc: Rec | null;
+    try {
+      doc = readProposals(home);
+    } catch (e) {
+      if (!(e instanceof ProposalsError)) throw e;
+      doc = null;
+    }
+    const rec = records(doc).find((r) => r['id'] === cid);
+    if (rec !== undefined && doc !== null && rec['status'] === 'installed') {
+      rec['status'] = 'rejected';
+      rec['rejected_at'] = int(rec['successes']) ?? 0;
+      writeProposals(home, doc);
+      said += `; proposal ${cid as string} is marked rejected`;
+    }
+  }
+  return said;
+}
+
+// --------------------------------------------------------------------- the SessionStart line
 
 const ELLIPSIS = '…';
 const HEAD = '[bantamkit] skills: ';
@@ -565,7 +1157,7 @@ export function renderLine(items: readonly string[]): string {
     body = body ? `${body}; +${items.length - i} more` : clip(item, room - b(more)) + more;
     break;
   }
-  return HEAD + body + TAIL;
+  return oneLine(HEAD + body + TAIL);
 }
 
 function lineItems(home: string, state: SkillsState): [string, string][] {

@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"4934bf67c9ab7d8f9251014a2b14f6e9b602ee5ea40bfb1d162e68c56ac44727","functions":[
+{"qualname":"checked_import","line":33,"text":null,"name":"checkedImport","length":1},
+{"qualname":"checked_import.<locals>.later","line":34,"text":null,"name":"later","length":0},
+{"qualname":"checked_import.<locals>._js_fn0","line":36,"text":null,"name":"item","length":1},
+{"qualname":"checked_import.<locals>._js_fn1","line":38,"text":null,"name":"notes","length":1}
+]}

@@ -1,0 +1,7 @@
+{"crabpot_function_sources":1,"source_sha256":"9cec4d7d1b93d6081b0f3ff7ea05b1f4b953ba62efcfad002499531cee900808","functions":[
+{"qualname":"_units_of","line":38,"text":null,"name":"unitsOf","length":1},
+{"qualname":"_found_in","line":42,"text":null,"name":"foundIn","length":1},
+{"qualname":"_paths_of","line":46,"text":null,"name":"pathsOf","length":2},
+{"qualname":"note_found","line":61,"text":null,"name":"noteFound","length":2},
+{"qualname":"keep_found","line":83,"text":null,"name":"keepFound","length":1}
+]}

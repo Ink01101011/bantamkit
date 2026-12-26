@@ -36,7 +36,9 @@ here without a guard. A missing backend is a loud error, not a quiet skip.
 
 from __future__ import annotations
 
+import configparser
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -251,6 +253,74 @@ def test_the_sdist_carries_the_psf_licence_for_the_vendored_cpython_files(sdist)
     _says_psf((sdist["root"] / NOTICE).read_text(encoding="utf-8"))
 
 
+# #375: the sub-folders of `_generated/` that are compiled from other packages travel with those
+# packages' licence texts. `workflow/` is compiled from bantamkit's own `runtime-ts/src/workflow`.
+_OWN_FOLDERS = {"workflow"}
+
+
+def _foreign_packages(names: list[str], prefix: str) -> set[str]:
+    rest = [n[len(prefix) :] for n in names if n.startswith(prefix)]
+    return {n.split("/")[0] for n in rest if "/" in n} - _OWN_FOLDERS - {"__pycache__"}
+
+
+def _without_its_licence(packages: set[str], notice: str) -> list[str]:
+    """The packages whose section of `notice` lacks the pinned commit or the MIT text."""
+    pinned = json.loads((REPO / "tools" / "crabpot" / "pin.json").read_text(encoding="utf-8"))
+    sections = {}
+    for section in notice.split("\n" + "-" * 92 + "\n"):
+        sections[section.strip().split("\n")[0]] = section
+    missing = []
+    for name in sorted(packages):
+        section = sections.get(f"bantamkit/_generated/{name}/", "")
+        rev = pinned["packages"].get(name.replace("_", "-"), {}).get("rev")
+        wanted = (rev, "Permission is hereby granted", 'THE SOFTWARE IS PROVIDED "AS IS"')
+        if rev is None or not all(part in section for part in wanted):
+            missing.append(name)
+    return missing
+
+
+@_CHECKOUT_ONLY
+def test_the_wheel_carries_the_licence_of_each_compiled_package(wheel_from_sdist):
+    assert wheel_from_sdist.artifact is not None, "no wheel was built"
+    with zipfile.ZipFile(wheel_from_sdist.artifact) as zf:
+        names = zf.namelist()
+        notice = next(n for n in names if n.endswith(f".dist-info/licenses/{NOTICE}"))
+        packages = _foreign_packages(names, "bantamkit/_generated/")
+        assert packages, "no compiled package in the wheel: the check would pass on nothing"
+        assert _without_its_licence(packages, zf.read(notice).decode("utf-8")) == []
+
+
+def test_the_sdist_carries_the_licence_of_each_compiled_package(sdist):
+    prefix = f"{sdist['root'].name}/src/bantamkit/_generated/"
+    packages = _foreign_packages(sdist["names"], prefix)
+    assert packages
+    notice = (sdist["root"] / NOTICE).read_text(encoding="utf-8")
+    assert _without_its_licence(packages, notice) == []
+
+
+@_CHECKOUT_ONLY
+def test_the_sdist_and_the_wheel_pass_the_release_check(sdist, wheel_from_sdist):
+    """#317: `check-artifact.py`, which `publish.sh` runs on what it uploads, on every test run:
+    each member has its place and its tracked source, no secret, no local path, the declared
+    dependencies, and a size within `tools/release/limits.toml`."""
+    [tarball] = (sdist["out"] / "sdist").glob("*.tar.gz")
+    script = PROJECT.parent / "tools" / "release" / "check-artifact.py"
+    done = subprocess.run(
+        [sys.executable, str(script), str(tarball), str(wheel_from_sdist.artifact)],
+        capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    assert done.returncode == 0, f"{done.stdout}{done.stderr}"
+
+
+def test_a_compiled_package_without_its_licence_text_is_named():
+    notice = (PROJECT / NOTICE).read_text(encoding="utf-8")
+    assert _without_its_licence({"exsorted", "left_pad"}, notice) == ["left_pad"]
+    head = "bantamkit/_generated/exsorted/"
+    before, _, after = notice.partition(head)
+    emptied = before + head + "\n" + "-" * 92 + "\n" + after
+    assert _without_its_licence({"exsorted", "ex_flow"}, emptied) == ["exsorted"]
+
+
 def test_a_build_without_the_pack_fails_rather_than_shipping_short(tmp_path):
     """The other half of the property, and the half the old mechanism got wrong.
 
@@ -322,14 +392,341 @@ def test_a_mistyped_compile_switch_is_refused(monkeypatch, value):
         hb.compile_enabled()
 
 
-def test_the_compile_set_is_j90_p7s():
-    """The runtime and every generated module but the package marker and the adapters."""
+def _flat_modules_of_the_compile_list() -> set[str]:
+    """The modules `tools/crabpot/modules.json` has crabpot write directly into `_generated/`."""
+    listed = json.loads((REPO / "tools" / "crabpot" / "modules.json").read_text(encoding="utf-8"))
+    return {
+        Path(source).stem.replace("-", "_").lower()
+        for call in listed["calls"]
+        if "packages" not in call
+        for source in call["sources"]
+    }
+
+
+def test_the_compile_set_is_every_flat_module_of_the_compile_list():
     hb = _hatch_build_module()
     paths = hb.compile_set(PROJECT / "src")
+    stems = _flat_modules_of_the_compile_list()
+    assert paths == sorted(f"bantamkit/_generated/{s}.py" for s in stems)
+    assert not [s for s in stems if "runtime" in s], "the runtime is a package, never a file here"
+
+
+def test_the_table_of_what_is_not_compiled_names_every_sub_folder():
+    hb = _hatch_build_module()
     generated = PROJECT / "src" / "bantamkit" / "_generated"
-    stems = {p.stem for p in generated.glob("*.py")}
-    assert {"__init__", "_ts2py_adapters", "_ts2py_runtime"} <= stems
-    assert paths == sorted(
-        f"bantamkit/_generated/{s}.py" for s in stems - {"__init__", "_ts2py_adapters"}
+    folders = {f"{p.name}/" for p in generated.iterdir() if p.is_dir() and p.name != "__pycache__"}
+    assert {name for name in hb.NOT_COMPILED if name.endswith("/")} == folders
+    assert all(hb.NOT_COMPILED.values()), "every row says why"
+    # The compiled gate is copied out of the checkout to run, so it keeps the module names itself.
+    spec = importlib.util.spec_from_file_location(
+        "_bk_compiled_gate", REPO / "tools" / "release" / "compiled_gate.py"
     )
-    assert "bantamkit/_generated/_ts2py_runtime.py" in paths
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    assert set(gate.NOT_COMPILED) == {n for n in hb.NOT_COMPILED if not n.endswith("/")}
+
+
+def _pinned_requirement() -> str:
+    """`crabpot-runtime==X`, from the pin: the version is written in no test."""
+    pin = json.loads((REPO / "tools" / "crabpot" / "pin.json").read_text(encoding="utf-8"))
+    return f"crabpot-runtime=={pin['version']}"
+
+
+@pytest.mark.parametrize(("value", "compiles"), [("0", False), ("1", True)])
+def test_only_the_compiled_build_requires_the_runtime(monkeypatch, value, compiles):
+    """mypy must see the runtime's classes while it compiles; the pure build never loads them."""
+    hb = _hatch_build_module()
+    monkeypatch.setenv("BANTAMKIT_MYPYC", value)
+    hook = object.__new__(hb.AssetPackBuildHook)
+    monkeypatch.setattr(hb.AssetPackBuildHook, "target_name", "wheel")
+    monkeypatch.setattr(hb.AssetPackBuildHook, "root", str(PROJECT))
+    assert (_pinned_requirement() in hook.dependencies()) is compiles
+    assert bool(hook.dependencies()) is compiles
+
+
+# F-HP2-1: mypy that cannot see the runtime compiles every class without its base and says
+# nothing. A stand-in for mypy gives each verdict, so no compiler is needed here.
+@pytest.mark.parametrize(
+    ("installed", "mypy_exit", "refused"),
+    [(None, 0, False), ("0.0.1", 0, True), (None, 1, True)],
+    ids=["seen", "another-version", "hidden-from-mypy"],
+)
+def test_the_compile_is_refused_unless_mypy_sees_the_pinned_runtime(
+    tmp_path, monkeypatch, installed, mypy_exit, refused
+):
+    hb = _hatch_build_module()
+    requirement = _pinned_requirement()
+    pinned = requirement.partition("==")[2]
+    monkeypatch.setattr(hb, "installed_version", lambda name: installed or pinned)
+    asked = tmp_path / "asked.json"
+    (tmp_path / "mypy.py").write_text(
+        "import json, pathlib, sys\n"
+        "ini = pathlib.Path(sys.argv[sys.argv.index('--config-file') + 1])\n"
+        "said = [sys.argv[-1], ini.read_text(encoding='utf-8')]\n"
+        f"pathlib.Path({str(asked)!r}).write_text(json.dumps(said), encoding='utf-8')\n"
+        f"print('import-not-found'); sys.exit({mypy_exit})\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    if refused:
+        with pytest.raises(RuntimeError, match=f"refusing to compile.*{requirement}"):
+            hb.require_runtime(requirement)
+    else:
+        hb.require_runtime(requirement)
+    question, ini = json.loads(asked.read_text(encoding="utf-8"))
+    assert question.startswith("from crabpot_runtime import _JsObject\nclass ")
+    config = configparser.ConfigParser()
+    config.read_string(ini)
+    # The compile runs with the same text, so a missing runtime is an error there too.
+    assert config["mypy"]["ignore_missing_imports"] == "True"
+    # And so is a runtime whose classes are `Any`, which a stub can make of them (J105-S2D m2).
+    assert config["mypy"]["disallow_subclassing_any"] == "True"
+    assert config["mypy-crabpot_runtime.*"]["ignore_missing_imports"] == "False"
+
+
+def test_the_compile_starts_only_after_the_runtime_check(monkeypatch):
+    hb = _hatch_build_module()
+    monkeypatch.setenv("BANTAMKIT_MYPYC", "1")
+    monkeypatch.setattr(hb.AssetPackBuildHook, "target_name", "wheel")
+    monkeypatch.setattr(hb.AssetPackBuildHook, "root", str(PROJECT))
+
+    def refuse(requirement):
+        raise RuntimeError(f"no {requirement}")
+
+    monkeypatch.setattr(hb, "require_runtime", refuse)
+    monkeypatch.setattr(hb, "compile_into", lambda *_: pytest.fail("compiled without the runtime"))
+    hook = object.__new__(hb.AssetPackBuildHook)
+    with pytest.raises(RuntimeError, match=_pinned_requirement()):
+        hook.initialize("standard", {"force_include": {}})
+
+
+# #375, item 3 of J105-S2A: what both artifacts say and hold about crabpot.
+def _holds_the_generated_modules(names: list[str], prefix: str) -> None:
+    generated = PROJECT / "src" / "bantamkit" / "_generated"
+    expected = {
+        p.relative_to(generated).as_posix()
+        for p in generated.rglob("*")
+        if p.suffix in (".py", ".json") and "__pycache__" not in p.parts
+    }
+    sidecars = [n for n in expected if n.endswith(".crabpot-src.json")]
+    assert sidecars
+    assert not [n for n in sidecars if n.replace(".crabpot-src.json", ".py") not in expected]
+    shipped = {n[len(prefix) :] for n in names if n.startswith(prefix)} - {""}
+    assert shipped == expected
+    # The compiler, its host crate and the runtime are other projects' files.
+    foreign = [
+        n for n in names
+        if n.endswith((".rs", "Cargo.toml", "Cargo.lock", "crabpot.toml"))
+        or {"crabpot", "crabpot-bantamkit", "crabpot_runtime", "ts2py"} & set(n.split("/"))
+    ]
+    assert not foreign, foreign[:5]
+
+
+def _requires_the_pinned_runtime(metadata: str) -> None:
+    found = [ln for ln in metadata.splitlines() if ln.startswith("Requires-Dist: crabpot")]
+    assert found == [f"Requires-Dist: {_pinned_requirement()}"]
+
+
+@_CHECKOUT_ONLY
+def test_the_wheel_holds_the_sidecars_and_requires_the_runtime(wheel_from_sdist):
+    assert wheel_from_sdist.artifact is not None, "no wheel was built"
+    with zipfile.ZipFile(wheel_from_sdist.artifact) as zf:
+        names = zf.namelist()
+        meta = next(n for n in names if n.endswith(".dist-info/METADATA"))
+        _requires_the_pinned_runtime(zf.read(meta).decode("utf-8"))
+    _holds_the_generated_modules(names, "bantamkit/_generated/")
+
+
+def test_the_sdist_holds_the_sidecars_and_requires_the_runtime(sdist):
+    _requires_the_pinned_runtime((sdist["root"] / "PKG-INFO").read_text(encoding="utf-8"))
+    prefix = f"{sdist['root'].name}/src/bantamkit/_generated/"
+    _holds_the_generated_modules(sdist["names"], prefix)
+
+
+_IMPORT_ALL = """
+import importlib, sys, zipfile
+wheel, root = sys.argv[1:3]
+with zipfile.ZipFile(wheel) as zf:
+    zf.extractall(root)
+    names = [n[:-3] for n in zf.namelist() if n.startswith("bantamkit/") and n.endswith(".py")]
+names = [n.replace("/", ".").removesuffix(".__init__") for n in names if "/assets/" not in n]
+names = sorted(n for n in names if not n.endswith(".__main__"))
+sys.path.insert(0, root)
+failed = []
+for name in names:
+    try:
+        module = importlib.import_module(name)
+    except Exception as error:
+        failed.append(f"{name}: {type(error).__name__}: {error}")
+    else:
+        if not module.__file__.startswith(root):
+            failed.append(f"{name}: loaded from {module.__file__}")
+print(len(names), sum(n.count(".") > 2 for n in names))
+print("\\n".join(failed))
+"""
+
+
+@_CHECKOUT_ONLY
+def test_every_module_of_the_wheel_imports(wheel_from_sdist, tmp_path):
+    """From the unpacked wheel alone: a generated sub-package the wheel is short of fails here."""
+    assert wheel_from_sdist.artifact is not None, "no wheel was built"
+    root = str((tmp_path / "site").resolve())
+    done = subprocess.run(
+        [sys.executable, "-c", _IMPORT_ALL, str(wheel_from_sdist.artifact), root],
+        cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", check=False,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+    )
+    assert done.returncode == 0, done.stderr
+    counts, *failed = done.stdout.strip().splitlines()
+    assert failed == []
+    assert int(counts.split()[1]) > 0, "no module of a sub-package was imported"
+
+
+# The installed sidecars carry no function text: `name` and `length` of a compiled function are all
+# that is read from them.
+_FUNCTION_FACES = """
+import json, pathlib, sys, zipfile
+wheel, root = sys.argv[1:3]
+with zipfile.ZipFile(wheel) as zf:
+    zf.extractall(root)
+sys.path.insert(0, root)
+from crabpot_runtime import _js_get, _js_str
+from bantamkit._generated import profile
+sidecars = list(pathlib.Path(root, "bantamkit", "_generated").rglob("*.crabpot-src.json"))
+read = [json.loads(p.read_text(encoding="utf-8")) for p in sidecars]
+texts = [f["text"] for sidecar in read for f in sidecar["functions"]]
+function = profile.profile_default
+try:
+    _js_str(function)
+    said = "answered"
+except TypeError as error:
+    said = str(error)
+print(json.dumps({
+    "loaded": profile.__file__.startswith(root),
+    "sidecars": len(sidecars),
+    "functions": len(texts),
+    "texts": sum(text is not None for text in texts),
+    "name": _js_get(function, "name"),
+    "length": _js_get(function, "length"),
+    "string": said,
+}))
+"""
+
+
+@_CHECKOUT_ONLY
+def test_the_installed_sidecars_answer_name_and_length_and_hold_no_text(wheel_from_sdist, tmp_path):
+    assert wheel_from_sdist.artifact is not None, "no wheel was built"
+    root = str((tmp_path / "site").resolve())
+    done = subprocess.run(
+        [sys.executable, "-c", _FUNCTION_FACES, str(wheel_from_sdist.artifact), root],
+        cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", check=False,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+    )
+    assert done.returncode == 0, done.stderr
+    found = json.loads(done.stdout)
+    assert found["loaded"]
+    assert found["sidecars"] and found["functions"]
+    assert found["texts"] == 0
+    assert (found["name"], found["length"]) == ("profileDefault", 2)
+    assert found["string"].startswith("crabpot: String() of a function")
+
+
+# J105-S2D M1: the release needs the pinned runtime on PyPI before it uploads anything. The check
+# is read out of publish.sh and run against an index in a folder; no test asks PyPI.
+PUBLISH_SH = REPO / "tools" / "release" / "publish.sh"
+PIN = {"version": "7.8.9", "runtime_sha256": "a" * 64, "wheel_sha256": "b" * 64}
+
+
+def _runtime_index(folder: Path, version: str, runtime_sha256: str) -> Path:
+    """A one-wheel index of a stand-in `crabpot-runtime`; returns the folder of the wheel."""
+    page = folder / "simple" / "crabpot-runtime"
+    page.mkdir(parents=True)
+    info = f"crabpot_runtime-{version}.dist-info"
+    wheel = page / f"crabpot_runtime-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as zf:
+        zf.writestr("crabpot_runtime/__init__.py", f'RUNTIME_SHA256 = "{runtime_sha256}"\n')
+        meta = f"Metadata-Version: 2.1\nName: crabpot-runtime\nVersion: {version}\n"
+        zf.writestr(f"{info}/METADATA", meta)
+        zf.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nTag: py3-none-any\n")
+        zf.writestr(f"{info}/RECORD", "")
+    (page / "index.html").write_text(f'<a href="{wheel.name}">{wheel.name}</a>', encoding="utf-8")
+    return page
+
+
+def _runtime_on_index(tmp_path: Path, index: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    pin = tmp_path / "pin.json"
+    pin.write_text(json.dumps(PIN), encoding="utf-8")
+    program = (
+        'body="$(awk \'/^runtime_on_index\\(\\)/ {on=1} on {print} on && /^}/ {exit}\' "$1")"; '
+        '[ -n "$body" ] || { echo "no runtime_on_index in $1"; exit 3; }; eval "$body"; shift; '
+        'runtime_on_index "$@"'
+    )
+    asked = [sys.executable, str(pin), index.as_uri(), str(tmp_path / "got")]
+    return subprocess.run(
+        ["bash", "-c", program, "bash", str(PUBLISH_SH), *asked],
+        capture_output=True, text=True, encoding="utf-8", check=False, env={**os.environ, **env},
+    )
+
+
+_NEEDS_BASH = pytest.mark.skipif(sys.platform == "win32", reason="publish.sh runs on macOS")
+
+
+@_NEEDS_BASH
+@pytest.mark.parametrize(
+    ("version", "runtime_sha256", "code", "says"),
+    [
+        ("7.8.9", "a" * 64, 0, "crabpot-runtime==7.8.9"),
+        ("7.8.8", "a" * 64, 1, "cannot be downloaded"),
+        ("7.8.9", "c" * 64, 1, "c" * 64),
+    ],
+    ids=["the-pinned-one", "another-version", "another-runtime"],
+)
+def test_the_release_asks_the_index_for_the_pinned_runtime(
+    tmp_path, version, runtime_sha256, code, says
+):
+    _runtime_index(tmp_path, version, runtime_sha256)
+    done = _runtime_on_index(tmp_path, tmp_path / "simple")
+    assert (done.returncode, says in done.stdout) == (code, True), done.stdout + done.stderr
+
+
+@_NEEDS_BASH
+def test_the_wheelhouse_does_not_answer_for_the_index(tmp_path):
+    """CLAUDE.md has the operator set PIP_FIND_LINKS, and a pip.conf can name the wheelhouse too."""
+    wheelhouse = _runtime_index(tmp_path / "wheelhouse", "7.8.9", "a" * 64)
+    (tmp_path / "simple").mkdir()
+    conf = tmp_path / "pip.conf"
+    conf.write_text(f"[global]\nfind-links = {wheelhouse}\n", encoding="utf-8")
+    local = {"PIP_FIND_LINKS": str(wheelhouse), "PIP_CONFIG_FILE": str(conf)}
+    done = _runtime_on_index(tmp_path, tmp_path / "simple", **local)
+    assert done.returncode == 1, done.stdout
+    assert "cannot be downloaded" in done.stdout
+
+
+def test_the_release_checks_the_runtime_on_pypi_in_phase_0():
+    script = PUBLISH_SH.read_text(encoding="utf-8")
+    preflight = script[script.index('phase "phase 0/7') : script.index('phase "phase 1/7')]
+    call = 'runtime_on_index "$VENV_PY" "$REPO/tools/crabpot/pin.json" https://pypi.org/simple/ '
+    refusal = 'if [ "$PROBLEM_COUNT" -gt 0 ]'
+    assert call in preflight[: preflight.index(refusal)]
+
+
+def test_an_install_without_the_runtime_says_what_to_install(tmp_path):
+    """J105-S2D m5. A finder that hides the runtime stands in for an install that lost it."""
+    program = (
+        "import sys\n"
+        "class Hide:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'crabpot_runtime':\n"
+        "            raise ModuleNotFoundError(f'No module named {name!r}', name=name)\n"
+        "sys.meta_path.insert(0, Hide())\n"
+        "try:\n"
+        "    import bantamkit\n"
+        "except ModuleNotFoundError as error:\n"
+        "    print(error.name, error)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", program], cwd=tmp_path, capture_output=True, text=True,
+        encoding="utf-8", check=False,
+    )
+    assert done.stdout.startswith("crabpot_runtime No module named 'crabpot_runtime'"), done.stderr
+    assert f'pip install "{_pinned_requirement()}"' in done.stdout

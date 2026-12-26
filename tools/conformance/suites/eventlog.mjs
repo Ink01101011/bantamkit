@@ -32,7 +32,7 @@
  * CLOSED BY G2 (J88-2). J88-1 found inputs on which the hand-written runtimes disagreed. The
  * `__proto__` detail key was a Node defect, fixed by J88-1F. Every other one was ruled as Node
  * (J88-1F, docs/porting.md `G2 as Node: ...` rows) and became the generated behaviour when J88-2
- * switched `bantamkit.eventlog` to the module ts2py compiles from `eventlog.ts`: each is now an
+ * switched `bantamkit.eventlog` to the module crabpot compiles from `eventlog.ts`: each is now an
  * ordinary agreeing case (`... (G2: was ruled as Node)`). Because both sides now run one source, a
  * change to `eventlog.ts` moves both answers together and no differential can see it, so the
  * answers stay pinned as literals PER SIDE (`LITERAL: G2 ...`), Python's and Node's against one
@@ -44,6 +44,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from '
 import { constants } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { byteNames } from '../lib/osbytes.mjs';
 
 export const name = 'eventlog';
 export const summary = 'the event log: timestamps, record bytes, the switch, the files a log leaves';
@@ -402,14 +403,20 @@ export async function run(ctx) {
       { setup: [], log: { path: 'sur.jsonl' }, calls: [['record', 'memory_save', 'saved', 'lone_surrogate']] },
       'Python raises UnicodeEncodeError out of record() (the payload is encoded before the OSError guard) and writes nothing; Node writes the line with the surrogate escaped'],
   ];
-  // J88-RR R1: a surrogateescape code point (U+DC80..U+DCFF) is the undecodable byte of a real POSIX
-  // name to Python (os.fsencode: 0xff on Linux, refused by APFS), and U+FFFD to Node. Target-specific
-  // I/O by orchestrator decision (docs/porting.md, J88-RF F4b). Windows maps it to U+FFFD on both
-  // sides, so the ruling exists only where the two differ.
+  // J103-K2 (audit J102-A F9; was J88-RR R1's ruling, "target-specific I/O", docs/porting.md J88-RF
+  // F4b): a surrogateescape code point (U+DC80..U+DCFF) is the undecodable byte of a real POSIX
+  // name, and BOTH runtimes now hand the OS that byte (Python: os.fsencode; Node: a Buffer path,
+  // runtime-ts/src/osfs.ts; Node wrote a U+FFFD directory before). What the OS does with it is
+  // the filesystem's answer, the same for both (P3, forced): APFS refuses the name (the record is
+  // lost: write_failed true, nothing made), ext4 creates it. Windows maps it to U+FFFD on both
+  // sides and has no such bed.
   const ESCAPE_BEDS = process.platform === 'win32' ? [] : [
     ['a surrogateescape code point in the directory (U+DCFF)',
-      { setup: [], log: { path: 'esc\udcff/ev.jsonl' }, calls: [['record', 'memory_save', 'saved', 'tokens']] },
-      "Python hands U+DCFF to the OS as the byte 0xff (os.fsencode, surrogateescape): Linux writes the real byte name, APFS refuses it (write_failed true); Node writes a U+FFFD directory (target-specific I/O, docs/porting.md J88-RF F4b)"],
+      { setup: [], log: { path: 'esc\udcff/ev.jsonl' }, calls: [['record', 'memory_save', 'saved', 'tokens']] }],
+    ['a surrogateescape code point in the file name (U+DC80)',
+      { setup: [], log: { path: 'ev\udc80.jsonl' }, calls: [['record', 'memory_save', 'saved', 'tokens']] }],
+    ['a surrogateescape code point beside a lone surrogate (U+DC80 U+D800)',
+      { setup: [], log: { path: 'mix\udc80\ud800/ev.jsonl' }, calls: [['record', 'memory_save', 'saved', 'tokens']] }],
   ];
   const allBeds = [...BEDS, ...DIVERGENT_BEDS, ...ESCAPE_BEDS].map(([, b], i) => {
     const root = join(bedRoot, `bed-${String(i + 1).padStart(2, '0')}`);
@@ -470,10 +477,24 @@ export async function run(ctx) {
   cases.push({ name: 'bed: a literal path ending in / — both stay enabled and neither raises', kind: 'json',
     expected: { enabled: pyBeds[slash].enabled, calls: pyBeds[slash].calls }, actual: { enabled: ndBeds[slash].enabled, calls: ndBeds[slash].calls } });
 
-  ESCAPE_BEDS.forEach(([label, , reason], j) => {
+  // J103-K2: enforced, on the same filesystem. Where the filesystem refuses the name the whole
+  // bed is compared (nothing is made on either side); where it creates it, what the caller is
+  // told is (this harness lists a tree through string names, which cannot spell a byte name).
+  const bytes = byteNames(join(bedRoot, 'k2-probe'));
+  ESCAPE_BEDS.forEach(([label], j) => {
     const i = BEDS.length + DIVERGENT_BEDS.length + j;
-    cases.push({ name: `ruling: bed: ${label}`, kind: 'json', expected: pyBeds[i], actual: ndBeds[i], ruling: reason });
-    // The companion: both stay enabled and neither raises out of record().
+    const told = (b) => ({ calls: b.calls, write_failed: b.write_failed, enabled: b.enabled });
+    cases.push({ name: `J103-K2 bed: ${label} — both hand the OS the byte`, kind: 'json',
+      expected: bytes.takes ? told(pyBeds[i]) : pyBeds[i], actual: bytes.takes ? told(ndBeds[i]) : ndBeds[i] });
+    cases.push(
+      ...literalCases(
+        bytes.takes ? { write_failed: pyBeds[i].write_failed } : view(pyBeds[i]),
+        bytes.takes ? { write_failed: ndBeds[i].write_failed } : view(ndBeds[i]),
+        `J103-K2 ${label}: ${bytes.words}`,
+        bytes.takes ? { write_failed: false } : { write_failed: true, names: [] },
+      ),
+    );
+    // Both stay enabled and neither raises out of record().
     cases.push({ name: `bed: ${label} — both stay enabled and neither raises`, kind: 'json',
       expected: { enabled: pyBeds[i].enabled, calls: pyBeds[i].calls }, actual: { enabled: ndBeds[i].enabled, calls: ndBeds[i].calls } });
   });

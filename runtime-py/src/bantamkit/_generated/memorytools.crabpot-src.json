@@ -1,0 +1,7 @@
+{"crabpot_function_sources":1,"source_sha256":"9245ef3164d089c9fce826bce6df87f6984a07eb3e1ebcfb75a7498f6ccaa10d","functions":[
+{"qualname":"_memory_save","line":29,"text":null,"name":"memorySave","length":2},
+{"qualname":"_memory_recall","line":40,"text":null,"name":"memoryRecall","length":2},
+{"qualname":"_memory_compact","line":62,"text":null,"name":"memoryCompact","length":2},
+{"qualname":"_memory_dream","line":68,"text":null,"name":"memoryDream","length":2},
+{"qualname":"_memory_queries","line":75,"text":null,"name":"memoryQueries","length":2}
+]}

@@ -165,6 +165,8 @@ def _retention_off(monkeypatch):
     """
     monkeypatch.setenv("BANTAMKIT_RETENTION", "off")
     monkeypatch.setenv("BANTAMKIT_SKILL_AUDIT", "off")
+    # #316 PT28: no node's SessionStart starts the detached probe, which asks PyPI.
+    monkeypatch.setenv("BANTAMKIT_UPDATE_CHECK", "off")
     # #206 Task 8: that child now mines, drafts and installs. No test installs a skill or
     # reaches an endpoint unless it sets these itself.
     monkeypatch.setenv("BANTAMKIT_SKILL_AUTO", "off")

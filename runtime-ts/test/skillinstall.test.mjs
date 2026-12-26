@@ -7,7 +7,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 
 import * as sf from '../dist/skillfile.js';
@@ -273,6 +273,31 @@ test('probation day 29 kept, day 30 removed, undo restores byte for byte', () =>
   assert.deepEqual(sf.readState(h).skills, {});
 });
 
+test('a removal that fails leaves the ones before it out of the state (#316 J105-PT112)', () => {
+  const h = home();
+  const state = sf.readState(h);
+  si.autoStep({ clusters: [record('fixing-a')] }, state, h, NOW);
+  si.autoStep({ clusters: [record('fixing-b')] }, state, h, at(1)); // one a day
+  assert.deepEqual(Object.keys(state.skills).sort(), ['fixing-a', 'fixing-b']);
+  const { rename } = sf.seams;
+  sf.seams.rename = (src, dst) => {
+    if (basename(dirname(dst)) === 'fixing-b') throw Object.assign(new Error('injected'), { code: 'EACCES' });
+    rename(src, dst);
+  };
+  try {
+    assert.throws(() => si.probationStep(state, {}, h, at(31)), /injected/);
+  } finally {
+    sf.seams.rename = rename;
+  }
+  assert.equal(existsSync(target(h, 'fixing-a')), false);
+  assert.ok(existsSync(target(h, 'fixing-b')));
+  const now = sf.readState(h);
+  assert.deepEqual([Object.keys(now.skills), Object.keys(now.removed)], [['fixing-b'], ['fixing-a']]);
+  assert.deepEqual(si.probationStep(now, {}, h, at(31)), ['removed unused skill fixing-b']);
+  assert.deepEqual(sf.readState(h), now);
+  assert.deepEqual(Object.keys(now.removed).sort(), ['fixing-a', 'fixing-b']);
+});
+
 test('probation day 30 edited is proposed, never deleted', () => {
   const h = home();
   const state = installed(h);
@@ -340,6 +365,12 @@ const plainInstall = (h) => {
   si.install(record('fixing-a'), draft('fixing-a'), null, h, NOW, false);
   return 'c-fixing-a';
 };
+
+test('triggersStep leaves a skill of job units to a person', () => {
+  const h = home();
+  const doc = { clusters: [{ id: plainInstall(h), source: 'shiftwork', triggers: ['merge feature'] }] };
+  assert.deepEqual(si.triggersStep(sf.readState(h), doc, h, at(1)), []);
+});
 
 test('triggersStep backfills an unedited install', () => {
   const h = home();

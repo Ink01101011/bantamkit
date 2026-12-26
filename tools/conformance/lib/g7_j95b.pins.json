@@ -164,7 +164,7 @@
  },
  "touch-graph historyLine/a touched file with a commit (J95-5)": {
   "pin": {
-   "ok": "[file] a.ts — last touched 2026-11-03 (edit); last commit 60cf29d two\twith tab é"
+   "ok": "[file] a.ts — last touched 2026-11-03 (edit); last commit 60cf29d two with tab é"
   }
  },
  "touch-graph historyLine/never touched, never committed (J95-5)": {

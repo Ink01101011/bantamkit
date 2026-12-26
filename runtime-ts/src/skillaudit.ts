@@ -69,22 +69,24 @@
  *      overage arithmetic is done in `bigint`. `catalogueBytes` is a byte count and a
  *      `number`.
  */
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { BantamError } from './errors.js';
-import { cmpCodepoint, pyEndsWithAlpha, pyHasAlnum, pyStartsWithAlpha, pyStartsWithSpace, pyStrip } from './pysem.js';
+import { cmpCodepoint, pyStartsWithSpace, pyStrip } from './pysem.js';
+import { readRegular } from './regularfile.js';
 import { reprValue } from './pyjson.js';
+import { endsWithLetter, hasAlnum, startsWithLetter } from './unicodetables.js';
 
 // The file a skill IS. Case-sensitive: the host loads this name and so does this reader.
 export const SKILL_FILE = 'SKILL.md';
 
 // The literal segment a plugin's skills live under.
-const SKILLS_SEGMENT = 'skills';
+export const SKILLS_SEGMENT = 'skills';
 
 // `<marketplace>/<plugin>/<version>/skills/<name>/SKILL.md` — six segments relative to the
 // root. Any other shape is a skill outside a plugin.
-const PLUGIN_PATH_SEGMENTS = 6;
+export const PLUGIN_PATH_SEGMENTS = 6;
 
 // `<marketplace>/<plugin>/<version>/skills` — the first four of those, and the DIRECTORY that
 // declares a version directory exists. Version resolution is over these, not over the files
@@ -169,6 +171,8 @@ const TRUE_VALUES = new Set(['true', 'True', 'TRUE', 'yes', 'Yes', 'YES', 'on', 
 // because inventing YAML's full escape table is a second thing two runtimes would have to
 // agree about character for character.
 const BACKSLASH = '\\';
+const DOUBLE_QUOTE = '"';
+const SINGLE_QUOTE = "'";
 
 /**
  * The audit could not be run at all: the message names what was seen at `root`.
@@ -228,9 +232,9 @@ function cmpParts(a: readonly string[], b: readonly string[]): number {
   return a.length - b.length;
 }
 
-// `str.isalpha()` of the code point a text starts or ends with (`L*` and nothing wider) is
-// `pysem.pyStartsWithAlpha` / `pyEndsWithAlpha`; `str.isalnum()` over a phrase (`L*` plus every
-// numeric category) is `pysem.pyHasAlnum`.
+// `str.isalpha()` of the code point a text starts or ends with (`L*` and nothing wider) and
+// `str.isalnum()` over a phrase (`L*` plus every numeric category) are `unicodetables.ts`'s: one
+// table (UCD 15.0) for both runtimes, so a phrase is found on both or on neither.
 
 // ---------------------------------------------------------------------------- the answer
 
@@ -517,7 +521,7 @@ function unescapeDouble(content: string): string {
   if (!content.includes(BACKSLASH)) return content;
   return content
     .split(BACKSLASH + BACKSLASH)
-    .map((piece) => piece.split(BACKSLASH + '"').join('"'))
+    .map((piece) => piece.split(BACKSLASH + DOUBLE_QUOTE).join(DOUBLE_QUOTE))
     .join(BACKSLASH);
 }
 
@@ -530,7 +534,7 @@ function unescapeDouble(content: string): string {
  */
 export function unwrapScalar(value: string): string {
   if (WHOLE_DOUBLE.test(value)) return unescapeDouble(value.slice(1, -1));
-  if (WHOLE_SINGLE.test(value)) return value.slice(1, -1).split("''").join("'");
+  if (WHOLE_SINGLE.test(value)) return value.slice(1, -1).split(SINGLE_QUOTE + SINGLE_QUOTE).join(SINGLE_QUOTE);
   return value;
 }
 
@@ -601,12 +605,12 @@ function parseFrontmatter(text: string): [Map<string, string> | null, string | n
  * that separates a correct reader from a plausible one.
  *
  * `split` cuts at every `'` (an ASCII unit never cuts a surrogate pair); a `'` that does not
- * delimit is put back between its two pieces. Its neighbours are the CODE POINT the text before
- * it ends with and the one the piece after it starts with (`pyEndsWithAlpha`,
- * `pyStartsWithAlpha`); an empty side is the start or the end of the text or another `'`, none
+ * delimit is put back between its two pieces. Its neighbours are the CODE POINT the piece before
+ * it ends with and the one the piece after it starts with (`endsWithLetter`,
+ * `startsWithLetter`); an empty side is the start or the end of the text or another `'`, none
  * of them a letter. Code points, not units, for the reason porting note 1 gives: `str[i]` in
  * Python is the i-th code point, `str[i]` in JavaScript is the i-th UTF-16 code UNIT, and above
- * U+FFFF those are not the same character. A unit would hand `\p{L}` a lone surrogate, which is
+ * U+FFFF those are not the same character. A unit would hand the letter test a lone surrogate, which is
  * not a letter in any category, so a non-BMP letter beside an apostrophe would stop flanking it
  * and the apostrophe would become a delimiter the reference suppressed. Measured on
  * `trigger-kit/1.0.0/skills/astral-a` and `astral-b`: unit indexing invents a
@@ -615,15 +619,17 @@ function parseFrontmatter(text: string): [Map<string, string> | null, string | n
 function betweenApostrophes(text: string): string[] {
   const out: string[] = [];
   let current: string | null = null;
+  let before = '';
   for (const piece of text.split("'")) {
     if (current === null) {
       current = piece;
-    } else if (pyEndsWithAlpha(current) && pyStartsWithAlpha(piece)) {
+    } else if (endsWithLetter(before) && startsWithLetter(piece)) {
       current += "'" + piece;
     } else {
       out.push(current);
       current = piece;
     }
+    before = piece;
   }
   if (current !== null) out.push(current);
   return out;
@@ -646,7 +652,7 @@ function pairTexts(found: string[], texts: readonly string[]): void {
  * quoted phrases is punctuation, and reporting two skills that both use a dash as a collision
  * is the metric failing, not a finding.
  */
-const hasContent = (phrase: string): boolean => pyHasAlnum(phrase);
+const hasContent = (phrase: string): boolean => hasAlnum(phrase);
 
 /**
  * Every literal quoted phrase in `text`, in order, deduplicated.
@@ -720,7 +726,7 @@ function load(root: string, parts: readonly string[]): Skill {
   }
   let text: string;
   try {
-    text = STRICT_UTF8.decode(readFileSync(joinAll(root, parts)));
+    text = STRICT_UTF8.decode(readRegular(joinAll(root, parts)));
   } catch {
     // A byte no strict decoder accepts, or a file that would not open. NOT repaired with
     // `U+FFFD` and not skipped in silence: what the catalogue would have paid for it is
@@ -1194,7 +1200,7 @@ function decideMany(
 
 /**
  * `r.label`, read by a key held in a binding: `memory/retrieval.ts`'s classes declare a `label()`
- * METHOD, and ts2py, which has no type checker, refuses a member of that name read as a value on
+ * METHOD, and crabpot, which has no type checker, refuses a member of that name read as a value on
  * any receiver (J86-R). The same own-property read on Node.
  */
 const LABEL_KEY = 'label';

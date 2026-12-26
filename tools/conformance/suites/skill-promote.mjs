@@ -87,6 +87,13 @@ function opList() {
   add('promote p-one: a foreign symlink is never replaced', { op: 'promote', home: h, name: 'p-one', now: NOW, budget: 8192 });
   add('h1: a second, user-made link to p-two', { op: 'symlink', home: h, rel: '.claude/skills/p-two-x', target: join('..', '..', '.bantamkit', 'skills', 'p-two') });
   add('demote p-two: unchanged link removed', { op: 'demote', home: h, name: 'p-two' });
+  // #316 J105-PT88: a promotion killed before the state was written
+  const unlisted = { op: 'symlink', home: h, rel: '.claude/skills/p-two', target: join('..', '..', '.bantamkit', 'skills', 'p-two') };
+  add('h1: the link a killed promotion left at p-two', unlisted);
+  add('promote p-two: the link that was not listed is listed', { op: 'promote', home: h, name: 'p-two', now: NOW, budget: 8192 });
+  add('demote p-two: and so it can be removed', { op: 'demote', home: h, name: 'p-two' });
+  add('h1: such a link again', unlisted);
+  add('undo p-two: the skill goes, and that link with it', { op: 'undo', home: h, name: 'p-two' });
 
   // h2: the copy path
   const c = 'h2';

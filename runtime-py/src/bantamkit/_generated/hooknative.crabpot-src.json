@@ -1,0 +1,15 @@
+{"crabpot_function_sources":1,"source_sha256":"ef95747081890120d78154e1ba5691710b93ef89b94cc31e18083e84bfea80b1","functions":[
+{"qualname":"real_dir","line":68,"text":null,"name":"realDir","length":1},
+{"qualname":"native_realpath","line":85,"text":null,"name":"nativeRealpath","length":1},
+{"qualname":"same_store","line":95,"text":null,"name":"sameStore","length":2},
+{"qualname":"readable_file","line":122,"text":null,"name":"readableFile","length":1},
+{"qualname":"_lexists","line":138,"text":null,"name":"lexists","length":1},
+{"qualname":"resolve_native_memory","line":152,"text":null,"name":"resolveNativeMemory","length":2},
+{"qualname":"native_memory_dir","line":191,"text":null,"name":"nativeMemoryDir","length":1},
+{"qualname":"collapse_whitespace","line":197,"text":null,"name":"collapseWhitespace","length":1},
+{"qualname":"native_fact_text","line":208,"text":null,"name":"nativeFactText","length":3},
+{"qualname":"_native_index_line","line":218,"text":null,"name":"nativeIndexLine","length":2},
+{"qualname":"export_to_native","line":224,"text":null,"name":"exportToNative","length":2},
+{"qualname":"rank_by_session_drop_rule","line":308,"text":null,"name":"rankBySessionDropRule","length":1},
+{"qualname":"tolerant_facts","line":324,"text":null,"name":"tolerantFacts","length":1}
+]}

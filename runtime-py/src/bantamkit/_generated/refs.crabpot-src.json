@@ -1,0 +1,9 @@
+{"crabpot_function_sources":1,"source_sha256":"2677b7244245d9170cb0c149196f1b5142031209302cea0341021b3fc2c1ba06","functions":[
+{"qualname":"_cp_len","line":98,"text":null,"name":"cpLen","length":1},
+{"qualname":"_blank_urls","line":113,"text":null,"name":"blankUrls","length":1},
+{"qualname":"extract_refs","line":150,"text":null,"name":"extractRefs","length":1},
+{"qualname":"fact_refs","line":191,"text":null,"name":"factRefs","length":3},
+{"qualname":"FileSet","line":206,"text":null},
+{"qualname":"resolve_ref","line":257,"text":null,"name":"resolveRef","length":4},
+{"qualname":"shortest_suffix","line":295,"text":null,"name":"shortestSuffix","length":2}
+]}

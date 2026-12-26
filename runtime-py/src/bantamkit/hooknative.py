@@ -2,7 +2,7 @@
 hook compares directories with.
 
 Generated since #316 G7 (J95-6): the body is `bantamkit._generated.hooknative`, compiled by
-`tools/ts2py` from `runtime-ts/src/hooknative.ts`, whose header holds the rules. The TypeScript
+crabpot from `runtime-ts/src/hooknative.ts`, whose header holds the rules. The TypeScript
 module was split out of `hookadapter.ts` so that the capability tiers (`storage/tiers.ts`) no
 longer import the hook dispatcher; the generated tiers import the generated resolver directly. This
 module is the Python surface the `hookadapter` shim re-exports (for anything that imported these
@@ -31,14 +31,25 @@ from typing import Any
 
 from bantamkit._generated import hooknative as _generated
 
+__all__ = [
+    "NATIVE_EXPORT_MAX",
+    "NATIVE_INDEX",
+    "NATIVE_INDEX_BYTES_MAX",
+    "NATIVE_NAME_RE",
+    "NATIVE_OVERRIDE_ENV",
+    "NATIVE_SECTION",
+    "NativeExport",
+    "NativeMemory",
+    "native_memory_dir",
+]
+
 NATIVE_INDEX: str = _generated.NATIVE_INDEX
 NATIVE_OVERRIDE_ENV: str = _generated.NATIVE_OVERRIDE_ENV
 NATIVE_SECTION: str = _generated.NATIVE_SECTION
 NATIVE_EXPORT_MAX = int(_generated.NATIVE_EXPORT_MAX)
 NATIVE_INDEX_BYTES_MAX = int(_generated.NATIVE_INDEX_BYTES_MAX)
-#: A fact name A is willing to join into a path (`\Z`, not `$`: JavaScript's `$` outside `m`
-#: anchors at the very end; the generated module compiles the same pattern).
-NATIVE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+#: A fact name A is willing to join into a path: the compiled module's own pattern.
+NATIVE_NAME_RE: re.Pattern[str] = _generated.NATIVE_NAME_RE.program.fast
 
 
 @dataclass

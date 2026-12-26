@@ -47,6 +47,7 @@ import * as path from 'node:path';
 
 import { Memory } from './memory/component.js';
 import type { RecallOutcome } from './memory/component.js';
+import { isInside } from './memory/atomicwrite.js';
 import { discoverProjectStore, grantsRefusal, grantsRefusedNotice, resolveProjectStore } from './memory/layers.js';
 import { parseFrontmatterCodec, pySplit } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
@@ -57,39 +58,40 @@ import {
   exportToNative,
   NATIVE_INDEX,
   rankBySessionDropRule,
+  nativeRealpath,
   realDir,
   resolveNativeMemory,
+  sameStore,
   tolerantFacts,
   type IndexedFact,
   type NativeExport,
   type SkippedFact,
 } from './hooknative.js';
 import { message } from './hookmessage.js';
+import { pyExpanduser, pyIsAbsolute, pyRealpath } from './memory/pyfs.js';
+import { renameSync } from './osfs.js';
+import { contextWeight } from './memory/retrieval.js';
 import { exclusive } from './storage/lock.js';
 import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
+import { dropGitAnswers, keepGitAnswers } from './gitsafe.js';
 import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { maybeSpawn } from './storage/retention.js';
+import { replaceFile } from './storage/tempfile.js';
 import { sessionLine } from './skillreport.js';
 import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
 import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
-import { findRepo, git, gitOnPath, lsFiles, relPath } from './touch/repo.js';
+import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
+import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
-import {
-  compactChild,
-  contextWeight,
-  dreamChild,
-  nativeRealpath,
-  sameStore,
-  setEnv,
-  updateSignal,
-  writeStdout,
-  type UpdateSignal,
-} from './hookio.js';
+import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
+import { readRegular } from './regularfile.js';
+import { olderHooks, updateSignal, type UpdateSignal } from './updatesignal.js';
+import { oneLine, shownText } from './textutil.js';
 /** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
 export { nativeMemoryDir } from './hooknative.js';
 
@@ -168,7 +170,7 @@ const PRECOMPACT_STDOUT_MAX = 4000;
 const PRECOMPACT_FILES_MAX = 40;
 const CHECKPOINT_LINE_MAX = 600; // one checkpoint line: an absolute path, a cursor, a title
 
-// The dream child's bound (`BANTAMKIT_DREAM_TIMEOUT_MS`, a test seam) is read by `hookio.dreamChild`,
+// The dream child's bound (`BANTAMKIT_DREAM_TIMEOUT_MS`, a test seam) is read by `hookchildren.dreamChild`,
 // each runtime with its own number parse, as each always had (J95-7).
 
 // ---------------------------------------------------------------- the payload
@@ -179,7 +181,7 @@ const CHECKPOINT_LINE_MAX = 600; // one checkpoint line: an absolute path, a cur
  * nothing at all. Narrowing happens in the arm that needs the field, never here.
  */
 /** J95-7: fields named like a compiled class's METHOD (`facts`, `index`, `weights`, `count`, `at`,
- * `store`) are read through a binding: ts2py takes `x.count` for the method of that name (J86-R,
+ * `store`) are read through a binding: crabpot takes `x.count` for the method of that name (J86-R,
  * J94-5's `labelOf`); the same own-property read. */
 /** `fs.constants.R_OK` (4 wherever Node runs, as `access(2)` defines it), spelled out as hooknative does. */
 const R_OK = 4;
@@ -210,6 +212,18 @@ export interface HookInput {
 /** One `hook-log.jsonl` record, before the `ts`/`ms` stamp is prepended. */
 type LogRecord = Record<string, unknown>;
 
+/** What the arms call that a test, or the Python shell, may replace (#316 PT22). */
+export interface HookHost {
+  /** #205's skill-audit line at SessionStart. */
+  sessionLine?: (home: string) => string | null;
+  /** The random part of an exclusive temp name. */
+  randomBytes?: (size: number) => Buffer;
+  /** Whether a touch context is built for via admission (#200). */
+  viaEnabled?: () => boolean;
+  /** stdout, the environment and the children (`hookchildren.ts`). Every entry that dispatches hands it in. */
+  platform?: HookPlatform;
+}
+
 /**
  * Everything one `--hook` process carries between its arms.
  *
@@ -218,6 +232,11 @@ type LogRecord = Record<string, unknown>;
  * saw. One object, threaded, is also what makes `STORE_SCOPE` (below) not a global.
  */
 export interface HookRun {
+  readonly sessionLine: (home: string) => string | null;
+  readonly randomBytes: (size: number) => Buffer;
+  readonly viaEnabled: () => boolean;
+  /** Absent only in a run that just logs (`logHookFailure`). */
+  readonly platform: HookPlatform | undefined;
   readonly home: string;
   readonly state: string;
   readonly log: string;
@@ -227,7 +246,7 @@ export interface HookRun {
   storeScope: string | null;
 }
 
-export function newRun(): HookRun {
+export function newRun(host: HookHost = {}): HookRun {
   const home = homeDir();
   const state = path.join(home, '.bantamkit', 'hooks');
   return {
@@ -237,6 +256,10 @@ export function newRun(): HookRun {
     profile: path.join(home, '.bantamkit', 'memory'),
     dreamState: path.join(state, 'dream-state.json'),
     storeScope: null,
+    sessionLine: host.sessionLine ?? sessionLine,
+    randomBytes: host.randomBytes ?? randomBytes,
+    viaEnabled: host.viaEnabled ?? viaEnabled,
+    platform: host.platform,
   };
 }
 
@@ -254,8 +277,8 @@ function log(run: HookRun, record: LogRecord): void {
   }
 }
 
-function emit(obj: unknown): void {
-  writeStdout(JSON.stringify(obj));
+function emit(run: HookRun, obj: unknown): void {
+  run.platform!.writeStdout(JSON.stringify(obj));
 }
 
 /**
@@ -273,10 +296,10 @@ function emit(obj: unknown): void {
  * does. Returns the number of bytes ACTUALLY written, so the caller's log line cannot claim
  * bytes that never left the process.
  */
-function emitText(text: string): number {
+function emitText(run: HookRun, text: string): number {
   const out = String(text).trim();
   if (!out) return 0;
-  writeStdout(out);
+  run.platform!.writeStdout(out);
   return Buffer.byteLength(out);
 }
 
@@ -365,7 +388,7 @@ function readLedger(run: HookRun, sessionId: string | undefined): Ledger {
 function writeLedger(run: HookRun, sessionId: string | undefined, ledger: Ledger): void {
   fs.mkdirSync(run.state, { recursive: true });
   const file = ledgerPath(run, sessionId);
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  const tmp = `${file}.${process.pid}.${run.randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'wx'); // throws before anything of ours exists at `tmp`
   try {
     try {
@@ -373,7 +396,7 @@ function writeLedger(run: HookRun, sessionId: string | undefined, ledger: Ledger
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, file);
+    renameSync(tmp, file);
   } catch (err) {
     try {
       fs.unlinkSync(tmp); // ours: created above
@@ -518,18 +541,13 @@ function factNoun(total: number): string {
 function skippedLine(skipped: readonly SkippedFact[]): string {
   const n = skipped.length;
   return capBytes(
-    `[${n} fact ${n === 1 ? 'file' : 'files'} not read — not a valid fact: ${skipped.map((s) => s.file).join(', ')}; ~/.bantamkit/hooks/hook-log.jsonl has the reason]`,
+    `[${n} fact ${n === 1 ? 'file' : 'files'} not read — not a valid fact: ${skipped.map((s) => oneLine(s.file)).join(', ')}; ~/.bantamkit/hooks/hook-log.jsonl has the reason]`,
     SKIPPED_LINE_MAX,
   );
 }
 
 /** A footer naming many broken files is still bounded, like everything else this file injects. */
 const SKIPPED_LINE_MAX = 500;
-
-// ------------------------------------------------------- the stale-install signal
-// Moved to `hookio.ts` for #316 G7 (J95-7) with everything else that reaches the process rather
-// than the files (`HERE`, `DIST`, `UPDATE_PROBE`, the detached probe, `Date.parse`): that module
-// is not compiled, and its Python half answers `{line: null, state: null, probe: 'node-only'}`.
 
 // ------------------------------------------------- a refused grants config (J103-B7)
 
@@ -543,7 +561,7 @@ function grantsNotice(e: unknown, cwd: string): string | null {
   if (!(e instanceof MemoryValidationError)) return null;
   try {
     const refusal = grantsRefusal(resolveProjectStore(cwd).path);
-    return refusal !== null && refusal === e.message ? grantsRefusedNotice(refusal) : null;
+    return refusal !== null && refusal === e.message ? oneLine(grantsRefusedNotice(refusal)) : null;
   } catch {
     return null;
   }
@@ -656,20 +674,22 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   // #205 (K1): one line, only for a skill-audit finding not shown before; absent otherwise, so a
   // session with nothing new carries the block it always did (the 0-byte bar). Before the
   // stale-install line, which stays LAST by its own ruling.
-  const skillLine = sessionLine(run.home);
+  const skillLine = run.sessionLine(run.home);
   if (skillLine) parts.push(skillLine);
   // #206 Task 11: the skills line — an install, a probation removal, a promotion, a rollback or a
   // newly pending proposal, each named once with its undo route. After #205's line and before
   // the stale-install line; absent when nothing is new, so the 0-byte bar holds for both.
   const skillsLine = proposeLine(run.home);
   if (skillsLine) parts.push(skillsLine);
+  const older = olderHooks(run.home);
+  if (older) parts.push(`[bantamkit] ${older}`);
   // LAST, AND ONLY WHEN IT IS TRUE. The toolbox line above is constant boilerplate the agent
   // sees every session; this one appears in one of five states and asks for an action, so it
   // gets the strongest position in the block. Everything above it is unchanged when it is
   // absent, which is the other four states and most sessions.
   let update: UpdateSignal = { line: null, state: null, probe: 'error' };
   try {
-    update = updateSignal(run.home, (text) => log(run, { event: 'SessionStart', warn: text }));
+    update = updateSignal(run.platform!.update, run.home, (text) => log(run, { event: 'SessionStart', warn: text }));
   } catch (e) {
     log(run, { event: 'SessionStart', warn: `update-signal: ${message(e)}` });
   }
@@ -772,7 +792,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   // J103-B7: the session's opening says it every time (startup, resume, clear, compact) and
   // records it, so this session's prompts do not repeat it.
   if (notice !== null) firstShowing(run, input.session_id, notice);
-  emit({
+  emit(run, {
     hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx },
     ...(notice !== null ? { systemMessage: notice } : {}),
   });
@@ -805,7 +825,7 @@ function touchSummary(run: HookRun, input: HookInput): string {
     }
     const until = shiftTs(last, SUMMARY_COMMIT_GRACE_S);
     const out = git(repo, ['log', '--format=%s', `--since=${first}`, `--until=${until}`, 'HEAD']);
-    const status = git(repo, ['status', '--porcelain=v1', '-z', '-uall']) ?? '';
+    const status = workStatus(repo) ?? '';
     const commits = (out ?? '').split('\n').filter((s) => s);
     return lastSessionLine(mine, utcNow(), display, commits, uncommittedCount(status));
   } catch {
@@ -989,10 +1009,10 @@ function writeReplyState(run: HookRun, event: string, record: Record<string, unk
   try {
     fs.mkdirSync(run.state, { recursive: true });
     const file = replyStatePath(run);
-    tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    tmp = `${file}.${process.pid}.${run.randomBytes(4).toString('hex')}.tmp`;
     // `JSON.stringify` is the port of `_dumps` (no spaces, non-ASCII as itself): same bytes.
     fs.writeFileSync(tmp, JSON.stringify({ ts: new Date().toISOString(), event, ...record }), { flag: 'wx' });
-    fs.renameSync(tmp, file);
+    renameSync(tmp, file);
     tmp = null;
   } catch {
     /* best-effort */
@@ -1112,7 +1132,7 @@ function userPromptSubmit(run: HookRun, input: HookInput): void {
     const shown = firstShowing(run, input.session_id, notice);
     log(run, { event: 'UserPromptSubmit', action: 'grants-refused', refusal: message(e), shown });
     if (reply || shown) {
-      emit({
+      emit(run, {
         ...(reply ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: reply } } : {}),
         ...(shown ? { systemMessage: notice } : {}),
       });
@@ -1120,7 +1140,7 @@ function userPromptSubmit(run: HookRun, input: HookInput): void {
     return;
   }
   const parts = [reply, recall].filter((x): x is string => !!x);
-  if (parts.length) emit({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
+  if (parts.length) emit(run, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 }
 
 function recallContext(run: HookRun, input: HookInput, prompt: string): string | null {
@@ -1254,7 +1274,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
  * rebuild (T200-10). The reply bytes are the same; the hook log's `context` count is absent.
  */
 function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext | null {
-  if (contextWeight() === 0.0 && !viaEnabled()) return null;
+  if (contextWeight() === 0.0 && !run.viaEnabled()) return null;
   try {
     const repo = findRepo(String(input.cwd || process.cwd()));
     if (repo === null) return null;
@@ -1349,9 +1369,9 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
     return true;
   });
   if (decision.action === 'refuse') {
-    const reason = `bantamkit filegraph: ${file}${offset != null ? ` (offset ${offset}${limit != null ? `, limit ${limit}` : ''})` : ''} was already read in this context at ${decision.refusedAt} and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file.`;
+    const reason = `bantamkit filegraph: ${oneLine(file)}${offset != null ? ` (offset ${offset}${limit != null ? `, limit ${limit}` : ''})` : ''} was already read in this context at ${decision.refusedAt} and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file.`;
     log(run, { event: 'PreToolUse', action: 'refuse', file, size: st.size });
-    emit({
+    emit(run, {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'deny',
@@ -1569,9 +1589,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     }
     if (!record?.session || !onDisk.has(String(record.session))) kept.push(line);
   }
-  const tmp = `${file}.prune-${process.pid}`;
-  fs.writeFileSync(tmp, kept.length ? `${kept.join('\n')}\n` : '');
-  fs.renameSync(tmp, file);
+  replaceFile(file, kept.length ? `${kept.join('\n')}\n` : '');
   log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept: kept.length });
 }
 
@@ -1636,7 +1654,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
 // `docs/roadmap-toolbox.md` rather than half-implemented.
 function readJsonSafe(file: string): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    const parsed = JSON.parse(readRegular(file).toString('utf8')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
@@ -1655,16 +1673,28 @@ function writeJsonSafe(file: string, value: unknown): void {
   }
 }
 
+/**
+ * The least `--index-budget` taken from a project's own `.mcp.json`, in bytes: about five facts.
+ * Below it a compaction would leave next to nothing in the index.
+ */
+const PROJECT_BUDGET_LEAST = 1000;
+
+/** Whether `store` is really in the folder of the session, which a project's `.mcp.json` speaks for. */
+function inProject(store: string, cwd: string): boolean {
+  if (store.includes('\0')) return false; // no path
+  return isInside(store, cwd) || pyRealpath(store) === pyRealpath(cwd);
+}
+
 function indexBudgetFromArgs(args: unknown): number | undefined {
   if (!Array.isArray(args)) return undefined;
   for (let i = 0; i < args.length; i += 1) {
     const a: unknown = args[i];
     if (a === '--index-budget' && i + 1 < args.length) {
       const n = Number(args[i + 1]);
-      if (Number.isFinite(n)) return n;
+      if (Number.isFinite(n) && n >= 1) return n;
     } else if (typeof a === 'string' && a.startsWith('--index-budget=')) {
       const n = Number(a.slice('--index-budget='.length));
-      if (Number.isFinite(n)) return n;
+      if (Number.isFinite(n) && n >= 1) return n;
     }
   }
   return undefined;
@@ -1682,14 +1712,22 @@ interface Registration {
  *
  * Returns `{ budget, scope }`. `budget` is `undefined` when the winning entry configures no
  * `--index-budget` and when no scope registers `bantamkit` at all; `scope` names the entry
- * that won, or is `null` when none did, so the log says WHICH file the number came from.
+ * that won, or is `null` when none did, so the log says WHICH file the number came from. A
+ * number below 1, which the server refuses to start on, is none either.
  */
 function configuredIndexBudget(
   run: HookRun,
   cwd: string,
 ): { budget: number | undefined; scope: string | null } {
   const { entry, scope } = winningRegistration(run, cwd);
-  return entry ? { budget: indexBudgetFromArgs(entry['args']), scope } : { budget: undefined, scope: null };
+  if (!entry) return { budget: undefined, scope: null };
+  const budget = indexBudgetFromArgs(entry['args']);
+  if (budget === undefined || scope !== 'project') return { budget, scope };
+  // A project's own file sets the budget of a store in that project, never of one above it or of
+  // the profile store (`docs/memory.md`, *What a project's `.mcp.json` may set*).
+  const store = discoverProjectStore(cwd);
+  if (!inProject(store, cwd) || sameStore(store, run.profile)) return { budget: undefined, scope };
+  return { budget: Math.max(budget, PROJECT_BUDGET_LEAST), scope };
 }
 
 /**
@@ -1782,11 +1820,18 @@ function storeFromArgs(args: unknown): string | null {
   return last === '' ? null : last;
 }
 
+/** A project's `.mcp.json` names a store outside the project: the hook binds what it would without it. */
+function pinNotFollowed(run: HookRun, store: string): void {
+  log(run, { action: 'project-pin-not-followed', store });
+}
+
 function applyRegistrationStorePin(run: HookRun, cwd: string): void {
   const { entry, scope } = winningRegistration(run, cwd);
   const pinned = entry ? storeFromArgs(entry['args']) : null;
   if (pinned !== null) {
-    setEnv('BANTAMKIT_MEMORY_DIR', path.resolve(cwd, pinned));
+    const store = path.resolve(cwd, pinned);
+    if (scope === 'project' && !inProject(store, cwd)) return pinNotFollowed(run, store);
+    run.platform!.setEnv('BANTAMKIT_MEMORY_DIR', store);
     run.storeScope = scope;
     return;
   }
@@ -1795,7 +1840,9 @@ function applyRegistrationStorePin(run: HookRun, cwd: string): void {
   if (!Object.hasOwn(env, 'BANTAMKIT_MEMORY_DIR')) return;
   const value = (env as Record<string, unknown>)['BANTAMKIT_MEMORY_DIR'];
   if (typeof value !== 'string') return;
-  setEnv('BANTAMKIT_MEMORY_DIR', value);
+  const named = pyExpanduser(value);
+  if (scope === 'project' && pyIsAbsolute(named) && !inProject(named, cwd)) return pinNotFollowed(run, named);
+  run.platform!.setEnv('BANTAMKIT_MEMORY_DIR', value);
   run.storeScope = value.trim() === '' ? null : scope;
 }
 
@@ -1836,8 +1883,8 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   // 0.2 * budget is always under the `budget // 2` cap, so neither edge is reachable here.
   const target = Math.floor(COMPACT_TO * budget);
   const reserve = budget - target;
-  // The child is each runtime's own memory CLI (`hookio.compactChild`, an adapter row).
-  const r = compactChild(m[STORE].root, budget, reserve);
+  // The child is each runtime's own memory CLI (`run.platform.compactCommand`).
+  const r = compactChild(run.platform!, m[STORE].root, budget, reserve);
   const out = r.out;
   // Both cuts count CODE POINTS (`pyCut`, CPython's `out[:n]`), so an astral character in the
   // report costs one of the 400 / 600, not two (job62 row 7; Node cut UTF-16 units until J103-A2).
@@ -1853,17 +1900,17 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
     exit: r.status,
     out: pyCut(out, 400),
   });
-  emit({
+  emit(run, {
     hookSpecificOutput: {
       hookEventName: 'PostToolUse',
-      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${pyCut(out, 600)}`,
+      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; ${r.status === 0 ? `auto-compacted to ≤${target} B` : 'it could not be compacted'}. ${pyCut(shownText(out), 600)}`,
     },
   });
 }
 
 // -------------------------------------------------------------------- PreCompact
 // Steering for the summariser, derived from state the hook already holds: which files this
-// context read (from the read ledger) and which shiftwork unit is open. The ledger measured
+// context read (from the read ledger) and which shiftwork or workflow unit is open. The ledger measured
 // 160k cache-read tokens per request; a summary that keeps the file list means the rebuilt
 // context does not re-read them, and the PostCompact reset lets the gate allow the ones it
 // genuinely needs.
@@ -1943,31 +1990,25 @@ interface CheckpointScan {
   skipped: number;
 }
 
+interface Candidate {
+  file: string;
+  mtimeMs: number;
+  size: number;
+}
+
 /**
- * The OPEN checkpoint under `<cwd>/.shiftwork`, whatever it is called. Real jobs write named
- * checkpoints (`checkpoint-readlever.json`, `checkpoint-job41.json`, …), so the old hardcoded
- * `checkpoint.json` read whichever stale job happened to own that name. Open means: at least
- * one unit is neither `done` nor `dropped`. Most recently written wins, filename breaks the
- * tie, so the choice is deterministic. Every failure — no directory, unreadable file,
- * malformed JSON, wrong shape — is a SKIP, never a throw.
- *
- * Returns `null` when there is no `.shiftwork` at all, else the scan's accounting:
- * `{ winner, scanned, bytes, skipped }` — the caller logs the last three, because a scan
- * that silently stops on a budget is a scan nobody can audit.
+ * The `*.json` files of `dir` that are small enough to read, newest first; null when there is no
+ * such directory. Stat only (cheap, and the mtime is what orders the scan): reading is the
+ * expensive half, and the one the budget bounds. An unreadable file is left out, never thrown.
  */
-function openCheckpoint(cwd: string): CheckpointScan | null {
-  const dir = path.join(cwd, '.shiftwork');
+function newestJson(dir: string): Candidate[] | null {
   let names: string[];
   try {
     names = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
   } catch {
     return null;
   }
-
-  // stat first (cheap, and the mtime is what orders the scan), read second (the expensive
-  // half, and the one the budget bounds). Same comparator the winner was already chosen by,
-  // so applying it before the read changes which files are READ, never which one wins.
-  const candidates: { file: string; mtimeMs: number; size: number }[] = [];
+  const candidates: Candidate[] = [];
   for (const name of names) {
     const file = path.join(dir, name);
     try {
@@ -1981,14 +2022,35 @@ function openCheckpoint(cwd: string): CheckpointScan | null {
   // The tie-break is code-point order (owner ruling 2026-12-04, Q12; was `localeCompare`, ICU
   // collation, the ruled row 8 of `hooks`): Python's `sorted()` order, on both sides.
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || cmpCodepoint(a.file, b.file));
+  return candidates;
+}
+
+/** The budget is checked BEFORE each read and never before the first, so the newest candidate is
+ * always considered however large it is (bounded by CHECKPOINT_MAX_BYTES). */
+const scanSpent = (read: number, bytes: number): boolean =>
+  read > 0 && (bytes >= CHECKPOINT_SCAN_MAX_BYTES || read >= CHECKPOINT_SCAN_MAX_FILES);
+
+/**
+ * The OPEN checkpoint under `<cwd>/.shiftwork`, whatever it is called. Real jobs write named
+ * checkpoints (`checkpoint-readlever.json`, `checkpoint-job41.json`, …), so the old hardcoded
+ * `checkpoint.json` read whichever stale job happened to own that name. Open means: at least
+ * one unit is neither `done` nor `dropped`. Most recently written wins, filename breaks the
+ * tie, so the choice is deterministic. Every failure — no directory, unreadable file,
+ * malformed JSON, wrong shape — is a SKIP, never a throw.
+ *
+ * Returns `null` when there is no `.shiftwork` at all, else the scan's accounting:
+ * `{ winner, scanned, bytes, skipped }` — the caller logs the last three, because a scan
+ * that silently stops on a budget is a scan nobody can audit.
+ */
+function openCheckpoint(cwd: string): CheckpointScan | null {
+  const candidates = newestJson(path.join(cwd, '.shiftwork'));
+  if (candidates === null) return null;
 
   let bytes = 0;
   let read = 0;
   let winner: CheckpointScan['winner'] = null;
   for (const c of candidates) {
-    // The budget is checked BEFORE each read and never before the first, so the newest
-    // candidate is always considered however large it is (bounded by CHECKPOINT_MAX_BYTES).
-    if (read > 0 && (bytes >= CHECKPOINT_SCAN_MAX_BYTES || read >= CHECKPOINT_SCAN_MAX_FILES)) break;
+    if (scanSpent(read, bytes)) break;
     let doc: unknown;
     try {
       doc = JSON.parse(fs.readFileSync(c.file, 'utf8'));
@@ -2006,6 +2068,48 @@ function openCheckpoint(cwd: string): CheckpointScan | null {
     break; // newest-first: the first open one IS the most recent open one
   }
   return { winner, scanned: read, bytes, skipped: candidates.length - read };
+}
+
+interface JobScan {
+  winner: { file: string; view: JobView } | null;
+  scanned: number;
+  bytes: number;
+  skipped: number;
+}
+
+/**
+ * The same scan over the workflow jobs, `<cwd>/.workflow/jobs`, under the same limits. Open means
+ * the job is not finished. Null when there is no such directory.
+ */
+function openWorkflowJob(cwd: string): JobScan | null {
+  const candidates = newestJson(path.join(cwd, WORKFLOW_DIR, JOBS_DIR));
+  if (candidates === null) return null;
+  let bytes = 0;
+  let read = 0;
+  let winner: JobScan['winner'] = null;
+  for (const c of candidates) {
+    if (scanSpent(read, bytes)) break;
+    read += 1;
+    bytes += c.size;
+    let doc: unknown;
+    try {
+      doc = JSON.parse(fs.readFileSync(c.file, 'utf8'));
+    } catch {
+      continue;
+    }
+    const view = jobView(doc);
+    if (view === null || view.finished) continue;
+    winner = { file: c.file, view };
+    break;
+  }
+  return { winner, scanned: read, bytes, skipped: candidates.length - read };
+}
+
+/** The line that names an open workflow job and its open units. */
+function jobLine(file: string, view: JobView): string {
+  const units = openUnits(view).map((u) => `${u.id} (${u.status})${u.title ? ` — ${u.title}` : ''}`);
+  const open = units.length ? `open units: ${units.join('; ')}` : 'every unit is done or dropped, not closed yet';
+  return `${capBytes(oneLine(`Open workflow job: ${file}, job ${view.id}, ${open}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the running units.`;
 }
 
 /**
@@ -2048,6 +2152,14 @@ function preCompact(run: HookRun, input: HookInput): void {
   }
   const cp = scan && scan.winner;
 
+  let jobs: JobScan | null = null;
+  try {
+    jobs = openWorkflowJob(input.cwd || process.cwd());
+  } catch {
+    jobs = null;
+  }
+  const wf = jobs && jobs.winner;
+
   // The FIXED lines are assembled first and are never cut: they carry the instruction, and a
   // trimmed instruction steers worse than a trimmed list. Whatever budget they leave is what
   // the file list gets.
@@ -2059,9 +2171,10 @@ function preCompact(run: HookRun, input: HookInput): void {
       ? `unit ${unit.id} (${unit.status})${unit.title ? ` — ${unit.title}` : ''}`
       : `unit ${cp.cursor}, which is not present in plan.units`;
     fixed.push(
-      `${capBytes(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`, CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to clock in.`,
+      `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to clock in.`,
     );
   }
+  if (wf) fixed.push(jobLine(wf.file, wf.view));
   fixed.push(
     'Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.',
   );
@@ -2069,7 +2182,7 @@ function preCompact(run: HookRun, input: HookInput): void {
   const room = PRECOMPACT_STDOUT_MAX - Buffer.byteLength(fixed.join('\n\n')) - 2;
   let block = files.length
     ? capLines(
-        `Files already read in this context (keep the list; do not re-read unchanged ones after compaction):\n${files.map((f) => `- ${f}`).join('\n')}`,
+        `Files already read in this context (keep the list; do not re-read unchanged ones after compaction):\n${files.map((f) => `- ${oneLine(f)}`).join('\n')}`,
         Math.max(0, room),
       )
     : '';
@@ -2078,8 +2191,13 @@ function preCompact(run: HookRun, input: HookInput): void {
   if (listed === 0) block = '';
 
   const ctx = [block, ...fixed].filter((part) => part !== '').join('\n\n');
-  const bytes = emitText(ctx);
+  const bytes = emitText(run, ctx);
+  // The job keys only where there is a jobs folder, so a repository without one logs what it did.
+  const jobKeys = jobs
+    ? { job: wf ? wf.file : null, jobScanned: jobs.scanned, jobSkipped: jobs.skipped, jobBytes: jobs.bytes }
+    : {};
   log(run, {
+    ...jobKeys,
     event: 'PreCompact',
     trigger: input.trigger,
     ledgerFiles: mine.length,
@@ -2248,7 +2366,7 @@ function storeFingerprint(roots: readonly string[]): string {
     for (const n of names) {
       let data: Buffer;
       try {
-        data = fs.readFileSync(path.join(root, 'facts', n));
+        data = readRegular(path.join(root, 'facts', n));
       } catch {
         continue;
       }
@@ -2351,9 +2469,9 @@ function maybeDream(run: HookRun, input: HookInput): void {
     return;
   }
   const t = Date.now();
-  // The child is each runtime's own `Memory.layered(cwd).dreamOutcome(true)` (`hookio.dreamChild`,
-  // an adapter row): `node -e` here, `python -c` on the reference.
-  const r = dreamChild(cwd);
+  // The child is each runtime's own `Memory.layered(cwd).dreamOutcome(true)`: `node -e` here,
+  // `python -c` on the reference (`run.platform.dreamCommand`).
+  const r = dreamChild(run.platform!, cwd);
   const ms = Date.now() - t;
   let outcome: DreamChildOutcome | null = null;
   try {
@@ -2473,14 +2591,10 @@ function parseNativeFact(text: string): [Record<string, unknown>, string] | null
   }
 }
 
-// `pyRealpath` (`os.path.realpath`, POSIX, `strict=False`, ported component for component, J74-4)
-// moved to `hookio.ts` as `nativeRealpath` (J95-7): on win32 the port keeps `realDir` where the
-// reference calls `ntpath.realpath`, so each runtime keeps its own through an adapter row.
-
 /**
  * factfile's `pyTruthy` for a description that is a scalar (`null`, a string or a `PyScalar`):
  * the same three arms, written here because this module also imports pysem's `pyTruthy` and
- * ts2py compiles no renamed import (J95-7).
+ * crabpot compiles no renamed import (J95-7).
  */
 function descriptionTruthy(desc: unknown): boolean {
   if (desc === undefined || desc === null) return false;
@@ -2511,7 +2625,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   let text: string;
   try {
     // Python's text mode: `\r\n` and a lone `\r` read as `\n` (J74-4, a CRLF file).
-    text = fs.readFileSync(fp, 'utf8').replace(/\r\n?/g, '\n');
+    text = readRegular(fp).toString('utf8').replace(/\r\n?/g, '\n');
   } catch {
     skip('frontmatter');
     return;
@@ -2595,7 +2709,7 @@ function stop(run: HookRun, input: HookInput): void {
   ledger.stopNudged = true;
   writeLedger(run, input.session_id, ledger);
   log(run, { event: 'Stop', action: 'nudge', toolUses });
-  emit({
+  emit(run, {
     decision: 'block',
     reason: `bantamkit: this session made ${toolUses} tool calls and saved no memory. Before stopping, decide whether anything durable was learned that is NOT derivable from the repo, git history, or docs — a correction or preference the user stated (feedback), a fact about ongoing work or a decision (project), a URL/ticket/dashboard (reference). If so, call mcp__bantamkit__memory_save for each (at most 3, description written as the words a future query would use). If nothing qualifies, stop with one line saying so. This nudge fires once per session.`,
   });
@@ -2640,11 +2754,20 @@ export function hookInput(run: HookRun, raw: string): HookInput | null {
 
 /** Dispatch one parsed payload to its arm. `proposeLine` is SessionStart's skills line. */
 export function dispatchHook(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
-  const ev = input.hook_event_name;
   // Before ANY arm binds a store: the winning registration's `BANTAMKIT_MEMORY_DIR`, applied
   // to this process so `pinnedStore()` sees what the server sees (J50-1). Two small file
   // reads, measured at 0.6 ms on this machine's 164 kB `~/.claude.json`.
   applyRegistrationStorePin(run, input.cwd || process.cwd());
+  keepGitAnswers(); // this process is over when the event is
+  try {
+    runArm(run, input, proposeLine);
+  } finally {
+    dropGitAnswers();
+  }
+}
+
+function runArm(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
+  const ev = input.hook_event_name;
   switch (ev) {
     case 'SessionStart':
       // #206 Task 11: the skills line's module is loaded by the shell, on SessionStart only, so
@@ -2675,8 +2798,8 @@ export function dispatchHook(run: HookRun, input: HookInput, proposeLine: (home:
 }
 
 /** The sync core whole: `hookInput` then `dispatchHook`, for a shell that loads `proposeLine` itself. */
-export function runHookText(raw: string, proposeLine: (home: string) => string | null): void {
-  const run = newRun();
+export function runHookText(raw: string, platform: HookPlatform, proposeLine: (home: string) => string | null): void {
+  const run = newRun({ platform });
   const input = hookInput(run, raw);
   if (input !== null) dispatchHook(run, input, proposeLine);
 }

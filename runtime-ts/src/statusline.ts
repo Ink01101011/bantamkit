@@ -82,9 +82,19 @@ export const OUTCOMES: ReadonlySet<string> = new Set([
   'escalate',
   'success',
   'error',
-  // shiftwork_clock_out / shiftwork_status
+  // shiftwork_clock_out / shiftwork_status / workflow_status
   'ok',
   'status',
+  // the workflow tools' `result` words (`error` is above)
+  'draft',
+  'written',
+  'plan',
+  'stopped',
+  'done',
+  'started',
+  'waiting',
+  'recorded',
+  'changed',
   // build_identity
   'complete',
   'partial',
@@ -324,9 +334,10 @@ export function statusLine(
   env: Readonly<Record<string, string | undefined>>,
   store?: string | null,
   start?: string | null,
+  look: typeof probe = probe,
 ): string {
   try {
-    return render(probe(env, store, start));
+    return render(look(env, store, start));
   } catch {
     return `${UNKNOWN}${SEP}${SURPRISE}`;
   }

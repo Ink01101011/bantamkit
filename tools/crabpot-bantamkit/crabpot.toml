@@ -1,0 +1,3147 @@
+# bantamkit's host file for crabpot (#337): everything bantamkit-specific the compiler reads.
+# The compiler (crabpot) holds no bantamkit name; it is handed this file with `--config`.
+#
+# generator and shipped_note are printed into every generated header. shipped_note names where the
+# two support modules' documented sources live: the runtime's is crabpot's python/crabpot/ and the
+# adapters' is adapters.py beside this file. Until J105-S23 the compiler was tools/ts2py here.
+generator = "crabpot"
+shipped_note = "# Shipped form (J90-P2): comments are in crabpot's python/crabpot/ and tools/crabpot-bantamkit/."
+adapter_source = "adapters.py"
+
+# J90-P7 (#316 G4): a module-level name of a generated module that hand-written Python rebinds or
+# a test patches; read at call time under mypyc too (`Rebound` in crabpot's src/host.rs).
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "mode"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.mode`: reply-native: a non-UTF-8 env value reads as U+FFFD, the hand-written answer."
+
+# The adapter seam (J86): an import (or a Node global) that crabpot does not compile resolves to
+# hand-written Python in adapters.py, and only through a row here. Every row says why the
+# hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
+# CPython behaviour), or the row reproduces a Node builtin and names the measurement that pins it
+# (crabpot's docs/compiler/rules.md, Adapters).
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyFloatRepr"
+py_name = "py_float_repr"
+kind = "function"
+why = "Python is the reference: the TypeScript is a port of CPython's `repr(float)` (its doc comment says so), so `repr(float(x))` is the definition it ports. pyfs.ts is the 1,687-line CPython OS seam and is not compiled."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyStrip"
+py_name = "py_strip"
+kind = "function"
+why = "Python is the reference: `pyStrip` is CPython's `str.strip()` with no argument (pysem.ts measured its 29-character set against `str.isspace()` over every codepoint). Node looks at each end unit by unit, against a set built from that table; `str.strip()` does the same in C."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyStripChars"
+py_name = "py_strip_chars"
+kind = "function"
+contract = "str"
+why = "Python is the reference: CPython's `str.strip(chars)`. A regex that tries each blank of a run (`/[ \\t]+$/`) grows with the square of the run on both runtimes; this looks at each end only. runtime-ts/test/patterns.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyRstripChars"
+py_name = "py_rstrip_chars"
+kind = "function"
+contract = "str"
+why = "Python is the reference: CPython's `str.rstrip(chars)`; for speed as `pyStripChars`."
+
+[[adapter]]
+name = "TextDecoder"
+py_name = "TextDecoder"
+kind = "class"
+methods = ["decode"]
+why = "Node builtin: `new TextDecoder('utf-8').decode(bytes)` is WHATWG UTF-8 decode (one U+FFFD per maximal invalid subpart, a leading BOM dropped). Python's `bytes.decode('utf-8', 'replace')` substitutes the same maximal subparts; J86 measured the two equal on a byte corpus (RULES.md, Adapters). J88-2: `{fatal: true}` refuses exactly where `bytes.decode('utf-8')` (strict) raises, as Node's TypeError ERR_ENCODING_INVALID_ENCODED_DATA, and `{ignoreBOM: true}` keeps the BOM; 40,000 random byte strings equal against Node 26.13 (RULES.md, Adapters)."
+
+[[adapter]]
+name = "Date"
+py_name = "Date"
+kind = "class"
+methods = ["getFullYear", "getMonth", "getDate", "toISOString"]
+why = "Python is the reference: the only use is `todayLocal`, whose doc comment defines it as `date.today().isoformat()` (local). The adapter is `new Date()` (no argument) with the three local calendar getters, read from `datetime.datetime.now()`, and `toISOString`, which `exsorted` reads off a `Date`. The runtime's own `Date` does not replace it: it refuses local time when `TZ` is unset, which is the usual case."
+
+# J87-3 (#316 G1, `pricing.ts`).
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyRepr"
+py_name = "py_repr"
+kind = "function"
+why = "Python is the reference: `pyRepr` is CPython 3.12's `repr(str)` (its doc comment); on another interpreter the adapter asks the UCD 15.0 table which characters are printable, as Node does. The hand-written pricing module quoted with `!r`."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "cmpCodepoint"
+py_name = "cmp_codepoint"
+kind = "function"
+contract = "compare-codepoints"
+why = "Python is the reference: `cmpCodepoint` exists to order strings as CPython's `sorted()` does, by code point (its doc comment). The adapter is the same function over Python's code points (-1, 1, or the length difference)."
+
+# J103-D2 (#316 G11, X1): CPython's `KeyError` and `TypeError` as `experiment.ts`'s `rank` raises
+# them. (`experiment.ts` is compiled in the G1 call since J103-D2, so its five rows are gone.)
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "PyKeyError"
+py_name = "PyKeyError"
+kind = "error-class"
+why = "Python is the reference: pysem.ts's `PyKeyError` is CPython's `KeyError` for `mapping[key]` on a missing key (name `KeyError`, message the key's repr). The adapter is a `KeyError` with JS's Error face: `str()` the key's repr, `args` the key itself, `repr()` and the class's `__name__` CPython's (`KeyError('score')`), so `except KeyError` holds what `rank` raises, as it held the hand-written `entry[\"score\"]`'s. `--suite validate` (J99-1 X1, `rank/an entry without score`, `rank/an entry without id`) compares it."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "PyTypeError"
+py_name = "PyTypeError"
+kind = "error-class"
+why = "Python is the reference: pysem.ts's `PyTypeError` is CPython's `TypeError` with the sentence given (`'<' not supported between instances of 'str' and 'int'`, which `rank`'s `pyLt` builds as CPython's `sorted` words it). The adapter is a `TypeError` with JS's Error face and CPython's class name, so `except TypeError` holds it and `repr()` reads `TypeError(...)`."
+
+[[adapter]]
+module = "node:fs"
+name = "accessSync"
+py_name = "access_sync"
+kind = "function"
+why = "Node builtin, J95-4 (touch/repo `gitCandidate`, POSIX only): `fs.accessSync(path, fs.constants.X_OK)` is libuv's `uv_fs_access`, `access(2)` with the real uid, which `os.access(path, os.X_OK)` calls; a refusal is Node's EACCES (or ENOENT, ENOTDIR), raised here as the OSError of that errno so a compiled `catch` sees an fs error. Only the `X_OK` mode (1) is in the subset. `--suite touch-bound` (the stat walk over a non-executable `git` and an executable one) compares it."
+
+[[adapter]]
+module = "node:fs"
+name = "existsSync"
+py_name = "exists_sync"
+kind = "function"
+why = "Node builtin: true when the path can be stat'ed (symlinks followed), false on any error and for a non-string argument. `os.path.exists` answers the same; J87-3 measured 18 path shapes (file, directory, trailing slash on a file, dangling symlink, symlink loop, unsearchable parent, empty) equal (RULES.md, Adapters)."
+
+[[adapter]]
+module = "node:fs"
+name = "readFileSync"
+py_name = "read_file_sync"
+kind = "function"
+why = "Node builtin, with the 'utf8' encoding only: the bytes decoded with one U+FFFD per maximal invalid subpart and a BOM kept, which `bytes.decode('utf-8', 'replace')` gives (J87-3: 30,000 random byte strings and 2,000 files read back, 0 disagreements). A failure is the OSError CPython's `open()` raises."
+
+[[adapter]]
+module = "node:path"
+name = "join"
+py_name = "path_join"
+kind = "function"
+why = "Node builtin: lib/path.js's `posix.join` and `normalizeString` ported statement for statement (`win32.join` on Windows, outside its colon and reserved-device-name rules refused). J87-3: 60,000 random joins equal on posix, 41,055 equal on win32 (18,945 refused) against Node 26.13's `path.posix.join` / `path.win32.join`."
+
+[[adapter]]
+name = "process.env"
+py_name = "process_env"
+kind = "function"
+why = "Node global, read only (`process.env[name]`): each runtime reads its own process environment, `undefined` when unset; `os.environ.get` is what the hand-written Python read."
+
+# J103-K2 (#316 job103 K, audit J102-A F9): osfs.ts is `node:fs` with each path handed to the OS as
+# CPython hands it over (a POSIX surrogateescape code point as its byte, through a Buffer path).
+[[facade]]
+module = "runtime-ts/src/osfs.ts"
+of = "node:fs"
+why = "osfs.ts is Node-only: every export is the `node:fs` function of the same name, its path arguments encoded as `os.fsencode` encodes them (U+DC80..U+DCFF as the bytes 0x80..0xFF) before Node's fs receives them, and an error renamed to the string the caller passed. The Python half of each `node:fs` row already hands the OS those bytes (`_node_path`, `_os_char`), so a module that imports osfs.ts compiles to exactly what it compiled to importing `node:fs`. `--suite eventlog`, `--suite store` and `--suite recall-usage` (the J103-K2 cases) compare both runtimes over such paths."
+
+# J88-2 (#316 G2: eventlog, tokenledger, storage/logsegment). Node builtins first; every one
+# is pinned against Node 26.13 by tests/g2.rs or the J88-2 measurement in RULES.md.
+
+[[adapter]]
+module = "node:fs"
+name = "statSync"
+py_name = "stat_sync"
+kind = "function"
+why = "Node builtin: `os.stat` (symlinks followed) as an `fs.Stats` (`Stats` below); a failure is the OSError CPython raises, whose `code` is the errno name libuv reports (tests/g2.rs: ENOENT, ENOTDIR, EACCES, ELOOP)."
+
+[[adapter]]
+module = "node:fs"
+name = "lstatSync"
+py_name = "lstat_sync"
+kind = "function"
+why = "Node builtin: `os.lstat` as an `fs.Stats`; on Windows a junction is a symbolic link, as libuv reports one."
+
+[[adapter]]
+module = "node:fs"
+name = "fstatSync"
+py_name = "fstat_sync"
+kind = "function"
+why = "Node builtin: `os.fstat(fd)` as an `fs.Stats`."
+
+[[adapter]]
+module = "node:fs"
+name = "Stats"
+py_name = "Stats"
+kind = "class"
+methods = ["isDirectory", "isFile", "isSymbolicLink"]
+why = "Node builtin: `fs.Stats`, with `size`, `mtimeMs` (`sec * 1e3 + nsec / 1e6`, as Node combines libuv's two fields) and the three type tests, each the `stat` module's S_IS* test of `st_mode`."
+
+[[adapter]]
+module = "node:fs"
+name = "readdirSync"
+py_name = "readdir_sync"
+kind = "function"
+why = "Node builtin: the names `os.listdir` gives, in the directory's own order, `.`/`..` left out, decoded from bytes as Node decodes them (UTF-8 with U+FFFD)."
+
+[[adapter]]
+module = "node:fs"
+name = "mkdirSync"
+py_name = "mkdir_sync"
+kind = "function"
+why = "Node builtin, `{recursive: true}`: `os.makedirs(exist_ok=True)` (EEXIST for a file in the way, ENOTDIR for a file on the path, as libuv's recursive mkdir); tests/g2.rs. J94-4: no options is mkdir(2) of the one directory (`os.mkdir`, mode 0o777 under the umask: EEXIST, ENOENT as libuv's); tests/j94_4.rs."
+
+[[adapter]]
+module = "node:fs"
+name = "renameSync"
+py_name = "rename_sync"
+kind = "function"
+why = "Node builtin: rename(2), replacing the target (`os.replace`, MoveFileEx with replace on Windows, as libuv). On Windows a target another process has open is tried again for about a second (`_replace`), as `renameretry.ts` does around the one call; elsewhere it is the one call. runtime-py/tests/test_regularfile.py."
+
+[[adapter]]
+module = "node:fs"
+name = "rmSync"
+py_name = "rm_sync"
+kind = "function"
+why = "Node builtin, `{force: true}`: unlink, a missing path ignored, a directory refused with an error carrying a string `code` (Node ERR_FS_EISDIR, here CPython's IsADirectoryError). J94-4: `{recursive: true, force: true}` is Node v26's `binding.rmSync` (src/node_file.cc): a missing path nothing to do, else `std::filesystem::remove_all` once (a symlink removed, never followed; depth first in directory order; the first failure stops it, ENOENT answering as done); tests/j94_4.rs."
+
+[[adapter]]
+module = "node:fs"
+name = "linkSync"
+py_name = "link_sync"
+kind = "function"
+why = "Node builtin: link(2), which `os.link` calls."
+
+[[adapter]]
+module = "node:fs"
+name = "openSync"
+py_name = "open_sync"
+kind = "function"
+why = "Node builtin: `stringToFlags` for r, r+, w, wx, w+, a, ax, a+ (lib/internal/fs/utils.js), mode 0o666, O_BINARY on Windows (libuv never translates newlines); the descriptor is the int `os.open` returns."
+
+[[adapter]]
+module = "node:fs"
+name = "closeSync"
+py_name = "close_sync"
+kind = "function"
+why = "Node builtin: close(2) (`os.close`)."
+
+[[adapter]]
+module = "node:fs"
+name = "writeSync"
+py_name = "write_sync"
+kind = "function"
+why = "Node builtin, `(fd, buffer)`: one write(2) of the whole buffer answering the count, as Node's single `writeBuffer` (neither loops). J94-4: `(fd, buffer, offset, length)` with both inside the buffer is one write(2) of that slice; tests/j94_4.rs."
+
+[[adapter]]
+module = "node:fs"
+name = "fsyncSync"
+py_name = "fsync_sync"
+kind = "function"
+why = "Node builtin (J94-4): fsync(2), which `os.fsync` calls; tests/j94_4.rs."
+
+[[adapter]]
+module = "node:fs"
+name = "readSync"
+py_name = "read_sync"
+kind = "function"
+why = "Node builtin, `(fd, buffer, offset, length, position)`: one pread(2) into the buffer (lseek/read/lseek back on Windows, as libuv restores the pointer), answering the count."
+
+[[adapter]]
+module = "node:fs"
+name = "appendFileSync"
+py_name = "append_file_sync"
+kind = "function"
+why = "Node builtin, `(path, buffer)`: opened `a` with mode 0o666 and written to the end (Node loops until every byte is written; so does this)."
+
+[[adapter]]
+module = "node:path"
+name = "dirname"
+py_name = "path_dirname"
+kind = "function"
+why = "Node builtin: lib/path.js `posix.dirname` / `win32.dirname` ported statement for statement; J88-2: 60,000 random paths equal on each (tests/g2.rs pins the edge shapes)."
+
+[[adapter]]
+module = "node:path"
+name = "basename"
+py_name = "path_basename"
+kind = "function"
+why = "Node builtin, no suffix: lib/path.js `posix.basename` / `win32.basename` ported; J88-2: 60,000 random paths equal on each."
+
+[[adapter]]
+module = "node:zlib"
+name = "gzipSync"
+py_name = "gzip_sync"
+kind = "function"
+why = "Node builtin, RULED: Node's bundled (Chromium) zlib writes a different deflate stream, which no Python library reproduces (J88-2: 300 of 300 inputs differ against zlib.compressobj(6, 8, 31) too), so the member is `gzip.compress(mtime=0)`, the reference's bytes, and only the DECOMPRESSED bytes are compared (the `storage-log` ruling: case)."
+
+[[adapter]]
+module = "node:zlib"
+name = "gunzipSync"
+py_name = "gunzip_sync"
+kind = "function"
+why = "Node builtin: `gzip.decompress` (members joined, zero padding ignored); where Node refuses, an Error with Node's code (empty or truncated Z_BUF_ERROR, bad header/CRC/trailing garbage Z_DATA_ERROR). J88-2 measured nine shapes; CPython answering empty bytes for an empty input is the one it had to refuse. With `{ maxOutputLength }` a larger result is ERR_BUFFER_TOO_LARGE, and no more is unpacked."
+
+[[adapter]]
+module = "node:zlib"
+name = "inflateSync"
+py_name = "inflate_sync"
+kind = "function"
+why = "Node builtin, with `finishFlush: Z_SYNC_FLUSH` and perhaps `maxOutputLength` only (J105-PT68, the PDF reader's FlateDecode): `zlib.decompressobj().decompress`, both zlib's inflate until the stream or the data ends: a cut stream gives what it has, bytes after the end are ignored, and bad data, a wrong checksum or a preset dictionary is an Error. With `maxOutputLength` (#316): `decompress(data, most + 1)`, and more than that many bytes are Node's `ERR_BUFFER_TOO_LARGE`. J105-PT68 compared 3,000 seeded streams (whole, cut, raw, junk in front, a wrong checksum, flipped)."
+
+[[adapter]]
+module = "node:zlib"
+name = "inflateRawSync"
+py_name = "inflate_raw_sync"
+kind = "function"
+why = "Node builtin, with `finishFlush: Z_SYNC_FLUSH` and perhaps `maxOutputLength` only: `zlib.decompressobj(-15).decompress`, as `inflateSync` above without the header and the checksum."
+
+[[adapter]]
+module = "node:crypto"
+name = "randomBytes"
+py_name = "random_bytes"
+kind = "function"
+why = "Node builtin: `os.urandom` (both the OS CSPRNG); the bytes are random either side, only their count and use are compared."
+
+[[adapter]]
+name = "Buffer.from"
+py_name = "buffer_from"
+kind = "function"
+why = "Node global, `(string, 'utf8')`: UTF-8, a lone surrogate written EF BF BD as Node's encoder writes it (tests/g2.rs). J94-8: `(buffer)` with no encoding, a copy of the bytes (skillinstall's `newVersion` compares a history file read back with `Buffer.from(u8).equals(raw)`). J96-4: `(string, 'latin1')`, one byte per UTF-16 unit, its low 8 bits, as Node's latin1 writer (docread's magic numbers). J105-PT67: `(string, 'hex')` of whole pairs (pdflex's hex strings); any other text stays loud, where Node cuts it."
+
+[[adapter]]
+name = "Buffer.concat"
+py_name = "buffer_concat"
+kind = "function"
+why = "Node global: the buffers joined into a new one (a bytes join)."
+
+[[adapter]]
+name = "Buffer.alloc"
+py_name = "buffer_alloc"
+kind = "function"
+why = "Node global: `size` zero bytes, writable in place (a `bytearray`)."
+
+[[adapter]]
+name = "process.env.all"
+py_name = "process_env_all"
+kind = "function"
+why = "Node global, `process.env` read as a value and only read: a snapshot of this process's environment as a plain object (`dict(os.environ)`), taken where JS reads the live object. Each runtime reads its own environment."
+
+[[adapter]]
+name = "process.pid"
+py_name = "process_pid"
+kind = "function"
+why = "Node global: this process's id (`os.getpid()`), each runtime its own."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "cmpCodepoint"
+py_name = "cmp_codepoint"
+kind = "function"
+contract = "compare-codepoints"
+why = "Python is the reference: pyfs.ts re-exports pysem.ts's `cmpCodepoint` (the row above)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyExists"
+py_name = "py_exists"
+kind = "function"
+why = "Python is the reference: `pyExists` is `Path.exists()` (its doc comment: it swallows exactly pathlib's ignored errnos and raises the rest), so `Path(p).exists()` is the definition."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyIsDir"
+py_name = "py_is_dir"
+kind = "function"
+why = "Python is the reference: `pyIsDir` is `Path.is_dir()` (its doc comment), raising for EACCES as CPython 3.12 does."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyJoin"
+py_name = "py_join"
+kind = "function"
+why = "Python is the reference: `pyJoin` is `PurePath(*parts)` (its doc comment), so `str(PurePath(*parts))`."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyParent"
+py_name = "py_parent"
+kind = "function"
+why = "Python is the reference: `pyParent` is `PurePath.parent` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyName"
+py_name = "py_name"
+kind = "function"
+why = "Python is the reference: `pyName` is `PurePath.name` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "osErrorClassName"
+py_name = "os_error_class_name"
+kind = "function"
+why = "Python is the reference: CPython's `OSError.__new__` errnomap for the errnos pyfs raises; the adapter holds the same eleven-row table and its `OSError` default."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "PyOSError"
+py_name = "PyOSError"
+kind = "class"
+methods = []
+why = "Python is the reference: `PyOSError` is the port of CPython's `OSError` (its doc comment), so `instanceof PyOSError` is `isinstance(x, OSError)`; it is never constructed by compiled code."
+
+[[adapter]]
+module = "runtime-ts/src/memory/store.ts"
+name = "bantamkitDirFor"
+py_name = "bantamkit_dir_for"
+kind = "function"
+why = "Reached only by a call that compiles a module importing it WITHOUT store.ts (since J89-4b the committed event log imports the compiled store; crabpot's own G2 tests compile the event log alone): `bantamkit.memory.store.bantamkit_dir_for`, the shim over the generated function, called on `Path(p)` and answered as a string or null."
+
+[[adapter]]
+module = "runtime-ts/src/memory/store.ts"
+name = "ensureBantamkitGitignore"
+py_name = "ensure_bantamkit_gitignore"
+kind = "function"
+why = "Reached only by a call that compiles a module importing it WITHOUT store.ts (see `bantamkitDirFor`): `bantamkit.memory.store.ensure_bantamkit_gitignore`, the shim over the generated function."
+
+# J89-2 (#316 G3: memory/usage, memory/retrieval). `pysem.ts` rows first: each TypeScript
+# function is a port of the CPython function named, so CPython is the definition (pysem.ts,
+# "the memory modules' float and text semantics", has the measurement).
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyRoundFloat9"
+py_name = "py_round_float9"
+kind = "function"
+why = "Python is the reference: `pyRoundFloat9` is CPython's `round(x, 9)` (its doc comment: `double_round`, half to even on the exact binary value). J89-2: 40,000 seeded doubles (and `recall-retrieval`'s 1,000) equal bit for bit against Node."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyLog"
+py_name = "py_log"
+kind = "function"
+why = "Python is the reference: `pyLog` is CPython's `math.log` (retrieval.py's idf). Node's `Math.log` differs from it in the last bit on 549 of 30,000 doubles (J89-2, arm64), and no Python helper can reproduce V8's bits on every platform (a port of its fdlibm `log` still differs on 86 of 40,021 on arm64); every score it feeds is rounded to nine decimals."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyLog1p"
+py_name = "py_log1p"
+kind = "function"
+why = "Python is the reference: `pyLog1p` is CPython's `math.log1p` (retrieval.py's usage weight); Node's `Math.log1p` differs in the last bit on 561 of 30,000 doubles (J89-2), absorbed as `pyLog`'s is."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyPow"
+py_name = "py_pow"
+kind = "function"
+why = "Python is the reference: `pyPow` is CPython's `float ** float` (usage.py's `0.5 ** (age / half)`), except that where `**` overflows (CPython raises OverflowError) it answers Infinity, as `Math.pow` does (J89-3, `--suite recall-usage` `future:`); a negative base is refused (Python answers a complex). Node's `Math.pow(0.5, y)` agreed with it on 30,000 of 30,000 doubles (J89-2, arm64); crabpot refuses `Math.pow` itself (pysem.ts says why)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyNfkcLower"
+py_name = "py_nfkc_lower"
+kind = "function"
+# J91-3 (#341): the adapter is `str.lower(unicodedata.normalize('NFKC', text))`: `normalize` refuses
+# anything but a `str` (TypeError) and `str.lower` answers an exact `str` of any `str`, a subclass
+# included (it is the base method, not an override).
+contract = "str"
+why = "Python is the reference: `pyNfkcLower` is `unicodedata.normalize('NFKC', s).lower()` (retrieval.py's tokenizer); Node's spelling differs only where its ICU has Unicode data CPython's tables do not (code points CPython leaves unassigned)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyWordchar"
+py_name = "py_wordchar"
+kind = "function"
+# J94-3P: the adapter is `unicodedata.category(ch)[0] in "LNM"`: an exact `bool` for any `str`
+# (`category` refuses anything else, TypeError), as `pyWordchar` answers a boolean.
+contract = "bool"
+why = "Python is the reference: `pyWordchar` is `unicodedata.category(ch)[0] in 'LNM'` (retrieval.py's `_wordchar`), with `pyNfkcLower`'s Unicode-version drift."
+
+# J94-3 (#316 G6: skilllabel).
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyMark"
+py_name = "py_mark"
+kind = "function"
+# J94-3P: the adapter is `unicodedata.category(ch) in ("Mn", "Mc")`: an exact `bool` for any `str`
+# (`category` refuses anything else, TypeError), as `pyMark` answers a boolean.
+contract = "bool"
+why = "Python is the reference: `pyMark` is `unicodedata.category(ch) in ('Mn', 'Mc')` (skillmine.py's `_label_units`, which `tokenizeLabel` ports), with `pyNfkcLower`'s Unicode-version drift."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyPathSha256"
+py_name = "py_path_sha256"
+kind = "function"
+contract = "str"
+why = "Python is the reference (J103-K2, audit J102-A F9): `pyPathSha256(path)` is sha256, in hex, of the bytes the OS receives for a path under the G2 path policy, `os.fsencode` of `_os_text(path)`: UTF-8, a POSIX surrogateescape code point (U+DC80..U+DCFF) as its byte, any other lone surrogate as U+FFFD (every lone surrogate on Windows). The adapter is `hash_hex('sha256', path)`, the call `storeId` compiled to before, so Python's id does not move; Node's half hashes `osBytes(path)` (osfs.ts), the same bytes. Always an exact `str` (64 hex digits) or a raise. `--suite recall-usage` (`J103-K2 storeId`) compares ids over U+DC80, U+DCFF, U+D800 and a mix."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyRealpath"
+py_name = "py_realpath"
+kind = "function"
+why = "Python is the reference: `pyRealpath` is the port of `os.path.realpath(strict=False)` (J89-1F, its doc comment), so the adapter is `os.path.realpath` of the path as the OS receives it (the G2 path policy, `_os_char`: a lone surrogate os cannot encode is U+FFFD), the hand-written `usage.os_realpath`. `--suite recall-usage` and `--suite skill-layer` pin J89-1F's dangling-symlink and surrogate cases."
+
+[[adapter]]
+module = "node:crypto"
+name = "createHash"
+py_name = "create_hash"
+kind = "function"
+why = "Node builtin, `'sha256'` or (J89-5a) `'sha1'`: a `Hash` (below) over `hashlib.sha256` / `hashlib.sha1`."
+
+[[adapter]]
+module = "node:crypto"
+name = "Hash"
+py_name = "Hash"
+kind = "class"
+methods = ["update", "digest"]
+why = "Node builtin: `hash.update(string, 'utf8')` hashes the string's UTF-8, a lone surrogate as U+FFFD (EF BF BD), as Node's encoder writes it; under the G2 path policy (its only caller hashes a path, `storeId`) a POSIX surrogateescape code point U+DC80..U+DCFF is the real byte it stands for (the ruled target-specific difference, docs/porting.md). `digest('hex')` is `hexdigest()`; a finished hash is refused, as Node throws ERR_CRYPTO_HASH_FINALIZED. J89-5a: `hash.update(buffer)` (no encoding) hashes the Buffer's bytes as they are, as Node does (queries.ts hashes a sidecar's and a fact file's bytes)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/queries.ts"
+name = "CountsView"
+py_name = "CountsView"
+kind = "class"
+methods = ["scan"]
+why = "Declared for its `scan` method only: retrieval's `bm25Rows` calls `row.scan(...)` on a row that has one (`'scan' in row`). J89-5a: queries.ts is compiled and the class with it (`_generated/queries.py`'s `_CountsView`); it is not exported, so its method names stay in its module (`scan_module`), and this row is what still names `scan` for retrieval, whose call dispatches to the compiled class (`_js_invoke`). The adapter class itself is never built: the queries shim answers dicts, which the retrieval shim hands over as Maps, and `'scan' in` a Map is false."
+
+# J89-4a (#316 G3 U2: memory/store). Every import of store.ts that is not compiled.
+
+[[adapter]]
+module = "node:os"
+name = "homedir"
+py_name = "homedir"
+kind = "function"
+why = "Python is the reference: every `homedir()` in store.ts stands where store.py passes `Path.home()` (the hot index, the cold index and the usage ledger), so the adapter is `str(Path.home())`. Node's `os.homedir()` reads the same `HOME` (`USERPROFILE` on Windows); the two differ only for a set but empty `HOME` (Node answers '', `Path.home()` '/'), where the reference's answer is taken."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pySearchWord"
+py_name = "py_search_word"
+kind = "function"
+why = "Python is the reference: `pySearchWord(alternatives, text)` is `re.compile(r'\\b(' + alternatives + r')\\b', re.IGNORECASE).search(text)`'s group 1 (its doc comment; store.py's `_DONE_WORD_RE`), the regex J89-1F swept against CPython over every code point and J89-2 over every letter's case-fold set (`--suite store`). Moved out of store.ts because its pattern is assembled at run time. `\\b` reads UCD 15.0 (`unicodetables.ts`) on every interpreter (#316, F15)."
+
+# J89-5 (#316 G3 U3: memory/native).
+
+[[adapter]]
+module = "runtime-ts/src/storage/statstamp.ts"
+name = "statStamp"
+py_name = "stat_stamp"
+kind = "function"
+why = "Node builtin (#316 G4, J90-PF): `statStamp(p)` is `${st.mtimeNs}:${st.size}:${st.ino}` of `fs.statSync(p, {bigint: true})`, the three fields the hot index keys its held head on, as one string. The adapter is `os.stat` (symlinks followed, as the `statSync` row) and the decimal of `st_mtime_ns`, `st_size` and `st_ino`, which is what `BigIntStats`' three BigInts print (each the integer exactly); the path reaches the OS as `statSync`'s does (`_node_path`), and a failure is the same OSError. Pinned in `tests/j90pf.rs` against `BigIntStats` over files, a directory, a symlink and missing paths."
+
+[[adapter]]
+module = "runtime-ts/src/storage/statstamp.ts"
+name = "statMtimeNs"
+py_name = "stat_mtime_ns"
+kind = "function"
+why = "Node builtin (#316 G4, J90-PF): `statMtimeNs(p)` is `fs.statSync(p, {bigint: true}).mtimeNs.toString()`, the directory stamp the hot index compares on every refresh. The adapter is the decimal of `os.stat(p).st_mtime_ns` (symlinks followed), the integer that BigInt is; the path and the failure as the `statStamp` row. Pinned with it in `tests/j90pf.rs`."
+
+[[adapter]]
+module = "runtime-ts/src/storage/statstamp.ts"
+name = "statFile"
+py_name = "stat_file"
+kind = "function"
+why = "Node builtin (#316 G4, J90-PF): `statFile(p)` is `[st.mtimeNs.toString(), Number(st.size), st.isFile()]` of `fs.statSync(p, {bigint: true})`, what the hot index's listing reads of each file. The adapter is `os.stat` (symlinks followed): the decimal of `st_mtime_ns`, `_js_num(st_size)` (what `Number` of that BigInt is: the int up to 2^53, the nearest double past it) and `S_ISREG(st_mode)` (`BigIntStats.isFile`); the path and the failure as the `statStamp` row. Pinned with it in `tests/j90pf.rs`."
+
+# J94-4 (#316 G6: skillfile).
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "asPyOSError"
+py_name = "as_py_os_error"
+kind = "function"
+why = "Python is the reference: `asPyOSError` restates a Node fs rejection as the `OSError` CPython raises; every fs adapter already raises CPython's own `OSError`, so the adapter answers an `OSError` unchanged (a missing `filename` filled from the fallback paths, as the port fills it) and re-raises anything else, which no CPython call would have raised."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "matchesMd"
+py_name = "matches_md"
+kind = "function"
+why = "Python is the reference: `matchesMd` is `fnmatch.fnmatch(name, '*.md')` (its doc comment), which the adapter calls."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyLexists"
+py_name = "py_lexists"
+kind = "function"
+why = "Python is the reference: `pyLexists` is `os.path.lexists` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyOSErrorText"
+py_name = "py_os_error_text"
+kind = "function"
+why = "Python is the reference: `pyOSErrorText` is `str(e)` of the CPython `OSError` a `PyOSError` ports (J89-4b); in Python every `PyOSError` is that `OSError`, whose text a compiled `.message` read may not ask for."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyOSErrorStrerror"
+py_name = "py_os_error_strerror"
+kind = "function"
+why = "Python is the reference: `pyOSErrorStrerror` is the CPython `OSError`'s `strerror` (J89-4b), as the reference's f-string prints it."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyMkdirParents"
+py_name = "py_mkdir_parents"
+kind = "function"
+why = "Python is the reference: `pyMkdirParents` is `Path.mkdir(parents=True, exist_ok=True)` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyMtimeDate"
+py_name = "py_mtime_date"
+kind = "function"
+why = "Python is the reference: `pyMtimeDate` is `date.fromtimestamp(path.stat().st_mtime).isoformat()` (its doc comment), local time."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyParents"
+py_name = "py_parents"
+kind = "function"
+why = "Python is the reference: `pyParents` is `PurePath.parents` (its doc comment), as strings."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyReadText"
+py_name = "py_read_text"
+kind = "function"
+why = "Python is the reference: `pyReadText` is `Path.read_text(encoding='utf-8')` (its doc comment: strict UTF-8 and universal newlines); a decode failure is the `PyUnicodeDecodeError` below with CPython's message."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyReplace"
+py_name = "py_replace"
+kind = "function"
+why = "Python is the reference: `pyReplace` is `os.replace` (its doc comment, `Path.replace`)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyScandirNames"
+py_name = "py_scandir_names"
+kind = "function"
+why = "Python is the reference: `pyScandirNames` is `os.scandir(directory)` reduced to names (its doc comment), in the directory's order."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyScandirProbe"
+py_name = "py_scandir_probe"
+kind = "function"
+why = "Python is the reference: `pyScandirProbe` is `with os.scandir(directory): pass` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pySuffix"
+py_name = "py_suffix"
+kind = "function"
+why = "Python is the reference: `pySuffix` is `PurePath.suffix` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyUnlink"
+py_name = "py_unlink"
+kind = "function"
+why = "Python is the reference: `pyUnlink` is `Path.unlink()` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyWriteText"
+py_name = "py_write_text"
+kind = "function"
+why = "Python is the reference: `pyWriteText` is `Path.write_text(text, encoding='utf-8')` (its doc comment, newline translation included)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "sortedPathNames"
+py_name = "sorted_path_names"
+kind = "function"
+why = "Python is the reference: `sortedPathNames` is `sorted(directory / name for name in names)` reduced to names (its doc comment): a stable sort by `os.path.normcase` of each name, by code point."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "sortedPathParts"
+py_name = "sorted_path_parts"
+kind = "function"
+why = "Python is the reference: `sorted` of `Path`s that are not siblings, each given as its components, compared one by one after `os.path.normcase`, which the port writes out."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "PyUnicodeDecodeError"
+py_name = "PyUnicodeDecodeError"
+kind = "error-class"
+why = "Python is the reference: `PyUnicodeDecodeError` is the port of CPython's `UnicodeDecodeError` (its doc comment); the `pyReadText` adapter raises it with `str()` of the one CPython raised as its message and `name` 'UnicodeDecodeError', so a compiled `catch` sees it (a `ValueError` is not something a JS `catch` could hold)."
+
+[[adapter]]
+name = "Buffer.byteLength"
+py_name = "buffer_byte_length"
+kind = "function"
+why = "Node global, `(string, 'utf8')` only: the length of the string's UTF-8, a lone surrogate counted as U+FFFD's three bytes, as `Buffer.from` writes it (tests/g3.rs)."
+
+# J89-5a (#316 G3 U3: memory/queries). Every import of queries.ts that is not compiled.
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJson"
+py_name = "parse_json"
+kind = "function"
+why = "Python is the reference: `parseJson` is `json.loads` (its doc comment; pyjson.ts is the port of CPython's json module). The adapter is `json.loads`, its value answered as the tagged `PyValue` the TypeScript returns (`{t, v}`: an int as a BigInt, a dict as a Map in the dict's order, a repeated key at its first position with its last value, as both keep it), and a refusal is `PyJSONDecodeError` with CPython's message so a compiled `catch` sees it. The hand-written queries module read every sidecar with exactly this `json.loads` (`--suite recall-queries` reads malformed, BOM-led and non-int-`v` sidecars on both sides). Past `PARSE_JSON_DEPTH` (512, J89-5e; read from the generated `jsondepth` module since #316 J103-AX) the adapter throws the RangeError Node throws past its stack; since #316 J103-A3 (F11) Node's `parseJson` throws it at the same 513th opener (`PARSE_JSON_DEPTH`, `jsondepth.ts`), so the two agree at every depth."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "dumpJson"
+py_name = "dump_json"
+kind = "function"
+why = "Python is the reference: `dumpJson` is `json.dumps` with the four options it ports (`indent`, `sort_keys`, `ensure_ascii`, `separators`), `allow_nan` and float `repr` as CPython's. The adapter is `json.dumps` of the `PyValue` untagged; the hand-written queries module wrote the sidecar with exactly `json.dumps(ensure_ascii=False, sort_keys=True, separators=(',', ':'))` (`hotindex.dumps`), which `--suite recall-queries` compares byte for byte."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "encodeBasestringAscii"
+py_name = "encode_basestring_ascii"
+kind = "function"
+why = "Python is the reference: `encodeBasestringAscii` is CPython's `py_encode_basestring_ascii` (its doc comment); the adapter is `json.encoder.encode_basestring_ascii`, the same function (a lone surrogate and each half of an astral character as a lowercase `\\uXXXX`). The term cache's bytes are compared by `--suite recall-queries`."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyDecodeUtf8"
+py_name = "py_decode_utf8"
+kind = "function"
+why = "Python is the reference: `pyDecodeUtf8` is CPython's strict `bytes.decode('utf-8')`, a leading BOM kept as U+FEFF (its doc comment, measured over 64,028,929 byte sequences). The adapter is that decode; a refusal is the `PyUnicodeDecodeError` (above) with CPython's message, so a compiled `catch` sees it."
+
+[[adapter]]
+module = "node:fs"
+name = "writeFileSync"
+py_name = "write_file_sync"
+kind = "function"
+why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`). J94-8: `(path, buffer)` with no options too, the buffer's bytes written the same way (the miner's proposals file and cache, written with `open(tmp, 'wb')` by the hand-written skillmine: the same flags and mode)."
+
+# J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts (and, since J103-B2, of grantconfig.ts) that is not compiled.
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyIsFile"
+py_name = "py_is_file"
+kind = "function"
+why = "Python is the reference: `pyIsFile` is `Path.is_file()` (its doc comment), raising for EACCES as CPython 3.12 does."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyRepr"
+py_name = "py_repr"
+kind = "function"
+why = "Python is the reference: pyfs.ts re-exports pysem.ts's `pyRepr`, CPython's `repr(str)` (the J87-3 row)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyResolve"
+py_name = "py_resolve"
+kind = "function"
+why = "Python is the reference: `pyResolve` is `Path.resolve()` with `strict=False` (its doc comment: `posixpath.realpath`, then pathlib's ELOOP check), so `str(Path(p).resolve())`."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyStatIsDir"
+py_name = "py_stat_is_dir"
+kind = "function"
+why = "Python is the reference: `pyStatIsDir` is `stat.S_ISDIR(os.stat(p).st_mode)`, unguarded (its doc comment; `_pinned_store`'s check)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyCwd"
+py_name = "py_cwd"
+kind = "function"
+why = "Python is the reference: `pyCwd` is `Path.cwd()`, `os.getcwd()` as a string (`_resolved_base`)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyExpanduser"
+py_name = "py_expanduser"
+kind = "function"
+why = "Python is the reference: `pyExpanduser` is `Path(raw).expanduser()` (its doc comment), so `str(Path(raw).expanduser())`, its `RuntimeError` included. J103-B2 (owner ruling 2026-12-11; J102-A F19): `~<another user>` is refused with that `RuntimeError` as Node refuses it (WAS the ruled difference `RULED: ~someone-else needs a passwd lookup`, Python resolving any account through passwd); `~` and `~<the current user>` expand as before."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyIsAbsolute"
+py_name = "py_is_absolute"
+kind = "function"
+why = "Python is the reference: `pyIsAbsolute` is `PurePath.is_absolute()` (its doc comment)."
+
+# J89-5c (#316 G3 U3: memory/dream), J105-PT93: dreamre.ts's scans are compiled; dreamseams.ts
+# holds the three CPython spellings that stay CPython's own.
+
+[[adapter]]
+module = "runtime-ts/src/memory/dreamseams.ts"
+name = "pySubSpaces"
+py_name = "py_sub_spaces"
+kind = "function"
+why = "Python is the reference: `pySubSpaces` is `re.sub(r'\\s+', ' ', text)` with CPython's 29-codepoint `\\s` (`pysem.PY_WS_CLASS`), the call `dream.py`'s `collapse` makes. The adapter is that call."
+
+[[adapter]]
+module = "runtime-ts/src/memory/dreamseams.ts"
+name = "pyIntDigits"
+py_name = "py_int_digits"
+kind = "function"
+why = "Python is the reference: `pyIntDigits` is CPython's `int(text)` of a `\\d+` run (its doc comment), the call `dream.py`'s `_resolve` makes. The adapter is `int(text)`, a digit the interpreter's own database lacks read from `unicodetables.ts` (UCD 15.0; #316, F15), its `ValueError` past `sys.get_int_max_str_digits()` digits included, answered as the double a JS number is (a value past the largest double is infinity, which Node's sum overflows to; every count past 999,999,999 meets `addDays`'s cap either way). Two inputs where Node's walk-back differs from `int()` are pinned UNRULED in `--suite dream`, unchanged by generation."
+
+[[adapter]]
+module = "runtime-ts/src/memory/dreamseams.ts"
+name = "formatFixed3"
+py_name = "format_fixed3"
+kind = "function"
+why = "Python is the reference: `formatFixed3` is `f\"{value:.3f}\"`, round half to even on the exact binary value (its doc comment), which CPython's `format` is; the one spelling it adds is no sign on a value that rounds to zero (`-0.0` is `0.000`), and `inf` / `-inf` / `nan`. dream.ts only re-exports it (component.ts prints the two similarity figures with it); the compiled dream never calls it. J89-5c fuzzed it against Node (RULES.md, Adapters)."
+
+# memory/indexseams.ts: what replacing `index.md` asks the library for.
+
+[[adapter]]
+module = "runtime-ts/src/memory/indexseams.ts"
+name = "entryMode"
+py_name = "ix_entry_mode"
+kind = "function"
+why = "The library's own: `os.lstat(path).st_mode`, -1 for an `OSError`; the `Stats` the `lstatSync` row answers has no `mode`. `runtime-py/tests/test_memory_links.py`."
+
+[[adapter]]
+module = "runtime-ts/src/memory/indexseams.ts"
+name = "givePermissions"
+py_name = "ix_give_permissions"
+kind = "function"
+why = "The library's own: `os.chmod`, an `OSError` left out, as `chmodSync` there. `runtime-py/tests/test_memory_links.py`."
+
+[[adapter]]
+module = "runtime-ts/src/memory/indexseams.ts"
+name = "errorAt"
+py_name = "ix_error_at"
+kind = "function"
+why = "Python is the reference: `PyOSError` is CPython's `OSError`, made anew with another file name; compiled code constructs none. `runtime-py/tests/test_memory_links.py`."
+
+# J89-6 (#316 G3 U4: memory/component). The touch modules, the asset pack and the reply-language
+# frame are not compiled; each row reaches the hand-written module the TypeScript ports. The skill
+# layer's six rows (`SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled`, `isSkillStore`,
+# `fireOn`) were here until J94-6 (#316 G6) compiled memory/skills.ts in the same call: the
+# component reaches the generated module itself now.
+
+[[adapter]]
+module = "node:path"
+name = "resolve"
+py_name = "path_resolve"
+kind = "function"
+why = "Node builtin: `path.resolve(...paths)` (lib/path.js), ported statement for statement over `normalizeString`, the function `path_join` already ports: the paths right to left until one is absolute, then the working directory, normalised, no trailing separator. On win32 `path.win32.resolve`, ported statement for statement too (J93-RF): UNC, rooted, drive-relative (the `=D:` per-drive working directory, read with `GetEnvironmentVariableW`) and device paths; fuzzed against Node through the `_os` seam (`test_shiftwork.py::test_win32_resolve_answers_as_node_over_a_generated_corpus`). component.ts calls it in `sameDirectory`'s fallback alone (`pyRealpath` raised). J89-6 fuzzed it against Node (RULES.md, Adapters)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyHome"
+py_name = "py_home"
+kind = "function"
+why = "Python is the reference: `pyHome` is `Path.home()` (its doc comment), so the adapter is `str(Path.home())`, what component.py passed in each place component.ts calls it (the profile store, the skill roots, the queries sidecar)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyLower"
+py_name = "py_lower"
+kind = "function"
+why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
+
+# J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
+# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
+# from the generated `.recallfile` (crabpot's docs/compiler/rules.md, *J95-5*).
+
+# J90-2 (#316 G4: storage/lock, storage/hotindex generated).
+
+[[adapter]]
+name = "performance.now"
+py_name = "performance_now"
+kind = "function"
+why = "Node global: a monotonic clock in milliseconds, read only as the difference of two readings (lock.ts's deadline, J90-1F). `time.monotonic() * 1000`, the clock the reference's lock read (`time.monotonic()`); the origins differ and no compiled code reads one."
+
+[[adapter]]
+module = "runtime-ts/src/regularfile.ts"
+name = "readRegular"
+py_name = "read_regular"
+kind = "function"
+why = "The platform's own flags: `open(path, 'rb')` with an opener that adds `O_NONBLOCK` and refuses what `os.fstat` says is no regular file, an `OSError` with `EINVAL`, as Node's half does through the same two calls. `runtime-ts/test/regularfile.test.mjs`, `runtime-py/tests/test_regularfile.py`."
+
+[[adapter]]
+module = "runtime-ts/src/regularfile.ts"
+name = "readRegularText"
+py_name = "read_regular_text"
+kind = "function"
+why = "As `readRegular`, and as `pyReadText`: strict UTF-8 and universal newlines; a decode failure is the `PyUnicodeDecodeError` with CPython's message. `runtime-ts/test/regularfile.test.mjs`, `runtime-py/tests/test_regularfile.py`."
+
+[[adapter]]
+module = "runtime-ts/src/regularfile.ts"
+name = "openRegular"
+py_name = "open_regular"
+kind = "function"
+why = "As `readRegular`: the descriptor itself, an int, for a caller that reads from an offset. `runtime-ts/test/regularfile.test.mjs`, `runtime-py/tests/test_regularfile.py`."
+
+[[adapter]]
+module = "runtime-ts/src/storage/appendseams.ts"
+name = "openInPlace"
+py_name = "open_in_place"
+kind = "function"
+why = "The platform's own flags: `os.open` with `O_NOFOLLOW` where there is one, then `os.fstat` for a regular file with one name and `os.lstat` of the folder; each refusal is an `OSError`, which the caller's `catch` takes. `runtime-ts/test/storage-log.test.mjs`, `runtime-py/tests/test_storage_log.py`."
+
+[[adapter]]
+module = "runtime-ts/src/storage/realpath.ts"
+name = "nodeRealpath"
+py_name = "node_realpath"
+kind = "function"
+why = "Node's function, ported (J90-3: the orchestrator's ruling on J90-2's divergence, Node's answer): `path.resolve` (`path_resolve`), then libuv's `uv_fs_realpath`, which is `realpath(3)` on POSIX (through ctypes; `os.path.realpath(strict=True)` where ctypes is missing) and `GetFinalPathNameByHandleW` on Windows (CPython's strict `ntpath.realpath` calls it; unmeasured there), the answer decoded as Node decodes a name; where it throws, the parent resolved the same way joined with the name as spelled. J90-2 had `os.path.realpath`, which followed a DANGLING symlink to its missing target and kept a case-folded macOS name as spelled. `g4b.rs` (a dangling link, a path below one, a live link, `..` through a link: Node's answers; red with `os.path.realpath`) and `--suite storage-index` (`J90-3` cases, red on 743b54b9)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "dumpJsValue"
+py_name = "dump_js_value"
+kind = "function"
+why = "Python is the reference: `dumpJsValue(v, options, floatKey)` is `dumpJson(fromJs(v), options)` with `floatKey` of a top-level plain object written as a float, and `dumpJson` is `json.dumps` (the `dumpJson` row). The adapter is `json.dumps` of the value as `fromJs` reads it: a number that is a safe integer and not -0 an int, any other a float; a Map or a plain object a dict keyed by `String(key)`; an array a list; null and undefined None; a BigInt an int (`dump_js_value`). The reference's `hotindex.dumps` is that call over the same data (`--suite storage-index` compares every index file byte for byte; `g4.rs` holds the conversion to Node's output)."
+
+# J90-3 (#316 G4: storage/coldindex, storage/retention, storage/tiers generated).
+
+[[adapter]]
+module = "node:fs"
+name = "unlinkSync"
+py_name = "unlink_sync"
+kind = "function"
+why = "Node builtin: unlink(2), which `os.unlink` calls (the G2 path policy, `_node_path`); a directory is the OS's refusal (EPERM on macOS, EISDIR on Linux) on both sides. `g4.rs` holds the answers to Node's."
+
+[[adapter]]
+module = "node:fs"
+name = "rmdirSync"
+py_name = "rmdir_sync"
+kind = "function"
+why = "Node builtin, no options: rmdir(2), which `os.rmdir` calls (ENOTEMPTY, ENOTDIR, ENOENT as the OS answers). `g4.rs` holds the answers to Node's."
+
+[[adapter]]
+module = "node:path"
+name = "relative"
+py_name = "path_relative"
+kind = "function"
+why = "Node builtin: `path.posix.relative` (lib/path.js) ported statement for statement over `_posix_resolve`; on Windows CPython's `ntpath.relpath`, the same path for a `to` under `from`, the one shape compiled code passes (`retention.ts`'s `rel`; unmeasured on Windows). `g4.rs` holds a seeded fuzz to Node's answers."
+
+[[adapter]]
+module = "node:path"
+name = "sep"
+py_name = "PATH_SEP"
+kind = "constant"
+why = "Node builtin: the platform's separator, `/` (`path.posix`) or `\\` (`path.win32`), as `os.name` says which `path` is."
+
+[[adapter]]
+module = "runtime-ts/src/storage/coldfs.ts"
+name = "coldFs"
+py_name = "coldFs"
+kind = "imported-class"
+methods = ["readFileSync"]
+why = "Python is the reference: coldfs.ts holds the reads coldindex.ts makes, one object a test swaps `readFileSync` on (moved out of coldindex.ts unchanged, J90-3). The adapter is one object whose `readFileSync(p)` is the builtin `open(p, encoding=\"utf-8\")` read whole, the reference's `_read_json` read (743b54b9), which `pyReadText` ports (strict UTF-8 refused as `PyUnicodeDecodeError`, universal newlines, `_store_path`); `open` is looked up when called, so the Python test's spy sees each read. Its method dispatches only in coldindex.ts (`ImportedClass`). `--suite storage-cold` compares every read."
+
+[[adapter]]
+module = "runtime-ts/src/storage/coldfs.ts"
+name = "coldErrorText"
+py_name = "cold_error_text"
+kind = "function"
+why = "Python is the reference: the message a `ColdIndexError` quotes for a failed read, `f\"... unreadable: {e}\"` on the reference, so `str(e)`: an OSError as CPython words it (a `PyOSError`'s message on Node, the same), a strict-UTF-8 refusal as CPython's decoder words it (`PyUnicodeDecodeError`, both sides). A JSON syntax error never reaches it since J90-3F: coldindex.ts throws its own `COLD_NOT_JSON` sentence, one on both sides (it was V8's wording on Node and CPython's `json` here, pinned `UNRULED DIVERGENCE (J90-3)`; `--suite storage-cold`)."
+
+[[adapter]]
+module = "runtime-ts/src/storage/retentionspawn.ts"
+name = "spawnRetentionChild"
+py_name = "spawn_retention_child"
+kind = "function"
+why = "Python is the reference: the reference's `maybe_spawn` starts `python -P -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
+
+[[adapter]]
+module = "runtime-ts/src/hookmessage.ts"
+name = "message"
+py_name = "hook_message"
+kind = "function"
+why = "J95-6: the text a hook arm logs for a caught error, `String(e.message || e)` on Node, `str(e) or e.__class__.__name__` on the reference (the hand-written hook's `_message`). A caught fs error is CPython's OSError in the compiled code and libuv's Error in Node, so each runtime keeps its own standard library's sentence: the ruled `nativeError` row of docs/porting.md (job62), `--suite hooks` `native-missing-dir: nativeError carries each runtime's own OS sentence` and its refusal-bit companions."
+
+[[adapter]]
+name = "process.cwd"
+py_name = "process_cwd"
+kind = "function"
+why = "Node global: the working directory, `os.getcwd()` (the reference's `current_cwd`); a deleted one is CPython's FileNotFoundError where Node throws ENOENT, each an fs error a compiled `catch` sees. Python is the reference for the spelling of a name that is not UTF-8 (surrogateescape, the G2 path policy), as the rest of the path adapters."
+
+# J93-3 (#316 G5: shiftworkcore, the pure half of shiftwork). Every import of shiftworkcore.ts
+# that is not compiled. The tag boundary itself (`fromJs` / `toJs` / `reprValue`) is the
+# `parseJson` row's (J89-5a) model, lifted and lowered as the TypeScript does.
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "fromJs"
+py_name = "from_js"
+kind = "function"
+why = "Python is the reference: `fromJs` lifts a JS value into the tagged `PyValue` as `json.loads(JSON.stringify(v))` would type it in Python (pyjson.ts is the port of CPython's json module): null and undefined None, a number that is a safe integer and not -0 an int (a BigInt), any other number a float, a BigInt an int, an array a list, a Map or a plain object a dict keyed by `String(key)` (the object in `Object.entries` order). The adapter is that lift over the value as generated code holds it (an int past 2**53 is the double `_js_num` rounds it to, as a JS number is); anything else is the TypeError the TypeScript throws. `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "toJs"
+py_name = "to_js"
+kind = "function"
+why = "Python is the reference for the tags (the `parseJson` row): `toJs` lowers a tagged `PyValue` to the plain JS value, `fromJs`'s way back: None null, an int the double a JS number is (`_js_num`), a list an array, a dict an object with its keys in the dict's order. The adapter is that walk (`_to_js`, which `parseJsonJs` uses too). `runtime-py/tests/test_mcp_runner.py` compares the tools that read it with the handlers they replace."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "reprValue"
+py_name = "repr_value"
+kind = "function"
+why = "Python is the reference: `reprValue` is CPython's `repr()` of the value the tag holds (its doc comment: `None`, `True`, an int's digits, `pyFloatRepr`, `pyReprString`, `[a, b]`, `{'k': v}` in the dict's order). The adapter is `repr()` of the untagged value (`_untagged`, the `dumpJson` row's), which every refusal sentence of `shiftwork.py` interpolated before J93-3 and J93-4 generated it with `f\"{value}\"` / `!r`; `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyTruthy"
+py_name = "pysem_truthy"
+kind = "function"
+why = "Python is the reference: pysem.ts's `pyTruthy` is CPython's `bool()` of a decoded JSON value (its doc comment), `undefined` (a key `dict.get` answers None for) false. The adapter is `bool()` of the value the tag holds: None false, an int non-zero, a float non-zero or NaN, a string, list or dict non-empty. (factfile.ts's `pyTruthy`, over plain values, is a different function with its own row.)"
+
+# J93-4 (#316 G5: shiftwork, the I/O half of shiftwork). Every import of shiftwork.ts that is
+# not compiled. The reads and writes are `shiftwork.py`'s own calls (Python is the reference: the
+# TypeScript is its port, statement for statement), so the module's answers on disk do not move.
+# J93-4R: the three path spellings J93-4 kept per side (D1-D3) are ruled and compiled; no host
+# seam is left (`repoRoot` and the follow-up brief's test are shiftwork.ts's own).
+
+[[adapter]]
+module = "node:child_process"
+name = "spawnSync"
+py_name = "spawn_sync"
+kind = "function"
+why = "Three calls, any other refused. (1) Python is the reference: `probePasses` is the port of `shiftwork.py`'s `_probe_passes`, `spawnSync(probe, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`; the adapter is the reference's `subprocess.run(probe, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL, timeout=timeout / 1000)`, which kills the shell with SIGKILL at the timeout (J93-2 gave Node the same signal), answered as `{status}` or `{status: null, error}` for a shell that could not start or ran past the timeout; `--suite shiftwork` (relay/*, `settled/relay-probe-ignores-sigterm` under BANTAMKIT_CONFORMANCE_SLOW=1) compares the answers. (2) J95-4, touch/repo `gitRuns`: `spawnSync(file, argv, {env, timeout, windowsHide: true, stdio: 'ignore'})` is the reference's `_git_runs` (`subprocess.run`, every stream DEVNULL, `CREATE_NO_WINDOW` on win32 for `windowsHide`), answered as Node's object: past the timeout `{status: null, signal, error}` with `error.code` `ETIMEDOUT`, a failed spawn `{status: null, error}` (the OSError: `code` its errno's name, `ENOENT`, `EACCES`, `ENOEXEC`), a signal `{status: null, signal}`, else `{status}`. (3) J95-4, touch/repo `git`: `spawnSync('git', argv, {cwd, env, timeout, windowsHide: true, encoding: 'buffer', maxBuffer})`: stdin empty (Node's closed pipe), stdout and stderr each read to at most `maxBuffer` bytes by a reader thread, one byte more kills and reaps the child and answers `error.code` `ENOBUFS` (Node's maxBuffer; owner ruling 2026-12-04 Q15: the hand-written `git` read without a bound), past the timeout `ETIMEDOUT`, else `{status, signal, error, stdout}` with `error` undefined and stdout a Buffer. Node signals SIGTERM at the timeout and this adapter SIGKILL (the reference's `subprocess.run`); `touch/repo.ts` reads only whether `signal` and `error` are set and `error.code`, so no answer differs. `--suite touch-probe-retry` (a git that hangs, a git that exits), `--suite touch-refs` (`git/output over 64 MiB`, `lsFiles`, `renames`) and `--suite touch-turn` (`git status`) compare the answers; Windows unmeasured."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyWriteExclusiveSynced"
+py_name = "py_write_exclusive_synced"
+kind = "function"
+why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is `pyWriteTextExclusive` (`newlines` true) or `pyWriteBytesExclusive` followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyFsyncDir"
+py_name = "py_fsync_dir"
+kind = "function"
+why = "Python is the reference (#351 item 1): `pyFsyncDir` is the house pattern's `fsyncDir` (retentionfs.ts, the reference's `_fsync_dir`): on POSIX the directory opened read-only and `os.fsync`ed, every OSError swallowed, nothing on Windows (a directory cannot be opened for fsync there); the adapter is that body. `--suite shiftwork` (`j101/fsync-*`) traces the directory sync after the rename on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonIntLimited"
+py_name = "parse_json"
+kind = "function"
+why = "Python is the reference: `parseJsonIntLimited` is `parseJson` with CPython's int-digit limit, which `json.loads` has itself: a token past 4,300 digits is its `ValueError`. So the adapter is the `parseJson` row's. `runtime-py/tests/test_mcp_args.py` compares its one compiled reader (`pyargs.preParseJson`) with the SDK's."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonHostDepth"
+py_name = "parse_json_host_depth"
+kind = "function"
+why = "Python is the reference: `parseJsonHostDepth` is `parseJson`, `json.loads`, read to the host's own depth (its doc comment): `shiftwork.py` read the checkpoint and every ledger line with `json.loads` itself, bounded only by CPython, and the J93-2 ruling for a checkpoint past both limits is that each side raises its own class (`ruled/checkpoint-nested-20000-deep`). The adapter is that `json.loads`, answered tagged as the `parseJson` row's, a malformed text `PyJSONDecodeError`; unlike that row it does not stop at 512 (J89-5e), so no answer of either side moves. Since #316 J103-A3 the checkpoint is refused past `PARSE_JSON_DEPTH` before this reads it, by the generated `nestedDeeperThan` prescan, so only a ledger line reads to the host's depth."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonPlainHostDepth"
+py_name = "parse_json_plain_host_depth"
+kind = "function"
+why = "Python is the reference: `parseJsonPlainHostDepth(s)` is `plainValue(parseJsonHostDepth(s))` (its doc comment), and `parseJsonHostDepth` is `json.loads` read to the host's own depth (the row above). `plainValue` of what `json.loads` built, tagged, is that value again, container for container and in the same order, but for an int past 2**53, which it keeps as the BigInt. So the adapter is that `json.loads`, with `parse_json_host_depth`'s refusals: as it stands when the text holds no run of 16 ASCII digits (an int token of 15 digits or fewer is below 2**53), else with a `parse_int` of `int` that keeps an int outside +-2**53 as a `_JsBigInt`. The tagged tree is never built (J103-D7: the generated `plain` over it was 0.8 ms of `load_schema`'s 0.9 on the shipped checkpoint schema). J103-D3's sweep (4,061 calls: every shipped asset, 300 JSON bodies) answers the same before and after on both runtimes. J103-DX (F3): an int token past 4,300 digits is `json.loads`'s builtin `ValueError` on both (the Node half applies CPython's limit at that token)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "PyJSONDecodeError"
+py_name = "PyJSONDecodeError"
+kind = "error-class"
+why = "Python is the reference: `PyJSONDecodeError` is the port of CPython's `json.JSONDecodeError` (its doc comment); the `parseJson` and `parseJsonHostDepth` adapters raise it with `str()` of the one CPython raised, so a compiled `catch` that tests for it sees exactly the texts `shiftwork.py`'s `except ValueError` caught from `json.loads`."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "checkSchema"
+py_name = "check_schema"
+kind = "function"
+why = "Generated (#316 G11, J103-D6): pyjsonschema.ts re-exports `schemacheck.ts`'s `checkSchema`, which is compiled to `_generated/schemacheck.py`, so the adapter is that generated function (the schema as tagged as the TypeScript hands it). `shiftwork.ts`'s `accountingSchema` imports it through pyjsonschema.ts; its `PyJsonSchemaUnsupported` answers ACCOUNTING_SHAPE_UNREADABLE on both sides (`--suite shiftwork`). Until J103-D6 the Python half was `jsonschema`'s `check_schema` (F18)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "PyJsonSchemaUnsupported"
+py_name = "PyJsonSchemaUnsupported"
+kind = "error-class"
+why = "Python is the reference for the class, the TypeScript for the words (#316 G11, J103-D6, F18): what `schemacheck.checkSchema` (compiled) raises for a schema it cannot use, the message led by `jsonschema seam: ` as the Node constructor leads it. One class on Python for every compiled raise and catch (`schemacheck`, `contract`, `shiftwork`)."
+
+# J94-4P (#316 G6): the tag round trip of the skill state, one adapter call each way.
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonJs"
+py_name = "parse_json_js"
+kind = "function"
+why = "Python is the reference: `parseJsonJs(s)` is `toJs(parseJson(s))` with the tags of the document and of a dict document's values, and `parseJson` is `json.loads` (the `parseJson` row). The adapter is that `json.loads` with `parse_json`'s refusals (the 512 depth, `PyJSONDecodeError`), the tags read from its value by exact type, and the value itself as `toJs` of its tags would build it: the same containers, in the same order, when no integer token can be past 2**53 (no run of 16 digits in the text, or else a `parse_int` of `int` that saw none outside +-2**53), else `to_js` of the tagged tree. `tools/crabpot-bantamkit/tests/j94_4p.rs` holds it to `toJs(parseJson(s))` and its tags over 20,009 seeded texts; `--suite skill-file` reads every state shape on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "dumpJsonJs"
+py_name = "dump_json_js"
+kind = "function"
+why = "Python is the reference: `dumpJsonJs(v, o)` is `dumpJson(fromJs(v), o)` (the two rows above it). The adapter is `json.dumps` of `_js_lifted(v)` (what `untag(from_js(v))` is, built in one pass, the `dumpJsValue` row's lift), and for a value that lift refuses (any exception) `dump_json(from_js(v), o)` itself, so its answer or refusal is that call's. `tools/crabpot-bantamkit/tests/j94_4p.rs` holds the two equal over 20,006 seeded values; `--suite skill-file` compares the state bytes."
+
+# J94-5 (#316 G6: skillaudit, skillhost generated).
+
+[[adapter]]
+module = "node:fs"
+name = "realpathSync"
+py_name = "realpath_sync"
+kind = "function"
+why = "Node builtin, no options: Node v26's JS `realpathSync` (lib/fs.js) ported statement for statement on POSIX: `path.resolve`, then an `lstat` walk from the root, a link's target `stat`ed (a dangling link or a loop throws) and `readlink`ed once per `dev:ino`, resolved against the part before it and the walk restarted, the pipe-or-socket stop kept; the spelling as given (no case folding); each failure CPython's OSError. Windows: CPython's strict `ntpath.realpath`, unmeasured. `tools/crabpot-bantamkit/tests/j94_5.rs` pins it against Node (live, dangling and looping links, `..` through a link, relative and absolute link targets, a link to a FIFO, a missing tail, a file used as a directory, a case variant); `--suite skillaudit` and `--suite skill-host` (the J94-1 symlink specs) compare the scans."
+
+[[adapter]]
+module = "node:fs"
+name = "realpathSync.native"
+py_name = "realpath_sync_native"
+kind = "function"
+why = "Node builtin, no options (J94-5: `fs.realpathSync.native(p)`, called through the namespace, the emitter's `ns.f.g` rule): libuv's `uv_fs_realpath`, `realpath(3)` on POSIX, the `nodeRealpath` row's `_realpath_native` (ctypes; the name a case-insensitive filesystem folds answered as the filesystem spells it, a relative path against the working directory), every failure an OSError. Owner ruling 2026-11-29 (J94-1 item 25, paths: Python as Node): the hand-written `skillhost` used `os.path.realpath`, which keeps a case variant's spelling. `tools/crabpot-bantamkit/tests/j94_5.rs` pins it against Node; `--suite skill-host` compares `gather`."
+
+[[adapter]]
+module = "node:fs"
+name = "Dirent"
+py_name = "Dirent"
+kind = "class"
+methods = ["isDirectory", "isFile", "isSymbolicLink"]
+why = "Node builtin: `fs.Dirent` from `readdirSync(p, {withFileTypes: true})` (J94-5, the `readdirSync` row widened): `name` and the three type tests from the entry's own type (`d_type`, an `lstat` where the directory reports none), never following a link, as libuv and `getDirents` decide them; `os.scandir`'s `is_symlink()`, `is_dir(follow_symlinks=False)`, `is_file(follow_symlinks=False)` make the same tests. Names decoded as the `readdirSync` row decodes them. `tools/crabpot-bantamkit/tests/j94_5.rs` pins it against Node (a file, a directory, a symlink to each, a dangling link, a FIFO, non-UTF-8 and astral names)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyStartsWithSpace"
+py_name = "py_starts_with_space"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyStartsWithSpace` is `s[:1].isspace()` (skillaudit.py's fold test, `line[:1].isspace()`); on Node the `PY_WS` class job44 unit F4 gated against `str.isspace()` for every code point. The adapter answers an exact `bool` for a `str` and refuses anything else (TypeError)."
+
+# J94-6 (#316 G6: memory/skills generated).
+# J94-7 (#316 G6: skilldraftcore generated, the synchronous half of skilldraft).
+
+[[adapter]]
+module = "node:os"
+name = "tmpdir"
+py_name = "tmpdir"
+kind = "function"
+why = "Node builtin: `os.tmpdir()` as Node v26's lib/os.js answers it on POSIX: the first of TMPDIR, TMP, TEMP that is set and not empty, else `/tmp`, one trailing `/` cut from a text longer than one character; nothing tested, nothing fallen back to. The hand-written skilldraft used `tempfile.mkdtemp`, whose `gettempdir` reads TMPDIR, TEMP, TMP in that order, tests each by writing a file and falls back to `/tmp`, `/var/tmp` and the working directory: the two differ only where that test fails (an unwritable or missing TMPDIR), where Node's `mkdtempSync` throws and the generated Python now raises too (`--suite skill-draft`, `gate under TMPDIR ...`; J94-7 report, moved without a ruling). Windows (TEMP, TMP, `%SystemRoot%\\temp`) unmeasured. `tools/crabpot-bantamkit/tests/j94_7.rs` pins it against Node over twelve environments."
+
+[[adapter]]
+module = "node:fs"
+name = "mkdtempSync"
+py_name = "mkdtemp_sync"
+kind = "function"
+why = "Node builtin, no options: libuv's `uv_fs_mkdtemp`, mkdtemp(3) of `prefix + 'XXXXXX'`: six characters of `[A-Za-z0-9]`, mode 0o700, a taken name drawn again, the path answered; any other mkdir(2) failure CPython's OSError of that errno with the template as its filename (Node: `EACCES: permission denied, mkdtemp '<prefix>XXXXXX'`), a NUL in the prefix Node's TypeError. The name made never reaches an answer (skilldraftcore's `shared` audits it as the root labelled `draft`, reports skill names only and removes it). `tools/crabpot-bantamkit/tests/j94_7.rs` pins the mode, the name's shape and the ENOENT/ENOTDIR/EACCES failures against Node; `--suite skill-draft` compares the gate."
+
+# J103-H1 (owner ruling R1, 2026-12-11): the drafter walks are compiled (`skilldraftcore.ts`), and so
+# is the endpoint drafter since `client` is.
+
+[[adapter]]
+module = "runtime-ts/src/skilldraftseams.ts"
+name = "catchable"
+py_name = "catchable_drafter"
+kind = "function"
+why = "Per runtime: what a `catch` takes. Node's takes any throw, so `catchable` answers its argument; a compiled `catch` takes the errors JavaScript has, and a chat can raise Python's own (`ValueError` for a body that is no JSON, `TypeError` for one that is a list, `UnicodeEncodeError` for a model name that is no UTF-8). The row wraps the drafter in `_DrafterLink`, as the shim wraps each drafter a Python caller hands over: `label` read when the walk reads it, an `Exception` of `ask` raised as a JS `Error`. `--suite skill-miner` (the daily run over an endpoint that answers no JSON, and a list)."
+
+# J105-PT12: the daily run is compiled (`skillminecore.ts`); its two host seams.
+[[adapter]]
+module = "runtime-ts/src/skillmineseams.ts"
+name = "errorName"
+py_name = "error_name"
+kind = "function"
+why = "FORCED (language: the shape of a filesystem error): a Node fs error is an `Error` with an errno `code` and a `syscall`, a Python one an `OSError` subclass; both answer `OSError` for a filesystem error, else the class name (`miner.error`). `--suite skill-miner`."
+
+[[adapter]]
+module = "runtime-ts/src/skillmineseams.ts"
+name = "elapsedClock"
+py_name = "elapsed_clock"
+kind = "function"
+why = "Node builtin: the elapsed-time clock of `miner.ms`, `process.hrtime.bigint()` on Node, `time.monotonic_ns` on Python (or the nanosecond clock `skillmine._daily` was given, a test seam); whole milliseconds since the call. A duration: no suite compares it."
+
+# J94-8 (#316 G6: skillinstallcore, skillminecore and skillpromote generated in one call).
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "assignOwn"
+py_name = "assign_own"
+kind = "function"
+why = "Python is the reference: `assignOwn` is Python's `dict.update(source)` over plain objects (its doc comment: every own key of `source` an own data property of `target`, `__proto__` included); the hand-written skillinstall and skillpromote wrote `state.clear(); state.update(fresh)`. Plain objects only, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyCut"
+py_name = "py_cut"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `pyCut(s, n)` is CPython's `s[:n]` for a count `n` >= 0, the first `n` code points with a lone surrogate counted as one (pysem.ts: `[...s].slice(0, n).join('')`, the string itself when it has no more); the hand-written skilldraft's `bundle` cut each evidence prompt with `[:500]`. An exact `str` for a `str` and an `int`, anything else refused (TypeError). J94-7P: `--suite skill-draft` and the J94-7P corpus (lone surrogates, astral characters, cuts at every position) against Node."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyLstrip"
+py_name = "py_lstrip"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `pyLstrip` is CPython's `str.lstrip()` with no argument (pysem.ts measured its 29-character set against `str.isspace()`, as for `pyStrip`); the hand-written skillmine's `is_correction` called `.lstrip()`. An exact `str` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "node:path"
+name = "isAbsolute"
+py_name = "path_is_absolute"
+kind = "function"
+contract = "bool"
+why = "Node builtin: lib/path.js's `posix.isAbsolute` (the first character `/`) and, on Windows, `win32.isAbsolute` ported statement for statement (a leading `/` or `\\`, or a drive letter, `:` and one of them). CPython's `posixpath.isabs` is the same test; `ntpath.isabs('\\\\x')` answers True on CPython <= 3.12 and False on 3.13+, so it is not used. Windows unmeasured (no Windows host)."
+
+[[adapter]]
+module = "node:fs"
+name = "symlinkSync"
+py_name = "symlink_sync"
+kind = "function"
+why = "Node builtin: symlink(2) through `os.symlink` (`'dir'` is `target_is_directory` on Windows, libuv's `UV_FS_SYMLINK_DIR`; no junctions on either side), a failure CPython's OSError of the errno libuv reports (EEXIST, EACCES, EPERM: skillpromote falls back to a copy on EPERM/EACCES). `--suite skill-promote` compares the link and the copy fallback."
+
+[[adapter]]
+module = "node:fs"
+name = "readlinkSync"
+py_name = "readlink_sync"
+kind = "function"
+why = "Node builtin, no options: readlink(2), the target's bytes decoded as Node decodes a name (UTF-8 with one U+FFFD per invalid subpart, the `readdirSync` row's decode); a failure CPython's OSError (EINVAL for a path that is no link). skillpromote's `real` follows a dangling link with it; `--suite skill-promote` (J94-1's dangling and looping link specs)."
+
+[[adapter]]
+module = "runtime-ts/src/oserror.ts"
+name = "isOsError"
+py_name = "is_os_error"
+kind = "function"
+contract = "bool"
+why = "Node builtin semantics: `e instanceof Error && typeof e.code === 'string'`, true for every fs failure (an errno `code`) and a Node argument error (`ERR_*`). In the generated Python an fs failure is CPython's OSError, which no compiled class test (`isinstance(e, _JsError)`) sees, so the test is an adapter: any OSError (a Node fs failure always carries a `code`; an OSError without a named errno only comes from a hand-written test seam, which the hand-written modules caught as they caught every OSError), or a JS Error with a string `code`. The hand-written skillpromote tested `isinstance(e, OSError)`. `--suite skill-promote` (the copy fallback on EPERM/EACCES, a refused link) and `--suite skill-improve` (a rollback whose history file is missing)."
+
+# J95-2 (#316 G7: statusline.ts generated).
+
+[[adapter]]
+name = "Buffer.allocUnsafe"
+py_name = "buffer_alloc_unsafe"
+kind = "function"
+why = "Node global, `(size)`: a writable buffer of `size` bytes whose contents are unspecified (Node hands out pool memory). The adapter answers `size` zero bytes (a `bytearray`, as `Buffer.alloc`), one of the contents Node may hand out; the one caller (statusline's `readTail`) reads into it with `readSync` and keeps only `subarray(0, filled)`, so no unwritten byte ever reaches an answer. `--suite statusline` (tail cut and kept, the 256 KiB bound)."
+
+# J95-1C (#316 G7: replynative.ts, touch/refs.ts and touch/summary.ts generated). The rows that
+# reached them from G3-G6 and J95-3 are gone (`frame`, `extractRefs`, `factRefs`, `FileSet`,
+# `shortestSuffix`): the modules are compiled in the same call. J97-3 (#316 G9): so is
+# `mcpreport.resolveEventLogPath`, which statusline imports (`mcpreport.ts` is compiled).
+
+# J103-D3 (#316 G11): assets.ts is compiled in the G1 call, so its six rows (`assetsRoot`,
+# `loadSkill`, `loadSchema`, `loadToolAsset`, `AssetNotFound`, `loadLang`) are gone: the generated
+# pricing, component, shiftwork and replynative import `_generated/assets.py` itself. What stays per
+# runtime is the seam `assetsseams.ts` (not compiled): where each runtime's own package keeps its pack.
+
+[[adapter]]
+module = "runtime-ts/src/assetsseams.ts"
+name = "packagedAssetsDir"
+py_name = "packaged_assets_dir"
+kind = "function"
+contract = "str"
+why = "FORCED (each registry installs its own package): the pack an installed package carries. Node's is `<pkg>/assets` beside `<pkg>/dist/`; the Python package's is `<site>/bantamkit/assets`, which the hand-written `assets_root()` spelled `Path(__file__).parent / \"assets\"`. The adapter is that path, as a string, off the `bantamkit` package directory. `runtime-ts/test/assets.test.mjs` builds Node's layouts; `runtime-py/tests/test_assets.py` Python's."
+
+[[adapter]]
+module = "runtime-ts/src/assetsseams.ts"
+name = "repoAssetsDir"
+py_name = "repo_assets_dir"
+kind = "function"
+contract = "str"
+why = "FORCED (each registry installs its own package): the repository's pack in a development checkout. Node's module is `<repo>/runtime-ts/dist/`, resolved through symlinks, two levels under the root; the Python package is `<repo>/runtime-py/src/bantamkit/`, three, which the hand-written `assets_root()` spelled `path_resolve(Path(__file__)).parents[3] / \"assets\"`. The adapter is that path, as a string, off `bantamkit/assets.py`."
+
+# J96-4 (#316 G8): docread's seams (`docseams.ts`, not compiled). Each Python half is the hand-written
+# reader's own code (`bantamkit/docread.py`), so no Python answer moves; docs/porting.md, "G8 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "bytesRepr"
+py_name = "doc_bytes_repr"
+kind = "function"
+why = "Python is the reference: `bytesRepr` is CPython's `repr(bytes)` (its doc comment); the hand-written reader printed `{head[:8]!r}`."
+
+[[adapter]]
+module = "runtime-ts/src/pdffontseams.ts"
+name = "bytesRepr"
+py_name = "doc_bytes_repr"
+kind = "function"
+why = "Python is the reference: CPython's `repr(bytes)`, the function of the `docseams.ts` row of the same name, which calls this one (J105-PT71: the PDF modules may import no module with a top-level await)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Scan"
+py_name = "doc_utf8_scan"
+kind = "function"
+why = "Python is the reference: `utf8Scan` is CPython's UTF-8 decoder as a validator (its doc comment): the `start` and `reason` of the `UnicodeDecodeError` `codecs.getincrementaldecoder('utf-8')().decode(buf, final)` raises, and the held-back tail when `final` is false; the hand-written `_decode_head` / `extract_text` read those."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeUtf8"
+py_name = "doc_decode_utf8"
+kind = "function"
+why = "Node builtin `Buffer.toString('utf8')`: WHATWG UTF-8 decode, one U+FFFD per maximal invalid subpart, which `bytes.decode('utf-8', 'replace')` substitutes the same way (J86, the `TextDecoder` row). Every call decodes bytes `utf8Scan` already found valid but for `zipKind`'s `mimetype`, where the hand-written reader decoded with `errors='replace'`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Prefix"
+py_name = "doc_utf8_prefix"
+kind = "function"
+why = "Python is the reference (J96-P): `utf8Scan` and `decodeUtf8` of the prefix it vouched for, in one call; the Python half is the ONE `codecs.getincrementaldecoder('utf-8')().decode(buf, final)` the hand-written `extract_text` and `_decode_head` made, keeping its text (and `raw[:start].decode()` past an invalid sequence), where the two rows decoded every byte twice. The same `start` / `reason` as `utf8Scan`'s row."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Length"
+py_name = "doc_utf8_length"
+kind = "function"
+why = "Python is the reference: `len(s.encode())`, which the hand-written reader computed at each place the TypeScript calls this (a row's bytes, a part's `text_bytes`, `page`'s window); a lone surrogate raises `UnicodeEncodeError` there as it did, where `Buffer.byteLength` counts three bytes (DC3, unruled)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Cut"
+py_name = "doc_utf8_cut"
+kind = "function"
+why = "Python is the reference: `page`'s one-row cut, `row.encode()[:max_bytes].decode(errors='ignore')`, the hand-written expression."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pySplit"
+py_name = "doc_py_split"
+kind = "function"
+why = "Python is the reference: `pySplit` is `str.split()` with no argument (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pySplitlines"
+py_name = "doc_py_splitlines"
+kind = "function"
+why = "Python is the reference: `pySplitlines` is `str.splitlines()` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pyInt"
+py_name = "doc_py_int"
+kind = "function"
+why = "Python is the reference: `pyInt` is `int(text)`, null where it raises `ValueError` (its doc comment); the hand-written reader called `int()` there."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pyNormalizeEncoding"
+py_name = "doc_py_normalize_encoding"
+kind = "function"
+why = "Python is the reference: `encodings.normalize_encoding` after `codecs.lookup`'s lower-casing (its doc comment); re-exported by `docread.ts` only, never called by compiled code."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pyCodecModule"
+py_name = "doc_py_codec_module"
+kind = "function"
+why = "Python is the reference: `encodings.search_function`'s module (its doc comment), `stdlib312.codec_module`, the frozen CPython 3.12 registry `--suite charsets` holds equal to `charsets.ts`; re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeCharset"
+py_name = "doc_decode_charset"
+kind = "function"
+why = "Python is the reference: `bytes.decode(charset, errors='replace')` with the UTF-8 fallback (its doc comment): `stdlib312.codec_decode`, CPython's C codecs (J96-2 measured a loop over the generated tables 57-92x slower); DC1-DC5 unruled. The compiled `decodeBody` (`docread.ts`) calls it."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "mimeLeaves"
+py_name = "doc_mime_leaves"
+kind = "function"
+raises = ["IndexError"]
+why = "Python is the reference: the hand-written `extract_mhtml`'s walk, `email.message_from_bytes(raw, policy=email.policy.default).walk()` with the multipart containers skipped, each leaf's `get_content_maintype/subtype/type()`, `get_payload(decode=True)` and `get_content_charset()`; past `limits` the answer is the text that says so (DC6, ruled Python 2026-12-10: the port reads the charset as `policy.default` renders it, J98-2)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "parsedRows"
+py_name = "doc_parsed_rows"
+kind = "function"
+why = "The parser is each runtime's own: `_htmlparser312.HTMLParser` (CPython 3.12.13's `html.parser.HTMLParser`, vendored; `convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlParserBase` ports (DH1, ruled 2026-12-10). The tag lists come from `docread.ts`; the step for each tag stays inside the parser for speed: compiled, a table takes 1.3 to 2 times as long."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "unescape"
+py_name = "doc_unescape"
+kind = "function"
+why = "Python is the reference: `unescape` is `html.unescape` (its doc comment); re-exported only (the parser reaches it)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "crc32"
+py_name = "doc_crc32"
+kind = "function"
+why = "Python is the reference: `crc32` is `zlib.crc32` (the CRC `zipfile` checks); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeQuotedPrintable"
+py_name = "doc_decode_quoted_printable"
+kind = "function"
+why = "Python is the reference: `binascii.a2b_qp(data)` (its doc comment); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "a2bUu"
+py_name = "doc_a2b_uu"
+kind = "function"
+why = "Python is the reference: `binascii.a2b_uu(line)` (its doc comment); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeUu"
+py_name = "doc_decode_uu"
+kind = "function"
+why = "Python is the reference: `email.message._decode_uu` (its doc comment); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "parseXml"
+py_name = "doc_parse_xml"
+kind = "function"
+raises = ["xml.etree.ElementTree.ParseError"]
+why = "Python is the reference: `ET.fromstring(data)` (expat), as the hand-written `_parse`, `_rel_targets` and `_date_formats` call it; `ET.ParseError` is `XmlParseError`, which `raises` lets a compiled `catch` take, `LookupError` (an unknown declared encoding) escapes as it did. DX1-DX7 ruled 2026-12-10 and landed by J98-2 (DX1-DX4, DX7 Python, so Python keeps expat's entity-amplification and depth protections; DX5 Shift_JIS and DX6 windows-874 Node, read here by `_doc_xml_as_port_reads`)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "countBytes"
+py_name = "doc_count_bytes"
+kind = "function"
+why = "Python is the reference: `bytes.count` of a Latin-1 piece (its doc comment). A loop over 16 MiB in compiled code would cost more than the parse it guards."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "normJoin"
+py_name = "doc_norm_join"
+kind = "function"
+why = "Python is the reference: `posixpath.normpath(posixpath.join(base, target))`, the hand-written `_rel_targets` / `_worksheet_targets` expression (DZ4: a trailing `/`, unruled)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "relsMemberOf"
+py_name = "doc_rels_member_of"
+kind = "function"
+why = "Node is the reference (one member-path rule): `posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels')`, Node's path functions ported statement for statement. G8 ruled a `.` / `..` segment Node on 2026-12-10 (J98-2); J103-A4 (J102-A U6 (d)) extends it to a doubled `/` and a trailing `/`, where the hand-written `posixpath.join` answer stood until then."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "posixDirname"
+py_name = "doc_posix_dirname"
+kind = "function"
+why = "Node is the reference (one member-path rule, J103-A4, J102-A U6 (d)): `posix.dirname(member)`, Node's path function ported statement for statement, as `relsMemberOf`; `posixpath.dirname` answered until then, apart only for a member named with a trailing or a doubled `/`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "fileSize"
+py_name = "doc_file_size"
+kind = "function"
+why = "Python is the reference: `Path(p).stat().st_size`, the hand-written reader's size in every refusal and ceiling; an `OSError` escapes as it did."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "statPath"
+py_name = "doc_stat_path"
+kind = "function"
+why = "Python is the reference: `stdlib312.path_is_dir` / `path_exists` (CPython 3.12's `Path.is_dir()` / `exists()`, which `statPath` ports: a dead link, ENOTDIR, ELOOP and an embedded NUL read as absent), the hand-written `sniff` / `_open` checks."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "readPrefix"
+py_name = "doc_read_prefix"
+kind = "function"
+why = "Python is the reference: `path.open('rb').read(n)`, the hand-written `sniff` / `_read_to_ceiling` / `extract_text` read; an `OSError` escapes as it did."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isOsError"
+py_name = "doc_is_os_error"
+kind = "function"
+why = "Python is the reference: `except OSError` (its doc comment): `isinstance(err, OSError)`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isDamagedMember"
+py_name = "doc_is_damaged_member"
+kind = "function"
+why = "Python is the reference: `except (zipfile.BadZipFile, zlib.error)` of the hand-written `_read`: the library's own errors, which the `ZipReader` row's `raises` lets a compiled `catch` take."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isMimeHeaderUnparsable"
+py_name = "doc_is_mime_header_unparsable"
+kind = "function"
+why = "J103-A4 (#316, J102-A U6 (c)): Python is the reference: the `IndexError` `email`'s header parser (`policy.default`) lets out of `message_from_bytes` and the walk, `isinstance(err, IndexError)`; the Node half is the port's `HvIndexError` at the same two statements. `extractMhtml` restates it as the reader's refusal on both."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isUnreadableOptional"
+py_name = "doc_is_unreadable_optional"
+kind = "function"
+why = "Python is the reference: the hand-written `_UNREADABLE_OPTIONAL` tuple (`ET.ParseError, KeyError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error`), over the classes the adapters restate them as."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "errorMessage"
+py_name = "doc_error_message"
+kind = "function"
+why = "Python is the reference: `str(exc)` of the `BadZipFile` / `zlib.error` the hand-written `_read` quoted in its damaged sentence (the adapter classes keep that text as their message)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "readByModule"
+py_name = "doc_read_by_module"
+kind = "function"
+why = "Python is the reference: the arms the hand-written module dispatches itself, `extract_textutil`, which hands the compiled reader the module's own `TEXTUTIL` / `TEXT_MAX_BYTES` so a rebind still acts (J105-PT50). Node answers null."
+
+[[adapter]]
+module = "runtime-ts/src/docpdfseams.ts"
+name = "readPdfFile"
+py_name = "doc_pdf_read"
+kind = "function"
+why = "Python is the reference (J105-PT71): the PDF's bytes, the compiled `docpdf` and `pdfread` loaded on the first PDF, and the class of what they throw: `PdfLexError` is the reader's own reason, a `RangeError` of the port is the reference's `OverflowError` / `ValueError` (as the `pdfread.py` shim maps it), and any other exception is named by `type(exc).__name__`. Node's half is the seam file."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "runTextutil"
+py_name = "doc_run_textutil"
+kind = "function"
+why = "Python is the reference (J105-PT50): the one spawn of `textutil`, `subprocess.run(argv, capture_output=True, timeout=…)`, its status, stdout, stderr, and `str()` of the OSError / SubprocessError when it did not run."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "ZipReader"
+py_name = "DocZipReader"
+kind = "imported-class"
+methods = ["open", "from", "namelist", "infolist", "has", "declaredSize", "read", "close", "methodOf"]
+raises = ["zipfile.BadZipFile", "KeyError", "RuntimeError", "zlib.error", "_lzma.LZMAError"]
+why = "Python is the reference: `ZipReader` is `zipfile.ZipFile` read-only (its doc comment); the adapter IS a `ZipFile` over the file's bytes, `read` / `getinfo(name).file_size` / `namelist()` / `infolist()` as the hand-written `_read`, `_media_index` and `_zip_kind` call them, and `zipfile`'s own errors, which `raises` lets a compiled `catch` take (J105-PT96), so the refusal thrown there has the library's exception as its `__context__`. `methodOf` names what `read` raised `NotImplementedError` over, `zipfile`'s flag sentence or the member's `compress_type`. `read` is bounded and refuses a member that unpacks past what it declares and past 16 MiB, as the port does (J105-PT106). `LZMAError` is listed under `_lzma`, the module its class says it is in. DZ1-DZ3 unruled: zipfile's checks stay. `close` (J96-P) is `ZipFile.close()`, which the hand-written reader's `with` blocks made; a no-op on Node, whose reader holds a Buffer and no file."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "XmlElement"
+py_name = "DocXmlElement"
+kind = "imported-class"
+methods = ["get", "find", "first", "iter"]
+plain = [
+  { name = "tag", none = "never", is = "str" },
+  { name = "text", none = "''", is = "str" },
+  { name = "children", py = "list({o})", none = "never", is = "list", of = "XmlElement" },
+  { name = "get", args = ["str"], none = "undefined", is = "str" },
+  { name = "first", args = ["str"], py = "{o}.find({0})", none = "undefined", is = "XmlElement" },
+  { name = "find", args = ["str"], none = "undefined", is = "XmlElement" },
+  { name = "iter", args = ["str"], required = 0, none = "never", is = "walk", of = "XmlElement" },
+]
+why = "Python is the reference: `XmlElement` is `ET.Element` itself (J105-PT96), so the walks of `docread.ts` read expat's own tree with no wrapper per node. `plain` says how each member is written: `text` is `''` for None (the text before the first child, which is what the TypeScript's `.text` holds), `children` the list of the element, `find` / `first` the first direct child with that tag, `iter` document order. `attrs` is not declared: no compiled code reads it."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "BadZipFile"
+py_name = "DocBadZipFile"
+kind = "error-class"
+why = "Python is the reference: `zipfile.BadZipFile` itself (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "ZipMemberUnreadable"
+py_name = "DocZipMemberUnreadable"
+kind = "error-class"
+why = "Python is the reference: `ZipFile.read`'s `RuntimeError` family (its doc comment), `RuntimeError` itself; `NotImplementedError` is a subclass, and `ZipReader.methodOf` tells the two apart."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "ZipNameNotUtf8"
+py_name = "DocZipNameNotUtf8"
+kind = "error-class"
+why = "G8 DZ3 (ruled \"neither\" on 2026-12-10, J98-2): `ZipFile()`'s `UnicodeDecodeError` for a central-directory name flagged UTF-8 that is not, restated with the name's bytes (`raw`) so `zipKind` / `openZip` word one refusal on both runtimes."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "XmlParseError"
+py_name = "DocXmlParseError"
+kind = "error-class"
+why = "Python is the reference: `xml.etree.ElementTree.ParseError` itself (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "XmlEncodingError"
+py_name = "DocXmlEncodingError"
+kind = "error-class"
+why = "Python is the reference: the `LookupError` expat raises for a declared encoding it has no decoder for (its doc comment); re-exported only (the Python parse lets the `LookupError` itself escape)."
+
+# J97-2 (#316 G9): the update check's seams (`updateseams.ts`, not compiled). Each Python half is the hand-written code it replaces
+# (`bantamkit/updatecheck.py`), so no Python answer
+# moves; V1-V4 and U1-U4 of J97-1 are UNRULED. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "readRecordText"
+py_name = "uc_read_record_text"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `load_record`, `Path(path).read_text(encoding='utf-8-sig')` (one leading BOM stripped, universal newlines), answered `[found, text]`: `FileNotFoundError` / `NotADirectoryError` are `[False, None]`, any other `OSError` or a `ValueError` (`UnicodeDecodeError`, an embedded NUL) `[True, None]`; anything else raises as it did. Node: `readFileSync` and a fatal `TextDecoder`. `--suite updatecheck` (absent, directory, unreadable, non-UTF-8, BOM arms)."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "parseRecordText"
+py_name = "uc_parse_record_text"
+kind = "function"
+why = "The parse of the hand-written `load_record`, `stdlib312.json_loads(text)`, `[True, value]`, as the owner ruled U1 and U4 on 2026-12-10 (J97-L): `NaN` / `Infinity` refused through `parse_constant` (U1 as Node's `JSON.parse`), and `[False, None]` for a `ValueError` and a `RecursionError` (U4: neither raises). The depth (9,997 here and after `JSON.parse` on Node until #316 J103-A3) is now the generated `loadRecord`'s, `PARSE_JSON_DEPTH` before this is called. `--suite updatecheck`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "updateCommand"
+py_name = "uc_update_command"
+kind = "function"
+contract = "str"
+why = "Ruled per runtime (`docs/porting.md`, *the update command names each runtime's own interpreter*): `bantamkit.updatecheck.update_command()` read at call time (the shim's, `\"<sys.executable>\" -P -m bantamkit.mcpserver --update`, a name tests patch), asked only when the `available` sentence is rendered, where the hand-written `decide` asked it; Node names `process.execPath` and its own `cli.js`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "RECORD_KEY"
+py_name = "UC_RECORD_KEY"
+kind = "constant"
+why = "Ruled per runtime (J57-5, `docs/porting.md`: the update record's registry key): the hand-written `updatecheck.KEY`, `pypi`; Node reads `npm`."
+
+# J97-3 (#316 G9): the mcp report's seams (`mcpreportseams.ts`, not compiled), where each runtime
+# answers from its own library; the report's line and number policy is `mcpreportpolicy.ts`,
+# compiled (J105-PT17). docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "readLogText"
+py_name = "mr_read_log_text"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `scan_host_log` / `scan_event_log`, `Path(path).read_text(encoding='utf-8', errors='replace')` (universal newlines, U+FFFD for undecodable bytes), `None` where it raises `OSError` (the scans skip that file); anything else raises as it did. Node: `readFileSync`, a replacing `TextDecoder` that keeps a BOM, and `\\r\\n?` to `\\n`. `--suite mcpreport` (J97-1's non-UTF-8, CRLF, CR, BOM and truncated-line specs; J97-3's sweep)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "loadsOrNull"
+py_name = "mr_loads_or_null"
+kind = "function"
+why = "Python is the reference: the parse of the hand-written `parse_host_line` / `parse_event_line`, `stdlib312.json_loads(text)`, `None` where it raises `ValueError`; and since J97-L where it raises `RecursionError` (a line nested past the interpreter's limit is counted, not fatal: M2, ruled as Node 2026-12-10; it raised out of the report before). Node: pyjson's `parseJson` and `toJs`, any failure `null`. `--suite mcpreport` (M2's bed, agreeing)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "timestampMs"
+py_name = "mr_timestamp_ms"
+kind = "function"
+why = "Python is the reference: the hand-written `parse_timestamp` whole, `re` with ASCII `[0-9]` since J97-L (M1, ruled as Node 2026-12-10; Python's `\\d` took any Unicode decimal digit), `int()` of each group and its integer arithmetic; Node: the same class and `Number`. Kept for speed: compiled, one report over 20,000 host-log lines takes 1.49 times as long as with this row, and 1.10 times with the start of each minute kept in a map. `--suite mcpreport` (M1's pins)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "sortedBy"
+py_name = "mr_sorted_by"
+kind = "function"
+why = "Python is the reference: `sorted(items, key=...)` over the tuples the hand-written module sorted records, calls, events, pairs, groups, buckets and sessions by (numbers by value, exactly; strings by code point; stable); Node's `sortedBy` is the comparator `byKey` the TypeScript always used (numbers by double, strings by `cmpCodepoint`), which agrees on every key a log yields. A generated sort calling that comparator per comparison cost more than the hand-written report (J97-3 perf). `--suite mcpreport`, J97-3's sweep."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "pairKey"
+py_name = "mr_pair_key"
+kind = "function"
+why = "Python is the reference: the tuple `(session, tool)` / `(tool, outcome)` the hand-written `pair_calls` and `render` keyed their dicts by; Node keys `a`'s length, a NUL and the two, as distinct as the tuple (P1, ruled as Python 2026-12-10, J97-L; the NUL join it used merged two pairs whose parts hold one, which only a direct call can hand it). `runtime-py/tests/test_mcpreport_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "hostPlatform"
+py_name = "mr_host_platform"
+kind = "function"
+contract = "str"
+why = "Per runtime by definition: `sys.platform`, the hand-written default for `platform`; Node's `process.platform`. Both spell macOS `darwin`, the one platform the default root is measured on. `--suite mcpreport`."
+
+# J97-4 (#316 G9): the host installer's seams, not compiled. The host file's rules were twelve more rows
+# here until J105-PT16 (paths, read, write, backup, the report line); they are `hostfile.ts`, compiled.
+
+[[adapter]]
+module = "runtime-ts/src/hostfileseams.ts"
+name = "homeDir"
+py_name = "hi_home_dir"
+kind = "function"
+contract = "str"
+why = "The library's own: `Path.home()`, through the shim's `_home`, which the tests replace; Node's half is `pyHome`, its port. `--suite install`."
+
+[[adapter]]
+module = "runtime-ts/src/hostfileseams.ts"
+name = "hostPlatform"
+py_name = "mr_host_platform"
+kind = "function"
+contract = "str"
+why = "Per runtime by definition: `sys.platform`; Node's `process.platform`. Both spell macOS `darwin` and Windows `win32`, the two the host paths turn on. `--suite install`."
+
+[[adapter]]
+module = "runtime-ts/src/hostfileseams.ts"
+name = "parseHostText"
+py_name = "hi_parse_host_text"
+kind = "function"
+why = "Python is the reference: `json.loads(text)` tagged, as the `parseJsonHostDepth` row, but with every refusal one a compiled `catch` sees: `RecursionError` (3.11 counts the caller's frames) is the RangeError Node throws past its stack, which `readHostFile` words as nested too deeply (D12), and an int past 4,300 digits is `PyBuiltinValueError`. `--suite install`, `runtime-py/tests/test_hostinstall_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostfileseams.ts"
+name = "modeOf"
+py_name = "hi_mode_of"
+kind = "function"
+why = "The library's own: the permission bits of `os.stat`, as `statSync(...).mode & 0o7777`; the `Stats` the `statSync` row answers has no `mode`. The host file's temp is created with them (J105-PT87). `runtime-py/tests/test_hostfile_write.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostfileseams.ts"
+name = "carryMode"
+py_name = "hi_carry_mode"
+kind = "function"
+why = "The library's own: `os.chmod` of the target to the source's permission bits, as `chmodSync` of `statSync(...).mode`. `--suite install` compares the mode of every file written."
+
+[[adapter]]
+module = "runtime-ts/src/hostfileseams.ts"
+name = "copyAside"
+py_name = "hi_copy_aside"
+kind = "function"
+why = "The library's own: `shutil.copy2`, which also copies mtime and flags where libuv copies content and mode; the copy is created exclusively on both, with the source's mode there and as 0600 here until `copy2` sets the mode (J105-PT88); a failure is answered as `str(OSError)` on both (D14, J103-A2). `--suite install` compares every backup's bytes and mode."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "replacedRead"
+py_name = "hi_replaced_read"
+kind = "function"
+why = "Python only: `bantamkit.hostinstall._read_config` is a seam tests replace. `None` while it is the shim's own (the generated `readHostFile` reads), else the replacement's answer tagged. `runtime-py/tests/test_hostinstall_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "replacedWrite"
+py_name = "hi_replaced_write"
+kind = "function"
+contract = "bool"
+why = "Python only: `bantamkit.hostinstall._write_config` is a seam tests replace. False while it and `_read_config` are the shim's own (the generated `writeHostFile` writes), else the shim's name is handed the value untagged. `runtime-py/tests/test_hostinstall_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "runClaude"
+py_name = "hi_run_claude"
+kind = "function"
+why = "A process: `shutil.which` and `subprocess.run` (utf-8, replace); Node spawns `claude` (a shell on win32); both on the absolute entries of PATH, in `gitsafe.elsewhere()`. The sentences are `hostinstall.ts`'s (D10). `--suite install` against a stub `claude`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "pathExists"
+py_name = "hi_path_exists"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `stdlib312.path_exists`, the hand-written `_hook_plan`'s test (3.12 re-raises a PermissionError where `existsSync` answers false; the read refuses it first since J97-L, D11). `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "ownCommand"
+py_name = "hi_own_command"
+kind = "function"
+why = "Ruled per runtime (docs/porting.md, `--install`'s recorded command; the kept install from an `npx` cache is Node's only): the hand-written `this_command()` read at call time (the name tests patch), as `{command, args, note}` (this interpreter with `-E -P` where that starts this package, else the console script or `-P` alone with a `note` saying so; from a virtual environment its own interpreter, not the base one it links to); Node's `process.execPath` and its own or the kept install's `cli.js`. `--suite install`, `--suite hooks` (masked), `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "ownHookCommand"
+py_name = "hi_own_hook_command"
+kind = "function"
+why = "Ruled per runtime, as `ownCommand`: the hand-written `_own_hook_command()` read at call time (`hook_command(*this_command())`, `None` on any exception); Node's is `null` on an `npx` cache. `--suite hooks` (the stripped-marker cases)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "olderCommands"
+py_name = "hi_older_commands"
+kind = "function"
+why = "Each runtime's own history (#316 J103-A5): the commands an older release of THIS runtime wrote for the launcher running now, which the generated `install` replaces without `--force`. Python: the hand-written `_older_commands()`, the running interpreter with the earlier args (`-m bantamkit.mcpserver`, the same after `-P`), the `bantamkit-mcp` script, and from a virtual environment the base interpreter `this_command()` resolved its link to until J97-L (`str(Path(sys.executable).resolve())`, args `-m bantamkit.mcpserver`) when that base interpreter cannot import bantamkit (`_base_can_import`, one bounded `-E` probe, #316 J103-AX: when it can, the entry is the one this release writes from it and works), `[]` on any exception. Node: `[]`, since no older npm release wrote another command for the same launcher (`npx -y bantamkit-mcp` before v0.34.0 had other args). `--suite install` (the older-venv-entry cases, a real scratch venv)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "hookLine"
+py_name = "hi_hook_line"
+kind = "function"
+why = "Python is the reference: the hand-written `hook_command(command, args)` read at call time, `shlex.join([command, *args, '--hook'])`; Node's `shlexJoin` transcribes `shlex.quote`. `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "sameEntry"
+py_name = "hi_same_entry"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: the hand-written `existing == wanted` over Python's values (the entry untagged); Node compares the two sorted JSON texts, which agree on every entry a file and a launcher can hold. `--suite install` (`existing-same`, `existing-different`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "entryText"
+py_name = "hi_entry_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(existing, sort_keys=True)`, the hand-written conflict message, over the entry untagged. `--suite install` (`existing-different`, `dup-entry`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "wantedText"
+py_name = "hi_wanted_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(wanted, sort_keys=True)`, the hand-written conflict message, over the dict `entryFor` built. `--suite install`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "lift"
+py_name = "hi_lift"
+kind = "function"
+why = "Python is the reference: the hand-written module put the dict itself into the file's value (`servers[ENTRY] = wanted`, `kept.append(_hook_entry(...))`), which `json.dumps` wrote; the adapter tags that dict as `json.loads` would type it (`int` an int, `float` a float), where `fromJs` reads a JS number. `--suite install`, `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "truthy"
+py_name = "hi_truthy"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `bool`, the truthiness the hand-written `not force`, `not yes` and `not ask()` asked; JS truthiness agrees on every value the CLI passes (`True`, `False`, `None`). `runtime-py/tests/test_hostinstall_hooks.py`."
+
+[[adapter]]
+module = "runtime-ts/src/npminstall.ts"
+name = "keptPrefix"
+py_name = "hi_kept_prefix"
+kind = "function"
+why = "Node-only by ruling (docs/porting.md, `--install` from an `npx` cache: Python has no kept install). Re-exported by hostinstall.ts for Node's callers; no Python code calls it. The adapter is the same path, `<home>/.bantamkit/mcp`, `os.path.join` over `homedir()`."
+
+[[adapter]]
+module = "runtime-ts/src/npminstall.ts"
+name = "keptCli"
+py_name = "hi_kept_cli"
+kind = "function"
+why = "Node-only by ruling, as `keptPrefix`: `<prefix>/node_modules/bantamkit-mcp/dist/cli.js`, `os.path.join`; re-exported by hostinstall.ts for Node's callers, never called from Python."
+
+# J105-PT26 (#316): `--update` is written once in `selfupdatecore.ts`; its one seam is the parser of
+# the index's answer. What pip and npm force is an argument of the walk (`UpdateHost`).
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "parseIndexText"
+py_name = "su_parse_index_text"
+kind = "function"
+why = "Python is the reference: `stdlib312.json_loads(text)` (NaN / Infinity read), `[True, value]`, or `[False, None]` where it raises `ValueError` or `RecursionError`; Node: `JSON.parse`. `--suite cli` (garbage arms), `runtime-py/tests/test_selfupdate_seams.py`."
+
+# J103-D5 (#316 G11): `contractrender.ts` is compiled in the G1 call; its seam is `contractseams.ts`
+# (not compiled), the CPython builtins the renderers apply to a caller's values. Each Python half IS
+# the builtin.
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyStr"
+py_name = "cr_str"
+kind = "function"
+why = "Python is the reference: `str(v)`, which `str.format` applies to every field the contract's templates hold (`format(v, \"\")` is `str(v)` for every builtin), and `f\"{v}\"`. J103-D5 (C7): the Node half ports it over a JS value (a string itself, an `Error` its `message`, else `reprValue(fromJs(v))`: `None`, `True`, `['a', 1]`, `{'a': 1}`), where `contract.ts` printed `String()` (`null`, `true`, `a,1`, `[object Object]`). FORCED (JS numbers are doubles): a number is read as CPython reads the JSON text `JSON.stringify` writes for it (an integral one under 1e21 an `int`, so `2.0` is `2`). `--suite validate` (J99-1 C7)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyBool"
+py_name = "cr_bool"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `bool(v)` (`if rows:`, `x or []`); the Node half ports CPython's truthiness (an empty list or object is false). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyIter"
+py_name = "cr_iter"
+kind = "function"
+why = "Python is the reference: `list(v)`, the `for` loops of the renderers (a dict its keys, a string its code points, anything else CPython's `TypeError: '<type>' object is not iterable`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyLen"
+py_name = "cr_len"
+kind = "function"
+why = "Python is the reference: `len(v)` (a string counts code points; `TypeError: object of type '<type>' has no len()`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyItem"
+py_name = "cr_item"
+kind = "function"
+why = "Python is the reference: `v[key]`, how the renderers read a record (J103-D5, C8: `KeyError: 'size'`, `IndexError`, `TypeError: '<type>' object is not subscriptable`), where `contract.ts` read `?? 0` / `?? ''` and printed a default. `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyGet"
+py_name = "cr_get"
+kind = "function"
+why = "Python is the reference: `v.get(key, fallback)` (`omission.get(\"facts\")`; `AttributeError` for anything but a dict). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyHashable"
+py_name = "cr_hashable"
+kind = "function"
+why = "Python is the reference: `hash(v)`, which `document_manifest`'s `{entry[\"document\"]: ...}` and `package.pop(entry[\"document\"], [])` take (`TypeError: unhashable type: 'list'`); its answer is unused. `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyAdd"
+py_name = "cr_add"
+kind = "function"
+why = "Python is the reference: `a + b` over the row numbers a page prints (`offset + i`; CPython's `TypeError: unsupported operand type(s)` where a value is not a number). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pySub"
+py_name = "cr_sub"
+kind = "function"
+why = "Python is the reference: `a - b` (`row_count - 1`; CPython's `TypeError: unsupported operand type(s) for -`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyEq"
+py_name = "cr_eq"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `a == b` (`len(rows) == total`; `1 == 1.0 == True`), as the `if` that reads it takes it (`bool()`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyInt"
+py_name = "cr_int"
+kind = "function"
+why = "Python is the reference: `int(v)` over an unread page's facts (J103-D5, C8: `ValueError: invalid literal for int() with base 10: 'x'`, `TypeError: int() argument must be ... not 'NoneType'`), where `contract.ts` took `Math.trunc(v ?? 0)` and printed `ran NaN ... operator(s)`. The Node half ports CPython's base-10 reading (its whitespace, a sign, Unicode decimal digits, single underscores). `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyStrJoin"
+py_name = "cr_str_join"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `sep.join(items)` (J103-D5, C8: `TypeError: sequence item 1: expected str instance, int found`), where `contract.ts` joined `String()` of each. `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyUnpack3"
+py_name = "cr_unpack3"
+kind = "function"
+why = "Python is the reference: `argument, expected, actual = problem` in `tool_argument_types` (CPython's `ValueError: not enough values to unpack (expected 3, got N)` / `too many values to unpack (expected 3)`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyJsonDumps"
+py_name = "cr_json_dumps"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(schema)` in `schema_instruction`, exactly (a Python caller's `1.0` stays `1.0`); the Node half is `pyjson.dumpJson` (CPython's encoder) over the value as `pyStr` reads it (FORCED: `1.0` is `1` in JS, and a JS object lists integer-like keys first). `--suite validate`."
+
+# J103-D6 (#316 G11): `schema_error` and the schema check written once. `contract.ts` and
+# `schemacheck.ts` are compiled; what stays per runtime is the JSON Schema engine and Python's `re`
+# (FORCED: a library on Python, its port in `pyjsonschema.ts` on Node). Each row's Python half is in
+# `bantamkit/contract.py` (the engine and the pattern runner), imported lazily.
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "PyJsonSchemaRefusal"
+py_name = "PyJsonSchemaRefusal"
+kind = "error-class"
+why = "Python is the reference: a schema the validator will not resolve (draft 3, a reference outside the one resource, a pattern outside the shared dialect or past the budget, a pointer to nowhere, an unknown anchor), ANSWERED as its sentence by `schema_error` rather than raised (#125). Raised by the compiled `schemacheck` and by the Python engine (`contract._schema_failure`), caught by the compiled `contract.schemaError`."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "pyRePatternError"
+py_name = "py_re_pattern_error"
+kind = "function"
+why = "FORCED (Python's `re` against its port): the message `re` refuses a pattern with (`re.error.msg`, no position), or None; `re.compile(pattern)` on Python, `translatePyPattern` on Node. An `OverflowError` or `ValueError` out of `re.compile` is `PyJsonSchemaUnsupported` with `<class>: <str>`, as the port raises it. `schemacheck.checkSchema` (compiled) words the refusal (`patternNotRegexSentence`). `--suite validate` (F18 `pattern does not compile`, the `pattern/` rows)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "pyRePatternUnsupported"
+py_name = "py_re_pattern_unsupported"
+kind = "function"
+why = "FORCED (Python's `re` against its port): a pattern `re` parses that uses a construct outside the dialect both runtimes share (#131); `contract._pattern_unsupported` (the `re._parser` tree) on Python, `translatePyPattern` on Node. A pattern `re` refuses is false here. `schemacheck`'s pre-scan words the refusal (`unsupportedPatternSentence`). `--suite validate` (`pattern/`)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "schemaFailure"
+py_name = "schema_failure"
+kind = "function"
+why = "FORCED (the JSON Schema engine is a library on Python and its port on Node): over a schema `schemacheck.prepareSchema` has checked, the error `best_match` chooses under the dialect given, as `{path, message, instance}`, or None. Python: `contract._schema_failure`, `jsonschema`'s validator class for the draft (its `check_schema` first, which refuses only the shapes the compiled check does not know: J103-D6 report), `iter_errors`, `best_match`, the pattern clock, the `referencing` errors as `PyJsonSchemaRefusal` with `schemacheck`'s sentences. Node: `iterErrors` + `bestMatch` + `absolutePath`. `--suite validate` (the 288-case corpus, drafts/, pattern/)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "rawDecode"
+py_name = "raw_decode"
+kind = "function"
+why = "Python is the reference: `rawDecode(s)` is `json.JSONDecoder().raw_decode(s)` (its doc comment; `extract_json`'s call, `stdlib312.json_raw_decode`), answered as `[PyValue, end]` with the value tagged as `parse_json` tags it; a malformed text is `PyJSONDecodeError` carrying CPython's error (`python_error`), any other `ValueError` (an int token past 4,300 digits) the builtin, as `json` raises it, and since J103-DX (F3) Node's half raises it at that token too (`PyBuiltinValueError`, CPython's sentence). `--suite validate` (`extract_json`, `raw_decode`)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "PyBuiltinValueError"
+py_name = "PyBuiltinValueError"
+kind = "error-class"
+why = "Python is the reference (J103-D6, C10): CPython's builtin `ValueError`, which `extract_json` raises (`no JSON object found in output`) and `schema_error` catches; the Python half IS `ValueError`, so `except ValueError` holds what the compiled `extractJson` raises and the compiled `catch` holds every `ValueError` CPython's decoder raises. Node's class is a `PyValueError` named `ValueError` (was `PyValueError`). `--suite validate` (J99-1 C10)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyJsonLoads"
+py_name = "cr_json_loads"
+kind = "function"
+why = "Python is the reference: `json.loads(text)` as `schema_error` read a model's whole output (`stdlib312.json_loads`, CPython's own depth), as a `JsonDocument`; a malformed text is `PyJSONDecodeError` carrying CPython's error, any other `ValueError` (an int token past 4,300 digits) `PyBuiltinValueError` carrying it; since J103-DX (F3) Node raises that `ValueError` at that token too, in CPython's sentence. The Node half is `{tagged: parseJsonIntLimited(text)}`. J103-D7: a `JsonDocument` is held for the engine alone (no compiled code reads into it), so the Python half is the value `json.loads` built, the engine's own input, where until J103-D7 it was that value tagged, which the `schemaFailure` row untagged again (5 ms of J103-D6's 40 ms `validate-large`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "jsonDocument"
+py_name = "cr_json_document"
+kind = "function"
+why = "FORCED (the JSON Schema engine is a library on Python and its port on Node; the `schemaFailure` row): what each engine reads. `jsonDocument(v)` holds a decoded value for `documentFailure` (J103-D7): Node `{tagged: v}`, the port's input; Python the untagged value (`_untagged`), `jsonschema`'s input. No compiled code reads into a `JsonDocument`. `--suite validate` (`schema_error` over outputs `extract_json` reads)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "documentFailure"
+py_name = "cr_document_failure"
+kind = "function"
+why = "FORCED (the JSON Schema engine is a library on Python and its port on Node): the `schemaFailure` row over a `JsonDocument` (J103-D7). Node: `schemaFailure(document.tagged, schema, draft)`. Python: `contract._schema_failure` over the document itself, which is the value `json.loads` built (`pyJsonLoads`, `jsonDocument`), the error `best_match` chooses as `{path, message, instance}` (the instance tagged) or None, as `schema_failure` answers. `--suite validate` (the 288-case corpus, drafts/, pattern/); J103-D6's sweep (12,273 calls)."
+
+# J101-1 (#351): what the checkpoint lock asks of the host (runtime-ts/src/lockhost.ts, an adapter
+# module like retentionspawn.ts: not compiled, its CPython body in adapters.py).
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "lockHostName"
+py_name = "lock_host_name"
+kind = "function"
+why = "Node builtin (#351 item 2): `os.hostname()` is gethostname(2) (libuv `uv_os_gethostname`), which `socket.gethostname()` calls; '' when it fails. The lock records it so a waiter asks about the holder's pid only on the holder's own host. Windows unmeasured (the name only matters where `pidAlive` answers, which is not Windows)."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "pidAlive"
+py_name = "pid_alive"
+kind = "function"
+why = "Node builtin (#351 item 2): `process.kill(pid, 0)` is kill(2) with signal 0, `os.kill(pid, 0)` the same call: ESRCH answers false (no such process), success or EPERM true (it exists), anything else null. On Windows neither side asks (null): CPython's `os.kill` there calls TerminateProcess for a signal that is not a console event, so it would kill the holder. A pid outside 1..2^31-1 is null on both, so kill(0) or kill(-1) is never sent. `--suite shiftwork` (`j101/lock-*`) holds both sides to the same answers for a reaped child's pid and a live one."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "beatStart"
+py_name = "beat_start"
+kind = "function"
+why = "Node (#351 item 4): the holder's heartbeat, a worker thread that sets the lock's mtime to now (`utimesSync`) every `everyMs` until `beatStop`, while the main thread is blocked in the synchronous clock-out; the adapter is a daemon `threading.Thread` doing `os.utime(lock)` on `Event.wait(everyMs / 1000)`. Both answer a positive handle, 0 when no beat was started. Only the lock's mtime is observable; `--suite shiftwork`'s concurrency block holds a holder slower than a shortened stale window to keeping its lock on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "beatStop"
+py_name = "beat_stop"
+kind = "function"
+why = "Node (#351 item 4): stops the beat `beatStart` answered (the worker stops touching; the thread's Event is set); any other handle does nothing, on both sides."
+
+# J105-BA10A (#375): what the workflow tools ask of the operating system (an adapter module like
+# lockhost.ts). runtime-py/tests/test_workflow_host.py asks both halves about the same files.
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "fileSize"
+py_name = "wf_file_size"
+kind = "function"
+why = "Node builtin (#375): stat(2), links followed: `st_size` of a regular file, -1 for a device or a pipe, null for a folder, for nothing and for any failure."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "privateFolder"
+py_name = "wf_private_folder"
+kind = "function"
+contract = "bool"
+why = "Node builtin (#375): mkdir(2) with 0700, or the folder that is there when it is no link and this user's, its mode set to 0700; the folders above it with `recursive`."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "savePrivate"
+py_name = "wf_save_private"
+kind = "function"
+contract = "bool"
+why = "Node builtin (#375): open(2) with O_EXCL and 0600 at `<file>.<pid>.<8 hex>.tmp`, the text as UTF-8, fsync(2), rename(2); a failure removes the temp and answers false."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "freeDisk"
+py_name = "wf_free_disk"
+kind = "function"
+why = "Node builtin (#375): `fs.statfsSync`'s `bavail` times `frsize` (`bsize` where Node does not give it), of the nearest folder above that exists: `os.statvfs`'s `f_bavail * f_frsize`, `shutil.disk_usage` on Windows (unmeasured)."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "freeMemory"
+py_name = "wf_free_memory"
+kind = "function"
+why = "Node builtin (#375): `vm_stat` on macOS and MemAvailable of `/proc/meminfo` on Linux, read by the same patterns; `os.freemem()` on Windows is GlobalMemoryStatusEx, asked through ctypes (unmeasured)."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "totalMemory"
+py_name = "wf_total_memory"
+kind = "function"
+why = "Node builtin (#375): `os.totalmem()`: MemTotal of `/proc/meminfo` on Linux, `sysconf` (pages times page size, which is `hw.memsize`) on macOS, GlobalMemoryStatusEx on Windows (unmeasured); 0 when it fails."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "idleCpu"
+py_name = "wf_idle_cpu"
+kind = "function"
+why = "Node builtin (#375): `os.loadavg()[0]` over `os.cpus().length`: getloadavg(3) and `sysconf(_SC_NPROCESSORS_ONLN)`; null on Windows on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "pathKind"
+py_name = "wf_path_kind"
+kind = "function"
+why = "Node builtin (#375): lstat(2): the kind, `missing` for ENOENT and ENOTDIR, null for any other failure. A Windows junction is a link, as libuv calls it (unmeasured)."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "fileId"
+py_name = "wf_file_id"
+kind = "function"
+why = "Node builtin (#375): stat(2): `<dev>:<ino>`, compared only with ids of the same process."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "deviceOf"
+py_name = "wf_device_of"
+kind = "function"
+why = "Node builtin (#375): lstat(2): `st_dev` as text."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "realPath"
+py_name = "wf_real_path"
+kind = "function"
+why = "Node builtin (#375): `fs.realpathSync.native` is realpath(3); so is the Python half, through ctypes (`_realpath_native`), because `os.path.realpath` keeps the case it was given on macOS. Without ctypes on macOS: null."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "mountIn"
+py_name = "wf_mount_in"
+kind = "function"
+why = "Node builtin (#375): `/proc/self/mountinfo` on Linux, read by the same rule; `''` elsewhere."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "usersOf"
+py_name = "wf_users_of"
+kind = "function"
+why = "Node builtin (#375): `/proc/<pid>` on Linux, `lsof` elsewhere, none on Windows: the same files and the same command, read by the same rules; null when the path is not a real path or the list does not hold this process."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "lookInto"
+py_name = "wf_look_into"
+kind = "function"
+why = "Node builtin (#375): One walk with lstat(2) that follows no link and enters no mount: names in UTF-16 order as `Array.sort` has them, any failure null."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "treeOf"
+py_name = "wf_tree_of"
+kind = "function"
+why = "Node builtin (#375): The same git commands, started as the compiled `gitStart` says, with the same time limit; each submodule is asked by itself; the untracked files of the folder's own `.workflow/` do not count."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "changedFiles"
+py_name = "wf_changed_files"
+kind = "function"
+why = "Node builtin (#375): The same git commands, each submodule asked by itself; `[]` outside a repository and in a bare one."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "trackedIn"
+py_name = "wf_tracked_in"
+kind = "function"
+why = "Node builtin (#375): The same git command, run in the folder above; `''` outside a repository and in a bare one."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "ignoredIn"
+py_name = "wf_ignored_in"
+kind = "function"
+why = "Node builtin (#375): The same git command; null outside a repository."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "hasOwnCommits"
+py_name = "wf_has_own_commits"
+kind = "function"
+why = "Node builtin (#375): The same git command."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "gitPlace"
+py_name = "wf_git_place"
+kind = "function"
+why = "Node builtin (#375): The same git commands, their answers through `realPath`."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "isMerged"
+py_name = "wf_is_merged"
+kind = "function"
+why = "Node builtin (#375): The same git commands: an ancestor, or, on a branch, a merge that changes nothing (a squash merge)."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "removeWorktree"
+py_name = "wf_remove_worktree"
+kind = "function"
+contract = "str"
+why = "Node builtin (#375): The same git command, never `--force`; `''` or the first line git wrote."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "newName"
+py_name = "wf_new_name"
+kind = "function"
+contract = "str"
+why = "Node builtin (#375): `randomBytes(8)` as hex: `secrets.token_hex(8)`."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "makeFolder"
+py_name = "wf_make_folder"
+kind = "function"
+contract = "bool"
+why = "Node builtin (#375): `fs.mkdirSync` with `recursive`: `os.makedirs(exist_ok=True)`."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "removeEmpty"
+py_name = "wf_remove_empty"
+kind = "function"
+contract = "bool"
+why = "Node builtin (#375): rmdir(2), which refuses a folder that holds anything."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "rename"
+py_name = "wf_rename"
+kind = "function"
+why = "Node builtin (#375): rename(2): `os.replace`; EBUSY is `busy`, on Windows also what libuv calls EPERM and EACCES (unmeasured)."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "removeTree"
+py_name = "wf_remove_tree"
+kind = "function"
+contract = "bool"
+why = "Node builtin (#375): `fs.rmSync` with `recursive`, `force` and `maxRetries: 2`: `_remove_all`, tried again after 100 and 200 ms for the errors Node retries, then once more with the folders made writable; links are deleted, not followed."
+
+# J103-U4 (#316): `errors.ts` is compiled; its `BantamError` is `bantamkit.client.BantamError`.
+
+[[python_args]]
+module = "runtime-ts/src/errors.ts"
+name = "BantamError"
+doc = "Base for all bantamkit errors."
+why = "Python is the reference (owner ruling 2026-12-12, design B): `bantamkit.client.BantamError` keeps CPython's construction, `args`, `str()`, `repr()` and pickling, for every argument a Python caller passes (TS's `constructor(message: string)` admits only a string, where the two constructions agree), and its v0.40 docstring. Compiled code reads JS's `message` and `name` (`this.name = new.target.name`: the constructing class's name). Retires the adapter hybrid `_lazy_bantam_error`."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyTaskFiles"
+py_name = "ev_task_files"
+kind = "function"
+why = "J105-PT59: Python is the reference: the adapter is `sorted(Path(d).glob('*.yaml'))` as strings (the doc comment of `pyTaskFiles`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyIsDict"
+py_name = "ev_is_dict"
+kind = "function"
+contract = "bool"
+why = "J105-PT59: Python is the reference: the adapter is `isinstance(v, dict)` (the doc comment of `pyIsDict`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyIsInt"
+py_name = "ev_is_int"
+kind = "function"
+contract = "bool"
+why = "J105-PT59: Python is the reference: the adapter is `isinstance(v, int) and not isinstance(v, bool)`: a `1.0` of a task file is a float here (the doc comment of `pyIsInt`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyType"
+py_name = "ev_type"
+kind = "function"
+why = "J105-PT59: Python is the reference: the adapter is `type(v).__name__` (the doc comment of `pyType`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyIntBounds"
+py_name = "ev_int_bounds"
+kind = "function"
+why = "J105-PT59: Python is the reference: the adapter is `int(column['low']), int(column['high'])`, None on KeyError, TypeError or ValueError (the doc comment of `pyIntBounds`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyCellParts"
+py_name = "ev_cell_parts"
+kind = "function"
+why = "J105-PT59: Python is the reference: the adapter is the `isalpha()` and the `isdigit()` characters of a cell reference (the doc comment of `pyCellParts`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyColumnNumber"
+py_name = "ev_column_number"
+kind = "function"
+why = "J105-PT59: Python is the reference: the adapter is `column * 26 + (ord(c.upper()) - 64)` over the letters (the doc comment of `pyColumnNumber`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyContainsTerm"
+py_name = "ev_contains_term"
+kind = "function"
+contract = "bool"
+why = "J105-PT59: Python is the reference: the adapter is `evalrun.contains_term`'s own `re.search` with `re.escape` and IGNORECASE (the doc comment of `pyContainsTerm`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyJsonEquals"
+py_name = "ev_json_equals"
+kind = "function"
+contract = "bool"
+why = "J105-PT59: Python is the reference: the adapter is `extract_json(output) == expected`, False on ValueError; an int of the output stays exact (the doc comment of `pyJsonEquals`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyToolNames"
+py_name = "ev_tool_names"
+kind = "function"
+why = "J105-PT59: Python is the reference: the adapter is `[tc.name for m in messages for tc in m.tool_calls]` over `bantamkit.client.Message` (the doc comment of `pyToolNames`). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyDraw"
+py_name = "ev_draw"
+kind = "function"
+why = "J105-PT59: Python is the reference: the adapter is `evalrun._doc_field`'s draw, the first 8 bytes of the SHA-256 of the key as a big-endian int, modulo the count; one call a cell (BigInt in compiled code took the nine shipped documents from 0.16 s to 0.84 s). tests/test_evaltasks_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "pyCount"
+py_name = "cv_count"
+kind = "function"
+why = "J105-PT63: Python is the reference: the adapter is `text.count(part)` (the doc comment of `pyCount`). tests/test_criticvariants_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "pySubstitute"
+py_name = "cv_substitute"
+kind = "function"
+why = "J105-PT63: Python is the reference: the adapter is `text.replace(old, new)` (the doc comment of `pySubstitute`). tests/test_criticvariants_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "pyIn"
+py_name = "cv_in"
+kind = "function"
+contract = "bool"
+why = "J105-PT63: Python is the reference: the adapter is `value in holder` (the doc comment of `pyIn`). tests/test_criticvariants_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "pyRefusal"
+py_name = "cv_refusal"
+kind = "function"
+why = "J105-PT63: Python is the reference: the adapter is `str(e)` of the KeyError, TypeError or ValueError the call raises, else None: a compiled `catch` cannot hold a builtin (the doc comment of `pyRefusal`). tests/test_criticvariants_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "pyWindowsShape"
+py_name = "cv_windows_shape"
+kind = "function"
+why = "J105-PT63: Python is the reference: the adapter is `PureWindowsPath(path)`: its `root` and whether `..` is in its `parts` (the doc comment of `pyWindowsShape`). tests/test_criticvariants_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "gitShow"
+py_name = "cv_git_show"
+kind = "function"
+why = "J105-PT63: Python is the reference: the adapter is `criticreplay._git_show`'s own `subprocess.run`, with `--end-of-options` before the spec since J105-PT114 and `gitsafe.gitStart`'s arguments and environment, its OSError or CalledProcessError answered as `str(e)` (the doc comment of `gitShow`). tests/test_criticvariants_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyReprAny"
+py_name = "ev_repr"
+kind = "function"
+why = "J105-PT60: Python is the reference: the adapter is `repr(v)` (the doc comment of `pyReprAny`). tests/test_evalanswers_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/evalseams.ts"
+name = "pyRowDigits"
+py_name = "ev_row_digits"
+kind = "function"
+why = "J105-PT60: Python is the reference: the adapter is `evalrun._row_identity_patterns`' own `re.findall` with `re.escape`, each match without its prefix (the doc comment of `pyRowDigits`). tests/test_evalanswers_port.py."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "openHttp"
+py_name = "cl_open_http"
+kind = "function"
+why = "J105-PT30: the platform's HTTP client: `node:http` / `node:https` on Node, `bantamkit.client._HttpxTransport` (httpx, its pool kept between calls) on Python. `send` answers the status and the body, or the kind of the transport failure and the library's error; what is retried and every sentence are in client.ts. J105-PT110: both sides send a request again only where not one byte of an answer came, and close a connection whose next bytes could be nobody's answer (`clientseams.ts`; `_Trace` and `_settled` in client.py). `send` is also given the limits of client.ts (`HttpLimits`: bytes of an answer, of its headers, one deadline) and answers `too-large`, `headers` or `deadline` where one is reached, the connection closed. `--suite llm-client` (`lib/clientpeers.mjs`), tests/test_client.py."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "wireForms"
+py_name = "cl_wire_forms"
+kind = "function"
+why = "J105-PT99: `to_wire()` of each message or tool, called natively: a caller's own class needs that method and nothing else, and the compiled call cost 29 generic dispatches for a chat of 21 messages and 8 tools. `--suite llm-client`, tests/test_client.py."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "toolCallFields"
+py_name = "cl_tool_call_fields"
+kind = "function"
+why = "J105-PT99: the three fields of a tool call as attributes, read natively in one step: a compiled read of each cost 60 of the 79 generic reads of a chat with 20 tool calls in its history. `--suite llm-client`, tests/test_client.py."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "hideField"
+py_name = "cl_hide_field"
+kind = "function"
+why = "J105-PT113: Node's printers show every field of an object, the API key too; Python's `repr` of a client shows none, so nothing is done here and the fields stay ordinary attributes. tests/test_client.py."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "usageFields"
+py_name = "cl_usage_fields"
+kind = "function"
+why = "J105-PT113: the four fields of a usage object as attributes, read natively in one step: a caller's own client answers a usage object of any class, which compiled code may not read. tests/test_client.py, tests/test_agent.py."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "wireLoads"
+py_name = "cl_wire_loads"
+kind = "function"
+why = "J105-PT30: Python is the reference: the adapter is `json.loads(content)` over the bytes of the body, as httpx's `Response.json` calls it (its own errors go up as they are). `--suite llm-client`."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "wireRepr"
+py_name = "cl_wire_repr"
+kind = "function"
+contract = "str"
+why = "J105-PT30: Python is the reference: the adapter is `repr()` of what `json.loads` built. `--suite llm-client`."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "wireInt"
+py_name = "cl_wire_int"
+kind = "function"
+why = "FORCED (language: a JS number does not say whether its text was `5` or `5.0`), J105-PT30: `document[outer][key]` where it is an `int` and not a `bool`, else None. `--suite llm-client`."
+
+[[adapter]]
+module = "runtime-ts/src/clienthttp.ts"
+name = "wireArguments"
+py_name = "cl_wire_arguments"
+kind = "function"
+why = "J105-PT30: Python is the reference: the adapter is `stdlib312.json_loads(raw)`, its `ValueError` answered rather than raised; the `TypeError` of a value that is no text goes up. tests/test_client.py."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyRoundFloat"
+py_name = "py_round_float"
+kind = "function"
+why = "Python is the reference: `pyRoundFloat(x, n)` is CPython's `round(x, n)` of a float (its doc comment), so a whole result stays a float (`0.0`, `1.0`)."
+
+# J105-PT37: the seams of the build identity (`identityseams.ts`): a name that is not UTF-8.
+[[adapter]]
+module = "runtime-ts/src/mcp/identityseams.ts"
+name = "directoryEntries"
+py_name = "directory_entries"
+kind = "function"
+why = "`os.scandir`: name and kind (`dir`, `file`, `link`, `other`; no link followed) of each entry. The `readdirSync` row answers U+FFFD for a byte that is not UTF-8, as Node does; the identity opens and hashes the file, so both halves answer that byte as U+DC80..U+DCFF (J105-PT10's rule)."
+
+[[adapter]]
+module = "runtime-ts/src/mcp/identityseams.ts"
+name = "pathBytes"
+py_name = "path_bytes"
+kind = "function"
+why = "`os.fsencode` under the path policy of `pyPathSha256`: the bytes the OS receives for a path, which the digest takes in."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "pyAttr"
+py_name = "ag_attr"
+kind = "function"
+why = "J105-PT53: Python is the reference: the adapter is `getattr(v, name)` over the caller's own client answer, message, tool call or `ToolDef`, which need be none of the package's classes (CPython's `AttributeError`). tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "pyAttrOr"
+py_name = "ag_attr_or"
+kind = "function"
+why = "J105-PT53: Python is the reference: the adapter is `getattr(v, name, fallback)`. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "pyIsSequence"
+py_name = "ag_is_sequence"
+kind = "function"
+contract = "bool"
+why = "J105-PT53: Python is the reference: the adapter is `isinstance(v, (list, tuple))`: a Python caller's tuple is an array. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "pyDictCopy"
+py_name = "ag_dict_copy"
+kind = "function"
+why = "J105-PT53: Python is the reference: the adapter is `dict(v)` then its `.items()`: a copy of a dict, else CPython's own error, which the model is told. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "pyIntOfText"
+py_name = "ag_int_of_text"
+kind = "function"
+why = "J105-PT53: Python is the reference: the adapter is `int(text)`, `undefined` on ValueError. FORCED on Node: a text past 2**53 is not converted there. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "pyFloatOfText"
+py_name = "ag_float_of_text"
+kind = "function"
+why = "J105-PT53: Python is the reference: the adapter is `float(text)`, `undefined` on ValueError. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "supportsResponseFormat"
+py_name = "ag_supports_response_format"
+kind = "function"
+contract = "bool"
+why = "J105-PT53: Python is the reference: the adapter is `hasattr(client, '_response_format_unsupported') and not client._response_format_unsupported`. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "callClient"
+py_name = "ag_call_client"
+kind = "function"
+promise = true
+why = "J105-PT53: Python is the reference: the adapter is `client.chat(messages, tools=tools)`, with `response_format=` when it is not None: a caller's client is called with keywords, where Node hands it one record. An awaitable answer is closed and refused as `BantamError(asyncRefusal)`, the sentence agent.ts's. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "budgetAllows"
+py_name = "ag_budget_allows"
+kind = "function"
+contract = "bool"
+promise = true
+why = "J105-PT53: Python is the reference: the adapter is `budget.allow('required')`, a duck-typed governor. J105-PT113: Node awaits a promise; Python closes an awaitable and raises `BantamError(asyncRefusal)`, the sentence agent.ts's, because a coroutine is truthy. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "offeredTools"
+py_name = "ag_offered_tools"
+kind = "function"
+why = "J105-PT113: Python is the reference: the adapter is `[held.tool for held in tools]` over whatever holds the tools (a list, a tuple, a deque). One step: the compiled map cost 3 calls per tool on every turn. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "findTool"
+py_name = "ag_find_tool"
+kind = "function"
+why = "J105-PT113: Python is the reference: the adapter is the first `held` with `held.tool.name == name`, else None. One step, as `offeredTools`. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "toolNames"
+py_name = "ag_tool_names"
+kind = "function"
+why = "J105-PT113: Python is the reference: the adapter is `[held.tool.name for held in tools]`. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "systemText"
+py_name = "ag_system_text"
+kind = "function"
+contract = "str"
+why = "J105-PT113: Python is the reference: the adapter is `format(v, '')`, what an f-string writes for any object. FORCED on Node: an object has no such text there, so anything but a string is a TypeError. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "handlerAccepts"
+py_name = "ag_handler_accepts"
+kind = "function"
+contract = "bool"
+why = "J105-PT53: Python is the reference: the adapter is `bantamkit.agent.handler_accepts` (`inspect.signature(handler).bind(**arguments)`). FORCED: a JS function has no signature to bind, so Node asks for the schema's `required` names. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "callHandler"
+py_name = "ag_call_handler"
+kind = "function"
+promise = true
+why = "J105-PT53: Python is the reference: the adapter is `handler(**arguments)`; Node hands the handler the record itself. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "callHook"
+py_name = "ag_call_hook"
+kind = "function"
+promise = true
+why = "J105-PT53: Python is the reference: the adapter is `hook(task, output, messages)` when `getattr(hook, 'wants_transcript', False)`, else `hook(task, output)`: exactly that many arguments, so a hook's own default stays its default. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "attemptCall"
+py_name = "ag_attempt_call"
+kind = "function"
+promise = true
+why = "J105-PT53: Python is the reference: the adapter is `agent._answer(tooldef, call)` in `try` / `except Exception`, answered as a record: a compiled `catch` holds only what JavaScript could have thrown, and a handler raises anything. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/agentseams.ts"
+name = "withScopes"
+py_name = "ag_with_scopes"
+kind = "function"
+promise = true
+why = "J105-PT53: Python is the reference: the adapter is `contextlib.ExitStack` entering each `scope()` in order around `agent._dispatch_all(batch)` (a scope's `__exit__` sees the exception and may swallow it); Node awaits `enter()` and `leave(held)` pairs. tests/test_agent.py, runtime-ts/test/agent.test.mjs."
+
+# J105-PT52 (#316): the seam of `budget.ts`.
+
+[[adapter]]
+module = "runtime-ts/src/budgetseams.ts"
+name = "pyAtLeast"
+py_name = "bu_at_least"
+kind = "function"
+contract = "bool"
+why = "J105-PT52: Python is the reference: `a >= b` over what a caller gave as a ceiling (an int past 2**53 stays exact), as `bool()`. tests/test_budget.py."
+
+[[adapter]]
+module = "runtime-ts/src/budgetseams.ts"
+name = "pyBelow"
+py_name = "bu_below"
+kind = "function"
+contract = "bool"
+why = "J105-PT52: Python is the reference: `a < b`, as `bool()`. tests/test_budget.py."
+
+[[adapter]]
+module = "runtime-ts/src/budgetseams.ts"
+name = "pyTimes"
+py_name = "bu_times"
+kind = "function"
+why = "J105-PT52: Python is the reference: `a * b` (a cutoff given as an int leaves the ceiling an exact int). tests/test_budget.py."
+
+[[adapter]]
+module = "runtime-ts/src/budgetseams.ts"
+name = "pyGetAttr"
+py_name = "bu_get_attr"
+kind = "function"
+why = "J105-PT52: Python is the reference: `getattr(object, name)` of a caller's own agent or usage, which compiled code may not read. tests/test_budget.py."
+
+[[adapter]]
+module = "runtime-ts/src/budgetseams.ts"
+name = "pySetAttr"
+py_name = "bu_set_attr"
+kind = "function"
+why = "J105-PT52: Python is the reference: `setattr(object, name, value)` on a caller's own agent. tests/test_budget.py."
+
+[[adapter]]
+module = "runtime-ts/src/budgetseams.ts"
+name = "budgetedClient"
+py_name = "bu_budgeted_client"
+kind = "function"
+why = "J105-PT52: FORCED (language: `__getattr__` against a `Proxy`): the wrapper stands in for any client of a caller; the adapter is `bantamkit.budget._BudgetedClient(inner, budget)`. tests/test_budget.py."
+
+[[adapter]]
+module = "runtime-ts/src/budgetseams.ts"
+name = "unwrappedClient"
+py_name = "bu_unwrapped_client"
+kind = "function"
+why = "J105-PT52: The other half of the `budgetedClient` row: the `inner` of a `_BudgetedClient`, any other client itself. tests/test_budget.py."
+
+# J105-PT69 (#316: pdffonts).
+
+[[adapter]]
+module = "runtime-ts/src/pdffontseams.ts"
+name = "utf16Text"
+py_name = "pdf_utf16_text"
+kind = "function"
+# The adapter is a decoded `bytes`: an exact `str`.
+contract = "str"
+why = "Python is the reference: `utf16Text(hex)` is `bytes.fromhex(hex).decode('utf-16-be', 'replace')`, an odd digit counting as the high half of a byte (its doc comment; `utf16` in pdfread.py's `parse_cmap`), and the adapter is that call. Node's `TextDecoder('utf-16be')` writes the same U+FFFDs: J105-PT69 compared the two on every text of up to three units out of twelve, with and without half a unit after it."
+
+# J105-PT82: the codec is in the main compile call; only the store's two questions have rows.
+
+[[adapter]]
+module = "runtime-ts/src/memory/factseams.ts"
+name = "storeFrontmatter"
+py_name = "store_frontmatter"
+kind = "function"
+why = "`parseFrontmatter` (factfile.ts) is the memory store's read: in bantamkit `factcodec.held_frontmatter` (the compiled codec over Python values, cached, in the codec's shape; J89-4b, J103-B1). Elsewhere the codec it is handed."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factseams.ts"
+name = "storeFactText"
+py_name = "store_fact_text"
+kind = "function"
+contract = "str"
+why = "`formatFact` (factfile.ts) is the memory store's write: in bantamkit `factcodec.held_fact_text` (the compiled codec over the Python values the fact stands for, a value the codec cannot hold carried opaque; J89-4b, J103-B1). Elsewhere the codec it is handed."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factseams.ts"
+name = "skipWellFormed"
+py_name = "skip_well_formed"
+kind = "function"
+contract = "str"
+why = "`wellFormed` (factfile.ts), J94-4P: a `str` holding no code point in U+D800..U+DFFF is answered as it is (its UTF-16 units hold surrogates only in the pairs of its astral characters, so the lone-surrogate pattern matches nothing); measured 25x the compiled `replace` on 80 characters (J105-PT82). Elsewhere the `replace` it is handed; `contract = \"str\"`, because both answers are exact `str`s or a raise."
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "newReads"
+py_name = "fg_new_reads"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `{}`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "readsGet"
+py_name = "fg_reads_get"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `reads.get(path)`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "readsSet"
+py_name = "fg_reads_set"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `reads[key] = record`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "readsValues"
+py_name = "fg_reads_values"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `list(reads.values())`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "copyReaders"
+py_name = "fg_copy_readers"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `dict(readers or {})`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "readerArg"
+py_name = "fg_reader_arg"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `readers.get(tool)`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "argumentOf"
+py_name = "fg_argument_of"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `kwargs.get(name)`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "normPath"
+py_name = "fg_norm_path"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `posixpath.normpath(str(raw))`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "utf8Length"
+py_name = "fg_utf8_length"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `len(text.encode())`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "sha256Hex"
+py_name = "fg_sha256_hex"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `hashlib.sha256(text.encode()).hexdigest()`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "toolDef"
+py_name = "fg_tool_def"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `bantamkit.agent.ToolDef(tool=tool, handler=handler)`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "wrapTools"
+py_name = "fg_wrap_tools"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `agent.tools[:] = [graph._wrap(td) for td in agent.tools]`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "wrapRegistration"
+py_name = "fg_wrap_registration"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is the instance-level override of `agent.register_tool`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "registerOn"
+py_name = "fg_register_on"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `agent.register_tool(tooldef)`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "addSystemOn"
+py_name = "fg_add_system_on"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `agent.add_system(text)`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "readerHandler"
+py_name = "fg_reader_handler"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `def handler(**kwargs)` asking `graph._observe`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "renderHandler"
+py_name = "fg_render_handler"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `graph.render`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "writeText"
+py_name = "fg_write_text"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `Path(path).write_text(text, encoding="utf-8", newline="\n")`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "loadDocument"
+py_name = "fg_load_document"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `json_loads(Path(path).read_text(encoding="utf-8"))`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+[[adapter]]
+module = "runtime-ts/src/filegraphseams.ts"
+name = "loadedRead"
+py_name = "fg_loaded_read"
+kind = "function"
+why = 'J105-PT55: Python is the reference: the adapter is `record = FileRead(**entry)` and `[entry["path"], record]`. tests/test_filegraph_port.py, runtime-ts/test/filegraph.test.mjs.'
+
+# J105-PT54 (#316): the seam of `loopguard.ts` and `structured.ts`.
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "pyAbove"
+py_name = "gt_above"
+kind = "function"
+contract = "bool"
+why = "J105-PT54: Python is the reference: the adapter is `a > b` over what a caller gave as a number, as `bool()`. tests/test_loopguard_port.py, runtime-ts/test/loopguard.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "sha256Hex"
+py_name = "gt_sha256_hex"
+kind = "function"
+contract = "str"
+why = "J105-PT54: Python is the reference: the adapter is `hashlib.sha256(text.encode()).hexdigest()`. tests/test_loopguard_port.py, runtime-ts/test/loopguard.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "newStreaks"
+py_name = "gt_new_streaks"
+kind = "function"
+why = "J105-PT54: Python is the reference: the adapter is `{}`, the public `LoopGuard.streaks`. tests/test_loopguard_port.py, runtime-ts/test/loopguard.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "priorStreak"
+py_name = "gt_prior_streak"
+kind = "function"
+why = "J105-PT54: Python is the reference: the adapter is `streaks.get(tool, ('', 0))`. tests/test_loopguard_port.py, runtime-ts/test/loopguard.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "holdStreak"
+py_name = "gt_hold_streak"
+kind = "function"
+why = "J105-PT54: Python is the reference: the adapter is `streaks[tool] = (digest, count)`, a tuple as before. tests/test_loopguard_port.py, runtime-ts/test/loopguard.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "dropStreak"
+py_name = "gt_drop_streak"
+kind = "function"
+why = "J105-PT54: Python is the reference: the adapter is `streaks.pop(tool, None)`. tests/test_loopguard_port.py, runtime-ts/test/loopguard.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "wrapTools"
+py_name = "gt_wrap_tools"
+kind = "function"
+why = "J105-PT54: Python is the reference: the adapter is `agent.tools[:] = [guard._wrap(guard._unwrap(td)) for td in agent.tools]`, the two steps `bantamkit.loopguard.LoopGuard`'s, which a subclass may override (J105-PT113). tests/test_loopguard_port.py, runtime-ts/test/loopguard.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "addGateHook"
+py_name = "gt_add_gate_hook"
+kind = "function"
+why = "J105-PT54: Python is the reference: the adapter is `agent.add_post_hook(gate)`: the gate object is the hook. tests/test_structured_port.py, runtime-ts/test/structured.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "askClient"
+py_name = "gt_ask_client"
+kind = "function"
+promise = true
+why = "J105-PT54: Python is the reference: the adapter is `client.chat(messages)`, with `response_format=` when it is not None, and no `tools=`. tests/test_structured_port.py, runtime-ts/test/structured.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "holdsJson"
+py_name = "gt_holds_json"
+kind = "function"
+contract = "bool"
+why = "J105-PT54: Python is the reference: the adapter is `extract_json(text)` in `try` / `except ValueError`. tests/test_structured_port.py, runtime-ts/test/structured.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/gateseams.ts"
+name = "checkAnswer"
+py_name = "gt_check_answer"
+kind = "function"
+why = "J105-PT54: Python is the reference: the adapter is `extract_json` then `jsonschema.validate`, its `ValueError` and `ValidationError` answered as a record. tests/test_structured_port.py, runtime-ts/test/structured.test.mjs."
+
+# J105-PT56 (#316): the seam of `critique.ts`.
+
+[[adapter]]
+module = "runtime-ts/src/critiqueseams.ts"
+name = "formatPrompt"
+py_name = "cq_format_prompt"
+kind = "function"
+contract = "str"
+why = "J105-PT56: Python is the reference: the adapter is `prompt.format(**fields)`. tests/test_critique_port.py, runtime-ts/test/critique.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/critiqueseams.ts"
+name = "evidenceFor"
+py_name = "cq_evidence_for"
+kind = "function"
+contract = "str"
+why = "J105-PT56: Python is the reference: the adapter is `contract.render_evidence(messages, budget)`. tests/test_critique_port.py, runtime-ts/test/critique.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/critiqueseams.ts"
+name = "optionalAllowed"
+py_name = "cq_optional_allowed"
+kind = "function"
+contract = "bool"
+promise = true
+why = "J105-PT56: Python is the reference: the adapter is `budget.allow(\"optional\")`, as `bool()`; J105-PT113: a promise and an awaitable as in the `budgetAllows` row. tests/test_critique_port.py, runtime-ts/test/critique.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/critiqueseams.ts"
+name = "judgeFields"
+py_name = "cq_judge_fields"
+kind = "function"
+promise = true
+why = "J105-PT56: Python is the reference: the adapter is `gate._judge(**fields)`, so a subclass's own `_judge` is called with keywords. tests/test_critique_port.py, runtime-ts/test/critique.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/critiqueseams.ts"
+name = "addCritiqueHook"
+py_name = "cq_add_critique_hook"
+kind = "function"
+why = "J105-PT56: Python is the reference: the adapter is `agent.add_post_hook(gate)`: the gate object is the hook. tests/test_critique_port.py, runtime-ts/test/critique.test.mjs."
+
+# J105-PT61 (#316): the seam of `evalloop.ts` and `evaltools.ts`.
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "pyHasAttr"
+py_name = "el_has_attr"
+kind = "function"
+contract = "bool"
+why = "J105-PT61: Python is the reference: the adapter is `hasattr(v, name)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "pyIntOr"
+py_name = "el_int_or"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `int(value)`, the value itself on `TypeError` or `ValueError`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "pySorted"
+py_name = "el_sorted"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `sorted(v)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "comparisonRefusal"
+py_name = "el_comparison_refusal"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `str()` of the `TypeError` of `start < 0 or rows < 1`, or None. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "errorLine"
+py_name = "el_error_line"
+kind = "function"
+contract = "str"
+why = "J105-PT61: Python is the reference: the adapter is `f\"{type(error).__name__}: {error}\"`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "toolHandler"
+py_name = "el_tool_handler"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is a function with the signature and the name `evalrun` gave that handler, called with keywords. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "askedWith"
+py_name = "el_asked_with"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is the two arguments of `chat` as they came. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "askInner"
+py_name = "el_ask_inner"
+kind = "function"
+promise = true
+why = "J105-PT61: Python is the reference: the adapter is `inner.chat(messages, tools)`, with `response_format=` when it is not None. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "addJudge"
+py_name = "el_add_judge"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `agent.add_post_hook(gate)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "newAgent"
+py_name = "el_new_agent"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.Agent(...)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "newBudget"
+py_name = "el_new_budget"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.TokenBudget(...)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "newJsonGate"
+py_name = "el_new_json_gate"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.JsonAnswerGate(max_attempts=...)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "newCritic"
+py_name = "el_new_critic"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.CritiqueGate(rubric, ..., deterministic_sampling=True)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "newGroundedCritic"
+py_name = "el_new_grounded_critic"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.GroundedCritiqueGate(..., deterministic_sampling=True)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "newGraph"
+py_name = "el_new_graph"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.FileAccessGraph(readers=..., **flags)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "newGuard"
+py_name = "el_new_guard"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.LoopGuard(...)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "seededMemory"
+py_name = "el_seeded_memory"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `evalrun.Memory(store=...)` over an `evalrun.MemoryStore` the facts were saved into. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "attach"
+py_name = "el_attach"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `agent.use(component)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "writeJson"
+py_name = "el_write_json"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `write_text(json.dumps(payload, indent=2), newline=\"\\n\")`, its refusal answered as `str()`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "tellResult"
+py_name = "el_tell_result"
+kind = "function"
+promise = true
+why = "J105-PT61: Python is the reference: the adapter is `on_result(result)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "runOne"
+py_name = "el_run_one"
+kind = "function"
+promise = true
+why = "J105-PT61: Python is the reference: the adapter is `run_task(client, task, config, Path(workdir), transcripts_dir=..., repeat=..., profile=...)` of the caller. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "printError"
+py_name = "el_print_error"
+kind = "function"
+why = "J105-PT61: Python is the reference: the adapter is `print(line, file=sys.stderr)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/evalloopseams.ts"
+name = "makeTempFolder"
+py_name = "el_make_temp_folder"
+kind = "function"
+contract = "str"
+why = "J105-PT61: Python is the reference: the adapter is `tempfile.mkdtemp(prefix=...)`. tests/test_evalloop_port.py, runtime-ts/test/evalloop.test.mjs."
+
+# J105-PT64 (#316): the seam of `criticverdict.ts` and `criticrun.ts`.
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "transcriptFiles"
+py_name = "cv_transcript_files"
+kind = "function"
+why = "J105-PT64: Python is the reference: the adapter is `sorted(Path(directory).glob(\"*.json\"))` as strings. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "readTranscript"
+py_name = "cv_read_transcript"
+kind = "function"
+why = "J105-PT64: Python is the reference: the adapter is `json.loads(Path(path).read_text(encoding=\"utf-8\"))`, its `ValueError` answered as `str(e)`. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "recordedInt"
+py_name = "cv_recorded_int"
+kind = "function"
+why = "J105-PT64: Python is the reference: the adapter is `int(value)`; Node refuses a whole number no double holds. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "payloadText"
+py_name = "cv_payload_text"
+kind = "function"
+contract = "str"
+why = "J105-PT64: Python is the reference: the adapter is `json.dumps(payload, ensure_ascii=False, sort_keys=sort_keys)`. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "tellRow"
+py_name = "cv_tell_row"
+kind = "function"
+promise = true
+why = "J105-PT64: Python is the reference: the adapter is `on_row(row)`. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."
+
+[[adapter]]
+module = "runtime-ts/src/criticseams.ts"
+name = "sortedIds"
+py_name = "cv_sorted_ids"
+kind = "function"
+why = "J105-PT64: Python is the reference: the adapter is `sorted(ids)`. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."

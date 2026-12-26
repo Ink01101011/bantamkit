@@ -1,7 +1,7 @@
 """Layer resolution: project-store discovery and explicit cross-project grants.
 
 **Generated, not hand-written (#316 G3 U3, J89-5b).** Every rule is
-`bantamkit/_generated/layers.py`, compiled from `runtime-ts/src/memory/layers.ts` by `tools/ts2py`
+`bantamkit/_generated/layers.py`, compiled from `runtime-ts/src/memory/layers.ts` by crabpot
 (`docs/porting.md`, *Generated modules*). This module is the SHIM: it keeps the Python surface the
 callers use (`Path` answers, `StoreBinding` with its snake_case fields, `PROJECT_STORE` a `Path`),
 converted at every crossing.
@@ -64,14 +64,12 @@ class StoreBinding:
                     one WOULD go; nothing is there and nothing was created.
 
     Measured 2026-08-22, and this is why the state is named here instead of being
-    re-derived at each call site: MCP server pid 34377 (cwd
-    /Users/kktest/Documents/Claude/Projects/trader-platform) walks past a project
-    with no store of its own and binds to ~/.bantamkit/memory — created
-    2026-08-10 22:15, 0 files in facts/, no index.md. Its `memory_recall` binds
+    re-derived at each call site: an MCP server started in a project with no store of
+    its own walks past it and binds to ~/.bantamkit/memory — created 2026-08-10,
+    0 files in facts/, no index.md. Its `memory_recall` binds
     successfully and returns the empty list a 64-fact store returns for a question
     nothing matches. The same thing fires inside this repo's own linked worktrees:
-    a worktree has no `.bantamkit/` of its own, so
-    /Users/kktest/Documents/Claude/Projects/bantamkit-membind resolves to that same
+    a worktree has no `.bantamkit/` of its own, so it resolves to that same
     empty home store while the canonical checkout resolves to its 64 facts. A
     caller that only gets a path cannot tell those apart without re-running the
     walk itself and hoping it reproduced it; `path` plus `state` is that answer.

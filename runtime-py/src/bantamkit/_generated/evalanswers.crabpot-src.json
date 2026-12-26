@@ -1,0 +1,17 @@
+{"crabpot_function_sources":1,"source_sha256":"afe42add546918c3fbf6aa45e36a8538dd8f7aaeafff48e5c63bce4fbb3cfa82","functions":[
+{"qualname":"UncheckedAnswerError","line":76,"text":null},
+{"qualname":"UnaskedAnswerError","line":83,"text":null},
+{"qualname":"_items","line":90,"text":null,"name":"items","length":1},
+{"qualname":"_sorted","line":94,"text":null,"name":"sorted","length":1},
+{"qualname":"_entries_of","line":100,"text":null,"name":"entriesOf","length":1},
+{"qualname":"_declared_of","line":104,"text":null,"name":"declaredOf","length":1},
+{"qualname":"_answers_of","line":109,"text":null,"name":"answersOf","length":1},
+{"qualname":"answer_claims","line":142,"text":null,"name":"answerClaims","length":2},
+{"qualname":"check_keyed_expected","line":173,"text":null,"name":"checkKeyedExpected","length":3},
+{"qualname":"check_unkeyed_expected","line":190,"text":null,"name":"checkUnkeyedExpected","length":3},
+{"qualname":"check_expected_against_corpus","line":232,"text":null,"name":"checkExpectedAgainstCorpus","length":2},
+{"qualname":"RowIdentity","line":259,"text":null},
+{"qualname":"row_identity_patterns","line":286,"text":null,"name":"rowIdentityPatterns","length":1},
+{"qualname":"check_question_against_prompt","line":352,"text":null,"name":"checkQuestionAgainstPrompt","length":2},
+{"qualname":"check_question_floor","line":401,"text":null,"name":"checkQuestionFloor","length":6}
+]}

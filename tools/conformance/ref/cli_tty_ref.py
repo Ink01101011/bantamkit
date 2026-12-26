@@ -76,7 +76,7 @@ def emit(payload: dict[str, object]) -> None:
 
 
 def main() -> None:
-    payload = json.load(sys.stdin)
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     side = str(payload.get("side", "py"))
     argv = [str(a) for a in payload.get("argv", [])]
     cwd = payload.get("cwd") or str(REPO_ROOT)

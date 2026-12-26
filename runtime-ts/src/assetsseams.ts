@@ -2,7 +2,7 @@
  * The seam of `assets.ts` (#316 G11, J103-D3): where THIS runtime's own installed package keeps its
  * asset pack, cut out so that `assets.ts` can be compiled to Python (`_generated/assets.py`).
  * This file is NOT compiled: each export is an `[[adapter]]` row in
- * `tools/ts2py-bantamkit/ts2py.toml` whose Python half answers for the Python package.
+ * `tools/crabpot-bantamkit/crabpot.toml` whose Python half answers for the Python package.
  *
  * FORCED (each registry installs its own package): the npm package is `<pkg>/dist/assets.js` with
  * its pack at `<pkg>/assets/`, and in a checkout `<repo>/runtime-ts/dist/`, two levels under the

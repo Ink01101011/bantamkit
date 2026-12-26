@@ -345,19 +345,14 @@ test('the EMITTER builds LF text; the WRITER is what translates it', () => {
   // The emitter's half never moves: `index_text`, the index budget and both digests are
   // computed on this string, exactly as the reference computes them on its own LF string.
   assert.ok(!formatFact(fact({ body: 'a\nb' })).includes('\r'));
-  // The writer's half is where `newline=None` lives, and it is CPython's rule rather than
-  // this port's. N2 ruled the port would write LF everywhere; run 32646521489 measured what
-  // that ruling cost — 83 of 132 Windows conformance failures, one byte per line, in files
-  // the Python server and this one both write into the SAME store on the SAME machine.
-  // Reversed. `toCrlf` is the translation, and it is the platform gate in `pyNewlineOut`
-  // that decides whether it runs, so both halves have a node that can fail here.
+  // The writer's half: LF on every platform (J105-PT76, `lineendings.test.mjs`). `toCrlf` stays as
+  // CPython's text-mode translation, which the codec suite holds beside CPython's own.
   assert.equal(pyfs.toCrlf('a\nb\n'), 'a\r\nb\r\n');
   // Including the `\n` of a CRLF that was already in the string: `TextIOWrapper` translates
   // the LF it finds and does not look at what precedes it, so CPython emits `\r\r\n`.
   assert.equal(pyfs.toCrlf('a\r\nb'), 'a\r\r\nb');
   assert.equal(pyfs.toCrlf('a\rb'), 'a\rb');
-  assert.equal(pyfs.PY_LINESEP, process.platform === 'win32' ? '\r\n' : '\n');
-  assert.equal(pyfs.pyNewlineOut('a\nb'), process.platform === 'win32' ? 'a\r\nb' : 'a\nb');
+  assert.equal(pyfs.pyNewlineOut('a\nb'), 'a\nb');
   // And what actually reaches the disk is the writer's answer, not the emitter's.
   const bed = mkdtempSync(join(tmpdir(), 'bk-linesep-'));
   try {
@@ -454,7 +449,8 @@ test('#176: formatFact accepts parseFactText\'s {meta, body}', async () => {
 
 // #176: `validate()` handed a plain JS value names the JS type it got and how to convert it.
 test('#176: validate on a plain object names the real type, never "got undefined"', async () => {
-  const { validate, fromJs } = await import('../dist/index.js');
+  const { validate } = await import('../dist/pyjsonschema.js');
+  const { fromJs } = await import('../dist/pyjson.js');
   const say = (where, got) =>
     `jsonschema seam: ${where} must be a PyValue — convert a plain JS value with fromJs() — got ${got}`;
   assert.throws(() => validate({ a: 1 }, { type: 'object' }), { message: say('the instance', 'a plain JS object') });
@@ -462,4 +458,30 @@ test('#176: validate on a plain object names the real type, never "got undefined
   assert.throws(() => validate(fromJs(1), [1]), { message: say('the schema', 'a JS array') });
   assert.throws(() => validate(fromJs(1), 'x'), { message: say('the schema', 'a JS string') });
   assert.equal(validate(fromJs({ a: 1 }), fromJs({ type: 'object' })), null);
+});
+
+test('a frontmatter over the limit, or nested past the depth, is neither read nor written', () => {
+  const read = (more) => parseFactText(`---\nname: n\n${more}---\n\nb\n`);
+  const comment = (size) => `#${'c'.repeat(size - 'name: n\n'.length - 2)}\n`;
+  assert.equal(read(comment(32768)).meta.name, 'n');
+  assert.throws(() => read(comment(32769)), { message: 'the frontmatter has 32769 characters, and at most 32768 are read' });
+  const list = (deep) => `k:\n${'- '.repeat(deep)}a\n`;
+  let held = read(list(64)).meta.k;
+  for (let i = 0; i < 64; i += 1) held = held[0];
+  assert.equal(held, 'a');
+  assert.throws(() => read(list(65)), { message: 'a list or mapping more than 64 levels deep is not read' });
+
+  assert.throws(() => formatFact(fact({ links: ['x'.repeat(33000)] })), { message: /^cannot emit a frontmatter of \d+ characters: at most 32768 are read back$/ });
+  assert.throws(() => formatFact(fact({ body: 'b'.repeat(1048576) })), { message: /^cannot write a fact of \d+ characters: at most 1048576 are read back$/ });
+  let deep = 'a';
+  for (let i = 0; i < 64; i += 1) deep = [deep];
+  assert.deepEqual(parseFactText(formatFact(fact({ extra: [['k', deep]] }))).meta.k, deep);
+  assert.throws(() => formatFact(fact({ extra: [['k', [deep]]] })), { message: 'cannot emit k: lists and mappings more than 64 levels deep do not read back' });
+});
+
+test('blanks are stripped from the ends alone, however many stand inside', () => {
+  const inside = `a${' '.repeat(1_000_000)}b`;
+  assert.equal(pyStrip(`\u3000\x1c ${inside}\x85\n`), inside);
+  assert.equal(pyStrip(' \t'), '');
+  assert.equal(pyStrip('\ufeffa'), '\ufeffa');
 });

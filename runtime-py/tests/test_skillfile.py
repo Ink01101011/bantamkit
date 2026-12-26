@@ -7,6 +7,7 @@ conformance suite `skill-file` compares the two runtimes' answers.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -309,6 +310,59 @@ def test_write_dir_atomic_leaves_nothing_after_a_failure(tmp_path, monkeypatch, 
 
 
 # ------------------------------------------------- replace, history, undo
+
+
+def test_a_replace_that_cannot_be_undone_keeps_the_old_skill_and_its_backup(tmp_path, monkeypatch):
+    """#316 J105-PT112: both errors are said, the first one first."""
+    target, backups = tmp_path / "a-b", tmp_path / "backups"
+    sf.write_dir_atomic(target, FILES)
+    real, calls = sf._rename, []
+
+    def rename(src, dst):
+        calls.append(src)
+        if len(calls) > 2:
+            raise OSError(errno.ENOSPC if len(calls) == 3 else errno.EACCES, "injected")
+        real(src, dst)
+
+    with monkeypatch.context() as patch, pytest.raises(sf.SkillFileError) as error:
+        patch.setattr(sf, "_rename", rename)
+        sf.replace_dir_atomic(target, {"SKILL.md": b"new"}, backups, NOW)
+    [old] = tmp_path.glob("a-b.old-*")
+    assert str(error.value) == (
+        f"ENOSPC; a-b is no longer at {target}, its files are in {old / 'a-b'}: EACCES"
+    )
+    assert (old / "a-b" / "SKILL.md").read_bytes() == FILES["SKILL.md"]
+    assert not target.exists()
+    assert sf.undo(backups, "a-b", target).startswith("restored a-b from its backup of ")
+    assert (target / "SKILL.md").read_bytes() == FILES["SKILL.md"]
+
+
+def test_a_state_write_removes_the_temps_of_dead_writers_and_nothing_else(tmp_path):
+    """#316 J105-PT112."""
+    folder = tmp_path / ".bantamkit"
+    dead = 2_000_000_000  # larger than any system's highest pid
+    gone = [f"skills-state.json.tmp-{dead}-1", f"skills-state.json.tmp-{dead}-23"]
+    kept = [
+        f"skills-state.json.tmp-{os.getpid()}-999999",
+        f"skills-state.json.tmp-{dead}",
+        f"skills-state.json.tmp-{dead}-1.txt",
+        f"other.json.tmp-{dead}-1",
+    ]
+
+    def plant(names):
+        for name in names:
+            (folder / name).write_bytes(b"partial")
+            os.utime(folder / name, (1, 1))
+
+    sf.write_state(tmp_path, {"skills": {}})
+    plant(gone + kept)
+    (folder / f"skills-state.json.tmp-{dead}-7").write_bytes(b"too young")
+    sf.write_state(tmp_path, {"skills": {}})
+    left = sorted([*kept, "skills-state.json", f"skills-state.json.tmp-{dead}-7"])
+    assert sorted(os.listdir(folder)) == left
+    plant(gone)
+    sf.update_state(tmp_path, lambda state: state["skills"].update(a={}))
+    assert sorted(os.listdir(folder)) == left
 
 
 def test_undo_after_install_removes(tmp_path):

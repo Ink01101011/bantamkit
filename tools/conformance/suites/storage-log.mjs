@@ -20,9 +20,10 @@
  * and a segment past a numbering gap; a fold whose boundary row has `ts == older_than`, a
  * row whose `ts` is a number and a row with none.
  *
- * THE RULING. `.gz` bytes are zlib's: CPython's `gzip.compress` writes XFL 2 / OS 255 at
- * level 9, Node's `gzipSync` XFL 0 / OS 3 at level 6, and the deflate streams differ. One
- * `ruling:` case pins that the raw bytes of a segment DIFFER; every `gz` op beside it
+ * THE RULING. R4-gzip (owner, 2026-12-11: "NEVER FIX: zlib builds differ. The decompressed
+ * content is the answer and is gated"). `.gz` bytes are zlib's: CPython's `gzip.compress` writes
+ * XFL 2 / OS 255 at level 9, Node's `gzipSync` XFL 0 / OS 3 at level 6, and the deflate streams
+ * differ. One `ruling:` case pins that the raw bytes of a segment DIFFER; every `gz` op beside it
  * compares the decompressed bytes and is NOT ruled.
  *
  * THE LITERALS. A change applied to both sides (both escaping non-ASCII, say) leaves every
@@ -686,11 +687,13 @@ export async function run(ctx) {
   const rawIdx = all.findIndex((s) => s.label.startsWith('raw gz:'));
   const rawOp = all[rawIdx].ops.findIndex((op) => op.op === 'gzraw');
   cases.push({
-    name: 'ruling: a rotated segment\'s raw .gz bytes are each zlib\'s own (decompressed bytes compared beside it)',
+    name: 'ruling: R4-gzip, a rotated segment\'s raw .gz bytes are each zlib\'s own (decompressed bytes compared beside it)',
     kind: 'bytes',
     expected: decodeOrMarker(py.beds[rawIdx][rawOp]),
     actual: decodeOrMarker(nd.beds[rawIdx][rawOp]),
     ruling:
+      'R4-gzip (owner, 2026-12-11): the gzip bytes of a rotated segment are never made equal, because zlib builds differ; ' +
+      'the decompressed content is the answer and is gated. ' +
       "CPython's gzip.compress writes XFL 2 / OS 255 at level 9 and Node's zlib.gzipSync XFL 0 / OS 3 at level 6, " +
       'so the deflate streams differ; the decompressed bytes are compared as a non-ruled case beside this one ' +
       '(docs/porting.md divergence table)',

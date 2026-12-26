@@ -1,7 +1,7 @@
 """Retrieval for recall (#199): script-aware tokens, BM25F, the gate and the ranker.
 
 **Generated, not hand-written (#316 G3, J89-3).** Every rule is `bantamkit/_generated/retrieval.py`,
-compiled from `runtime-ts/src/memory/retrieval.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/memory/retrieval.ts` by crabpot (`docs/porting.md`, *Generated
 modules*; do not edit it, regenerate it), so the two runtimes run one source and
 `tools/conformance/suites/recall-retrieval.mjs` compares them. CPython's own float and text rules
 (`round(x, 9)`, `math.log`, `math.log1p`, NFKC + `lower`, the word-character test) reach the
@@ -18,7 +18,7 @@ This module keeps the public surface the hand-written one had (shim conveniences
   a dict whose writes reach the generated `Map`.
 - `GATE_FLOOR`, `GATE_RATIO`, `W_TYPE_OTHER`, `W_FRESH_DEMOTE`, `W_USAGE`, `W_CONTEXT`, `W_FLOOR`
   and `QUERY_WEIGHT` set here (by `tune.py`, the eval, a test's `monkeypatch`) are set on the
-  generated module, which reads them at call time.
+  generated module, which reads them at call time (`W_CONTEXT` through its `set_context_weight`).
 - `_nospace(cp)` and `_wordchar(ch)` (the skill miner's) are the generated `nospace` and the
   `pyWordchar` adapter.
 """
@@ -31,9 +31,50 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Protocol
 
+from crabpot_runtime import _JS_UNDEFINED, _JsMap
+
 from bantamkit._generated import retrieval as _generated
-from bantamkit._generated._ts2py_adapters import py_wordchar as _py_wordchar
-from bantamkit._generated._ts2py_runtime import _JS_UNDEFINED, _JsMap
+from bantamkit._generated._crabpot_adapters import py_wordchar as _py_wordchar
+
+__all__ = [
+    "BM25F",
+    "BM25_B",
+    "BM25_K1",
+    "Bm25fScorer",
+    "Candidate",
+    "Columns",
+    "Doc",
+    "FIELD_BOOST",
+    "GATE_FLOOR",
+    "GATE_RATIO",
+    "QUERY_WEIGHT",
+    "QueryScorer",
+    "SCORE_ROUND",
+    "STALE_WORDS",
+    "Scorer",
+    "W_CONTEXT",
+    "W_FLOOR",
+    "W_FRESH_DEMOTE",
+    "W_TYPE",
+    "W_TYPE_OTHER",
+    "W_USAGE",
+    "bm25_pooled",
+    "bm25_postings",
+    "bm25_rows",
+    "bm25_scores",
+    "bm25_segments",
+    "doc_terms",
+    "gate",
+    "length_of",
+    "query_terms",
+    "rank",
+    "rank_columns",
+    "stale",
+    "strip_nospace",
+    "tokenize_v2",
+    "weight",
+    "weight_of",
+]
 
 BM25_K1 = float(_generated.BM25_K1)
 BM25_B = float(_generated.BM25_B)
@@ -61,7 +102,6 @@ _FORWARD = frozenset(
         "W_TYPE_OTHER",
         "W_FRESH_DEMOTE",
         "W_USAGE",
-        "W_CONTEXT",
         "W_FLOOR",
         "QUERY_WEIGHT",
     }
@@ -111,7 +151,9 @@ W_TYPE: dict[str, float] = _WeightTable((k, float(v)) for k, v in _generated.W_T
 
 class _Module(types.ModuleType):
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in _FORWARD:
+        if name == "W_CONTEXT":
+            _generated.set_context_weight(float(value))
+        elif name in _FORWARD:
             setattr(_generated, name, float(value))
         elif name == "W_TYPE":
             value = _WeightTable(value)

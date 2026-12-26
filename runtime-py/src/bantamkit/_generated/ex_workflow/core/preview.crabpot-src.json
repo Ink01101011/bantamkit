@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"94461c1e2f1246c2d6ee35af80206d95a6a1e3265fe5024ed47b3d743290393a","functions":[
+{"qualname":"_open_items","line":50,"text":null,"name":"openItems","length":1},
+{"qualname":"_layers","line":54,"text":null,"name":"layers","length":2},
+{"qualname":"preview","line":98,"text":null,"name":"preview","length":2}
+]}

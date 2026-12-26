@@ -4,8 +4,8 @@
  *
  * `findRepo` walks up from a directory for `.git`: a directory, or a file `gitdir: <path>` (a
  * linked worktree or a submodule). `relPath` makes a path repo-relative with `/` separators on
- * every OS, or `null` outside the toplevel. `git` is the one way this package runs git: argv,
- * no shell, `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`, no terminal prompt, `core.quotepath=off`, a
+ * every OS, or `null` outside the toplevel. `git` is the one way the hooks run git: argv, no
+ * shell, what `gitStart` makes for the folder (`gitsafe.ts`), `core.quotepath=off`, a
  * `GIT_TIMEOUT_MS` bound, and `null` for every failure. `gitOnPath` answers whether a `git` on
  * PATH can actually run: a stat walk finds it, then `git --version` runs it once and the answer
  * is kept on disk for `GIT_PROBE_TTL_S` (the PostToolUse arm's 2 ms budget cannot pay a spawn
@@ -36,11 +36,13 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { findProgram, gitStart, gitProgram, PATHEXT_DEFAULT, programEnv } from '../gitsafe.js';
 import { pyStrip } from '../pysem.js';
+import { readRegular } from '../regularfile.js';
 import { writeOver } from '../storage/logsegment.js';
 
 export const GIT_TIMEOUT_MS = 2000;
-export const GIT_PATHEXT_DEFAULT = '.COM;.EXE;.BAT;.CMD'; // Windows' own default when PATHEXT is unset
+export const GIT_PATHEXT_DEFAULT = PATHEXT_DEFAULT;
 export const GIT_PROBE_TTL_S = 600; // how long a `git --version` answer kept on disk stays good
 export const GIT_PROBE_FILE = 'git-probe.json';
 // Q13: how long a probe that timed out is kept (memory and disk). A minute bounds a hanging git to
@@ -51,11 +53,6 @@ export const GIT_PROBE_TIMEOUT_TTL_S = 60;
 export const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 // `path.sep` is `\\` exactly where `process.platform` is `win32` (Node picks `path.win32` there).
 const IS_WIN = path.sep === '\\';
-// `fs.constants.X_OK` (1 on every POSIX, as `access(2)` defines it), spelled out: ts2py reads no `fs.constants`.
-const X_OK = 1;
-// A no-shell spawn runs only these on Windows: a `git.cmd` / `git.bat` needs `cmd.exe` (#208).
-const WIN_SPAWNABLE = ['.exe', '.com'];
-const GIT_ENV = { GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' };
 
 export interface Repo {
   /** realpath of the toplevel */
@@ -103,43 +100,6 @@ function kind(p: string): 'dir' | 'file' | '' {
 
 const GIT_FOUND = new Map<string, boolean>();
 
-/**
- * `<d>/<n>` with the PATH entry `d` exactly as written: never normalized (#208 N1). Port of
- * `_entry_join`. One separator (this OS's) goes between them unless `d` already ends with one
- * (`/` on POSIX, `/` or `\` on Windows). `/usr//bin`, `./bin` and `a/../bin` are kept as
- * spelled, which is what the kernel resolves when it runs the path, and the candidate string
- * (so the `git-probe.json` key) is the same in both runtimes: `path.join` normalized here and
- * Python's `os.path.join` did not, so the two wrote different keys for one git.
- */
-function entryJoin(d: string, n: string): string {
-  const ends = IS_WIN ? ['/', '\\'] : ['/'];
-  return ends.some((e) => d.endsWith(e)) ? d + n : d + path.sep + n;
-}
-
-/** The first `git` the stat walk finds on `pth`, or null. Port of `_git_candidate`. */
-function gitCandidate(pth: string, ext: string, win: boolean): string | null {
-  const names = win
-    ? (ext || GIT_PATHEXT_DEFAULT)
-        .split(';')
-        .filter((e) => e && WIN_SPAWNABLE.includes(e.toLowerCase()))
-        .map((e) => `git${e}`)
-    : ['git'];
-  for (const d of pth.split(win ? ';' : ':')) {
-    if (!d) continue;
-    for (const n of names) {
-      const c = entryJoin(d, n);
-      try {
-        if (!fs.statSync(c).isFile()) continue;
-        if (!win) fs.accessSync(c, X_OK);
-        return c;
-      } catch {
-        continue;
-      }
-    }
-  }
-  return null;
-}
-
 function probeKey(cand: string): string | null {
   try {
     const st = fs.statSync(cand, { bigint: true });
@@ -178,7 +138,7 @@ function probeCached(stateDir: string, key: string): boolean | 'timeout' | null 
  */
 function gitRuns(cand: string): boolean | 'timeout' | null {
   try {
-    const r = spawnSync(cand, ['--version'], { env: { ...process.env, ...GIT_ENV }, timeout: GIT_TIMEOUT_MS, windowsHide: true, stdio: 'ignore' });
+    const r = spawnSync(cand, ['--version'], { env: programEnv(), timeout: GIT_TIMEOUT_MS, windowsHide: true, stdio: 'ignore' });
     if (r.error) return (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? 'timeout' : null;
     if (r.signal || r.status === null) return null;
     return r.status === 0;
@@ -202,7 +162,7 @@ const GIT_TIMED_OUT = new Map<string, number>();
 
 /**
  * Whether a `git` on PATH can run: found by a stat walk, then run once (#200 B2, #208). Port of
- * `git_on_path`. `gitCandidate` finds the first `git` (POSIX `<dir>/git`, a regular file this
+ * `git_on_path`. `findProgram` finds the first `git` on an absolute entry (POSIX `<dir>/git`, a regular file this
  * user may execute; Windows `<dir>/git<ext>` per `PATHEXT` extension, `GIT_PATHEXT_DEFAULT` when
  * unset or empty, `.exe`/`.com` only: a no-shell spawn cannot run a `git.cmd`); none is false
  * with no spawn. The candidate runs as `<candidate> --version` and must exit 0 within
@@ -225,7 +185,7 @@ export function gitOnPath(p: string | null = null, pathext: string | null = null
   if (hit !== undefined) return hit;
   const late = GIT_TIMED_OUT.get(key);
   if (late !== undefined && Math.abs(Date.now() - late) / 1000 < GIT_PROBE_TIMEOUT_TTL_S) return false;
-  const cand = gitCandidate(pth, ext, win);
+  const cand = findProgram('git', pth, ext, win);
   let found: boolean;
   if (cand === null || win !== real) {
     found = cand !== null;
@@ -302,10 +262,13 @@ export function relPath(repo: Repo, p: string): string | null {
 }
 
 export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
+  const program = gitProgram();
+  const start = program === null ? null : gitStart(repo.top);
+  if (program === null || start === null) return null;
   try {
-    const r = spawnSync('git', ['-c', 'core.quotepath=off', ...args], {
+    const r = spawnSync(program, [...start.args, '-c', 'core.quotepath=off', ...args], {
       cwd: repo.top,
-      env: { ...process.env, ...GIT_ENV },
+      env: start.env,
       timeout: timeoutMs,
       windowsHide: true,
       encoding: 'buffer',
@@ -321,13 +284,21 @@ export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_
 // ------------------------------------------------------- T200-2: files, renames, head print
 
 /**
- * `path.join(base, ...parts)`, one part at a time (ts2py lowers no spread argument): `path.join`
+ * `path.join(base, ...parts)`, one part at a time (crabpot lowers no spread argument): `path.join`
  * normalizes, and normalizing is idempotent, so the answer is the same string.
  */
 export function joinParts(base: string, parts: readonly string[]): string {
   let out = path.join(base);
   for (const part of parts) out = path.join(out, part);
   return out;
+}
+
+/**
+ * `git status --porcelain=v1 -z -uall`; `null` when git fails. A submodule is listed when its commit
+ * moved, never for the state of its files: that would be a git under the submodule's configuration.
+ */
+export function workStatus(repo: Repo): string | null {
+  return git(repo, ['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=dirty']);
 }
 
 /** The tracked files, repo-relative (`git ls-files -z`); `null` when git fails. */
@@ -341,9 +312,11 @@ export function lsFiles(repo: Repo): string[] | null {
  * are left as hops for `resolveRef`. The `i + 2 < f.length` guard is strict on purpose: a cut
  * last record (git killed by the timeout) is skipped, never read past the end. `null` when git
  * fails, which includes a repo with no commit yet. A `Map`, so a path named `__proto__` is a key.
+ * A clone that left file contents out cannot compare them: it answers the renames of equal files.
  */
 export function renames(repo: Repo): Map<string, string> | null {
-  const out = git(repo, ['log', '--format=', '--name-status', '-M', '-z', '--diff-filter=R', 'HEAD']);
+  const ask = (how: string): string | null => git(repo, ['log', '--format=', '--name-status', how, '-z', '--diff-filter=R', 'HEAD']);
+  const out = ask('-M') ?? ask('-M100%');
   if (out === null) return null;
   const f = out.split('\0').filter((x) => x !== '');
   const map = new Map<string, string>();
@@ -377,7 +350,7 @@ export function headPrint(repo: Repo): string {
   };
   const read = (p: string): string => {
     try {
-      return pyStrip(fs.readFileSync(p).toString('utf8'));
+      return pyStrip(readRegular(p).toString('utf8'));
     } catch {
       return '-';
     }

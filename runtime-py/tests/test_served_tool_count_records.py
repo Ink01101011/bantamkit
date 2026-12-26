@@ -150,7 +150,8 @@ WORDS = {
     "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
     "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
     "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
-    "nineteen": 19, "twenty": 20,
+    "nineteen": 19, "twenty": 20, "twenty-one": 21, "twenty-two": 22,
+    "twenty-three": 23, "twenty-four": 24,
 }
 
 #: The spelled numbers, as ONE regex alternation built from `WORDS` rather than typed out.
@@ -507,17 +508,17 @@ def test_claim_still_matches_every_previously_caught_shape() -> None:
     adjacent-verb forms the widening must not lose.
     """
     still_good = [
-        "bantamkit serves 16 tools",
-        "serving 16 tools, 3 prompts, 2 resource templates",  # AMENDED job73 C12: 2 -> 3 prompts
-        "the servers served 16 tools",
-        "both launchers answer with sixteen tools",  # adjacent, no token in between
-        "the CLI answered with sixteen tools",  # adjacent, past tense
-        "registers sixteen tools",
-        "registered sixteen tools",
-        "the surface is still exactly sixteen tools",
-        "serves the same sixteen tools",
-        "one of the sixteen served tools",
-        "the sixteen-tool surface",
+        "bantamkit serves 22 tools",
+        "serving 22 tools, 3 prompts, 2 resource templates",  # AMENDED job73 C12: 2 -> 3 prompts
+        "the servers served 22 tools",
+        "both launchers answer with twenty-two tools",  # adjacent, no token in between
+        "the CLI answered with twenty-two tools",  # adjacent, past tense
+        "registers twenty-two tools",
+        "registered twenty-two tools",
+        "the surface is still exactly twenty-two tools",
+        "serves the same twenty-two tools",
+        "one of the twenty-two served tools",
+        "the twenty-two-tool surface",
     ]
     for line in still_good:
         assert CLAIM.search(line) is not None, f"widening lost a previously-matched shape: {line!r}"
@@ -579,7 +580,7 @@ def test_claim_sees_the_three_verbless_shapes_334_names() -> None:
     """#334 (the #316 G3 review): three live records stated the served count in a shape with no
     serving verb, so this gate could not see them at all — `docs/mcp.md`'s "Sixteen tools, listed
     here in the order both servers answer", the README docs index's link text "[the sixteen
-    tools](#-what-it-serves)" and the README table's "16 tools, three prompts, two resource
+    tools](#-what-it-serves)" and the README table's 16 tools with "three prompts, two resource
     templates". Each would have outlived a seventeenth tool unseen.
 
     The fixtures below are the issue's own quotes, written when the surface was smaller; they are

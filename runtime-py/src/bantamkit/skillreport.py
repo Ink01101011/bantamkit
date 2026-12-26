@@ -2,12 +2,12 @@
 
 **Generated, not hand-written (#316 G6, J94-9).** Every rule is
 `bantamkit/_generated/skillreport.py`, compiled from `runtime-ts/src/skillreport.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it); the
+crabpot (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it); the
 TypeScript is the documentation. This module is the SHIM: it keeps the Python surface the
 hand-written module had, converted at every crossing (paths taken as `str` or `os.PathLike`,
 `state_path` a `Path`, `own_roots` a list of tuples, `skillaudit`'s scanned skills and a
 `skillhost.Gathered` handed over as the generated ones, whole JS numbers as `int`). The gather
-goes through `select_adapter` here, which a test patches (the `skillreportDeps` adapter row).
+goes through `select_adapter` here, which a test patches (`run_live` hands it in).
 
 `skillhost` gathers, `skillaudit` measures, this decides what to say and what to propose.
 K2: it REPORTS and PROPOSES a `settings.json` diff; it never edits the file — nothing in this
@@ -72,12 +72,38 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from bantamkit import skillaudit  # noqa: F401 - the hand-written module's surface
+from crabpot_runtime import _JsError, _JsMap
+
 from bantamkit import skillhost as _sh
 from bantamkit._generated import skillreport as _g
-from bantamkit._generated._ts2py_runtime import _JsError, _JsMap
-from bantamkit.skillhost import HOST_NONE, USAGE_DAYS, Gathered, select_adapter  # noqa: F401
-from bantamkit.storage.retention import parse_now  # noqa: F401
+from bantamkit.skillhost import Gathered, select_adapter  # noqa: F401 - a test reaches it
+
+__all__ = [
+    "COMMAND",
+    "GATHER_FAILED",
+    "GENERATED_KEY",
+    "LINE_MAX_BYTES",
+    "NOT_APPLIED",
+    "NO_ROOTS",
+    "OWN_PROJECT",
+    "OWN_USER",
+    "SKILL_AUDIT_PROMPT_TAIL",
+    "STATE_NAME",
+    "STATE_VERSION",
+    "build_record",
+    "daily",
+    "own_roots",
+    "propose",
+    "read_state",
+    "render_line",
+    "render_report",
+    "run_live",
+    "session_line",
+    "state_path",
+    "status_line",
+    "surface_key",
+    "surfaceable",
+]
 
 STATE_NAME = _g.STATE_NAME
 STATE_VERSION = _g.STATE_VERSION
@@ -93,9 +119,6 @@ _HOST_LOCAL = ("project", "user")
 
 #: The `skill_audit` MCP prompt (#205 Task 6). A PERSON's command (`/mcp__bantamkit__skill_audit`
 #: in Claude Code); both servers serve these bytes.
-SKILL_AUDIT_NAME = _g.SKILL_AUDIT_NAME
-SKILL_AUDIT_PROMPT_TITLE = _g.SKILL_AUDIT_PROMPT_TITLE
-SKILL_AUDIT_PROMPT_DESCRIPTION = _g.SKILL_AUDIT_PROMPT_DESCRIPTION
 SKILL_AUDIT_PROMPT_TAIL = _g.SKILL_AUDIT_PROMPT_TAIL
 
 LINE_MAX_BYTES = _g.LINE_MAX_BYTES
@@ -173,9 +196,9 @@ class _Adapter:
         return _gathered_in(_thrown(self._adapter.gather, home, cwd, now_ms))
 
 
-def _select_seam(home: str) -> Any:
-    """`skillreportDeps.selectAdapter` (the adapter row): the generated host adapter unless a
-    caller replaced this module's `select_adapter`."""
+def _select_seam(home: str, *_: Any) -> Any:
+    """What `run_live` selects the usage adapter with: the generated host adapter unless a caller
+    replaced this module's `select_adapter`."""
     fn: Callable[[Any], Any] = globals()["select_adapter"]
     if fn is _sh.select_adapter:
         return _sh._g.select_adapter(home)
@@ -211,7 +234,7 @@ def build_record(g: Gathered, now: str, own: list[tuple[str, str]] | None = None
 
 def run_live(home: Path | str, cwd: str | None, now: str) -> dict[str, Any]:
     """Gather and audit now. Never raises: a failure is the error record (spec, "Gather fails")."""
-    return _py(_g.run_live(_path(home), _path(cwd), now))
+    return _py(_g.run_live(_path(home), _path(cwd), now, _select_seam))
 
 
 def render_report(record: dict[str, Any]) -> str:

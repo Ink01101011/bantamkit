@@ -75,7 +75,7 @@ def call(fn: str, args: list):
             installed_version=lambda: "0.41.0",
         )
     if fn == "pair_key":
-        from bantamkit._generated import _ts2py_adapters as adapters
+        from bantamkit._generated import _crabpot_adapters as adapters
 
         return adapters.mr_pair_key(*args[0]) == adapters.mr_pair_key(*args[1])
     if fn == "window":

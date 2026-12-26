@@ -38,16 +38,18 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { cmpCodepoint } from './pysem.js';
+import { cmpCodepoint, pyRstripChars, pyStripChars } from './pysem.js';
+import { readRegular } from './regularfile.js';
 import { auditRoots, KIND_NEVER_INVOKED, scanRoots } from './skillaudit.js';
 import type { FindingDict, LabelledRoot, OmissionDict, ScannedSkill } from './skillaudit.js';
 import { parseSkill } from './skillfile.js';
-import { Gathered, HOST_NONE, USAGE_DAYS } from './skillhost.js';
-import { skillreportDeps } from './skillreportdeps.js';
+import { Gathered, HOST_NONE, selectAdapter, USAGE_DAYS } from './skillhost.js';
 import type { UsageSummary } from './skillhost.js';
 import { dumpIndex } from './storage/hotindex.js';
 import { exclusive } from './storage/lock.js';
 import { auditEnabled, parseNow } from './storage/retention.js';
+import { replaceFile } from './storage/tempfile.js';
+import { oneLine } from './textutil.js';
 
 export const STATE_NAME = 'skill-audit.json';
 export const STATE_VERSION = 1;
@@ -59,7 +61,7 @@ export const OWN_PROJECT = 'bantamkit-project';
 export const OWN_USER = 'bantamkit-user';
 export const GENERATED_KEY = 'bantamkit-generated-by';
 const HOST_LOCAL = ['project', 'user'];
-/** Keys read through a binding: `unreadable` and `count` are method names ts2py will not read as a value. */
+/** Keys read through a binding: `unreadable` and `count` are method names crabpot will not read as a value. */
 const UNREADABLE = 'unreadable';
 const COUNT = 'count';
 
@@ -73,8 +75,6 @@ export const SKILL_AUDIT_PROMPT_DESCRIPTION =
 export const SKILL_AUDIT_PROMPT_TAIL =
   'Show me this report as it stands. Do not edit settings.json yourself; if a change is ' +
   'proposed above, ask me before applying it.';
-
-export { skillreportDeps };
 
 export interface Proposal {
   plugin: string;
@@ -113,7 +113,6 @@ export interface ErrorRecord {
 export type SkillRecord = AuditRecord | ErrorRecord;
 
 const plural = (count: number, word: string): string => (count === 1 ? `${count} ${word}` : `${count} ${word}s`);
-const stripWs = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
 
 /**
  * The line of `file` that switches `plugin` on, and that line switched off: the first line
@@ -123,7 +122,7 @@ const stripWs = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
 function locate(file: string, plugin: string): [number | null, string | null, string | null] {
   let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readRegular(file));
   } catch {
     return [null, null, null];
   }
@@ -137,8 +136,8 @@ function locate(file: string, plugin: string): [number | null, string | null, st
       continue;
     }
     const colon = line.indexOf(':');
-    if (colon < 0 || stripWs(line.slice(0, colon)) !== `"${plugin}"`) continue;
-    if (stripWs(line.slice(colon + 1)).replace(/,+$/, '').replace(/[ \t]+$/, '') !== 'true') continue;
+    if (colon < 0 || pyStripChars(line.slice(0, colon), ' \t') !== `"${plugin}"`) continue;
+    if (pyRstripChars(pyRstripChars(pyStripChars(line.slice(colon + 1), ' \t'), ','), ' \t') !== 'true') continue;
     const at = line.lastIndexOf('true');
     return [i + 1, line, line.slice(0, at) + 'false' + line.slice(at + 4)];
   }
@@ -229,7 +228,7 @@ export function ownRoots(home: string, cwd: string | null): [string, string][] {
 /** Whether the `SKILL.md` at `file` carries a `bantamkit-generated-by` string; any failure is false. */
 function stamped(file: string): boolean {
   try {
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readRegular(file));
     const value = parseSkill(text).metadata[GENERATED_KEY];
     return typeof value === 'string' && value !== '';
   } catch {
@@ -308,11 +307,14 @@ export function buildRecord(g: Gathered, now: string, own: [string, string][] = 
   return record;
 }
 
-/** Gather and audit now. Never throws: a failure is the error record (spec, "Gather fails"). */
-export function runLive(home: string, cwd: string | null, now: string): SkillRecord {
+/**
+ * Gather and audit now. Never throws: a failure is the error record (spec, "Gather fails"). `select`
+ * picks the host's usage adapter; a test hands in one that fails.
+ */
+export function runLive(home: string, cwd: string | null, now: string, select: typeof selectAdapter = selectAdapter): SkillRecord {
   let host = HOST_NONE;
   try {
-    const adapter = skillreportDeps.selectAdapter(home);
+    const adapter = select(home);
     host = adapter.host;
     return buildRecord(adapter.gather(home, cwd, parseNow(now)), now, ownRoots(home, cwd));
   } catch {
@@ -359,7 +361,7 @@ function diffLines(record: AuditRecord): string[] {
 /** The report a person reads: the prompt's body, byte-identical across runtimes. */
 export function renderReport(record: SkillRecord): string {
   if ('error' in record) {
-    return `skill audit — could not run: ${record.error}. The \`skill_audit\` tool still audits any directory you name as \`root\`.`;
+    return `skill audit — could not run: ${oneLine(record.error)}. The \`skill_audit\` tool still audits any directory you name as \`root\`.`;
   }
   // The severities counted without a `Map` (J94-9P): a `Map` key is SameValueZero, which is `===`
   // for a string, and only these three keys are read back. Each severity is read once. The loop
@@ -431,7 +433,7 @@ export function renderReport(record: SkillRecord): string {
     lines.push('omissions: ' + record.omissions.map((o) => `${o.subject} ${o[COUNT]} (${o.size} bytes)`).join('; '));
   }
   lines.push(...diffLines(record));
-  return lines.join('\n');
+  return lines.map((line) => oneLine(line)).join('\n');
 }
 
 // ------------------------------------------------------------------------- the daily run
@@ -498,9 +500,7 @@ export function surfaceKey(finding: FindingDict | Record<string, unknown>): stri
 }
 
 function writeRecord(p: string, record: SkillRecord): void {
-  const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${dumpIndex(record)}\n`, 'utf8');
-  fs.renameSync(tmp, p);
+  replaceFile(p, `${dumpIndex(record)}\n`);
 }
 
 /** The once-a-day run the Retention child makes (K1). Silent; never throws. */
@@ -544,7 +544,7 @@ export function statusLine(home: string): string {
     } catch {
       exists = false;
     }
-    if (!exists) return `skill audit: ${prefix}never ran; usage adapter ${skillreportDeps.selectAdapter(home).host}`;
+    if (!exists) return `skill audit: ${prefix}never ran; usage adapter ${selectAdapter(home).host}`;
     const record = readState(home);
     if (record === null) return unreadable;
     if ('error' in record) return `skill audit: ${prefix}last ran ${record.ts}; no report — ${record.error}`;
@@ -649,7 +649,7 @@ export function renderLine(items: string[]): string {
     body = body ? `${body}; +${items.length - i} more` : clip(it, room - bytes(more)) + more;
     break;
   }
-  return head + body + TAIL;
+  return oneLine(head + body + TAIL);
 }
 
 /**

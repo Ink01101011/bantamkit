@@ -186,9 +186,8 @@ const SPECS = [
       writeFileSync(join(h, '.bantamkit', 'touch', `${sha16(join(r, 'Proj'))}.jsonl`), '{"ts":"2026-01-01T00:00:00Z","session":"s1","seq":1,"op":"edit","path":"Src/\\udc80.ts"}\n');
     },
     stdin: (r) => J({ hook_event_name: 'SessionStart', session_id: 's2', transcript_path: '', cwd: join(r, 'Proj'), source: 'startup' }),
-    // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock;
-    // `updateProbe` is ruled different (docs/porting.md: Python `node-only`, Node `fresh`).
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)'),
   },
   // F1 (owner ruling 2026-12-05, landed in J95-F): a cwd or a file path holding a NUL answers the
   // repository above it, as Node: an Edit of `Src/a\u0000b.ts` records that row on both (v0.40.0's
@@ -235,7 +234,7 @@ const SPECS = [
       writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
     },
     stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'Proj', 'a\u0000b')) }),
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>'),
   })),
   // J95-X (F1 as ruled, review finding A): a cwd holding a lone surrogate, high (U+D800, no
   // encoding takes it) or low (U+DC80, a POSIX surrogateescape byte), on every event that reads
@@ -268,7 +267,7 @@ const SPECS = [
     },
     stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(cwdOf(r), r) }),
     mask: (text) => {
-      const t = text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"')
+      const t = text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>')
         .replace(/\\"sig\\":\\"[0-9.]+\|/g, '\\"sig\\":\\"<MTIME>|').replace(/\\"at\\":\\"[^\\"]*\\"/g, '<AT>')
         .replace(/"ms\\": \d+/g, '"ms\\": <MS>').replace(/\\"ts\\":\\"[^\\"]*\\"/g, '<TS>');
       return t.replace(/\\"fingerprint\\":\\"[0-9a-f]{64}\\"/g, '<FINGERPRINT>');
@@ -293,7 +292,7 @@ const SPECS = [
       writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
     },
     stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'loop', 'x')) }),
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"')
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>')
       .replace(/"ms\\": \d+/g, '"ms\\": <MS>').replace(/\\"ts\\":\\"[^\\"]*\\"/g, '<TS>'),
   })),
   // H1 (owner ruling 2026-12-05, landed in J95-F): a payload holding `NaN` / `Infinity` is a
@@ -327,8 +326,6 @@ const SPECS = [
     },
     stdin: (r) => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: join(r, 'host', 'session.jsonl'), cwd: join(r, 'Proj'), tool_name: 'Write', tool_input: { file_path: join(r, 'host', 'memory', 'lesson-one.md'), content: 'x' }, tool_response: {} }),
     cwd: (r) => join(r, 'Proj'),
-    // The index temp's name carries the pid and random bytes.
-    mask: (text) => text.replace(/index\.md\.\d+\.[0-9a-f]+\.tmp/g, 'index.md.<PID>.<RAND>.tmp'),
   },
   // Q3 (owner ruling 2026-12-04, landed in J95-7): no `hook_event_name` (empty stdin, `null`, an array): the `ignored` record omits `event` on both (Node's answer). Was UNRULED (J95-1, D4/D9): Python logged `"event": null`.
   { name: 'stdin/empty', agree: true, stdin: () => Buffer.alloc(0) },
@@ -388,11 +385,10 @@ const SPECS = [
     },
     // The payload's cwd is HOME as given, or (`cwd-on-disk/`) as the disk spells it.
     stdin: (r, h, given) => J({ hook_event_name: event, session_id: 's1', transcript_path: '', cwd: cwdAs === 'given' ? given : h, ...(event === 'SessionStart' ? { source: 'startup' } : {}) }),
-    // The seeded update-check stamp moves with the clock; `updateProbe` is ruled different
-    // (docs/porting.md: Python `node-only`, Node `fresh`) and masked here.
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    // The seeded update-check stamp moves with the clock.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>'),
   })))),
-  // sameStore (J95-7's `hook_same_store` adapter row). Owner ruling G7-1 of 2026-12-10, landed in
+  // sameStore (`hooknative.sameStore`, an adapter row until J105-PT24). Owner ruling G7-1 of 2026-12-10, landed in
   // J98-1: Node moves to a realpath compare (Python's answer, as v0.40.0): the project store
   // `<proj>/.bantamkit/memory`, a symlink to the profile store `~/.bantamkit/memory`, is one store
   // on both, so SessionStart injects the profile index and exports nothing into the host's
@@ -416,8 +412,8 @@ const SPECS = [
       symlinkSync(join(h, '.bantamkit', 'memory'), join(r, 'Proj', '.bantamkit', 'memory'));
     },
     stdin: (r) => J({ hook_event_name: 'SessionStart', session_id: 's1', transcript_path: '', cwd: join(r, 'Proj'), source: 'startup' }),
-    // The seeded update-check stamp moves with the clock; `updateProbe` is ruled different.
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    // The seeded update-check stamp moves with the clock.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>'),
   },
 ];
 

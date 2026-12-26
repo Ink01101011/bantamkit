@@ -1,0 +1,4 @@
+{"crabpot_function_sources":1,"source_sha256":"68b3c0dd323c3ed78fba5d2b7757ee2172dc58f828def3b16a6727b896ac40e2","functions":[
+{"qualname":"_saying","line":39,"text":null,"name":"saying","length":1},
+{"qualname":"record_plan","line":66,"text":null,"name":"recordPlan","length":3}
+]}

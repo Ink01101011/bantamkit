@@ -350,7 +350,7 @@ def test_a_folded_line_dated_far_past_now_weighs_infinity(tmp_path):
     # Infinity, and so does the `pyPow` adapter now (only where `**` overflows).
     import math
 
-    from bantamkit._generated._ts2py_adapters import py_pow
+    from bantamkit._generated._crabpot_adapters import py_pow
 
     led = UsageLedger(tmp_path, tmp_path / "store")
     led.path.parent.mkdir(parents=True, exist_ok=True)

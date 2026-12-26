@@ -1,8 +1,8 @@
 """`importlib.reload` of a shim answers as a fresh import (#316 G9, J97-X S2).
 
-A shim hands a name a caller rebinds on it to its generated module (`_resync`: the rebound
-constant, or a bridge back into the shim). `importlib.reload` re-runs the shim against that same
-generated module, so until J97-X every capture of a generated name read what the rebinding had left
+Some shims hand a name a caller rebinds on them to their generated module (`_resync`: the rebound
+constant, or a bridge back into the shim); `docread` and `repomap` no longer do (#316 R3).
+`importlib.reload` re-runs a shim against that same generated module, so until J97-X every capture of a generated name read what the rebinding had left
 there: the bridge (every call then a `RecursionError`, for `hostinstall` even after a plain reload,
 whose first call had bridged `entry_for`) and the rebound constants (`UPDATE_NEVER`, `PROGRAM`,
 `DEFAULT_WINDOW_MS` survived the reload). The hand-written modules answered as a fresh import after
@@ -110,9 +110,6 @@ _SETUP = {
         (d / "a.py").write_text("def alpha():\\n    return beta()\\n\\n\\ndef beta():\\n    return 1\\n")
         def calls():
             return [safe(lambda: m.repo_map(str(d))), safe(lambda: m.MIN_REFERENCE_LENGTH)]
-        def rebind():
-            m.MIN_REFERENCE_LENGTH = 99
-            m.scan_definitions = lambda *a, **k: []
     """,
 }
 
@@ -134,8 +131,15 @@ print(json.dumps({{"fresh": fresh, "reloaded": calls()}}))
 """
 
 
-@pytest.mark.parametrize("mode", ["plain", "rebind"])
-@pytest.mark.parametrize("module", sorted(_SETUP))
+_CASES = [
+    (module, mode)
+    for mode in ("plain", "rebind")
+    for module in sorted(_SETUP)
+    if mode == "plain" or "def rebind" in _SETUP[module]
+]
+
+
+@pytest.mark.parametrize(("module", "mode"), _CASES)
 def test_a_reloaded_shim_answers_as_a_fresh_import(tmp_path: Path, module: str, mode: str) -> None:
     home = tmp_path / "home"
     home.mkdir()

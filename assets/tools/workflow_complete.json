@@ -1,0 +1,414 @@
+{
+  "name": "workflow_complete",
+  "title": "Record a finished unit",
+  "description": "Record how a running unit ended; call it once per run, as soon as the agent reports. Verdicts: done; needs-review; rework (the unit starts again; not from a review, which ends done with a follow-up per finding); partial (stopped early, starts again with these notes); blocked (waits for something outside); escalate (needs an answer: put it in handoff.open_questions). done is refused with open_questions, or while a check of the unit has not passed on this tree. Say what the run used in `usage`; when the host gives no number, basis=unknown, never 0. Returns {result: recorded|error, unit, status, next_ready, created, lessons, over_estimate, removed, kept, budget, notes}. error: nothing was written.",
+  "surfaces": [
+    "mcp"
+  ],
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "description": "Path of the job file, .workflow/jobs/<job>.json. Relative: from the working directory."
+      },
+      "unit": {
+        "type": "string",
+        "description": "Id of the running unit."
+      },
+      "run": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Run number that the agent gives back from its brief: a late report of an earlier run is refused. Leave it out when the agent gave none; do not guess."
+      },
+      "verdict": {
+        "type": "string",
+        "enum": [
+          "done",
+          "needs-review",
+          "rework",
+          "partial",
+          "blocked",
+          "escalate"
+        ],
+        "description": "How the run ended."
+      },
+      "handoff": {
+        "type": "object",
+        "properties": {
+          "notes": {
+            "type": "string",
+            "description": "What the next agent must know."
+          },
+          "produced": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "commit, file, branch, pr ..."
+                },
+                "ref": {
+                  "type": "string",
+                  "description": "Its hash, path, name or URL."
+                }
+              },
+              "required": [
+                "kind",
+                "ref"
+              ],
+              "additionalProperties": false
+            },
+            "description": "What it made."
+          },
+          "do_not": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the next agent must not do."
+          },
+          "open_questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For escalate."
+          },
+          "follow_ups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Letters, digits, - _ ."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "What the unit does."
+                },
+                "role": {
+                  "type": "string",
+                  "description": "implementer, reviewer or planner. Default implementer."
+                },
+                "depends_on": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Units that must be done first."
+                },
+                "brief_path": {
+                  "type": "string",
+                  "description": "File with the full task."
+                },
+                "verify": {
+                  "type": "string",
+                  "description": "Command that proves the unit."
+                },
+                "touches": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Files or folders it writes, relative to the repo. Units that share one never run at once."
+                },
+                "reviews": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "For a reviewer: the units it reviews."
+                },
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Names of job checks that must pass before done."
+                },
+                "slot": {
+                  "type": "string",
+                  "description": "Machine load. Default light.",
+                  "enum": [
+                    "heavy",
+                    "light",
+                    "alone"
+                  ]
+                },
+                "estimate": {
+                  "type": "object",
+                  "properties": {
+                    "tokens": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Tokens."
+                    },
+                    "duration_ms": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Milliseconds."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "Expected cost."
+                },
+                "workspace": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "description": "Absolute path under job.workspace_root."
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "temp",
+                          "build",
+                          "worktree",
+                          "evidence"
+                        ],
+                        "description": "When it is deleted; see workspace."
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "Paths it creates. temp and build are deleted when it leaves, a clean merged worktree when it is done, evidence never."
+                },
+                "irreversible": {
+                  "type": "boolean",
+                  "description": "It cannot be undone."
+                },
+                "prove": {
+                  "type": "string",
+                  "description": "What must be shown first when irreversible."
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ],
+              "additionalProperties": false
+            },
+            "description": "New units to add."
+          },
+          "lessons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "description": "The lesson."
+                },
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "policy",
+                    "skill",
+                    "memory",
+                    "spec",
+                    "review"
+                  ],
+                  "description": "Where it belongs."
+                }
+              },
+              "required": [
+                "text",
+                "scope"
+              ],
+              "additionalProperties": false
+            },
+            "description": "What to do differently; [] says there was none."
+          },
+          "nothing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Checks, rules or steps of no use; [] says there was none."
+          }
+        },
+        "required": [
+          "notes"
+        ],
+        "additionalProperties": false,
+        "description": "The report of the agent."
+      },
+      "usage": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model that ran it."
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "actual",
+              "estimated"
+            ],
+            "description": "actual and estimated need tokens (or tokens_in and tokens_out); unknown takes none."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "One total, when input and output are not known apart."
+          },
+          "tokens_in": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Input tokens; with tokens_out."
+          },
+          "tokens_out": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Output tokens."
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Time of the run."
+          },
+          "waited_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Time spent waiting."
+          },
+          "tool_uses": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tool calls."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Same id again: the same agent, resumed."
+          },
+          "cumulative": {
+            "type": "boolean",
+            "description": "The figures are the agent's total so far."
+          },
+          "note": {
+            "type": "string",
+            "description": "Anything about the figures."
+          }
+        },
+        "required": [
+          "model",
+          "basis"
+        ],
+        "additionalProperties": false,
+        "description": "What the run used."
+      }
+    },
+    "required": [
+      "state",
+      "unit",
+      "verdict",
+      "handoff",
+      "usage"
+    ],
+    "additionalProperties": false,
+    "title": "workflow_completeArguments"
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "recorded",
+          "error"
+        ],
+        "description": "How the call ended."
+      },
+      "unit": {
+        "type": "string",
+        "description": "The unit recorded."
+      },
+      "status": {
+        "type": "string",
+        "description": "Its status now."
+      },
+      "next_ready": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units that could start."
+      },
+      "created": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units added."
+      },
+      "lessons": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Ids of new lessons."
+      },
+      "over_estimate": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units far over estimate."
+      },
+      "removed": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Deleted: {unit, path, bytes}."
+      },
+      "kept": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Not deleted: {unit, path, reason}."
+      },
+      "budget": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "{limit, spent, remaining}."
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "What you should know."
+      },
+      "reason": {
+        "type": "string",
+        "description": "With error: what is wrong and what to do."
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false
+  }
+}

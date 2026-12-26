@@ -46,8 +46,8 @@ something a reader can check, and any question about host-log behaviour before t
 is UNMEASURABLE here. Per call it already holds:
 
 ```
-Calling MCP tool: shiftwork_clock_out
-Tool 'shiftwork_clock_out' completed successfully in 12ms
+Calling MCP tool: workflow_complete
+Tool 'workflow_complete' completed successfully in 12ms
 Tool 'validate_json' failed after 0s: <the error text>
 ```
 
@@ -359,7 +359,7 @@ One JSON object per line, UTF-8, terminated by a single `\n`.
 |---|---|---|
 | `v` | int | record schema version, currently `1`. Bump only when a key is added, removed or renamed; both runtimes move together. |
 | `ts` | string | UTC, `YYYY-MM-DDTHH:MM:SS.mmmZ`. Byte-identical to JavaScript's `new Date(ms).toISOString()`. |
-| `tool` | string | one of the sixteen served tools (a log written before job50 I5 retired them may also carry `bantamkit_read` or `repo_map`). The **join key** to the host's log, not the payload. |
+| `tool` | string | one of the 22 served tools (a log written before job50 I5 retired them may also carry `bantamkit_read` or `repo_map`). The **join key** to the host's log, not the payload. |
 | `outcome` | string | the decision. Closed vocabulary, below. |
 | `detail` | object | metadata: counts, booleans, and one string — `memory_recall`'s `source`, a layer kind from a closed set. Always present; `{}` when empty. |
 
@@ -385,10 +385,13 @@ Python needs `ensure_ascii=False`). No value written today is non-ASCII.
 | `skill_audit` | `audited`, `refused` | on `audited`: `skills`, `bytes`, `findings`, `omissions` (all counts); nothing on `refused` |
 | `token_ledger` | `read`, `refused` | on `read`: `transcripts`, `lines`, `requests`, `sessions` (all counts); nothing on `refused`. Never the root, never a session id, never a `cwd`, never a model name — and never a TOKEN COUNT either: the numbers are the reply, and this log records what the server DID |
 | `validate_json` | `valid`, `invalid` | — |
-| `shiftwork_clock_in` | `brief`, `escalate`, `success`, `error` | — |
-| `shiftwork_clock_out` | `ok`, `error` | — |
-| `shiftwork_status` | `status`, `error` | — |
-| `shiftwork_plan` | `plan`, `error` | — |
+| `workflow_draft` | `draft`, `written`, `error` | — |
+| `workflow_plan` | `plan`, `stopped`, `done`, `error` | — |
+| `workflow_next` | `started`, `waiting`, `stopped`, `done`, `error` | — |
+| `workflow_complete` | `recorded`, `error` | — |
+| `workflow_status` | `status`, `error` | — |
+| `workflow_change` | `changed`, `error` | — |
+| the five old `shiftwork_*` names | `error` | — |
 | `work_plan` | `plan`, `error` | — |
 | `build_identity` | `complete`, `partial` | `unavailable` (a count) |
 | `bantamkit_status` | none: it records only `raised` | — |
@@ -404,10 +407,10 @@ is recorded as plain `OSError` on both sides — CPython's own default for an un
 compares this field; see the named gap in [porting.md](porting.md), and the unit test on
 each side that is the only thing holding it.
 
-`raised` is spelled differently from the shiftwork tools' own `error` on purpose:
-`result: "error"` is a refusal the register composed and returned normally, while `raised`
+`raised` is spelled differently from the workflow tools' own `error` on purpose:
+`result: "error"` is a refusal the tool composed and returned normally, while `raised`
 is a handler that fell over. Collapsing them would lose the only distinction between a
-rejected checkpoint and a crash.
+rejected job and a crash.
 
 `memory_recall`'s `source` is the **kind** of the layer that answered first — `project`,
 `extra` or `profile` — never the full label, because `extra:<name>` carries a directory
@@ -440,9 +443,9 @@ derived field is a second thing to keep true.
 ## Metadata only
 
 Never a tool argument's value, never a memory body, never a validated output, never a
-query string. Ten of the sixteen tools take an unbounded string (a `string` parameter with no
-`enum` or `maxLength`, counted over `assets/tools/`) and seven take absolute
-paths (the five shift-work tools' `checkpoint`, `skill_audit`'s `root`, and
+query string. Several tools take an unbounded string (a `string` parameter with no
+`enum` or `maxLength`, counted over `assets/tools/`) and some take paths
+(the workflow tools' `state`, `repo` and `from`, `skill_audit`'s `root`, and
 `token_ledger`'s `root` and `prices`); each record carries counts and tokens from a closed
 set, never the path, never a skill id, never a session id, never a model name
 (`eventlog.py:33`, `eventlog.ts:35`). Every value written is an ASCII token from the closed vocabulary
@@ -513,6 +516,10 @@ bound that directory as its store (docs/mcp.md: "Starting the server creates not
 anywhere"). A **literal path** is the operator's own choice: its parent directories are
 still created, wherever they are. Gate: `node tools/conformance/run.mjs --suite wire`
 (`eventlog: #154 …`).
+
+**The default file is a file of the store.** When `events/mcp.jsonl`, or `events` itself, is a link,
+or the file has a second name (a hard link), nothing is written to it: the record is lost and `bantamkit_status` says that the log misses
+records. A literal path may be a link.
 
 **Off is the default**, and the reason is measured rather than stylistic:
 `node tools/conformance/run.mjs --all` reads the operator's live memory store by design

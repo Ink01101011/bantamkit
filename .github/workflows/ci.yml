@@ -20,41 +20,14 @@ concurrency:
 
 jobs:
   test:
-    # W10: the matrix is ARMED, and arming it is the whole point of job 31.
+    # Linux only. Windows is not tested for 1.0.0: a Windows problem is reported as an issue
+    # or fixed by a contributor. The code that handles Windows stays.
     #
-    # WHAT THIS BUYS. The nine fix units closed 24 collected Windows-suspect node ids.
-    # Three of them -- and only three -- were closed by `skipif`, because Windows cannot
-    # be put into the scenario at all (see the `windows_cannot_construct` marker in
-    # runtime-py/tests/conftest.py, where each skip is priced by what it thereby fails to
-    # measure, per RB-P51). The other 21 were left DELIBERATELY LIVE. Their Windows
-    # outcome has never been measured post-fix -- not once, by anyone. The 61-failure
-    # reading everyone quotes was taken on probe/windows-ci BEFORE those nine fixes
-    # landed, so it is not evidence about the code that runs here. This matrix is the
-    # first measurement those 21 nodes have ever had, which means a red among them is a
-    # READING, not a regression: the run is telling us something about Windows that no
-    # amount of reasoning off the source was going to settle. Read it before fixing it.
+    # No PYTHONUTF8 and no -X utf8 here: they force every unencoded text open() to utf-8 and
+    # so hide the symptoms the encoding gate below is about.
     #
-    # WHAT IS DELIBERATELY ABSENT. No PYTHONUTF8, no -X utf8, no
-    # --continue-on-collection-errors. Those three exist on probe/windows-ci and that
-    # branch must never merge.
-    #
-    # THE REASON WRITTEN HERE USED TO BE WRONG, and it was wrong in the direction that
-    # flatters the gate. It said PYTHONUTF8 "makes the encoding gate pass by fiat". It
-    # does not: MEASURED with three probes, EncodingWarning is still emitted under
-    # PYTHONUTF8=1 and under -X utf8, so the gate keeps firing and keeps failing the run.
-    # What the mask actually does is force every unencoded text open() to utf-8, which
-    # hides the class's SYMPTOMS -- the cp1252 decode failures that are the whole reason
-    # this job existed -- while leaving the gate itself intact. Excluding the mask is
-    # still right; the argument for excluding it was not. A justification that overstates
-    # its own gate is how a gate stops being re-checked.
-    #
-    # The mask is not the fix; the fix is the fix.
-    #
-    # HOW TO TELL THIS RAN. Four green jobs are only evidence if the Windows steps could
-    # have gone red. Confirm from the log, not from the colour: each Windows job's Test
-    # step must print a pytest summary line with a nonzero passed count. GitHub's pwsh
-    # wrapper propagates $LASTEXITCODE, so a nonzero pytest exit does fail the step -- but
-    # a step that never ran prints no summary at all, and that is what to look for.
+    # HOW TO TELL THIS RAN. Read the log, not the colour: the Test step of each job must print
+    # a pytest summary line with a nonzero passed count.
     runs-on: ${{ matrix.os }}
     # A HANG IS A MEASURED FAILURE MODE HERE, NOT A HYPOTHETICAL, so both jobs carry a
     # deadline. On 2026-09-05 `node tools/conformance/run.mjs --all` ran for 1h09m on a
@@ -62,10 +35,9 @@ jobs:
     # was killed by hand, and alone it finishes in about two minutes. Neither the harness
     # nor `pytest` sets a per-child timeout, so nothing below this line would ever have
     # ended the run: GitHub's default is 360 minutes, which is six hours of runner time
-    # spent to learn nothing, on a matrix of four cells, per push.
+    # spent to learn nothing, per cell, per push.
     #
-    # 30 is an order of magnitude above the slowest honest reading (the Windows cells are
-    # the slow ones and they finish in single-digit minutes), so this cannot fail a run
+    # 30 is an order of magnitude above the slowest honest reading (single-digit minutes), so this cannot fail a run
     # that is merely slow. It is a deadline, not a budget: if it ever fires, read it as
     # "something is stuck" and go looking for the child, not as "raise the number".
     timeout-minutes: 30
@@ -80,10 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Four jobs. `fail-fast: false` is load-bearing: the Windows readings are the
-        # product here, and cancelling siblings on the first red would throw away three
-        # quarters of the measurement to save a few runner-minutes.
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -96,6 +65,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      # The exact files on PyPI, by hash: the runtime the committed modules were compiled with.
+      - name: Install crabpot-runtime
+        run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
       - name: Install
         run: pip install -e "runtime-py[dev,mcp]"
       # THE NODE BUILD, in the PYTHON job, for one reason that is worth the setup time:
@@ -115,6 +87,20 @@ jobs:
       - name: Build the port, for the both-launchers parity test
         run: npm ci && npm run build
         working-directory: runtime-ts
+      # The TypeScript sources of the packages `tools/crabpot/regen.py` compiles beside this
+      # repository's (#375): their npm packages hold none. tools/crabpot/provision.sh takes them at
+      # the commits pin.json names; ex-workflow is also built there, so its clone needs its
+      # dependencies. regen.py (test_crabpot_fresh.py, the `crabpot` suites) reads CRABPOT_SOURCES.
+      - name: Provide the pinned package sources
+        shell: bash
+        run: |
+          pin() { python -c 'import json,sys; sys.stdout.write(json.load(open("tools/crabpot/pin.json"))["packages"]["ex-workflow"][sys.argv[1]])' "$1"; }
+          git -c core.autocrlf=false clone --quiet --no-checkout "$(pin url)" "$RUNNER_TEMP/ex-workflow"
+          git -C "$RUNNER_TEMP/ex-workflow" -c core.autocrlf=false checkout --quiet "$(pin rev)"
+          (cd "$RUNNER_TEMP/ex-workflow" && corepack enable && pnpm install --frozen-lockfile --ignore-scripts)
+          CRABPOT_PYTHON=python tools/crabpot/provision.sh --cache "$RUNNER_TEMP/offline" \
+            --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch
+          echo "CRABPOT_SOURCES=$RUNNER_TEMP/offline/sources" >> "$GITHUB_ENV"
       - name: Lint package
         run: ruff check .
         working-directory: runtime-py
@@ -182,7 +168,8 @@ jobs:
     #     re-run rather than read. It stays a hand-run install gate until there is a
     #     published tarball for it to reach, and then it belongs on a release workflow, not
     #     on every push.
-    #   * A separate packaging step. There is no need for one: `test/packaging.test.mjs` is
+    #   * A separate step for the ASSET PACK (what else the tarball holds, its size, its exports
+    #     and its commands is the last step, #317). There is no need: `test/packaging.test.mjs` is
     #     inside `npm test` and it shells `npm pack --dry-run --json`, which RUNS `prepack`
     #     and therefore `scripts/sync-assets.mjs`. That pack gate is already in this job,
     #     offline, and it is asserted against what npm would publish rather than against
@@ -216,22 +203,11 @@ jobs:
     # `scripts/run-tests.mjs` pins `--test-reporter=tap` whenever `CI` is set. That makes
     # `# pass <n>` the line to look for, on every cell, for as long as the matrix lives.
     # Read it, and read the Conformance step's `PASS: <n> cases` line: BOTH numbers must be
-    # nonzero on all four cells. A step that never ran prints no summary at all.
+    # nonzero on every cell. A step that never ran prints no summary at all.
     #
-    # KEEP WINDOWS BEHAVIOUR OFF THE RUNNER'S CRITICAL PATH.
-    #
-    # The first armed run of these cells found seven separate families of Windows
-    # difference, and three of them were pure PATH ALGEBRA -- which `ntpath` and
-    # `PureWindowsPath` compute identically on every operating system. So the port's Windows
-    # path arms are flavour-explicit functions (`ntSplitRoot`, `parseWindowsPath`, `ntJoin`,
-    # `winFormat`) driven against CPython by `store.mjs`'s `ntpath.splitroot and
-    # PureWindowsPath parsing` case, which runs on EVERY cell including a laptop. That case
-    # caught `///a` being reported absolute -- pathlib's test is a SUBSTRING test and the
-    # empty string is a substring of everything -- before any CI cycle was spent on it.
-    #
-    # A Windows arm reachable only through `process.platform` is a seven-minute edit loop;
-    # the same arm behind a flavour-explicit function is a one-second one. Put new Windows
-    # behaviour on that side of the line, and give it a case that runs everywhere.
+    # Windows path behaviour lives in flavour-explicit functions (`ntSplitRoot`,
+    # `parseWindowsPath`, `ntJoin`, `winFormat`) driven against CPython's `ntpath` and
+    # `PureWindowsPath` by `store.mjs`, which runs on every OS. Put new Windows behaviour there.
     #
     # THAT CLAIM IS NOW WRONG AND IS KEPT AS THE RECORD OF WHY THE FLOOR MOVED. It read:
     # "Both Node versions give the IDENTICAL result on each OS ... nothing here is
@@ -246,11 +222,9 @@ jobs:
     # from here: no output, no error, nothing but a job that never ends.
     timeout-minutes: 30
     strategy:
-      # Load-bearing for the same reason as the job above: the Windows readings ARE the
-      # product, and cancelling siblings on the first red throws three of them away.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
         node-version: ["20", "22"]
     steps:
       - uses: actions/checkout@v4
@@ -266,6 +240,23 @@ jobs:
         with:
           # One Python, pinned: this job's axis is Node. The Python axis is the job above.
           python-version: "3.12"
+      # The exact files on PyPI, by hash: the runtime the committed modules were compiled with.
+      - name: Install crabpot-runtime
+        run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
+      # The TypeScript sources of the packages `tools/crabpot/regen.py` compiles beside this
+      # repository's (#375): their npm packages hold none. tools/crabpot/provision.sh takes them at
+      # the commits pin.json names; ex-workflow is also built there, so its clone needs its
+      # dependencies. regen.py (test_crabpot_fresh.py, the `crabpot` suites) reads CRABPOT_SOURCES.
+      - name: Provide the pinned package sources
+        shell: bash
+        run: |
+          pin() { python -c 'import json,sys; sys.stdout.write(json.load(open("tools/crabpot/pin.json"))["packages"]["ex-workflow"][sys.argv[1]])' "$1"; }
+          git -c core.autocrlf=false clone --quiet --no-checkout "$(pin url)" "$RUNNER_TEMP/ex-workflow"
+          git -C "$RUNNER_TEMP/ex-workflow" -c core.autocrlf=false checkout --quiet "$(pin rev)"
+          (cd "$RUNNER_TEMP/ex-workflow" && corepack enable && pnpm install --frozen-lockfile --ignore-scripts)
+          CRABPOT_PYTHON=python tools/crabpot/provision.sh --cache "$RUNNER_TEMP/offline" \
+            --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch
+          echo "CRABPOT_SOURCES=$RUNNER_TEMP/offline/sources" >> "$GITHUB_ENV"
       - name: Install the reference side
         run: pip install -e "runtime-py[dev,mcp]"
       - name: Name the reference interpreter
@@ -295,3 +286,14 @@ jobs:
         # those notes: this cell measures fewer cases than a laptop does, on purpose, and
         # the alternative -- shipping the operator's own facts into CI -- is not one.
         run: node tools/conformance/run.mjs --all
+      - name: The packed tarball
+        # A real `npm pack` rebuilds what the steps above run, so it comes last. One cell is
+        # enough: the bytes do not depend on the platform. The sdist and the wheel get the same
+        # check from `test_packaging.py`, in the job above.
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && matrix.node-version == '22' }}
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/packed"
+          (cd runtime-ts && npm pack --pack-destination "$RUNNER_TEMP/packed")
+          python tools/release/check-artifact.py "$RUNNER_TEMP"/packed/*.tgz
+          node tools/release/smoke-tarball.mjs "$RUNNER_TEMP"/packed/*.tgz --modules runtime-ts/node_modules

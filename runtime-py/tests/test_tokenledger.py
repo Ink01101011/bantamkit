@@ -482,6 +482,12 @@ SERVED_ORDER = [
     "shiftwork_plan",
     "memory_queries",  # #207 amendment 3: appended, so token_ledger stays twelfth
     "shiftwork_draft",  # #226: appended too
+    "workflow_draft",  # #375: the six, appended last
+    "workflow_plan",
+    "workflow_next",
+    "workflow_complete",
+    "workflow_status",
+    "workflow_change",
 ]
 
 
@@ -512,7 +518,7 @@ def test_the_tool_is_served_twelfth_and_its_schema_is_the_asset(tmp_path):
     """Registration order IS served order, and the schema comes from the manifest.
 
     The index is pinned rather than `[-1]`: this node is about where `token_ledger` sits, and a
-    later tool moving in behind it must not be able to satisfy it. Twelfth of TWELVE since job50
+    later tool moving in behind it must not be able to satisfy it. Twelfth since job50
     I5 retired `bantamkit_read` (tenth) and `repo_map` (thirteenth) — index and length re-derived
     from a stdio `tools/list` of both launchers on 2026-09-13 (J50-16A), the Python half of the
     pin J50-16 re-derived in `dream.test.mjs`.

@@ -363,14 +363,14 @@ test('a persist removes its own stale temps and no other index\'s (J90-3F)', () 
   const head = path.basename(hi.path);
   const sha = head.slice(0, -5);
   const old = fs.statSync(hi.path).mtimeMs / 1000 - 3600;
-  const plant = { [`${head}.31.tmp`]: true, [`${sha}.postings-00.json.32.tmp`]: true, [`${head}.33.tmp`]: false, '0000000000000000.json.34.tmp': true };
+  const plant = { [`${head}.2000000031.tmp`]: true, [`${sha}.postings-00.json.2000000032.tmp`]: true, [`${head}.2000000033.tmp`]: false, '0000000000000000.json.2000000034.tmp': true };
   for (const [name, stale] of Object.entries(plant)) {
     fs.writeFileSync(path.join(d, name), 'partial');
     if (stale) fs.utimesSync(path.join(d, name), old, old);
   }
   fact(path.join(t, 's'), 'b', 'y');
   assert.ok(['patched', 'rebuilt'].includes(hi.refresh('full')) && hi.docs().has('b'));
-  assert.deepEqual(fs.readdirSync(d).filter((n) => n.endsWith('.tmp')).sort(), ['0000000000000000.json.34.tmp', `${head}.33.tmp`]);
+  assert.deepEqual(fs.readdirSync(d).filter((n) => n.endsWith('.tmp')).sort(), ['0000000000000000.json.2000000034.tmp', `${head}.2000000033.tmp`]);
 });
 
 test('a head replaced with the same mtime and size is reloaded (J90-P4)', () => {

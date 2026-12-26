@@ -2,7 +2,7 @@
  * The seam of `contractrender.ts` (#316 G11, J103-D5): the CPython builtins the contract's renderers
  * apply to the values a caller hands them, so that the renderers can be written once and compiled
  * to Python (`_generated/contractrender.py`). This file is NOT compiled: each export is an
- * `[[adapter]]` row in `tools/ts2py-bantamkit/ts2py.toml` whose Python half IS the builtin
+ * `[[adapter]]` row in `tools/crabpot-bantamkit/crabpot.toml` whose Python half IS the builtin
  * (`str(v)`, `int(v)`, `sep.join(v)`, `v[k]`, `v.get(k, d)`, `bool(v)`, `len(v)`, `a + b`,
  * `a - b`, `list(v)`, a three-way unpack, `json.dumps(v)`), and whose Node half below ports that
  * builtin over the values a JS caller can hold (null, a boolean, a number, a string, an array, a
@@ -21,9 +21,10 @@
  * `OverflowError`) and its sentence.
  */
 import { dumpJson, fromJs, parseJsonIntLimited, reprValue, type PyValue } from './pyjson.js';
+import { pyIntText } from './pyint.js';
 import { schemaFailure, type SchemaFailure } from './pyjsonschema.js';
 import type { Draft } from './schemacheck.js';
-import { pyRepr, pyStrip } from './pysem.js';
+import { pyRepr } from './pysem.js';
 
 /** An `Error` whose `name` is the CPython builtin's class name, with CPython's sentence. */
 class PyBuiltinError extends Error {
@@ -247,17 +248,8 @@ export function pyEq(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
-/** The value of a Unicode decimal digit (`\p{Nd}` runs are ten code points, 0 first). */
-function digitValue(ch: string): number {
-  const code = ch.codePointAt(0)!;
-  if (code >= 0x30 && code <= 0x39) return code - 0x30;
-  let start = code;
-  while (start > 0 && /^\p{Nd}$/u.test(String.fromCodePoint(start - 1))) start -= 1;
-  return (code - start) % 10;
-}
-
 /**
- * `int(v)`: a bool 0 or 1, a number truncated toward zero, a string read in base 10 (CPython's
+ * `int(v)`: a bool 0 or 1, a number truncated toward zero, a string read in base 10 (`int()`'s
  * whitespace stripped, a sign, Unicode decimal digits with single underscores between them).
  */
 export function pyInt(v: unknown): number {
@@ -269,12 +261,9 @@ export function pyInt(v: unknown): number {
     return t === 0 ? 0 : t;
   }
   if (typeof v === 'string') {
-    const body = pyStrip(v);
-    const m = /^([+-]?)(\p{Nd}+(?:_\p{Nd}+)*)$/u.exec(body);
-    if (m === null) throw new PyBuiltinError('ValueError', `invalid literal for int() with base 10: ${pyRepr(v)}`);
-    let n = 0n;
-    for (const ch of m[2]!) if (ch !== '_') n = n * 10n + BigInt(digitValue(ch));
-    const out = Number(m[1] === '-' ? -n : n);
+    const n = pyIntText(v);
+    if (typeof n === 'string') throw new PyBuiltinError('ValueError', n);
+    const out = Number(n);
     return out === 0 ? 0 : out;
   }
   throw new PyBuiltinError(

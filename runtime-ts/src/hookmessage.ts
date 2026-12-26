@@ -2,7 +2,7 @@
  * The text a hook arm logs for a caught error. Split out of `hookadapter.ts` for #316 G7 (J95-6)
  * with `hooknative.ts`, which logs the export's failure (`nativeError`) through it.
  *
- * NOT COMPILED: the Python half is the adapter row `message` (`tools/ts2py-bantamkit/ts2py.toml`),
+ * NOT COMPILED: the Python half is the adapter row `message` (`tools/crabpot-bantamkit/crabpot.toml`),
  * `str(e) or e.__class__.__name__`, the hand-written hook's `_message`. A caught fs error is
  * CPython's `OSError` there and libuv's `Error` here; since J103-A2 this restates the libuv one as
  * CPython's `str(OSError)` (`pyOSErrorMessage`, through `asPyOSError`), so both runtimes log

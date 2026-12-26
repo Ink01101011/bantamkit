@@ -1,5 +1,7 @@
 # Grouped review on live Shiftwork workflows: core-mode evaluation (#310)
 
+> 2026-12-25: `live_run.py` left the tree with Shiftwork, whose repair and review hints it measured. The last version is in the history: `git log -- tools/eval/grouped_review/live_run.py`.
+
 Status: design, 2026-11-13. Issue: [#310](https://github.com/Ink01101011/bantamkit/issues/310).
 Parent design and the **frozen** protocol/thresholds:
 [`2026-11-03-shiftwork-review-independence-design.md`](2026-11-03-shiftwork-review-independence-design.md),

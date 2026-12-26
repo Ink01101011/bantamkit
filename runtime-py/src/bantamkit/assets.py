@@ -1,8 +1,8 @@
 """Locate and load the language-agnostic asset pack.
 
-J103-D3 (#316 G11): compiled from `runtime-ts/src/assets.ts` by tools/ts2py
+J103-D3 (#316 G11): compiled from `runtime-ts/src/assets.ts` by crabpot
 (`_generated/assets.py`); where the installed package keeps its pack is the seam
-`runtime-ts/src/assetsseams.ts`, whose Python half is in `_generated/_ts2py_adapters.py`. This
+`runtime-ts/src/assetsseams.ts`, whose Python half is in `_generated/_crabpot_adapters.py`. This
 module keeps the public names and their Python types: `assets_root()` is a `pathlib.Path` (a
 string on Node: JS has no path type, the string values are equal), a JSON asset is the value
 `json.loads` builds (an int past 2**53 an `int`, which the TypeScript holds as a BigInt),
@@ -17,11 +17,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsBigInt
+
 from bantamkit.client import Tool
 
 from ._generated import assets as _assets
-from ._generated._ts2py_adapters import PyJSONDecodeError, PyUnicodeDecodeError
-from ._generated._ts2py_runtime import _JsBigInt
+from ._generated._crabpot_adapters import PyJSONDecodeError, PyUnicodeDecodeError
 
 __all__ = [
     "AssetNotFound",

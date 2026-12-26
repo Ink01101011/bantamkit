@@ -2,7 +2,7 @@
 
 **Generated, not hand-written (#316 G6, J94-8).** Every rule is
 `bantamkit/_generated/skillpromote.py`, compiled from `runtime-ts/src/skillpromote.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it); the
+crabpot (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it); the
 TypeScript is the documentation. This module is the
 SHIM: it keeps the Python surface the hand-written module had, converted at every crossing (paths
 taken as `str` or `os.PathLike`, `link_path` a `Path`, `PromoteResult` a dataclass, a
@@ -75,12 +75,37 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JS_UNDEFINED, _JsTypeError
+
 from bantamkit import skillfile as _sf
 from bantamkit import skillhost as _sh
 from bantamkit._generated import skillpromote as _g
-from bantamkit._generated._ts2py_runtime import _JsTypeError
 from bantamkit.skillfile import SkillFileError
 from bantamkit.skillhost import Gathered
+
+__all__ = [
+    "BUDGET_DEFAULT",
+    "BUDGET_ENV",
+    "CANDIDATE_LABEL",
+    "MODE_COPY",
+    "MODE_SYMLINK",
+    "NO_RIGHT",
+    "PROMOTE_DAYS",
+    "PROMOTE_USES",
+    "PromoteError",
+    "PromoteResult",
+    "Symlink",
+    "WIN_PRIVILEGE",
+    "catalogue_bytes",
+    "demote",
+    "link_path",
+    "promote",
+    "promote_step",
+    "record_refusal",
+    "refresh_copy",
+    "skill_budget",
+    "tree_hash",
+]
 
 PROMOTE_USES = _g.PROMOTE_USES
 PROMOTE_DAYS = _g.PROMOTE_DAYS
@@ -173,21 +198,13 @@ def _opts(symlink: Symlink | None, gathered: Gathered | None) -> dict[str, Any]:
     return {"symlink": _symlink_seam(symlink), "gathered": _gathered_in(gathered)}
 
 
-#: The copy refresh's rewrite, as the hand-written module bound it (a test patches it to fail
-#: the swap). The generated module calls `_rewrite_seam` (a `[[rebound]]` name, read at call
-#: time under mypyc too), which goes to the generated rewrite unless this name was replaced.
-rewrite_dir_atomic = _sf.rewrite_dir_atomic
-_REWRITE = _sf._g.rewrite_dir_atomic
+def _rewrite_seam(rewrite: Callable[[Path, dict[str, bytes]], None]) -> Any:
+    """A caller's directory rewrite as the generated `refreshCopy` calls it."""
 
+    def call(target: str, files: Any, *_: Any) -> Any:
+        return rewrite(Path(target), {k: bytes(v) for k, v in files.items()})
 
-def _rewrite_seam(target: str, files: Any) -> Any:
-    fn = globals()["rewrite_dir_atomic"]
-    if fn is _sf.rewrite_dir_atomic:
-        return _REWRITE(target, files)
-    return fn(Path(target), {k: bytes(v) for k, v in files.items()})
-
-
-_g.rewrite_dir_atomic = _rewrite_seam
+    return call
 
 
 def skill_budget() -> int:
@@ -241,10 +258,15 @@ def record_refusal(home: Path | str, name: str, now: str, reason: str) -> None:
     _call(_g.record_refusal, _path(home), name, now, reason)
 
 
-def refresh_copy(name: str, home: Path | str) -> str | None:
+def refresh_copy(
+    name: str,
+    home: Path | str,
+    rewrite_dir_atomic: Callable[[Path, dict[str, bytes]], None] | None = None,
+) -> str | None:
     """Bring the COPY a promotion made of `name` up to its source's current files (#244); None
     when there is nothing to say, the sentence when the copy was left as it is."""
-    return _call(_g.refresh_copy, name, _path(home))
+    seam = _JS_UNDEFINED if rewrite_dir_atomic is None else _rewrite_seam(rewrite_dir_atomic)
+    return _call(_g.refresh_copy, name, _path(home), seam)
 
 
 def demote(name: str, home: Path | str) -> str:

@@ -1,7 +1,7 @@
 /**
  * Layer 2's renderers: every sentence the model reads that is built from a contract template.
  *
- * #316 G11 (J103-D5): written once here and compiled to Python by `tools/ts2py`
+ * #316 G11 (J103-D5): written once here and compiled to Python by `crabpot`
  * (`runtime-py/src/bantamkit/_generated/contractrender.py`). `contract.ts` re-exports every name,
  * and `bantamkit/contract.py` imports them from the compiled module, so the two runtimes render
  * one template with one formatter. The WORDING stays in `assets/contracts/default.yaml`, read at
@@ -26,9 +26,8 @@
  *   ...`), where Node printed a default; a contract without the key a renderer reads raises
  *   `BantamError: contract missing key: <key>` (Python raised `KeyError`).
  *
- * `render_evidence` is NOT here (J103-D5 stopped on it): it reads `client.Message` dataclass
- * attributes, which generated code cannot read until job G's `Message` type (G1); it stays
- * hand-written in `contract.py` for J103-G2.
+ * `renderEvidence` (J105-PT31) takes plain records with `client.Message`'s field names:
+ * `contract.render_evidence` turns its dataclasses into them.
  */
 import { loadContract } from './contractdoc.js';
 import {
@@ -48,6 +47,7 @@ import {
   pyUnpack3,
 } from './contractseams.js';
 import { BantamError } from './errors.js';
+import { truncate } from './textutil.js';
 
 /**
  * Fill a contract template: `{name}` fields from `fields` (each `str()` of its value), `{{` and
@@ -65,7 +65,7 @@ export function fillTemplate(template: string, key: string, fields: Record<strin
   }
   const out: string[] = [];
   // J103-D7: a for-of over the pieces, text and field name alternating (`field` flips after each),
-  // which ts2py lowers to a Python `for`; the counted form over `parsed.pieces` was a JS loop of
+  // which crabpot lowers to a Python `for`; the counted form over `parsed.pieces` was a JS loop of
   // `_js_lt` / `_js_len` / `_js_mod` per piece (`parsed` comes out of a Map, so nothing proves
   // `pieces` a list), 60% of `document_manifest`'s time.
   let field = false;
@@ -551,4 +551,108 @@ export function toolArgumentTypes(tool: unknown, problems: unknown): string {
     })
     .join('; ');
   return fillTemplate(sentence(contract, 'tool_argument_types'), 'tool_argument_types', { tool, problems: rendered });
+}
+
+// ------------------------------------------------------------------- the critic's evidence
+
+/** `client.ToolCall`, as a plain record. */
+export interface EvidenceCall {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments: unknown;
+}
+
+/** `client.Message`, as a plain record; an absent field is the dataclass's default. */
+export interface EvidenceMessage {
+  readonly role: string;
+  readonly content?: string | null;
+  readonly tool_calls?: readonly EvidenceCall[];
+  readonly tool_call_id?: string | null;
+}
+
+/** The byte budget of `renderEvidence` when the caller gives none. */
+export const EVIDENCE_BUDGET = 4096;
+
+const LINE_BREAK = /\r\n|[\n\r\v\f\x85\u2028\u2029]/g;
+
+/**
+ * A later line of a result that could be read as `evidence_line`'s own form: one word and its
+ * arguments, or the end of a JSON object of arguments, then the arrow.
+ */
+const CALL_LIKE =
+  /[\n\r\v\f\x85\u2028\u2029](?:[ \t]*[^\s()\x85]+\([^\n\r\v\f\x85\u2028\u2029]*|[^\n\r\v\f\x85\u2028\u2029]*\}[ \t]*)\)[ \t]*(?:->|\u2192)/;
+
+/** What each later line of such a result begins with. */
+const RESULT_LINE = '  | ';
+
+/**
+ * A result as the evidence quotes it. One that holds a line like a call has every later line marked
+ * as its own, so an unmarked line of that form is always a call the run made; any other result is
+ * written as it came.
+ */
+function quotedResult(observation: unknown): unknown {
+  if (typeof observation !== 'string') return observation;
+  // Asked first, for the pattern is slow over a long result.
+  if (!observation.includes('->') && !observation.includes('\u2192')) return observation;
+  if (!CALL_LIKE.test(observation)) return observation;
+  return observation.replace(LINE_BREAK, (found) => found + RESULT_LINE);
+}
+
+const NAME_BREAK = /[(\n\r\v\f\x85\u2028\u2029]/;
+
+/** The name is the model's own text too: one that could end the line, or the call, is a JSON string. */
+function quotedName(name: unknown): unknown {
+  return typeof name === 'string' && NAME_BREAK.test(name) ? pyJsonDumps(name) : name;
+}
+
+/** The positions of the `tool` messages of each id, the first of them last. */
+function resultPositions(messages: readonly EvidenceMessage[]): Map<string | null, number[]> {
+  const positions = new Map<string | null, number[]>();
+  for (let at = messages.length - 1; at >= 0; at -= 1) {
+    const message = messages[at]!;
+    if (message.role !== 'tool') continue;
+    const id = message.tool_call_id ?? null;
+    const held = positions.get(id);
+    if (held === undefined) positions.set(id, [at]);
+    else held.push(at);
+  }
+  return positions;
+}
+
+/** The first position after `position` that no call took, or -1; one before this call is before every later one. */
+function takeResult(held: number[], position: number): number {
+  while (held.length > 0) {
+    const at = held.pop()!;
+    if (at > position) return at;
+  }
+  return -1;
+}
+
+/**
+ * `render_evidence`: tool call/observation pairs from a run's transcript, as critic-readable
+ * lines. A call is paired with the first later `tool` message of its id that no earlier call took.
+ */
+export function renderEvidence(messages: readonly EvidenceMessage[], budget: number = EVIDENCE_BUDGET): string {
+  const contract = loadContract();
+  const lines: string[] = [];
+  const positions = resultPositions(messages);
+  let position = 0;
+  for (const message of messages) {
+    for (const call of message.tool_calls ?? []) {
+      let observation: unknown = sentence(contract, 'evidence_no_observation');
+      const held = positions.get(call.id);
+      const at = held === undefined ? -1 : takeResult(held, position);
+      if (at !== -1) observation = quotedResult(messages[at]!.content ?? null);
+      lines.push(
+        fillTemplate(sentence(contract, 'evidence_line'), 'evidence_line', {
+          name: quotedName(call.name),
+          arguments: pyJsonDumps(call.arguments),
+          observation,
+        }),
+      );
+    }
+    position += 1;
+  }
+  if (lines.length === 0) return sentence(contract, 'evidence_empty');
+  return truncate(lines.join('\n'), budget);
 }

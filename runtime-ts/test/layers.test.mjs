@@ -449,6 +449,12 @@ test('--store: a hit carries no layer tag, and layered prepends one', () => {
   });
 });
 
+/** The user's own word for a store outside the project: it is listed in the config beside the profile store. */
+function grantByUser(home, grant) {
+  mkdirSync(join(home, '.bantamkit'), { recursive: true });
+  writeFileSync(join(home, '.bantamkit', 'config.yaml'), `extra_stores:\n- ${grant}\n`);
+}
+
 test('layered binds project, then the grants, then the profile', () => {
   const bed = fresh();
   const home = join(bed, 'home');
@@ -457,6 +463,7 @@ test('layered binds project, then the grants, then the profile', () => {
   mkstore(join(project, '.bantamkit', 'memory'));
   mkstore(join(bed, 'shared'));
   writeFileSync(join(project, '.bantamkit', 'config.yaml'), 'extra_stores:\n- ../../shared\n');
+  grantByUser(home, join(bed, 'shared'));
   sandboxed(home, () => {
     assert.deepEqual(Memory.layered(project, frozen()).layerLabels(), ['project', 'extra:shared', 'profile']);
   });
@@ -859,6 +866,7 @@ test('an unlistable grant is named as unreadable; a dangling one is not — the 
     const grant = join(bed, `granted-${label}`);
     mkdirSync(grant);
     writeFileSync(join(project, '.bantamkit', 'config.yaml'), `extra_stores:\n- ${grant}\n`);
+    grantByUser(home, grant);
     if (shape === 'mode') {
       mkdirSync(join(grant, 'facts'));
       chmodSync(join(grant, 'facts'), 0o311);
@@ -1072,6 +1080,7 @@ test('a corrupt read-only layer is skipped; the project layer failing is a real 
   const grant = mkstore(join(bed, 'granted'));
   writeFileSync(join(grant, 'facts', 'broken.md'), 'no frontmatter at all\n');
   writeFileSync(join(project, '.bantamkit', 'config.yaml'), `extra_stores:\n- ${grant}\n`);
+  grantByUser(home, grant);
   sandboxed(home, () => {
     assert.match(Memory.layered(project, frozen()).recall('shared'), /^\[project\] \[a\] /);
     writeFileSync(join(store, 'facts', 'broken.md'), 'no frontmatter at all\n');
@@ -1196,7 +1205,7 @@ for (const [text, line, column] of [
   ['extra_stores: []\t# none\n', 1, 17],
 ]) {
   test(`#158: a tab at line ${line}, column ${column} is refused in the reference's sentence`, () => {
-    const bed = mkdtempSync(join(tmpdir(), 'bk-tab-'));
+    const bed = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-tab-')));
     try {
       const store = join(bed, 'proj', '.bantamkit', 'memory');
       mkdirSync(store, { recursive: true });
@@ -1210,8 +1219,10 @@ for (const [text, line, column] of [
   });
 }
 
-test('#158: a tab inside a comment or a quoted grant is not refused', () => {
-  const bed = realpathSync(mkdtempSync(join(tmpdir(), 'bk-tab-')));
+test('#158: a tab inside a comment or a quoted grant is not refused', {
+  skip: process.platform === 'win32' && 'NTFS refuses a tab in a file name; not measured on Windows: a tab in a comment or a quoted grant loads',
+}, () => {
+  const bed = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-tab-')));
   try {
     const store = join(bed, 'proj', '.bantamkit', 'memory');
     mkdirSync(store, { recursive: true });

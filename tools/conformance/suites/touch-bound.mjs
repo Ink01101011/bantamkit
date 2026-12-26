@@ -559,8 +559,8 @@ export async function run(ctx) {
   // Each entry spells the failing git's directory another way. Both sides must key the probe on
   // the same candidate string (the entry as written), so the file bytes match and each side
   // believes the other's planted answer. Node's `path.join` normalized these and Python's
-  // `os.path.join` did not, so the two keys differed (B3 N1). The relative spellings resolve
-  // against the cwd, which the reference child inherits from this process.
+  // `os.path.join` did not, so the two keys differed (B3 N1). The relative spellings name
+  // a place in the working folder: neither side finds a git there.
   const relFails = relative(process.cwd(), fails);
   const SPELLED = [
     ['a doubled separator', `${gitRoot}//fails`],
@@ -591,7 +591,8 @@ export async function run(ctx) {
       [pyN1.probe.map((r) => r[0]), pyN1x.probe.map((r) => r[0])],
       [ndN1.map((r) => r[0]), ndN1x],
       'LITERAL: un-normalized PATH entries, [each exits 1 as no git, the other side\'s planted true believed]',
-      [SPELLED.map(() => false), SPELLED.map(() => true)],
+      // A relative entry is not looked at, so no file is read for it either.
+      [SPELLED.map(() => false), SPELLED.map(([, e]) => e.startsWith('/'))],
     ),
   );
   notes.push(`${SPELLED.length} un-normalized PATH entries probed and crossed (#208 N1)`);

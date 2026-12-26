@@ -1,9 +1,11 @@
-"""The Python halves of `runtime-ts/src/mcpreportseams.ts` (#316 G9, J97-3) answer as the
-hand-written `bantamkit/mcpreport.py` did.
+"""`runtime-ts/src/mcpreportseams.ts` (#316 G9, J97-3) answers in Python as the hand-written
+`bantamkit/mcpreport.py` did.
 
-`mcpreport.ts` is compiled to `_generated/mcpreport.py`; where the two runtimes answer from their
-own libraries it calls a seam, an `[[adapter]]` row of `tools/ts2py-bantamkit/ts2py.toml` whose
-Python half is in `_ts2py_adapters.py`. Each test here holds one half to the hand-written answer,
+Its line and number policy is `runtime-ts/src/mcpreportpolicy.ts`, compiled to
+`_generated/mcpreportpolicy.py` (J105-PT17); where the two runtimes answer from their own
+libraries (the read, the JSON parse, the sort, the bucket key, the platform) the row is an
+`[[adapter]]` of `tools/crabpot-bantamkit/crabpot.toml` whose Python half is in
+`_crabpot_adapters.py`. Each test here holds one of them to the hand-written answer,
 or, where the owner ruled a divergence on 2026-12-10 (J97-L), to the ruled one: M1, M2, M3 and
 the float window as Node, M4 and P1 as Python (report-level answers pinned in
 `tools/conformance/lib/g9_j97.pins.json`).
@@ -13,19 +15,24 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import sys
-from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
 
 from bantamkit import mcpreport as M
-from bantamkit._generated import _ts2py_adapters as A
+from bantamkit._generated import _crabpot_adapters as A
+from bantamkit._generated import mcpreportpolicy as P
 
 
 def test_timestamp_ms_is_the_hand_written_parse_timestamp() -> None:
+    stamp_pattern = re.compile(
+        r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$"
+    )
+
     def reference(text: str) -> int | None:
-        m = M._TS.match(text)
+        m = stamp_pattern.match(text)
         if m is None:
             return None
         parts = [int(p) for p in m.groups()]
@@ -73,22 +80,22 @@ def test_call_arm_m3_dot_stops_at_cr_and_u2028_as_javascripts() -> None:
     """M3, ruled as Node (J97-L): the capture is JavaScript's `.`, which stops at CR, U+2028 and
     U+2029, so a second `' failed after Ns:` beyond one is not where it ends. Until J97-L Python's
     `.` crossed both and the capture (`memory_save' failed after 1s:\u2028`) was no tool name."""
-    assert A.mr_call_arm("Tool 'memory_save' failed after 1s:\u2028' failed after 2s:") == [
+    assert P.call_arm("Tool 'memory_save' failed after 1s:\u2028' failed after 2s:") == [
         "call-fail",
         "memory_save",
         1000,
     ]
-    assert A.mr_call_arm("Tool 'memory_save' failed after 0s:\r' failed after 2s: x") == [
+    assert P.call_arm("Tool 'memory_save' failed after 0s:\r' failed after 2s: x") == [
         "call-fail",
         "memory_save",
         0,
     ]
-    assert A.mr_call_arm("Calling MCP tool: memory\u2029save") is None
+    assert P.call_arm("Calling MCP tool: memory\u2029save") is None
     nel = "memory\x85save"
-    assert A.mr_call_arm(f"Calling MCP tool: {nel}") == ["call-start", nel, None]
+    assert P.call_arm(f"Calling MCP tool: {nel}") == ["call-start", nel, None]
     # M1, ruled as Node: ASCII digits only.
-    assert A.mr_call_arm("Tool 'x' completed successfully in ٥١ms") is None
-    assert A.mr_call_arm("Tool 'x' failed after ２s: boom") is None
+    assert P.call_arm("Tool 'x' completed successfully in ٥١ms") is None
+    assert P.call_arm("Tool 'x' failed after ２s: boom") is None
     line = json.dumps(
         {
             "debug": "Tool 'memory_save' failed after 1s:\u2028' failed after 2s:",
@@ -99,24 +106,42 @@ def test_call_arm_m3_dot_stops_at_cr_and_u2028_as_javascripts() -> None:
     assert M.parse_host_line(line) == M.HostRecord(
         1787562000000, "s", "call-fail", "memory_save", 1000
     )
-    assert A.mr_call_arm("Calling MCP tool: memory_save") == ["call-start", "memory_save", None]
-    assert A.mr_call_arm("Tool 'x' completed successfully in 12ms") == ["call-ok", "x", 12]
-    assert A.mr_call_arm("Tool 'x' failed after 3s: boom") == ["call-fail", "x", 3000]
-    assert A.mr_call_arm("Tool 'x' completed successfully in 12ms\n") == ["call-ok", "x", 12]
-    assert A.mr_call_arm("Server started") is None
+    assert P.call_arm("Calling MCP tool: memory_save") == ["call-start", "memory_save", None]
+    assert P.call_arm("Tool 'x' completed successfully in 12ms") == ["call-ok", "x", 12]
+    assert P.call_arm("Tool 'x' failed after 3s: boom") == ["call-fail", "x", 3000]
+    assert P.call_arm("Tool 'x' completed successfully in 12ms\n") == ["call-ok", "x", 12]
+    assert P.call_arm("Server started") is None
 
 
 def test_duration_text_m4_prints_the_integers_the_host_wrote() -> None:
     """M4, ruled as Python (J97-L): above 2^53 the integers the host wrote, exactly. Node
     printed doubles (`min=9007199254740992 p50=9007199254740992 max=18014398509481984`) until
     J97-L, and now carries a `BigInt` past 2^53."""
-    values = [9007199254740993, 9007199254740992, 18014398509481985]
+    values = [
+        P.call_arm(f"Tool 'x' completed successfully in {ms}ms")[2]
+        for ms in ("9007199254740993", "9007199254740992", "18014398509481985")
+    ]
     assert (
-        A.mr_duration_text(values)
+        P.duration_text(values)
         == "min=9007199254740992 p50=9007199254740993 max=18014398509481985"
     )
-    assert A.mr_p50(values) == 9007199254740993
-    assert A.mr_p50([9, 51]) == 9 and A.mr_p50([4, 1, 3]) == 3
+    assert str(P.p50(values)) == "9007199254740993n"
+    line = json.dumps(
+        {
+            "debug": "Tool 'x' completed successfully in 18014398509481985ms",
+            "timestamp": "2026-08-24T09:00:00.000Z",
+            "sessionId": "s",
+        }
+    )
+    record = M.parse_host_line(line)
+    assert type(record.duration_ms) is int and record.duration_ms == 18014398509481985
+    (call,), _, _ = M.pair_calls([record])
+    assert type(call.duration_ms) is int and call.duration_ms == 18014398509481985
+    event = M.Event(record.ts_ms, "x", "saved")
+    joined = M.Join(250, matched=[(event, call)])
+    report = M.render(M.HostScan(None, "not-found"), M.EventScan(None, "off"), joined)
+    assert "min=18014398509481985 p50=18014398509481985 max=18014398509481985\n" in report
+    assert P.p50([9, 51]) == 9 and P.p50([4, 1, 3]) == 3
 
 
 def test_pair_key_p1_keeps_parts_holding_nul_apart() -> None:
@@ -141,13 +166,14 @@ def test_pair_key_p1_keeps_parts_holding_nul_apart() -> None:
 def test_number_text_prints_a_float_as_javascript_does() -> None:
     """A window a direct caller passes as a float prints as Node prints it (`250`, ruled
     2026-12-10, J97-L; `250.0` until then). A report built from logs only ever prints integers."""
-    assert A.mr_number_text(250) == "250"
-    assert A.mr_number_text(250.0) == "250"
-    assert A.mr_number_text(0.5) == "0.5"
-    assert A.mr_number_text(1e21) == "1e+21"
-    assert A.mr_number_text(2**60) == str(2**60)
+    assert P.number_text(250) == "250"
+    assert P.number_text(250.0) == "250"
+    assert P.number_text(0.5) == "0.5"
+    assert P.number_text(1e21) == "1e+21"
     report = M.render(M.HostScan(None, "not-found"), M.EventScan(None, "off"), M.Join(250.0))
     assert "window-ms: 250\n" in report
+    report = M.render(M.HostScan(None, "not-found"), M.EventScan(None, "off"), M.Join(2**60))
+    assert f"window-ms: {2**60}\n" in report
 
 
 def test_read_log_text_replaces_and_reads_universal_newlines(tmp_path: Path) -> None:
@@ -197,126 +223,58 @@ def _call(tool: object, start: object = 1000, end: object = 1010) -> M.HostCall:
     return M.HostCall(tool, "s", start, end, True, 10)  # type: ignore[arg-type]
 
 
-class _AlwaysEqual:
-    def __eq__(self, other: object) -> bool:
-        return True
-
-    __hash__ = object.__hash__
-
-
-_EQ = _AlwaysEqual()
-
-
 @pytest.mark.parametrize(
-    ("events", "calls", "window", "want"),
+    ("events", "calls", "window"),
     [
-        # A timestamp that is not a number: the hand-written `<=` refused it.
-        ([M.Event(None, "t", "saved")], [_call("t")], 5,  # type: ignore[arg-type]
-         TypeError("'<=' not supported between instances of 'int' and 'NoneType'")),
-        ([M.Event("1005", "t", "saved")], [_call("t")], 5,  # type: ignore[arg-type]
-         TypeError("'<=' not supported between instances of 'int' and 'str'")),
-        # Tools compared with `==`: `True` is `1`, a list is a list, an always-equal object is
-        # every tool.
-        ([M.Event(1005, True, "saved")], [_call(1)], 5,  # type: ignore[arg-type]
-         ([(1005, True, 1)], [], [], [], (0, 0), "5")),
-        ([M.Event(1005, ["t"], "saved")], [_call(["t"])], 5,  # type: ignore[arg-type]
-         ([(1005, ["t"], ["t"])], [], [], [], (0, 0), "5")),
-        ([M.Event(1005, _EQ, "saved")], [_call("t"), _call("u")], 5,  # type: ignore[arg-type]
-         ([], [], [], [(1, 2)], (1, 2), "5")),
-        # A generator: the hand-written `len()` and indexing refused it.
-        ((e for e in [M.Event(1005, "t", "saved")]), [_call("t")], 5,
-         TypeError("object of type 'generator' has no len()")),
-        ([M.Event(1005, "t", "saved")], (c for c in [_call("t")]), 5,
-         TypeError("'generator' object is not subscriptable")),
-        # A `True` window is 1; `None` is refused by `-`.
-        ([M.Event(1011, "t", "saved")], [_call("t")], True,
-         ([(1011, "t", "t")], [], [], [], (0, 0), "True")),
-        ([M.Event(1005, "t", "saved")], [_call("t")], None,
-         TypeError("unsupported operand type(s) for -: 'int' and 'NoneType'")),
+        ([M.Event(None, "t", "saved")], [_call("t")], 5),  # type: ignore[arg-type]
+        ([M.Event("1005", "t", "saved")], [_call("t")], 5),  # type: ignore[arg-type]
+        ([M.Event(1005, True, "saved")], [_call("t")], 5),  # type: ignore[arg-type]
+        ([M.Event(1005, "t", None)], [_call("t")], 5),  # type: ignore[arg-type]
+        ([M.Event(1005, "t", "saved")], [_call(["t"])], 5),
+        ([M.Event(1005, "t", "saved")], [_call("t", "1000")], 5),
+        ([M.Event(1005, "t", "saved")], [_call("t")], None),
+        ([M.Event(1005, "t", "saved")], [_call("t")], "5"),
     ],
-    ids=["ts-None", "ts-str", "tool-True-1", "tool-unhashable", "tool-always-equal",
-         "events-generator", "calls-generator", "window-True", "window-None"],
+    ids=["ts-None", "ts-str", "tool-True", "outcome-None", "tool-list", "start-str",
+         "window-None", "window-str"],
 )
-def test_join_answers_what_it_answered_at_2ea1bd8e_outside_the_generated_subset(
-    events: object, calls: object, window: object, want: object
+def test_join_refuses_what_is_no_number_and_no_name(
+    events: list[M.Event], calls: list[M.HostCall], window: object
 ) -> None:
-    """J97-X (S7): what the generated join does not read as the hand-written one did is answered
-    by the hand-written code (`_join_as_written`); the answers are 2ea1bd8e's, recorded there."""
-    if isinstance(want, BaseException):
-        with pytest.raises(type(want)) as raised:
-            M.join(events, calls, window)  # type: ignore[arg-type]
-        assert str(raised.value) == str(want)
-    else:
-        assert _join_shape(M.join(events, calls, window)) == want  # type: ignore[arg-type]
-        assert M._candidates(next(iter(events)), calls, window) == (  # type: ignore[arg-type]
-            M._candidates_as_written(next(iter(events)), calls, window)  # type: ignore[arg-type]
-        )
+    with pytest.raises(TypeError, match="expected a (number|str), got "):
+        M.join(events, calls, window)  # type: ignore[arg-type]
 
 
-def test_the_report_window_and_the_empty_section_as_at_2ea1bd8e(tmp_path: Path) -> None:
-    """J97-X (S7): a `None` window is printed `None` (the generated `?? 250` printed 250), `True`
-    as `True`, a `float` subclass as Python prints it (the ruled float window is a `float`'s), and
-    `_lines_or_none` tests a non-list by truth, as it did (the generated one read `.length`)."""
+def test_join_takes_any_iterable_and_any_number() -> None:
+    event, call = M.Event(1011, "t", "saved"), _call("t")
+    want = _join_shape(M.join([event], [call], 1))
 
     class F(float):
         pass
 
+    assert _join_shape(M.join((e for e in [event]), (c for c in [call]), 1)) == want
+    assert _join_shape(M.join([event], [call], True)) == want
+    assert _join_shape(M.join([M.Event(F(1011), "t", "saved")], [call], 1)) == want
+    joined = M.join([event], [call], 1)
+    assert joined.matched[0][0] is event and joined.matched[0][1] is call
+
+
+def test_the_report_refuses_a_window_and_a_path_it_cannot_read(tmp_path: Path) -> None:
     env = {M.HOST_LOG_ROOT_ENV: str(tmp_path)}
 
     def window(w: object) -> list[str]:
         out = M.build_report(env, None, w, platform="darwin")  # type: ignore[arg-type]
         return [line for line in out.splitlines() if line.startswith("window-ms:")]
 
-    assert window(None) == ["window-ms: None"]
-    assert window(True) == ["window-ms: True"]
-    assert window(F(5.0)) == ["window-ms: 5.0"]
-    assert window(5.0) == ["window-ms: 5"]  # ruled as Node (entry 100)
-    assert M._lines_or_none(None) == ["(none)"]  # type: ignore[arg-type]
-    assert M._lines_or_none(()) == ["(none)"]  # type: ignore[arg-type]
-    assert M._lines_or_none(("x",)) == ("x",)  # type: ignore[arg-type]
-
-
-#: Whether the generated module is the compiled build (an extension module), where code that reaches
-#: a deleted module global raises `KeyError`, not `NameError`.
-_GENERATED_COMPILED = M._g.__file__.endswith(tuple(EXTENSION_SUFFIXES))
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "escape_ascii",
-        "_lines_or_none",
-        "join",
-        "render",
-        pytest.param(
-            "HOST_LOG_DIRNAME",
-            marks=pytest.mark.xfail(
-                _GENERATED_COMPILED,
-                raises=KeyError,
-                strict=True,
-                reason="J97-X, open for the owner: a deleted constant reached inside the compiled"
-                " generated module raises KeyError (NameError on the pure build and at 2ea1bd8e)",
-            ),
-        ),
-        "_p50",
-    ],
-)
-def test_a_deleted_name_is_a_name_error_where_it_is_reached(tmp_path: Path, name: str) -> None:
-    """J97-X (S7): `delattr` of a name of the shim, then a report: the hand-written `NameError`
-    where the report reaches the name (none for `_p50`, which a report with no matched pair does
-    not reach); `_resync` raised `KeyError` before."""
-    env = {M.HOST_LOG_ROOT_ENV: str(tmp_path)}
-    saved = getattr(M, name)
-    delattr(M, name)
-    try:
-        if name == "_p50":
-            assert M.build_report(env, None, 5, platform="darwin").startswith("bantamkit mcp")
-        else:
-            with pytest.raises(NameError, match=f"^name '{name}' is not defined$"):
-                M.build_report(env, None, 5, platform="darwin")
-    finally:
-        setattr(M, name, saved)
-    assert M.build_report(env, None, 5, platform="darwin").startswith("bantamkit mcp")
+    assert window(5.0) == ["window-ms: 5"]
+    assert window(True) == ["window-ms: 1"]
+    with pytest.raises(TypeError, match="expected a number, got NoneType"):
+        window(None)
+    for path in (Path("/"), Path(".")):
+        with pytest.raises(ValueError, match="has an empty name"):
+            M.build_report(env, path, platform="darwin")
+        with pytest.raises(ValueError, match="has an empty name"):
+            M.scan_event_log(path)
 
 
 def test_sorted_by_is_a_stable_python_sort() -> None:
@@ -327,8 +285,8 @@ def test_sorted_by_is_a_stable_python_sort() -> None:
 
 
 def test_error_tool_and_host_platform() -> None:
-    assert A.mr_error_tool("Error executing tool memory_save: boom") == "memory_save"
-    assert A.mr_error_tool("Error executing tool Memory: boom") is None
+    assert P.error_tool("Error executing tool memory_save: boom") == "memory_save"
+    assert P.error_tool("Error executing tool Memory: boom") is None
     assert A.mr_host_platform() == sys.platform
 
 
@@ -345,14 +303,7 @@ def test_escape_ascii_hands_back_a_plain_string() -> None:
     assert M.escape_ascii(Text("é")) == "\\u00e9"
 
 
-def test_escape_ascii_of_a_non_string_answers_as_the_hand_written_loop() -> None:
-    """Restored by J97-L: before #316 G9 `escape_ascii` iterated its argument, so a non-`str`
-    raised what the loop raised (`escape_ascii(5)`: `TypeError`), where the generated function
-    answered `''`."""
-    import pytest
-
-    with pytest.raises(TypeError, match="'int' object is not iterable"):
-        M.escape_ascii(5)
-    with pytest.raises(TypeError, match="ord\\(\\) expected"):
-        M.escape_ascii(b"ab")
-    assert M.escape_ascii(["a", "\u00e9"]) == "a\\u00e9"
+def test_escape_ascii_of_a_non_string_is_a_type_error() -> None:
+    for given in (5, b"ab", ["a"], None):
+        with pytest.raises(TypeError, match="expected a str, got "):
+            M.escape_ascii(given)  # type: ignore[arg-type]

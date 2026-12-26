@@ -50,7 +50,7 @@ import {
   buildIdentity,
   currentInstall,
   deriveInstall,
-  originStat,
+  originState,
 } from '../dist/mcp/identity.js';
 import { installSourceCondition } from '../dist/mcp/status.js';
 
@@ -253,7 +253,7 @@ test('an origin that cannot be STATTED is not an origin that is gone', (t) => {
   chmodSync(locked, 0o000);
   let present;
   try {
-    ({ present } = originStat(buried));
+    ({ present } = originState(buried));
   } finally {
     chmodSync(locked, 0o755);
   }

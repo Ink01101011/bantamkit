@@ -1,0 +1,1019 @@
+{
+ "(none)": {
+  "claude": "'installed bantamkit into claude\\n  ran    : claude mcp add bantamkit -s user -- /bin/bk --x'",
+  "consent": {
+   "msg": "--f verbs your ~/.claude/settings.json and needs a terminal to ask.\nThere is no terminal here, so nothing was written. Re-run it at a prompt, or pass\n--yes to say yes in advance.",
+   "raise": "HookConsentUnavailable"
+  },
+  "copilot existing": "'installed bantamkit into copilot\\n  file   : <ROOT>/home/Library/Application Support/Code/User/mcp.json\\n  key    : servers\\n  command: /bin/bk\\n  backup : <ROOT>/home/Library/Application Support/Code/User/mcp.json.backup-<TODAY>'",
+  "cursor again": "'bantamkit is already installed in cursor and matches\\n  file   : <ROOT>/home/.cursor/mcp.json'",
+  "cursor conflict": {
+   "msg": "cursor already has a bantamkit entry with different settings\n  file    : <ROOT>/home/.cursor/mcp.json\n  current : {\"args\": [\"--x\"], \"command\": \"/bin/bk\"}\n  proposed: {\"args\": [\"--y\"], \"command\": \"/bin/bk\"}\n  re-run with --force to replace it",
+   "raise": "InstallError"
+  },
+  "cursor force": "'installed bantamkit into cursor\\n  file   : <ROOT>/home/.cursor/mcp.json\\n  key    : mcpServers\\n  command: /bin/bk --y\\n  backup : <ROOT>/home/.cursor/mcp.json.backup-<TODAY>'",
+  "cursor fresh": "'installed bantamkit into cursor\\n  file   : <ROOT>/home/.cursor/mcp.json\\n  key    : mcpServers\\n  command: /bin/bk --x'",
+  "desktop nan": {
+   "msg": "<ROOT>/home/Library/Application Support/Claude/claude_desktop_config.json has a number at mcpServers.x.n that JSON cannot carry (NaN); refusing to touch it",
+   "raise": "InstallError"
+  },
+  "desktop not object": {
+   "msg": "<ROOT>/home/Library/Application Support/Claude/claude_desktop_config.json has a 'mcpServers' that is not an object; refusing to touch it",
+   "raise": "InstallError"
+  },
+  "desktop surrogate": "'installed bantamkit into claude-desktop\\n  file   : <ROOT>/home/Library/Application Support/Claude/claude_desktop_config.json\\n  key    : mcpServers\\n  command: /bin/bk\\n  backup : <ROOT>/home/Library/Application Support/Claude/claude_desktop_config.json.backup-<TODAY>'",
+  "files": [
+   [
+    ".claude/settings.json",
+    "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other --x\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Read\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"keep\"\n          }\n        ]\n      }\n    ]\n  },\n  \"theme\": \"dark\"\n}\n",
+    "0o644"
+   ],
+   [
+    ".claude/settings.json.backup-<TODAY>",
+    "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other --x\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"bantamkit-mcp --hook\",\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Read\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"x\",\n            \"bantamkit\": 1\n          },\n          {\n            \"type\": \"command\",\n            \"command\": \"keep\"\n          }\n        ]\n      }\n    ]\n  },\n  \"theme\": \"dark\"\n}\n",
+    "0o644"
+   ],
+   [
+    ".claude/settings.json.backup-<TODAY>.1",
+    "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other --x\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PY> -m bantamkit.mcpserver --hook\",\n            \"timeout\": 10,\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Read\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"keep\"\n          }\n        ]\n      },\n      {\n        \"matcher\": \"Read\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PY> -m bantamkit.mcpserver --hook\",\n            \"timeout\": 10,\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ],\n    \"SessionStart\": [\n      {\n        \"matcher\": \"startup|resume|clear|compact\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PY> -m bantamkit.mcpserver --hook\",\n            \"timeout\": 10,\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PY> -m bantamkit.mcpserver --hook\",\n            \"timeout\": 10,\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PY> -m bantamkit.mcpserver --hook\",\n            \"timeout\": 10,\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ],\n    \"PreCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PY> -m bantamkit.mcpserver --hook\",\n            \"timeout\": 10,\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ],\n    \"PostCompact\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<PY> -m bantamkit.mcpserver --hook\",\n            \"timeout\": 10,\n            \"bantamkit\": \"hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"theme\": \"dark\"\n}\n",
+    "0o644"
+   ],
+   [
+    ".cursor/mcp.json",
+    "{\n  \"mcpServers\": {\n    \"bantamkit\": {\n      \"command\": \"/bin/bk\",\n      \"args\": [\n        \"--y\"\n      ]\n    }\n  }\n}\n",
+    "0o644"
+   ],
+   [
+    ".cursor/mcp.json.backup-<TODAY>",
+    "{\n  \"mcpServers\": {\n    \"bantamkit\": {\n      \"command\": \"/bin/bk\",\n      \"args\": [\n        \"--x\"\n      ]\n    }\n  }\n}\n",
+    "0o644"
+   ],
+   [
+    "Library/Application Support/Claude/claude_desktop_config.json",
+    "{\n  \"mcpServers\": {\n    \"x\": \"\\ud800\",\n    \"bantamkit\": {\n      \"command\": \"/bin/bk\",\n      \"args\": []\n    }\n  }\n}\n",
+    "0o644"
+   ],
+   [
+    "Library/Application Support/Claude/claude_desktop_config.json.backup-<TODAY>",
+    "{\"mcpServers\": {\"x\": \"\\ud800\"}}",
+    "0o644"
+   ],
+   [
+    "Library/Application Support/Code/User/mcp.json",
+    "{\n    \"servers\": {\n        \"other\": {\n            \"command\": \"ไทย\"\n        },\n        \"bantamkit\": {\n            \"type\": \"stdio\",\n            \"command\": \"/bin/bk\",\n            \"args\": []\n        }\n    },\n    \"z\": 1\n}\n",
+    "0o644"
+   ],
+   [
+    "Library/Application Support/Code/User/mcp.json.backup-<TODAY>",
+    "{\n    \"servers\": {\"other\": {\"command\": \"ไทย\"}},\n    \"z\": 1\n}\n",
+    "0o644"
+   ]
+  ],
+  "has hooks": "True",
+  "hook command": "\"/bin/bk 'a b' --hook\"",
+  "hook entry": {
+   "dict": [
+    [
+     "matcher",
+     "'Read'"
+    ],
+    [
+     "hooks",
+     [
+      "list",
+      [
+       {
+        "dict": [
+         [
+          "type",
+          "'command'"
+         ],
+         [
+          "command",
+          "'CMD'"
+         ],
+         [
+          "timeout",
+          "10"
+         ],
+         [
+          "bantamkit",
+          "'hook'"
+         ]
+        ]
+       }
+      ]
+     ]
+    ]
+   ]
+  },
+  "hook plan": "\"bantamkit would add 7 hook entries to <ROOT>/home/.claude/settings.json\\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\\n  command: CMD\\n  backup : <ROOT>/home/.claude/settings.json.backup-<TODAY>\\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\\n\"",
+  "install hooks again": "'bantamkit hooks are already installed in <ROOT>/home/.claude/settings.json and match'",
+  "install hooks declined": {
+   "msg": "no hooks were written",
+   "raise": "HookDeclined"
+  },
+  "install hooks no tty": {
+   "msg": "--install-hooks writes your ~/.claude/settings.json and needs a terminal to ask.\nThere is no terminal here, so nothing was written. Re-run it at a prompt, or pass\n--yes to say yes in advance.",
+   "raise": "HookConsentUnavailable"
+  },
+  "install hooks yes": "'installed bantamkit hooks into <ROOT>/home/.claude/settings.json\\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\\n  command: <PY> -m bantamkit.mcpserver --hook\\n  backup : <ROOT>/home/.claude/settings.json.backup-<TODAY>\\nrestart Claude Code (or run /hooks) for this to take effect'",
+  "is ours": [
+   "list",
+   [
+    "False",
+    "True",
+    "True"
+   ]
+  ],
+  "keys": [
+   "list",
+   [
+    [
+     "list",
+     [
+      "'mcpServers'",
+      {
+       "dict": [
+        [
+         "command",
+         "'c'"
+        ],
+        [
+         "args",
+         [
+          "list",
+          [
+           "'a'"
+          ]
+         ]
+        ]
+       ]
+      }
+     ]
+    ],
+    [
+     "list",
+     [
+      "'mcpServers'",
+      {
+       "dict": [
+        [
+         "command",
+         "'c'"
+        ],
+        [
+         "args",
+         [
+          "list",
+          [
+           "'a'"
+          ]
+         ]
+        ]
+       ]
+      }
+     ]
+    ],
+    [
+     "list",
+     [
+      "'servers'",
+      {
+       "dict": [
+        [
+         "type",
+         "'stdio'"
+        ],
+        [
+         "command",
+         "'c'"
+        ],
+        [
+         "args",
+         [
+          "list",
+          [
+           "'a'"
+          ]
+         ]
+        ]
+       ]
+      }
+     ]
+    ],
+    [
+     "list",
+     [
+      "'mcpServers'",
+      {
+       "dict": [
+        [
+         "command",
+         "'c'"
+        ],
+        [
+         "args",
+         [
+          "list",
+          [
+           "'a'"
+          ]
+         ]
+        ]
+       ]
+      }
+     ]
+    ]
+   ]
+  ],
+  "own hook command": "'<PY> -m bantamkit.mcpserver --hook'",
+  "paths": {
+   "msg": "no configuration file is written for claude",
+   "raise": "InstallError"
+  },
+  "planned add": [
+   "tuple",
+   [
+    {
+     "dict": [
+      [
+       "Stop",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'other --x'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         },
+         {
+          "dict": [
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'CMD'"
+                ],
+                [
+                 "timeout",
+                 "10"
+                ],
+                [
+                 "bantamkit",
+                 "'hook'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ],
+      [
+       "PreToolUse",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "matcher",
+            "'Read'"
+           ],
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'keep'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         },
+         {
+          "dict": [
+           [
+            "matcher",
+            "'Read'"
+           ],
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'CMD'"
+                ],
+                [
+                 "timeout",
+                 "10"
+                ],
+                [
+                 "bantamkit",
+                 "'hook'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ],
+      [
+       "SessionStart",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "matcher",
+            "'startup|resume|clear|compact'"
+           ],
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'CMD'"
+                ],
+                [
+                 "timeout",
+                 "10"
+                ],
+                [
+                 "bantamkit",
+                 "'hook'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ],
+      [
+       "PostToolUse",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'CMD'"
+                ],
+                [
+                 "timeout",
+                 "10"
+                ],
+                [
+                 "bantamkit",
+                 "'hook'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ],
+      [
+       "UserPromptSubmit",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'CMD'"
+                ],
+                [
+                 "timeout",
+                 "10"
+                ],
+                [
+                 "bantamkit",
+                 "'hook'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ],
+      [
+       "PreCompact",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'CMD'"
+                ],
+                [
+                 "timeout",
+                 "10"
+                ],
+                [
+                 "bantamkit",
+                 "'hook'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ],
+      [
+       "PostCompact",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'CMD'"
+                ],
+                [
+                 "timeout",
+                 "10"
+                ],
+                [
+                 "bantamkit",
+                 "'hook'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     ]
+    },
+    [
+     "list",
+     [
+      "'SessionStart'",
+      "'PreToolUse'",
+      "'PostToolUse'",
+      "'UserPromptSubmit'",
+      "'PreCompact'",
+      "'PostCompact'",
+      "'Stop'"
+     ]
+    ],
+    "2"
+   ]
+  ],
+  "planned remove": [
+   "tuple",
+   [
+    {
+     "dict": [
+      [
+       "Stop",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'other --x'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ],
+      [
+       "PreToolUse",
+       [
+        "list",
+        [
+         {
+          "dict": [
+           [
+            "matcher",
+            "'Read'"
+           ],
+           [
+            "hooks",
+            [
+             "list",
+             [
+              {
+               "dict": [
+                [
+                 "type",
+                 "'command'"
+                ],
+                [
+                 "command",
+                 "'keep'"
+                ]
+               ]
+              }
+             ]
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     ]
+    },
+    [
+     "list",
+     [
+      "'PreToolUse'",
+      "'Stop'"
+     ]
+    ],
+    "2"
+   ]
+  ],
+  "read hooks": {
+   "dict": [
+    [
+     "Stop",
+     [
+      "list",
+      [
+       {
+        "dict": [
+         [
+          "hooks",
+          [
+           "list",
+           [
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'other --x'"
+              ]
+             ]
+            }
+           ]
+          ]
+         ]
+        ]
+       },
+       {
+        "dict": [
+         [
+          "hooks",
+          [
+           "list",
+           [
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'bantamkit-mcp --hook'"
+              ],
+              [
+               "bantamkit",
+               "'hook'"
+              ]
+             ]
+            }
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     ]
+    ],
+    [
+     "PreToolUse",
+     [
+      "list",
+      [
+       {
+        "dict": [
+         [
+          "matcher",
+          "'Read'"
+         ],
+         [
+          "hooks",
+          [
+           "list",
+           [
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'x'"
+              ],
+              [
+               "bantamkit",
+               "1"
+              ]
+             ]
+            },
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'keep'"
+              ]
+             ]
+            }
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     ]
+    ]
+   ]
+  },
+  "removal plan": "\"bantamkit would remove 2 hook entries from <ROOT>/home/.claude/settings.json\\n  events : Stop\\n  backup : <ROOT>/home/.claude/settings.json.backup-<TODAY>\\nExisting hooks are left byte-for-byte; only bantamkit's own entries are removed.\\n\"",
+  "remove hooks again": "'no bantamkit hooks are installed in <ROOT>/home/.claude/settings.json'",
+  "remove hooks asked": "'removed bantamkit hooks from <ROOT>/home/.claude/settings.json\\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\\n  backup : <ROOT>/home/.claude/settings.json.backup-<TODAY>.1\\nrestart Claude Code (or run /hooks) for this to take effect'",
+  "remove hooks no tty": {
+   "msg": "--remove-hooks rewrites your ~/.claude/settings.json and needs a terminal to ask.\nThere is no terminal here, so nothing was written. Re-run it at a prompt, or pass\n--yes to say yes in advance.",
+   "raise": "HookConsentUnavailable"
+  },
+  "settings path": [
+   "Path",
+   "<ROOT>/home/.claude/settings.json"
+  ],
+  "this command": [
+   "tuple",
+   [
+    "'<PY>'",
+    [
+     "list",
+     [
+      "'-m'",
+      "'bantamkit.mcpserver'"
+     ]
+    ]
+   ]
+  ],
+  "tier hooked": "True",
+  "tier installed": "True",
+  "tier removed": "False",
+  "told": [
+   "bantamkit would add 7 hook entries to <ROOT>/home/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <PY> -m bantamkit.mcpserver --hook\n  backup : <ROOT>/home/.claude/settings.json.backup-<TODAY>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
+   "bantamkit would add 7 hook entries to <ROOT>/home/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <PY> -m bantamkit.mcpserver --hook\n  backup : <ROOT>/home/.claude/settings.json.backup-<TODAY>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
+   "bantamkit would remove 7 hook entries from <ROOT>/home/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  backup : <ROOT>/home/.claude/settings.json.backup-<TODAY>.1\nExisting hooks are left byte-for-byte; only bantamkit's own entries are removed.\n"
+  ],
+  "unknown host": {
+   "msg": "unknown host 'nope'; choose one of: claude, claude-desktop, copilot, cursor",
+   "raise": "InstallError"
+  },
+  "without markers": {
+   "dict": [
+    [
+     "Stop",
+     [
+      "list",
+      [
+       {
+        "dict": [
+         [
+          "hooks",
+          [
+           "list",
+           [
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'other --x'"
+              ]
+             ]
+            }
+           ]
+          ]
+         ]
+        ]
+       },
+       {
+        "dict": [
+         [
+          "hooks",
+          [
+           "list",
+           [
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'bantamkit-mcp --hook'"
+              ]
+             ]
+            }
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     ]
+    ],
+    [
+     "PreToolUse",
+     [
+      "list",
+      [
+       {
+        "dict": [
+         [
+          "matcher",
+          "'Read'"
+         ],
+         [
+          "hooks",
+          [
+           "list",
+           [
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'x'"
+              ]
+             ]
+            },
+            {
+             "dict": [
+              [
+               "type",
+               "'command'"
+              ],
+              [
+               "command",
+               "'keep'"
+              ]
+             ]
+            }
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     ]
+    ]
+   ]
+  },
+  "without ours": [
+   "list",
+   [
+    [
+     "tuple",
+     [
+      {
+       "dict": [
+        [
+         "hooks",
+         [
+          "list",
+          [
+           {
+            "dict": [
+             [
+              "type",
+              "'command'"
+             ],
+             [
+              "command",
+              "'other --x'"
+             ]
+            ]
+           }
+          ]
+         ]
+        ]
+       ]
+      },
+      "0"
+     ]
+    ],
+    [
+     "tuple",
+     [
+      "None",
+      "1"
+     ]
+    ],
+    [
+     "tuple",
+     [
+      {
+       "dict": [
+        [
+         "matcher",
+         "'Read'"
+        ],
+        [
+         "hooks",
+         [
+          "list",
+          [
+           {
+            "dict": [
+             [
+              "type",
+              "'command'"
+             ],
+             [
+              "command",
+              "'keep'"
+             ]
+            ]
+           }
+          ]
+         ]
+        ]
+       ]
+      },
+      "1"
+     ]
+    ]
+   ]
+  ]
+ }
+}

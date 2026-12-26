@@ -13,25 +13,27 @@ import string
 from pathlib import Path
 
 import pytest
+from _writer_env import (
+    ACCOUNTED_WRITER_ENV,
+    NOT_STORE_LEVERS,
+    env_names_in_source,
+    resolver_honours_env,
+    unaccounted_writer_env,
+    writer_source_files,
+    writer_store_env_names,
+)
 
 from bantamkit.memory.divergence import (
     ABSENT,
-    ACCOUNTED_WRITER_ENV,
-    NOT_STORE_LEVERS,
     PRESENT,
     UNREADABLE,
     DivergenceReport,
     bantamkit_store_availability,
     bantamkit_store_root,
     compare_stores,
-    env_names_in_source,
     native_store_root,
     read_store,
-    resolver_honours_env,
     store_availability,
-    unaccounted_writer_env,
-    writer_source_files,
-    writer_store_env_names,
 )
 from bantamkit.memory.layers import MEMORY_DIR_ENV
 from bantamkit.memory.store import MemoryValidationError
@@ -746,7 +748,7 @@ def test_no_environment_variable_moves_the_writers_store_behind_this_resolvers_b
         "To clear this red you must do BOTH of:\n"
         "  1. teach bantamkit_store_root() the same precedence the writer uses -- reuse\n"
         "     the writer's own resolver rather than restating its rules here; and\n"
-        "  2. add the name to ACCOUNTED_WRITER_ENV in memory/divergence.py.\n"
+        "  2. add the name to ACCOUNTED_WRITER_ENV in runtime-py/tests/_writer_env.py.\n"
         "Doing only (2) trades this red for the one in "
         "test_every_registered_environment_variable_measurably_moves_this_resolver."
     )

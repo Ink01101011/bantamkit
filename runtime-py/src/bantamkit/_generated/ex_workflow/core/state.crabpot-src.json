@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"a66d5e4f8f6424c008de60c6f04b7dcc0d18b70f35501a50ed904c72e2de3d50","functions":[
+{"qualname":"now_of","line":38,"text":null,"name":"nowOf","length":1},
+{"qualname":"create_state","line":42,"text":null,"name":"createState","length":1},
+{"qualname":"append_event","line":58,"text":null,"name":"appendEvent","length":5},
+{"qualname":"last_event","line":67,"text":null,"name":"lastEvent","length":2}
+]}

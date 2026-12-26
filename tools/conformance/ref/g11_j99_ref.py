@@ -3,7 +3,7 @@
 Two protocols, one JSON request on stdin and one JSON answer on stdout.
 
 DIRECT CALLS (the `validate` suite): the hand-written `bantamkit.contract`, `bantamkit.assets`,
-`bantamkit.experiment` and `bantamkit.client` error classes, called with the spec's arguments.
+`bantamkit.client` error classes, called with the spec's arguments.
 
     {"calls": [{"fn": str, "args": [...], "assets": str | null}, ...]}
         -> {"results": [{"ok": value} | {"threw": "<class name>", "message": str}, ...]}
@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
-from bantamkit import assets, client, contract, experiment
+from bantamkit import assets, client, contract
 from bantamkit._generated import contractdoc
 
 
@@ -120,10 +120,6 @@ def direct(fn: str, args: list):
         return type(assets.assets_root()).__name__
     if fn in ("load_tool", "load_tool_asset", "load_schema", "load_skill", "load_lang"):
         return getattr(assets, fn)(*args)
-    if fn in ("full_sha", "score_value", "rank", "spent"):
-        return getattr(experiment, fn)(*args)
-    if fn == "candidate_dimensions":
-        return list(experiment.CANDIDATE_DIMENSIONS)
     if fn == "error":
         name, *rest = args
         cls = {

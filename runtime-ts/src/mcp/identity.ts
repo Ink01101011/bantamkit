@@ -1,270 +1,39 @@
 /**
- * `build_identity` — the one function in the port that could not be ported, and why.
+ * The Node edge of `build_identity`: what npm, this process and this module's own URL know. What the
+ * tool says, the digest, `build_id` and the shapes of an install are `identitycore.ts`, one text for
+ * both runtimes; `runtime-py/src/bantamkit/_mcp_identity.py` is the Python edge.
  *
- * THE QUESTION THE TOOL EXISTS TO ANSWER is "which code is actually executing?", and
- * `RB-P84` is the case that made it a tool rather than a field on `initialize`: two
- * `bantamkit` endpoints registered under one name on one machine, both spawned, and their
- * advertised surfaces byte-identical over 6864 bytes. `npx` makes that worse rather than
- * better — it resolves `latest` and caches it per machine, so two developers on one config
- * line can be running two different tarballs and nothing in the handshake says so.
- *
- * WHAT COULD NOT BE PORTED. `_code_fingerprint` hashes 24 `.py` files. A Node build has
- * none, so `code_digest` cannot mean what it means over there, and `build_id` — which is
- * sha256 over `{server_name, version, code_digest, assets_digest}` — cannot be made to
- * agree between the runtimes for one release. Reproducing that shape while silently
- * changing what it measures would be the worst outcome available: a caller comparing two
- * `build_id`s would read "different builds" and could not tell whether the difference is a
- * release, an edit, or the language.
- *
- * SO THE SHAPE IS CHANGED ON PURPOSE, IN THREE PLACES, AND EACH IS VISIBLE ON THE WIRE:
- *
- *   1. `runtime` is a NEW field, `"node"`. Its presence is itself the discriminator — the
- *      Python endpoint has no such key — so a caller never has to infer the lineage from a
- *      digest that happens not to match.
- *   2. `runtime` is folded INTO `build_id`. That is domain separation, not decoration: with
- *      it, a Node and a Python `build_id` cannot collide even in the impossible case where
- *      their code digests agreed, so `build_id` equality never means "same build" across
- *      lineages by accident.
- *   3. `cross_runtime` says all of it in a sentence, in the output, next to the fields it is
- *      about — because the caller who needs it is a model holding one tool result, not a
- *      person reading this file.
- *
- * WHAT IS UNCHANGED, AND IS THE POINT. `assets_digest` / `assets_files` / `assets_root` are
- * computed exactly as Python computes them, over the same 84 files and 213,773 bytes, in
- * `sorted(Path)` order, with the same per-file feed. The asset pack is language-agnostic and
- * is the one thing the two runtimes genuinely share, so it is the one field that IS
- * comparable across them — and `tools/conformance/suites/wire.mjs` compares the two live
- * servers' `assets_digest` to prove it, rather than asserting it here.
- *
- * `RB-P84`'s ruling stands unchanged: `build_id` DECLINES when an input is underivable. A
- * partial identity would agree with every other build that lost the same input.
+ * `code_digest` cannot mean one thing on both runtimes: this build has `.js` files and that one
+ * `.py`. So this edge adds a field `runtime`, folds it into `build_id` (two builds of two languages
+ * never have one id by accident), and says so in `cross_runtime`, beside the fields it is about.
+ * `assets_digest` is the field that compares: the pack is one, and so is the walk over it.
  */
-import { createHash } from 'node:crypto';
-import { type Dirent, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { AssetNotFound, assetsRoot } from '../assets.js';
-import { sortedPathParts } from '../memory/pyfs.js';
-import { PyOSError, asPyOSError } from '../memory/pyfs.js';
+import {
+  Undetermined,
+  checkoutInstall,
+  identityFields,
+  localInstall,
+  neitherIndexNorPath,
+  originState,
+  registryInstall,
+} from './identitycore.js';
+import type { Install, Unavailable } from './identitycore.js';
 
-export const SERVER_NAME = 'bantamkit';
-
-/**
- * A build fact that could not be derived, carrying WHY. Never becomes a value.
- *
- * Exported since job46: `bantamkit_status` has to distinguish "this install could not be
- * classified" — which is a REPORTED gap and not a degraded server — from a real fault, and
- * `instanceof` is the only way to do that without matching on a message.
- *
- * `inNpxCache` (#316 J103-AY, J103-AR (3e)): whether the install whose origin could not be read
- * sits in an `npx` cache, which npm records (`_npx`) without the origin. `--install` needs only
- * that: outside one it writes this build's own command, as the reference does; inside one it
- * refuses, since the kept install it would make is not this build (J103-AR (3c)).
- */
-export class Undetermined extends Error {
-  constructor(
-    message: string,
-    readonly inNpxCache: boolean = false,
-  ) {
-    super(message);
-  }
-}
-
-/**
- * The shape an underivable fact takes on the wire — `RB-P51`, unchanged from Python.
- *
- * A sentinel string (`""`, `"unknown"`) sits in a field typed as a path or a digest and a
- * caller comparing fields reads it as one. An object cannot: every derivable field here is a
- * string, an int or a bool, so a caller that got a dict knows it got no answer.
- */
-const unavailable = (reason: string): { unavailable: string } => ({ unavailable: reason });
-
-/**
- * `sorted(root.rglob("*") if p.is_file())` — the walk, in `Path` order.
- *
- * `rglob` does not descend into a symlinked DIRECTORY (CPython 3.12), and `is_file()` DOES
- * follow a symlink to a file. Both are mirrored: a symlinked directory is listed and not
- * entered, a symlinked file is included and read through. The asset pack contains neither
- * today; the behaviour is matched anyway, because a pack that grew one would otherwise
- * fingerprint differently under the two runtimes and nothing would say so.
- */
-function walkFiles(root: string): string[][] {
-  const found: string[][] = [];
-  // job66/#140: `rglob` over a root that is not a directory yields NOTHING — missing, a
-  // regular file, or a dangling link alike (`select_from` checks `is_dir()` first) — and it
-  // swallows `PermissionError` on any directory it cannot list. WAS: `readdirSync` threw, so
-  // `BANTAMKIT_ASSETS=<missing> --assets-root` died with a raw ENOENT stack where the
-  // reference prints `<path>` / `0 files` at exit 0. Measured on CPython 3.12:
-  // `list(Path("<missing>").rglob("*"))`, `<file>` and a mode-000 directory are all `[]`.
-  let rootIsDir = false;
-  try {
-    rootIsDir = statSync(root).isDirectory();
-  } catch {
-    rootIsDir = false;
-  }
-  if (!rootIsDir) return [];
-  const listing = (here: string): Dirent[] => {
-    try {
-      return readdirSync(here, { withFileTypes: true });
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code === 'EACCES' || code === 'EPERM') return [];
-      throw e;
-    }
-  };
-  const descend = (parts: string[]): void => {
-    const here = parts.length === 0 ? root : join(root, ...parts);
-    for (const entry of listing(here)) {
-      const next = [...parts, entry.name];
-      if (entry.isDirectory()) {
-        descend(next);
-      } else if (entry.isFile()) {
-        found.push(next);
-      } else if (entry.isSymbolicLink()) {
-        // `is_file()` resolves; a dangling link is neither a file nor a directory and
-        // `rglob` yields it while the `is_file()` filter drops it.
-        let resolved;
-        try {
-          resolved = statSync(join(here, entry.name));
-        } catch {
-          continue;
-        }
-        if (resolved.isFile()) found.push(next);
-      }
-    }
-  };
-  descend([]);
-  return sortedPathParts(found);
-}
-
-/**
- * sha256 over (relative path, size, bytes) of every file, in sorted path order.
- *
- * The feed is `update(relpath.as_posix().utf8)`, `update(b"\0%d\0" % len(payload))`,
- * `update(payload)` — paths folded in so a move is a different build, sizes so a
- * concatenation cannot be re-partitioned into the same stream. `len(payload)` is a BYTE
- * count, which is why the payload is read as a Buffer and never as a string.
- *
- * `as_posix()` is why the parts are joined with `/` here and not with `path.sep`: on Windows
- * the walk yields the same components and the digest must not change with the separator.
- */
-export function treeDigest(
-  root: string,
-  keep?: (parts: string[]) => boolean,
-): { digest: string; files: number } {
-  const walked = walkFiles(root);
-  const files = keep === undefined ? walked : walked.filter(keep);
-  const running = createHash('sha256');
-  for (const parts of files) {
-    const payload = readFileSync(join(root, ...parts));
-    running.update(Buffer.from(parts.join('/'), 'utf8'));
-    running.update(Buffer.from(`\0${payload.length}\0`, 'utf8'));
-    running.update(payload);
-  }
-  return { digest: `sha256:${running.digest('hex')}`, files: files.length };
-}
-
-/**
- * Fingerprint the code that is actually executing — `dist/**\/*.js`.
- *
- * The Node analogue of `bantamkit.__file__` is this module's own URL: it is the resolution
- * the loader already performed, so it names the tree serving the call and not a checkout
- * that happens to be nearby (`RB-P55`, inside a worktree). Compiled to `dist/mcp/identity.js`,
- * one level up is `dist/`, which is the code root in a checkout AND in an installed tarball.
- *
- * `*.js` and nothing else, mirroring Python's `*.py`. The `.d.ts` files ship but never
- * execute, and folding them in would make a build that changed only a type annotation report
- * as different code. `assets/` is excluded for the reason Python excludes it — in a tarball
- * the pack is a SIBLING of `dist/` so the exclusion is inert today, and it stays because the
- * pack carries eleven `.py`-shaped fixture files whose Node equivalents would otherwise be
- * counted twice: once here and once under `assets_digest`, where they belong.
- */
-function codeFingerprint(): { digest: string; files: number; root: string } {
-  const root = dirname(dirname(fileURLToPath(import.meta.url)));
-  const jsOnly = (parts: string[][]): string[][] =>
-    parts.filter((p) => p[p.length - 1]!.endsWith('.js') && p[0] !== 'assets');
-  const files = jsOnly(walkFiles(root));
-  if (files.length === 0) {
-    // A digest over nothing is a constant, and two servers that both computed one would
-    // agree — the vacuity this whole surface exists to prevent.
-    throw new Undetermined(`no .js source found under ${root}`);
-  }
-  const running = createHash('sha256');
-  try {
-    for (const parts of files) {
-      const payload = readFileSync(join(root, ...parts));
-      running.update(Buffer.from(parts.join('/'), 'utf8'));
-      running.update(Buffer.from(`\0${payload.length}\0`, 'utf8'));
-      running.update(payload);
-    }
-  } catch (e) {
-    const error = e instanceof PyOSError ? e : asPyOSError(e, root);
-    throw new Undetermined(`unreadable source under ${root}: ${error.message}`);
-  }
-  return { digest: `sha256:${running.digest('hex')}`, files: files.length, root };
-}
-
-/**
- * Fingerprint the asset pack this build would load — every file, not just the loaded ones.
- *
- * `contracts/default.yaml` is the reason: `RB-P84` measured it as the one asset that differed
- * between two live builds while no resource template exposed it, so it was invisible on every
- * probed surface. It is also why N1 ships all 84 files rather than the 20 that are read.
- *
- * EXCEPT bytecode caches, and that exception is the whole point of this field. The pack ships
- * `.py` fixture files, so `pip install` byte-compiles them into `__pycache__` on the way in and
- * the digest of an INSTALLED Python pack stopped matching the digest of the identical npm pack
- * — measured on the published 0.27.0 artifacts, `sha256:fa8372f6…` over 98 files against
- * `sha256:d47dcf4b…` over 87, and deleting `__pycache__` from the wheel's pack reproduced the
- * npm digest byte for byte. `cross_runtime` tells the caller to compare `assets_digest` across
- * runtimes; without this rule that instruction returned a false "different" on every real
- * install. The pack is what was SHIPPED, never what an interpreter later wrote beside it.
- *
- * The rule is spelled identically in `runtime-py`'s `_assets_fingerprint`, and it has to be:
- * this side never creates a `__pycache__`, so a Node-only exclusion would still agree today
- * and diverge again the moment a pack carrying one reached both runtimes.
- */
-export const notBytecodeCache = (parts: string[]): boolean => !parts.includes('__pycache__');
-
-/**
- * The pack as SHIPPED, counted — what `--assets-root` prints.
- *
- * Exported so the CLI shares this walk rather than keeping a second one. There are TWO
- * walks over this directory and a rule spelled twice is a rule that gets fixed once: the
- * first version of this fix filtered the digest alone, and a `pip install` then had one
- * process contradicting itself, `build_identity` answering 87 files while `--assets-root`
- * printed 98 for the pack it had just loaded. The CLI's own `readdirSync(recursive)` is
- * gone with it — `walkFiles` is the walk that mirrors CPython's `rglob`, which is what the
- * reference's printer uses and what the conformance case compares the count against.
- */
-export function packFileCount(root: string): number {
-  return walkFiles(root).filter(notBytecodeCache).length;
-}
-
-function assetsFingerprint(): { digest: string; files: number; root: string } {
-  let root: string;
-  try {
-    root = assetsRoot();
-  } catch (e) {
-    if (e instanceof AssetNotFound) throw new Undetermined(`assets_root() could not resolve a pack: ${e.message}`);
-    throw e;
-  }
-  let walked;
-  try {
-    walked = treeDigest(root, notBytecodeCache);
-  } catch (e) {
-    const error = e instanceof PyOSError ? e : asPyOSError(e, root);
-    // A root that does not exist at all is the `BANTAMKIT_ASSETS` typo, and Python reaches
-    // the same place: `rglob` over a missing directory yields nothing, so "contains no files".
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
-      throw new Undetermined(`asset pack at ${root} contains no files`);
-    }
-    throw new Undetermined(`unreadable asset under ${root}: ${error.message}`);
-  }
-  if (walked.files === 0) throw new Undetermined(`asset pack at ${root} contains no files`);
-  return { digest: walked.digest, files: walked.files, root };
-}
+export {
+  INSTALL_SHAPES,
+  SERVER_NAME,
+  Undetermined,
+  buildIdFor,
+  notBytecodeCache,
+  originState,
+  packFileCount,
+  treeDigest,
+} from './identitycore.js';
+export type { Install } from './identitycore.js';
 
 // ---------------------------------------------------------------------------------------
 // WHICH INSTALL SHAPE IS RUNNING — offline, from this server's own location.
@@ -311,55 +80,12 @@ function assetsFingerprint(): { digest: string; files: number; root: string } {
 //   npx          the cache project's own `package.json` carries `"_npx": {"packages": [...]}`.
 // ---------------------------------------------------------------------------------------
 
-/**
- * The closed vocabulary, spelled the same way in both runtimes, and it answers ONE question:
- * what would updating this install even mean?
- *
- *   registry     came from a package index (npm here, PyPI there). Reinstall by name.
- *   local-file   came from a path on THIS machine — an archive or a directory whose contents
- *                were copied in. The path is recorded and may be gone.
- *   linked       a directory on this machine is still the source being read: a `file:` dir or
- *                an `npm link` symlink here, an editable install there. Update that tree.
- *   checkout     no installer recorded this tree at all. Git.
- *   ephemeral    a temporary environment discarded after the run. Nothing to update.
- *
- * `ephemeral` IS ANSWERED HERE AND NEVER BY `runtime-py`, which is the one divergence in this
- * surface: npm writes an `_npx` marker into the cache project's own `package.json`, so this is
- * a RECORD, while a `pipx run` or `uvx` environment is not distinguishable from an ordinary
- * venv without pattern-matching cache directory names — a guess, and that surface does not
- * guess. The word is declared on BOTH sides anyway so a consumer of either runtime handles ONE
- * set of five rather than two sets it has to reconcile.
- */
-export const INSTALL_SHAPES = ['registry', 'local-file', 'linked', 'checkout', 'ephemeral'] as const;
-
-/**
- * Where the running code came from, and the origin path it can still be checked against.
- *
- * `source` is `null` for the shapes that HAVE no origin path rather than for the ones whose
- * path could not be read — `sourceReason` carries which, in the operator's words, and
- * `buildIdentity` turns it into the `{"unavailable": ...}` shape RB-P51 requires. A shape that
- * could not be derived at all is an `Undetermined`, never a sixth word.
- */
-export interface Install {
-  readonly shape: string;
-  readonly source: string | null;
-  readonly sourceReason: string;
-}
-
 const NODE_MODULES = 'node_modules';
 
-const REGISTRY = (): Install => ({
-  shape: 'registry',
-  source: null,
-  sourceReason:
-    'a registry install records no origin path on this machine: npm writes a local origin ' +
-    'into `node_modules/.package-lock.json` only for a `file:` path or a link, and this ' +
-    'install has none. Reinstall by name to move it.',
-});
-
-const CHECKOUT_REASON =
-  'no installer recorded this tree, so there is no origin path to check — the source IS ' +
-  '`package_path`, and it is updated where it was cloned.';
+const REGISTRY = (): Install =>
+  registryInstall(
+    'npm writes a local origin into `node_modules/.package-lock.json` only for a `file:` path or a link',
+  );
 
 const EPHEMERAL_REASON =
   'an ephemeral install records no origin path on this machine: npm resolves the `npx` cache ' +
@@ -510,18 +236,6 @@ function isNpxProject(projectRoot: string): boolean {
 }
 
 /**
- * The reference's refusal for an origin that is neither a package index nor a path here, which
- * both runtimes give in the same words (a git origin, and an explicit tarball URL: D2 below).
- */
-function neitherIndexNorPath(recorded: string): Undetermined {
-  return new Undetermined(
-    `this install records its origin as ${recorded}, which is neither a package index nor a ` +
-      `path on this machine, so its shape is not one of ${INSTALL_SHAPES.join(', ')}. A git ` +
-      'or http origin is updated by reinstalling from that same URL.',
-  );
-}
-
-/**
  * What the project that installed this package asked for, from its own `package.json`: the spec
  * npm was handed (`^1.0.0`, `file:../x.tgz`, `https://…/x.tgz`), or `null` when the project has no
  * manifest or does not name the package.
@@ -545,7 +259,7 @@ function originFromEntry(entry: Record<string, unknown>, place: Installed): Inst
   const recorded = typeof raw === 'string' ? raw : '';
   if (entry['link'] === true && recorded !== '') {
     // A link entry carries a bare relative path with no `file:` prefix at all (measured).
-    return { shape: 'linked', source: resolve(projectRoot, recorded), sourceReason: '' };
+    return localInstall(resolve(projectRoot, recorded), true);
   }
   // AN http(s) ORIGIN (F21 D2, #316 J103-AY on J103-AR's probes). npm writes the same https
   // `resolved` URL for a registry install and for an explicit tarball URL, but the project that
@@ -560,7 +274,7 @@ function originFromEntry(entry: Record<string, unknown>, place: Installed): Inst
     return REGISTRY();
   }
   const path = localOriginPath(recorded, projectRoot);
-  if (path !== null) return { shape: 'local-file', source: path, sourceReason: '' };
+  if (path !== null) return localInstall(path, false);
   if (recorded === '') return REGISTRY();
   throw neitherIndexNorPath(recorded);
 }
@@ -633,7 +347,7 @@ export function deriveInstall(runningFile: string, entryPath: string | null): In
   // NO package.json ABOVE THE RUNNING FILE (F21 D3, #316 J103-AY on J103-AR's probes): Node 26
   // loads and runs such a build, and no installer put it there, so it is what the reference calls
   // a tree on its import path that no installer RECORD lists: a `checkout`. It was refused.
-  if (owner === null) return { shape: 'checkout', source: null, sourceReason: CHECKOUT_REASON };
+  if (owner === null) return checkoutInstall();
   const places = nodeModulesAncestors(owner.root);
   for (const place of places) {
     const entry = lockfileEntry(place);
@@ -658,14 +372,14 @@ export function deriveInstall(runningFile: string, entryPath: string | null): In
     // the absence-is-evidence branch, because an absence proves nothing next to a symlink.
     const linkedTarget = safeRealpath(owner.root);
     if (linkedTarget !== null && isSymlink(owner.root)) {
-      return { shape: 'linked', source: linkedTarget, sourceReason: '' };
+      return localInstall(linkedTarget, true);
     }
     return withEnvironment(REGISTRY(), places);
   }
   if (entryPath !== null && servedThroughNodeModules(entryPath, owner.root, owner.name)) {
-    return { shape: 'linked', source: owner.root, sourceReason: '' };
+    return localInstall(owner.root, true);
   }
-  return { shape: 'checkout', source: null, sourceReason: CHECKOUT_REASON };
+  return checkoutInstall();
 }
 
 /**
@@ -685,37 +399,6 @@ function withEnvironment(origin: Install, places: readonly Installed[]): Install
     source: origin.source,
     sourceReason: origin.source === null ? EPHEMERAL_REASON : '',
   };
-}
-
-/**
- * The errnos that mean "not there" rather than "could not look" — the reference's
- * `pathlib._ignore_error` set, which is what makes `Path.exists()` return `False` instead of
- * raising. Everything else is a check that did not happen, and saying `false` for one of those
- * would report a deleted origin where the truth is a directory nobody may read.
- */
-const NOT_THERE = new Set(['ENOENT', 'ENOTDIR', 'EBADF', 'ELOOP', 'EINVAL', 'ENAMETOOLONG']);
-
-/**
- * Is the recorded origin still on disk? `present: null` when the check itself could not be made.
- *
- * `existsSync` is deliberately not used: it swallows EVERY error and answers `false`, so an
- * origin under a directory the server may not read would be reported as DELETED — a wrong
- * answer where the reference gives none. This is the half that is re-read on every tool call,
- * so it is one `stat` and nothing else.
- */
-export function originStat(path: string): { present: boolean | null; reason: string } {
-  try {
-    statSync(path);
-    return { present: true, reason: '' };
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === undefined) throw e;
-    if (NOT_THERE.has(code)) return { present: false, reason: '' };
-    return {
-      present: null,
-      reason: `the recorded origin path could not be checked: ${(e as Error).message}`,
-    };
-  }
 }
 
 let installOnce: { readonly install: Install | null; readonly error: Undetermined | null } | null = null;
@@ -753,28 +436,11 @@ export function currentInstall(): Install {
   return installOnce.install;
 }
 
-/** `sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")))` — the identity. */
-export function buildIdFor(inputs: Record<string, string>): string {
-  const canonical = `{${Object.keys(inputs)
-    .sort()
-    .map((k) => `${JSON.stringify(k)}:${JSON.stringify(inputs[k])}`)
-    .join(',')}}`;
-  return `sha256:${createHash('sha256').update(Buffer.from(canonical, 'utf8')).digest('hex')}`;
-}
-
-const GIT_COMMIT_REFUSAL =
-  'refused, not missing. An installed npm tarball carries no repository at all, and ' +
-  "reading a checkout's HEAD would describe the TREE rather than the bytes that " +
-  'were imported — an edited working copy serves different code under an unchanged ' +
-  'sha, which is precisely the confusion RB-P84 filed. A commit reported that way ' +
-  'would be a value that is sometimes a lie; `code_digest` is derived from the ' +
-  'bytes themselves and cannot be.';
-
 /**
  * #316 G4 (J90-P8). The Python runtime ships a mypyc-compiled wheel and a pure one built from
  * the same `.py` files, so its `code_digest` and `build_id` cannot tell them apart and its
  * `compiled` field does: `mypyc (59 compiled, 1 interpreted)` or `none (0 compiled, 60
- * interpreted)` (the 58 generated modules and `_ts2py_runtime`, as of #316 J103-AX). This runtime answers the same field in the same `<kind> (<detail>)` shape,
+ * interpreted)` (the 58 generated modules and `crabpot_runtime`, as of #316 J103-AX). This runtime answers the same field in the same `<kind> (<detail>)` shape,
  * as a string rather than an `{unavailable}` object: nothing failed to be derived here, there
  * is no compiled build of a JavaScript package to report.
  */
@@ -790,101 +456,33 @@ const CROSS_RUNTIME =
   'between endpoints whose `runtime` agrees; across runtimes compare `version` and ' +
   '`assets_digest`.';
 
-/**
- * The tool body. Key order is the wire order and is deliberate: what this build IS, then
- * where it lives, then what it refuses, then the environment, then the identity.
- */
-export function buildIdentity(version: string, sdkVersion: string | { unavailable: string }): Map<string, unknown> {
-  const identity = new Map<string, unknown>();
-  identity.set('runtime', 'node');
-  identity.set('server_name', SERVER_NAME);
-  identity.set('version', version);
+/** The folder of the running code: this module is `<root>/mcp/identity.js`. */
+const codeRoot = (): string => dirname(dirname(fileURLToPath(import.meta.url)));
 
-  try {
-    const code = codeFingerprint();
-    identity.set('code_digest', code.digest);
-    identity.set('code_files', code.files);
-    identity.set('package_path', code.root);
-  } catch (e) {
-    if (!(e instanceof Undetermined)) throw e;
-    for (const field of ['code_digest', 'code_files', 'package_path']) identity.set(field, unavailable(e.message));
-  }
-
-  try {
-    const pack = assetsFingerprint();
-    identity.set('assets_digest', pack.digest);
-    identity.set('assets_files', pack.files);
-    identity.set('assets_root', pack.root);
-  } catch (e) {
-    if (!(e instanceof Undetermined)) throw e;
-    for (const field of ['assets_digest', 'assets_files', 'assets_root']) identity.set(field, unavailable(e.message));
-  }
-
-  // Location, never identity: `BANTAMKIT_ASSETS` redirects the pack, so whether the root was
-  // chosen by the operator or resolved by the package is a fact a caller comparing two
-  // endpoints needs. A bool, so it is never confusable with a missing one.
-  identity.set('assets_root_from_env', Boolean(process.env.BANTAMKIT_ASSETS));
-
-  // Location too, and the same rule: which install SHAPE is running says what updating this
-  // server would even mean, and says nothing about which build it is. A `file:` install whose
-  // tarball was deleted answers with a path that no longer exists — the measured defect AS-7
-  // filed — and `install_source_exists` is the bit that says so. No network is consulted for
-  // any of the three.
-  try {
-    const install = currentInstall();
-    identity.set('install_shape', install.shape);
-    if (install.source === null) {
-      identity.set('install_source', unavailable(install.sourceReason));
-      identity.set(
-        'install_source_exists',
-        unavailable(
-          `a ${install.shape} install records no origin path, so there is nothing here to check for.`,
-        ),
-      );
-    } else {
-      identity.set('install_source', install.source);
-      const origin = originStat(install.source);
-      identity.set(
-        'install_source_exists',
-        origin.present === null ? unavailable(origin.reason) : origin.present,
-      );
-    }
-  } catch (e) {
-    if (!(e instanceof Undetermined)) throw e;
-    for (const field of ['install_shape', 'install_source', 'install_source_exists']) {
-      identity.set(field, unavailable(e.message));
-    }
-  }
-
-  identity.set('git_commit', unavailable(GIT_COMMIT_REFUSAL));
-
-  identity.set('interpreter', process.execPath || unavailable('process.execPath is empty; this process cannot name its own binary'));
-  identity.set('node_version', process.versions.node);
-  identity.set('v8_version', process.versions.v8);
-  identity.set('compiled', COMPILED_NOT_APPLICABLE);
-  identity.set('mcp_sdk_version', sdkVersion);
-
-  const inputNames = ['runtime', 'server_name', 'version', 'code_digest', 'assets_digest'] as const;
-  const missing = inputNames.filter((key) => typeof identity.get(key) !== 'string').sort();
-  if (missing.length > 0) {
-    identity.set(
-      'build_id',
-      unavailable(
-        'computed from runtime, server_name, version, code_digest and assets_digest; could ' +
-          `not derive ${missing.join(', ')}. A build_id short of an input would agree ` +
-          'with every other build that lost the same input, so none is reported.',
-      ),
-    );
-  } else {
-    const inputs: Record<string, string> = {};
-    for (const key of inputNames) inputs[key] = identity.get(key) as string;
-    identity.set('build_id', buildIdFor(inputs));
-  }
-
-  identity.set('cross_runtime', CROSS_RUNTIME);
-  identity.set(
-    'unavailable',
-    [...identity].filter(([, v]) => typeof v === 'object' && v !== null && 'unavailable' in v).map(([k]) => k).sort(),
+/** The tool body, in the order of the wire. */
+export function buildIdentity(version: string, sdkVersion: string | Unavailable): Map<string, unknown> {
+  return new Map(
+    identityFields({
+      runtime: 'node',
+      version,
+      codeRoot,
+      codeSuffix: '.js',
+      install: currentInstall,
+      originState,
+      packageKind: 'npm tarball',
+      environment: [
+        [
+          'interpreter',
+          process.execPath || {
+            unavailable: 'process.execPath is empty; this process cannot name its own binary',
+          },
+        ],
+        ['node_version', process.versions.node],
+        ['v8_version', process.versions.v8],
+        ['compiled', COMPILED_NOT_APPLICABLE],
+        ['mcp_sdk_version', sdkVersion],
+      ],
+      crossRuntime: CROSS_RUNTIME,
+    }),
   );
-  return identity;
 }

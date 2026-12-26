@@ -1,7 +1,7 @@
 """Memory correctness layer: the agent never writes files directly — only these ops.
 
 **Generated, not hand-written (#316 G3 U2, J89-4b).** Every rule is `bantamkit/_generated/store.py`,
-compiled from `runtime-ts/src/memory/store.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/memory/store.ts` by crabpot (`docs/porting.md`, *Generated
 modules*; do not edit it, regenerate it), so the two runtimes run one source and
 `tools/conformance/suites/store.mjs` compares them. The files reach the generated store through
 `pyfs.ts`'s adapters (CPython's own calls), a frontmatter through `factcodec` (the generated codec,
@@ -21,10 +21,11 @@ every crossing (`docs/porting.md`, *The store's shim*):
 - `MemoryStore` keeps its snake_case methods, `index_budget`, `k`, `_today` and `_now` (forwarded to
   the generated store, which reads them at call time) and the private names callers and tests reach
   (`_facts`, `_read_fact`, `_fact_paths`, `_listing`, `_index_line`, `_fact_text`, ...).
-- `snapshot()` is Python-only and hand-written here (store.ts deliberately omits it): built on the
-  generated `candidates` / `indexed`, which a pinned scope answers from the pin.
+- `snapshot()` stays a context manager here, over the generated `enterSnapshot` /
+  `leaveSnapshot`: what a pinned scope reads and writes is store.ts's.
 - `well_formed*` (#212) and `_text` are Python-only helpers the codec and the hand-written modules
-  call; `_mtime_date` and `_write_text_atomic` are the `pyfs` adapters the generated store calls.
+  call; `_mtime_date` is the `pyfs` adapter and `_write_text_atomic` the generated function the
+  generated store calls.
 """
 
 from __future__ import annotations
@@ -37,15 +38,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bantamkit._generated import _ts2py_adapters as _adapters
-from bantamkit._generated import store as _g
-from bantamkit._generated._ts2py_runtime import (
+from crabpot_runtime import (
     _JS_UNDEFINED,
     _JsObject,
     _JsSet,
     _JsTypeError,
 )
-from bantamkit.client import BantamError
+
+from bantamkit._generated import _crabpot_adapters as _adapters
+from bantamkit._generated import atomicwrite as _atomicwrite
+from bantamkit._generated import factfile as _factfile
+from bantamkit._generated import store as _g
+from bantamkit.client import BantamError  # noqa: F401  (callers import it from here)
 
 # The fact-file codec (#315): `load_frontmatter` stays importable from here, where the hot index,
 # the tests and the conformance refs have always imported it.
@@ -61,6 +65,48 @@ from .usage import UsageLedger
 
 if TYPE_CHECKING:
     from bantamkit.storage.hotindex import HotIndex
+
+__all__ = [
+    "ArchivedFact",
+    "BANTAMKIT_GITIGNORE_TEXT",
+    "CompactResult",
+    "DEFAULT_INDEX_BUDGET",
+    "DONE_WORDS",
+    "DUPLICATE_JACCARD",
+    "DURABLE_TYPES",
+    "Fact",
+    "INDEX_PRESSURE_PERCENT",
+    "MIN_RATIO_RANGE",
+    "MemoryBudgetExceeded",
+    "MemoryStore",
+    "MemoryValidationError",
+    "MergeResult",
+    "NAME_MAX_CHARS",
+    "NAME_RE",
+    "NOT_WRITABLE_ERRNOS",
+    "OUTCOME_TYPES",
+    "OWNED_KEYS",
+    "Pool",
+    "RECALL_MIN_SCORE_RATIO",
+    "SaveResult",
+    "VALID_OUTCOMES",
+    "VALID_STATUSES",
+    "VALID_TYPES",
+    "bantamkit_dir_for",
+    "ensure_bantamkit_gitignore",
+    "load_frontmatter",
+    "lone_surrogate",
+    "pick_hits",
+    "pool_of",
+    "pool_without",
+    "pooled_ranking",
+    "tokens",
+    "undegraded_index_ceiling",
+    "utc_now",
+    "well_formed",
+    "well_formed_frontmatter",
+    "well_formed_value",
+]
 
 # ---------------------------------------------------------------- constants, Python-shaped
 
@@ -78,9 +124,8 @@ DONE_WORDS = tuple(_g.DONE_WORDS)
 DURABLE_TYPES = tuple(_g.DURABLE_TYPES)
 NAME_RE = re.compile(_g._NAME_PATTERN)
 NAME_MAX_CHARS = _g.NAME_MAX_CHARS
-# The one-line rule (job65/#155), as the compiled pattern the generated store uses: the
-# hand-written native and skill layers read their descriptions through it too.
-_NOT_ONE_LINE = _g._NOT_ONE_LINE.pattern
+# The one-line rule (job65/#155), as the `re` pattern the generated module runs.
+_NOT_ONE_LINE = _g._NOT_ONE_LINE.program.fast
 DUPLICATE_JACCARD = _g.DUPLICATE_JACCARD
 # The precision gate (roadmap #6): `retrieval.GATE_RATIO`, one number (see store.ts).
 RECALL_MIN_SCORE_RATIO = GATE_RATIO
@@ -103,17 +148,7 @@ MemoryValidationError = _g.MemoryValidationError
 MemoryBudgetExceeded = _g.MemoryBudgetExceeded
 
 # The frontmatter keys the codec writes itself; every other key rides in `Fact.extra`.
-OWNED_KEYS = (
-    "name",
-    "description",
-    "type",
-    "created",
-    "last_recalled",
-    "links",
-    "keywords",
-    "outcome",
-    "status",
-)
+OWNED_KEYS = tuple(_factfile.OWNED_KEYS)
 
 
 def undegraded_index_ceiling(budget: int) -> int:
@@ -160,9 +195,8 @@ def _mtime_date(path: Path) -> str:
 
 
 def _write_text_atomic(path: Path, text: str) -> None:
-    """`text` to `path` through a per-writer temp and `os.replace` (the `pyWriteTextAtomic`
-    adapter)."""
-    _adapters.py_write_text_atomic(str(path), text)
+    """`text` to `path` through a per-writer temp and a rename (`memory/atomicwrite.ts`)."""
+    _atomicwrite.py_write_text_atomic(str(path), text)
 
 
 def ensure_bantamkit_gitignore(directory: Path, *, created: bool) -> None:
@@ -645,8 +679,8 @@ def _ledger_in(ledger: Any) -> Any:
 
 
 class _Core(_g.MemoryStore):
-    """The generated store, with the two answers `snapshot()` pins (`candidates`, `indexed`) and
-    the usage ledger the Python surface configures (`MemoryStore.usage`).
+    """The generated store, with the two things the Python surface configures: a replaced
+    `_indexed` and the usage ledger (`MemoryStore.usage`).
 
     J89-6: also the `MemoryStore` the generated component constructs (`new MemoryStore(root,
     options)`, its module's name bound to this class by the component shim). Built that way it has
@@ -660,19 +694,11 @@ class _Core(_g.MemoryStore):
             shim = MemoryStore.__new__(MemoryStore)
             shim._core = self
         object.__setattr__(self, "_bk_shim", shim)
-        object.__setattr__(self, "_bk_snapshot", None)
         super().__init__(root, options)
         if built_here:
             shim.root = Path(self.root)
 
-    def candidates(self, skipped: Any = _JS_UNDEFINED) -> Any:
-        if self._bk_snapshot is not None:
-            return self._bk_snapshot
-        return super().candidates(skipped)
-
     def indexed(self) -> Any:
-        if self._bk_snapshot is not None:
-            return None
         # A caller that replaced the shim's `_indexed` on the instance (a spy, or `lambda: None`
         # to send a read to the files, as `storage_ref.py` does) is asked, as before generation.
         override = self._bk_shim.__dict__.get("_indexed")
@@ -682,8 +708,6 @@ class _Core(_g.MemoryStore):
         return super().indexed()
 
     def generated_indexed(self) -> Any:
-        if self._bk_snapshot is not None:
-            return None
         return super().indexed()
 
     def usageLedger(self) -> Any:  # noqa: N802 -- the TypeScript name
@@ -753,7 +777,7 @@ class MemoryStore:
 
     @property
     def _snapshot(self) -> list[Fact] | None:
-        pinned = self._core._bk_snapshot
+        pinned = self._core.pinned
         return None if pinned is None else [_fact_out(d) for d in pinned]
 
     # -- indexes
@@ -798,29 +822,13 @@ class MemoryStore:
 
     @contextmanager
     def snapshot(self) -> Iterator[None]:
-        """Reads inside this scope see the facts as of scope entry; writes stay live.
-
-        PYTHON ONLY, hand-written in the shim (#316: store.ts deliberately omits it; the MCP server
-        that needs it is this runtime's `component.batch`). Measured cause (RB-P1, seed
-        2418578173): one assistant turn dispatched recall / save / recall, the speculative save
-        updated the ground-truth fact between the two reads, and the model answered from its own
-        fabrication. The pin is the generated `facts()` at entry; while it holds, the generated
-        `candidates` answers it and `indexed` answers `None` (the files decide), so `recall`,
-        `lookup` and `pool` read the pin and `save` still reads and writes live state. Nesting keeps
-        the outermost pin. A store unreadable at entry pins nothing and the reads raise on their
-        own (see `test_memory.py`'s snapshot cases for the three moments).
-        """
-        core = self._core
-        previous = core._bk_snapshot
-        if previous is None:
-            try:
-                object.__setattr__(core, "_bk_snapshot", core.facts())
-            except (BantamError, OSError, UnicodeDecodeError):
-                object.__setattr__(core, "_bk_snapshot", None)
+        """Reads inside this scope see the facts as of scope entry; writes stay live. The pin is
+        the generated store's (store.ts, `enterSnapshot`)."""
+        previous = self._core.enterSnapshot()
         try:
             yield
         finally:
-            object.__setattr__(core, "_bk_snapshot", previous)
+            self._core.leaveSnapshot(previous)
 
     def _ensure_dirs(self) -> None:
         self._core.ensureDirs()

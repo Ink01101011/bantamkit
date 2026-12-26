@@ -13,9 +13,11 @@
  * 4. archives each `.shiftwork` job whose units are all done or dropped and whose newest file
  *    is more than 7 days old into `.shiftwork/archive/<job>.json.gz`, re-reads and hashes the
  *    archive, re-reads every original, and only then deletes them; any failure deletes nothing
- *    and is `refused`; an open job is never touched;
- * 5. indexes archived jobs into `ColdIndex("shiftwork-<repo_id>")` and compacts every cold
- *    index, dropping names whose file is gone.
+ *    and is `refused`; an open job is never touched. A workflow job, `.workflow/jobs/<id>.json`, is
+ *    finished when its iteration has an end; the same steps put it into
+ *    `.workflow/archive/<id>.json.gz` (one file; its briefs stay where the job's author put them);
+ * 5. indexes the archived jobs of both kinds into `ColdIndex("shiftwork-<repo_id>")` and compacts
+ *    every cold index, dropping names whose file is gone.
  *
  * Facts are never archived by age. The event log is not folded (see the reference).
  * `maybeSpawn` starts `retention-child.js <cwd> <home>` detached (`retentionspawn.ts`), at most
@@ -25,7 +27,7 @@
  * child is spawned unless BOTH are off.
  */
 import { createHash } from 'node:crypto';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
@@ -33,13 +35,16 @@ import { pyReadText } from '../memory/pyfs.js';
 import { tokenizeV2 } from '../memory/retrieval.js';
 import { reduceUsage, storeId } from '../memory/usage.js';
 import { cmpCodepoint } from '../pysem.js';
+import { readRegular } from '../regularfile.js';
 import { ColdIndex, ColdIndexError } from './coldindex.js';
 import { INDEX_DIR_ENV, daysFromCivil, dumpIndex, type IndexDoc } from './hotindex.js';
 import { exclusive, removeStaleTemps } from './lock.js';
 import { LogSegment, type Row } from './logsegment.js';
 import { retentionFs } from './retentionfs.js';
 import { spawnRetentionChild } from './retentionspawn.js';
+import { replaceFile } from './tempfile.js';
 import { touchReducer } from '../touch/log.js';
+import { ARCHIVE_MAX_BYTES, JOB_MAX_BYTES, JOBS_DIR, jobFileId, jobView, WORKFLOW_DIR } from '../workflowread.js';
 
 export const RETENTION_ENV = 'BANTAMKIT_RETENTION';
 /** #205 Amendment A3: the daily skill audit's own switch; the child wakes when either is on. */
@@ -55,9 +60,11 @@ const OFF = new Set(['off', '0', 'false', 'no']);
 const NOW = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{3}))?Z$/;
 const CLOSED = new Set(['done', 'dropped']);
 const DAY_NS = 86_400n * 1_000_000_000n;
+/** What a workflow job's name starts with in the cold index: its id may be a checkpoint's job too. */
+const WORKFLOW_KEY = 'workflow:';
 
 // The three name patterns, spelled with `startsWith` / `endsWith` (#316 G4, J90-3: `[\s\S]`,
-// any code unit, is outside ts2py's regex subset). Each answers exactly what the regex did:
+// any code unit, is outside crabpot's regex subset). Each answers exactly what the regex did:
 // `/^ledger-[\s\S]*\.json$/`, `/^checkpoint(?:-([\s\S]+))?\.json$/` (the job, its group 1,
 // or `checkpoint`) and `/^\.shiftwork\/checkpoint(?:-[\s\S]+)?\.json$/`.
 const isLedger = (name: string): boolean => name.length >= 12 && name.startsWith('ledger-') && name.endsWith('.json');
@@ -109,7 +116,7 @@ export function parseNow(now: unknown): number {
   const mi = Number(m[5]);
   const s = Number(m[6]);
   // Each field in range, a day that its month has, and a year from 1: spelled as arithmetic
-  // (#316 G4, J90-3), which `tools/ts2py` lowers. The old `setUTCFullYear` / `setUTCHours` and
+  // (#316 G4, J90-3), which `crabpot` lowers. The old `setUTCFullYear` / `setUTCHours` and
   // `getUTC*` round trip answered exactly this, every value of every field (see porting.md).
   const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
   const days = mo === 2 && leap ? 29 : mo >= 1 && mo <= 12 ? DAYS_IN_MONTH[mo - 1]! : 0;
@@ -156,7 +163,7 @@ function listdir(d: string): string[] {
 
 function bytesOf(p: string): Buffer | null {
   try {
-    return fs.readFileSync(p);
+    return readRegular(p);
   } catch {
     return null;
   }
@@ -273,7 +280,7 @@ function foldLogs(home: string, nowMs: number, report: RetentionReport): void {
   const cutoffMs = nowMs - LOG_DAYS * 86_400_000;
   const idleNs = BigInt(cutoffMs) * 1_000_000n;
   // Each log with how it folds: `hook`, `usage`, `touch`, or `none` (#316 G4, J90-3: a word, not
-  // a callback made in the loop, so ts2py compiles it; each word runs the call its callback ran).
+  // a callback made in the loop, so crabpot compiles it; each word runs the call its callback ran).
   const logs: Array<[string, string]> = [];
   const hookCutoff = isoMs(cutoffMs);
   logs.push([path.join(base, 'hooks', 'hook-log.jsonl'), 'hook']);
@@ -361,16 +368,17 @@ function entry(data: Buffer): unknown {
   }
 }
 
-function gunzip(p: string): Buffer | null {
+/** What the archive holds, `null` when it cannot be read or holds more than `most` bytes. */
+function gunzip(p: string, most: number = ARCHIVE_MAX_BYTES): Buffer | null {
   try {
-    return zlib.gunzipSync(fs.readFileSync(p));
+    if (fs.statSync(p).size > 2 * Math.max(most, ARCHIVE_MAX_BYTES)) return null;
+    return zlib.gunzipSync(readRegular(p), { maxOutputLength: Math.max(most, 1) });
   } catch {
     return null;
   }
 }
 
-// `retentionFs` (the archive's one write, fsynced; a test's seam) lives in `retentionfs.ts`, an
-// adapter (#316 G4, J90-3).
+// `retentionFs` (the archive's one write, fsynced; a test's seam) lives in `retentionfs.ts`.
 
 const sha = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
@@ -402,11 +410,17 @@ export function jobDoc(job: string, relArchive: string, data: Uint8Array, bundle
   }
   for (const r of keys) {
     const value = bundle.get(r);
-    if (typeof value !== 'string' || !isTopCheckpoint(r)) continue;
+    const workflow = r.startsWith(`${WORKFLOW_DIR}/${JOBS_DIR}/`);
+    if (typeof value !== 'string' || !(workflow || isTopCheckpoint(r))) continue;
     let doc: unknown;
     try {
       doc = loadJson(Buffer.from(value, 'utf8'));
     } catch {
+      continue;
+    }
+    if (workflow) {
+      const view = jobView(doc);
+      if (view !== null) goal = view.goal;
       continue;
     }
     const jobObj = isObj(doc) ? doc['job'] : null;
@@ -416,7 +430,7 @@ export function jobDoc(job: string, relArchive: string, data: Uint8Array, bundle
     file: relArchive,
     name: job,
     description: goal,
-    type: 'shiftwork',
+    type: job.startsWith(WORKFLOW_KEY) ? 'workflow' : 'shiftwork',
     keywords: [...terms].sort(cmpCodepoint),
     links: [],
     tags: [],
@@ -424,6 +438,17 @@ export function jobDoc(job: string, relArchive: string, data: Uint8Array, bundle
     mtime_ns: '0',
     size: data.length,
   };
+}
+
+/** Whether jobs may go into `dir`: a link is not the project's own folder, and is refused. */
+function ownArchive(dir: string, report: RetentionReport): boolean {
+  try {
+    if (!fs.lstatSync(dir).isSymbolicLink()) return true;
+  } catch {
+    return true; // the first archive makes it
+  }
+  report.refused.push({ path: dir, reason: 'archive is a link' });
+  return false;
 }
 
 function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<string, IndexDoc> {
@@ -434,8 +459,9 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<
   } catch {
     return added;
   }
-  // An archive's temp a killed run left (`<job>.json.gz.<pid>.tmp`), once stale (#316 G4, J90-3F).
+  // An archive's temp a killed run left (`<job>.json.gz.<pid>.<hex>.tmp`), once stale (#316 G4, J90-3F).
   const archDir = path.join(sw, 'archive');
+  if (!ownArchive(archDir, report)) return added;
   for (const n of removeStaleTemps(archDir, (b) => b.endsWith('.json.gz'))) report.deleted.push(path.join(archDir, n));
   const cutoff = nowNs - BigInt(JOB_DAYS) * DAY_NS;
   for (const name of listdir(sw)) {
@@ -454,67 +480,8 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<
     const newest = stats.reduce((mx, s) => (s!.mtimeNs > mx ? s!.mtimeNs : mx), -1n);
     if (newest >= cutoff) continue;
     const archive = path.join(sw, 'archive', `${job}.json.gz`);
-    const raw = new Map<string, Buffer>();
-    try {
-      for (const p of files) raw.set(rel(root, p), fs.readFileSync(p));
-    } catch {
-      report.refused.push({ path: path.join(sw, name), reason: 'unreadable' });
-      continue;
-    }
-    const bundle = new Map<string, unknown>([...raw].map(([r, b]) => [r, entry(b)]));
-    const dataOut = bundleBytes(bundle);
-    let exists = false;
-    try {
-      fs.lstatSync(archive);
-      exists = true;
-    } catch {
-      exists = false;
-    }
-    let wrote: boolean;
-    if (exists) {
-      const back = gunzip(archive);
-      if (back === null || !back.equals(dataOut)) {
-        report.refused.push({ path: archive, reason: 'archive exists and differs' });
-        continue;
-      }
-      wrote = false;
-    } else {
-      try {
-        retentionFs.writeArchive(archive, dataOut);
-      } catch {
-        report.refused.push({ path: path.join(sw, name), reason: 'archive write failed' });
-        continue;
-      }
-      wrote = true;
-    }
-    // VERIFY, THEN DELETE: the archive read back and hashed, every original read back.
-    const back = gunzip(archive);
-    if (back === null || sha(back) !== sha(dataOut)) {
-      report.refused.push({ path: archive, reason: 'archive did not verify' });
-      continue;
-    }
-    let changed = false;
-    for (const p of files) {
-      const now = bytesOf(p);
-      if (now === null || sha(now) !== sha(raw.get(rel(root, p))!)) {
-        changed = true;
-        break;
-      }
-    }
-    if (changed || !closed(loadJson(raw.get(rel(root, path.join(sw, name)))!))) {
-      if (wrote) fs.rmSync(archive, { force: true });
-      report.refused.push({ path: path.join(sw, name), reason: 'changed since bundled' });
-      continue;
-    }
-    let failed = false;
-    for (const p of files) {
-      try {
-        fs.unlinkSync(p);
-      } catch {
-        failed = true;
-        report.refused.push({ path: p, reason: 'delete failed' });
-      }
-    }
+    const got = archiveFiles(root, path.join(sw, name), files, archive, false, report);
+    if (got === null) continue;
     if (job !== 'checkpoint') {
       for (const d of [path.join(sw, `briefs-${job}`), path.join(sw, `notes-${job}`)]) {
         try {
@@ -524,8 +491,142 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<
         }
       }
     }
-    if (!failed) report.archived.push(archive);
-    added.set(job, jobDoc(job, rel(root, archive), dataOut, bundle));
+    if (got.deleted) report.archived.push(archive);
+    added.set(job, jobDoc(job, rel(root, archive), got.data, got.bundle));
+  }
+  return added;
+}
+
+/** Is the job in these bytes over: every unit closed, or the workflow job's iteration ended? */
+function finished(data: Uint8Array, workflow: boolean): boolean {
+  const doc = loadJson(data);
+  if (!workflow) return closed(doc);
+  const view = jobView(doc);
+  return view !== null && view.finished;
+}
+
+interface Archived {
+  data: Buffer;
+  bundle: Map<string, unknown>;
+  /** False when an original could not be deleted. */
+  deleted: boolean;
+}
+
+/**
+ * Bundle `files` into `archive`, verify it, then delete them. `main` is the job's own file among
+ * them. Null when nothing was deleted, with the reason in the report.
+ */
+function archiveFiles(
+  root: string,
+  main: string,
+  files: string[],
+  archive: string,
+  workflow: boolean,
+  report: RetentionReport,
+): Archived | null {
+  const raw = new Map<string, Buffer>();
+  try {
+    for (const p of files) raw.set(rel(root, p), fs.readFileSync(p));
+  } catch {
+    report.refused.push({ path: main, reason: 'unreadable' });
+    return null;
+  }
+  const bundle = new Map<string, unknown>([...raw].map(([r, b]) => [r, entry(b)]));
+  const dataOut = bundleBytes(bundle);
+  let exists = false;
+  try {
+    fs.lstatSync(archive);
+    exists = true;
+  } catch {
+    exists = false;
+  }
+  let wrote: boolean;
+  if (exists) {
+    const back = gunzip(archive, dataOut.length);
+    if (back === null || !back.equals(dataOut)) {
+      report.refused.push({ path: archive, reason: 'archive exists and differs' });
+      return null;
+    }
+    wrote = false;
+  } else {
+    try {
+      retentionFs.writeArchive(archive, dataOut);
+    } catch {
+      report.refused.push({ path: main, reason: 'archive write failed' });
+      return null;
+    }
+    wrote = true;
+  }
+  // VERIFY, THEN DELETE: the archive read back and hashed, every original read back.
+  const back = gunzip(archive, dataOut.length);
+  if (back === null || sha(back) !== sha(dataOut)) {
+    report.refused.push({ path: archive, reason: 'archive did not verify' });
+    return null;
+  }
+  let changed = false;
+  for (const p of files) {
+    const now = bytesOf(p);
+    if (now === null || sha(now) !== sha(raw.get(rel(root, p))!)) {
+      changed = true;
+      break;
+    }
+  }
+  if (changed || !finished(raw.get(rel(root, main))!, workflow)) {
+    if (wrote) fs.rmSync(archive, { force: true });
+    report.refused.push({ path: main, reason: 'changed since bundled' });
+    return null;
+  }
+  let deleted = true;
+  for (const p of files) {
+    try {
+      fs.unlinkSync(p);
+    } catch {
+      deleted = false;
+      report.refused.push({ path: p, reason: 'delete failed' });
+    }
+  }
+  return { data: dataOut, bundle, deleted };
+}
+
+/** A directory that is one, not a link to one. */
+function plainDir(d: string): boolean {
+  try {
+    return fs.lstatSync(d).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The finished workflow jobs older than `JOB_DAYS`, into `.workflow/archive/`. A job that is open,
+ * damaged, or over `JOB_MAX_BYTES` stays where it is.
+ */
+function archiveWorkflowJobs(root: string, nowNs: bigint, report: RetentionReport): Map<string, IndexDoc> {
+  const wf = path.join(root, WORKFLOW_DIR);
+  const jobs = path.join(wf, JOBS_DIR);
+  const added = new Map<string, IndexDoc>();
+  if (!plainDir(wf) || !plainDir(jobs)) return added;
+  const archDir = path.join(wf, 'archive');
+  if (!ownArchive(archDir, report)) return added;
+  for (const n of removeStaleTemps(archDir, (b) => b.endsWith('.json.gz'))) report.deleted.push(path.join(archDir, n));
+  const cutoff = nowNs - BigInt(JOB_DAYS) * DAY_NS;
+  for (const name of listdir(jobs)) {
+    const id = jobFileId(name);
+    if (id === null) continue;
+    const file = path.join(jobs, name);
+    const st = regular(file);
+    if (st === null || st.size > BigInt(JOB_MAX_BYTES) || st.mtimeNs >= cutoff) continue;
+    try {
+      if (!finished(fs.readFileSync(file), true)) continue;
+    } catch {
+      continue; // unreadable: never touched
+    }
+    const archive = path.join(archDir, `${id}.json.gz`);
+    const got = archiveFiles(root, file, [file], archive, true, report);
+    if (got === null) continue;
+    if (got.deleted) report.archived.push(archive);
+    const key = `${WORKFLOW_KEY}${id}`;
+    added.set(key, jobDoc(key, rel(root, archive), got.data, got.bundle));
   }
   return added;
 }
@@ -534,19 +635,9 @@ export function shiftworkCold(home: string, root: string): ColdIndex {
   return new ColdIndex(`shiftwork-${storeId(root)}`, home, coldBase(home));
 }
 
-/** The root's job cold index, with every `.shiftwork/archive/*.json.gz` not yet in it added. */
-export function syncJobs(home: string, root: string): ColdIndex {
-  const cold = shiftworkCold(home, root);
-  let held: Set<string>;
-  try {
-    held = new Set(cold.allDocs().map((d) => d.file));
-  } catch (e) {
-    if (!(e instanceof ColdIndexError)) throw e;
-    cold.reset();
-    held = new Set();
-  }
-  const adds = new Map<string, IndexDoc>();
-  const arch = path.join(root, '.shiftwork', 'archive');
+/** The archives of `dir` that the index does not hold yet, under `prefix` + the file's job name. */
+function unindexed(root: string, dir: string, prefix: string, held: Set<string>, adds: Map<string, IndexDoc>): void {
+  const arch = path.join(root, dir, 'archive');
   for (const name of listdir(arch)) {
     if (!name.endsWith('.json.gz') || regular(path.join(arch, name)) === null) continue;
     const r = rel(root, path.join(arch, name));
@@ -560,9 +651,25 @@ export function syncJobs(home: string, root: string): ColdIndex {
       continue;
     }
     if (!isObj(bundle)) continue;
-    const job = name.slice(0, -'.json.gz'.length);
+    const job = `${prefix}${name.slice(0, -'.json.gz'.length)}`;
     adds.set(job, jobDoc(job, r, data, new Map(Object.entries(bundle))));
   }
+}
+
+/** The root's job cold index, with every archive of both kinds not yet in it added. */
+export function syncJobs(home: string, root: string): ColdIndex {
+  const cold = shiftworkCold(home, root);
+  let held: Set<string>;
+  try {
+    held = new Set(cold.allDocs().map((d) => d.file));
+  } catch (e) {
+    if (!(e instanceof ColdIndexError)) throw e;
+    cold.reset();
+    held = new Set();
+  }
+  const adds = new Map<string, IndexDoc>();
+  unindexed(root, '.shiftwork', '', held, adds);
+  unindexed(root, WORKFLOW_DIR, WORKFLOW_KEY, held, adds);
   if (adds.size > 0) cold.addDocs(adds);
   return cold;
 }
@@ -618,7 +725,7 @@ function compactCold(home: string, roots: string[], report: RetentionReport): vo
 
 // ---------------------------------------------------------------------------------- run
 
-/** One retention pass over `home` and the `.shiftwork/` of each root, at `now`. */
+/** One retention pass over `home` and the `.shiftwork/` and `.workflow/` of each root, at `now`. */
 export function runRetention(home: string, roots: string[], now: string): RetentionReport {
   const report = emptyReport();
   if (!enabled()) return report;
@@ -632,7 +739,8 @@ export function runRetention(home: string, roots: string[], now: string): Retent
   const rootPaths = roots.map((r) => path.join(r));
   for (const root of rootPaths) {
     const added = archiveJobs(root, nowNs, report);
-    if (added.size > 0) {
+    const jobs = archiveWorkflowJobs(root, nowNs, report);
+    if (added.size > 0 || jobs.size > 0) {
       try {
         syncJobs(home, root);
       } catch {
@@ -698,28 +806,13 @@ export function maybeSpawn(home: string, cwd: string, options: { server?: boolea
 }
 
 function writeState(home: string, obj: unknown): void {
-  const p = statePath(home);
-  const tmp = `${p}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(tmp, `${dumpIndex(obj)}\n`, 'utf8');
-    fs.renameSync(tmp, p);
-  } catch (e) {
-    // as every other G4 writer: a failed write leaves no temp behind (#316 G4, J90-3F)
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      /* nothing to clean */
-    }
-    throw e;
-  }
+  replaceFile(statePath(home), `${dumpIndex(obj)}\n`);
 }
 
 /**
  * The sweep half of the detached child, `<cwd> <home>`: claim the day under the lock, run, record.
  * Silent. The stamp when the daily skill audit is to run after it (the audit switch is on and the
- * day was claimed), else `null`; `childMain` (`retentionmain.ts`, not compiled: the miner after the
- * audit is async) runs the audit and the miner (#316 G4, J90-3: split out of `childMain`, which ran
- * both halves inside one `try`; a throw in this half skipped the audit, as `null` does).
+ * day was claimed), else `null`: `childDay` runs the audit and the miner then.
  *
  * #205 Amendment A3: the child wakes when the sweep OR the skill audit is on and claims the day
  * either way. The sweep runs only when `BANTAMKIT_RETENTION` is not off; with it off this deletes,
@@ -753,6 +846,26 @@ export function childSweep(argv: readonly string[], now: string | null = null): 
   return audit ? stamp : null;
 }
 
+/** One of the two runs after the sweep: the day's skill audit, or the experience miner. */
+export type DayRun = (home: string, cwd: string, now: string) => unknown;
+
+/**
+ * The detached child, `<cwd> <home>`: the sweep, then, where the day was claimed for it, the audit and the miner
+ * under the same stamp. The two are handed in: each runtime loads the miner only when its turn comes. Silent;
+ * always 0. An audit that throws skips the miner: both run again at the next day's TTL.
+ */
+export async function childDay(argv: readonly string[], now: string | null, audit: DayRun, mine: DayRun): Promise<number> {
+  const stamp = childSweep(argv, now);
+  if (stamp === null) return 0;
+  try {
+    audit(argv[1]!, argv[0]!, stamp);
+    await mine(argv[1]!, argv[0]!, stamp);
+  } catch {
+    /* silent */
+  }
+  return 0;
+}
+
 // ------------------------------------------------------------------------------- search
 
 export interface SearchHit {
@@ -761,12 +874,24 @@ export interface SearchHit {
   line: number;
 }
 
-/** `{job, file, line}` for every line of an archived job that holds every query term. */
+/** The repository of a job's file: a checkpoint in `.shiftwork/`, or a job in `.workflow/jobs/`. */
+function rootOf(file: string): string {
+  const folder = path.dirname(file);
+  const above = path.dirname(folder);
+  if (path.basename(folder) === JOBS_DIR && path.basename(above) === WORKFLOW_DIR) return path.dirname(above);
+  return above;
+}
+
+/** `searchJobs` for the repository of `checkpoint`, which may be a workflow job's file too. */
 export function searchArchived(checkpoint: string, search: string, home: string): SearchHit[] {
+  return searchJobs(rootOf(checkpoint), search, home);
+}
+
+/** `{job, file, line}` for every line of an archived job of `root`, of either kind, that holds every query term. */
+export function searchJobs(root: string, search: string, home: string): SearchHit[] {
   const terms = tokenizeV2(search);
   if (terms.length === 0) return [];
   const want = new Set(terms);
-  const root = path.dirname(path.dirname(checkpoint));
   let cold: ColdIndex;
   let rows: Array<[string, string, number]>;
   try {
@@ -803,7 +928,8 @@ export function searchArchived(checkpoint: string, search: string, home: string)
       for (let i = 0; i < lines.length; i += 1) {
         const toks = new Set(tokenizeV2(lines[i]!));
         if ([...want].every((t) => toks.has(t))) {
-          hits.push({ job, file: r, line: i + 1 });
+          const id = job.startsWith(WORKFLOW_KEY) ? job.slice(WORKFLOW_KEY.length) : job;
+          hits.push({ job: id, file: r, line: i + 1 });
           if (hits.length >= SEARCH_MAX) return hits;
         }
       }

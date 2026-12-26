@@ -162,7 +162,7 @@ OPS = {
 
 
 def main() -> None:
-    payload = json.loads(sys.stdin.read())
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     handler = OPS.get(payload["op"])
     if handler is None:
         raise SystemExit(f"skillaudit_ref: unknown op {payload['op']!r}")

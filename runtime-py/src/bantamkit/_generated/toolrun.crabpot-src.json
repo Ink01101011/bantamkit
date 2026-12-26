@@ -1,0 +1,12 @@
+{"crabpot_function_sources":1,"source_sha256":"b3f9d80d87b563abe12bf67083a7be9ee1b5425e2e1ea62080402e2738130494","functions":[
+{"qualname":"ToolArgs","line":54,"text":null},
+{"qualname":"answer_tool","line":119,"text":null,"name":"answerTool","length":3},
+{"qualname":"_answer_tool__typed.<locals>._js_fn0","line":107,"text":null,"name":"","length":0},
+{"qualname":"answer_tool.<locals>._js_fn1","line":125,"text":null,"name":"","length":0},
+{"qualname":"shown_reply","line":143,"text":null,"name":"shownReply","length":2},
+{"qualname":"_lifted","line":151,"text":null,"name":"lifted","length":1},
+{"qualname":"noted","line":176,"text":null,"name":"noted","length":2},
+{"qualname":"noted_text","line":194,"text":null,"name":"notedText","length":2},
+{"qualname":"noted_dict","line":200,"text":null,"name":"notedDict","length":2},
+{"qualname":"noted_document","line":218,"text":null,"name":"notedDocument","length":2}
+]}

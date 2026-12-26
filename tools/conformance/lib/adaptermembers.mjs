@@ -9,14 +9,15 @@
  * compiled modules read: this walks every property read in the compiled sources with the
  * program's own checker, keeps the ones whose member is declared OUTSIDE the compiled sources, and
  * sorts each into a provider row. A read no row claims is red (`adapter/unclassified`), so a new
- * adapter type cannot be read without a row; a row's provider is then asked (`ref/ts2py_ref.py`,
+ * adapter type cannot be read without a row; a row's provider is then asked (`ref/crabpot_ref.py`,
  * `adapters`) what it really provides, and a member it lacks is red.
  */
 import { createRequire } from 'node:module';
-import { join, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
+import { statSync } from 'node:fs';
 
 /**
- * Receiver type name -> the adapter class (`_ts2py_adapters.<cls>`) whose `_js_own` must list the
+ * Receiver type name -> the adapter class (`_crabpot_adapters.<cls>`) whose `_js_own` must list the
  * member. Keyed by the declaring file too, so a compiled class of the same name is not caught.
  */
 const CLASSES = [
@@ -29,25 +30,22 @@ const CLASSES = [
   { file: 'node_modules/typescript/lib/lib.es5.d.ts', type: 'Date', cls: 'Date' },
   // (`src/memory/skills.ts`'s `SkillStore` was a row until J94-6, #316 G6, compiled memory/skills.ts.)
   { file: 'src/storage/coldfs.ts', type: null, cls: '_ColdFs' },
-  { file: 'src/storage/retentionfs.ts', type: null, cls: '_RetentionFs' },
-  // J94-9 (#316 G6): the skill audit's test seam (`skillreportDeps`).
-  { file: 'src/skillreportdeps.ts', type: null, cls: '_SkillreportDeps' },
   // J94-8 (#316 G6): the touch log the miner reads (touch/log.ts is G7, not compiled).
   { file: 'src/touch/log.ts', type: 'TouchLog', cls: 'TouchLog' },
   // J96-4 (#316 G8): docread's seams (`docseams.ts`, not compiled): the zip reader over `zipfile`,
-  // the element over `ET.Element`, and the encrypted / unsupported-method member error.
+  // and the element, `ET.Element` itself, whose members are the row's `plain` ones (J105-PT96).
   { file: 'src/docseams.ts', type: 'ZipReader', cls: 'DocZipReader' },
   { file: 'src/docseams.ts', type: 'XmlElement', cls: 'DocXmlElement' },
-  { file: 'src/docseams.ts', type: 'ZipMemberUnreadable', cls: 'DocZipMemberUnreadable' },
   // J98-2 (G8 DZ3): a central name flagged UTF-8 that is not (`zipKind` / `openZip` read `raw`).
   { file: 'src/docseams.ts', type: 'ZipNameNotUtf8', cls: 'DocZipNameNotUtf8' },
+  // #316: the model client's transport (`clienthttp.ts`, not compiled; httpx on Python).
+  { file: 'src/clienthttp.ts', type: 'HttpTransport', cls: 'client._HttpxTransport' },
 ];
 
 /** Declaring file -> the adapter (or shim) that builds that object as a plain dict. */
 const DICTS = [
   // J103-B1: `src/storage/nativefact.ts` (`parse_native`) left this table: the module is compiled.
   // J103-B2: `src/memory/grantconfig.ts` (`parse_config_document`) left it too: compiled.
-  { file: 'src/memory/dreamre.ts', provider: 'py_relative_scan' },
   // J94-4P (#316 G6): `parseJsonJs`'s `{t, tags, value}` (`PyJsDocument`), before the file's other
   // shapes, which `parse_json` builds.
   { file: 'src/pyjson.ts', type: 'PyJsDocument', provider: 'parse_json_js' },
@@ -59,26 +57,31 @@ const DICTS = [
   { file: 'node_modules/@types/node/child_process.d.ts', provider: 'spawn_sync' },
   // J94-8 (#316 G6): the `{top, gitdir, id}` repository `findRepo` answers (`find_repo`).
   { file: 'src/touch/repo.ts', provider: 'find_repo' },
-  // J95-7B (#316 G7): the hook dispatch's process steps (`hookio.ts`, not compiled): the
-  // auto-compact child's `{status, out}` and the dream child's `{stdout, status, signal, ...}`.
-  { file: 'src/hookio.ts', type: 'CompactChild', provider: 'hook_compact_child' },
-  { file: 'src/hookio.ts', type: 'DreamChild', provider: 'hook_dream_child' },
-  // The node-only update signal's `{line, state, probe}` (RULING Q2.4: the Python row's constant).
-  { file: 'src/hookio.ts', type: 'UpdateSignal', provider: 'hook_update_signal' },
   // J96-4 (#316 G8): docread's seams: `utf8Scan`'s `{end, invalidAt, reason, incomplete}`, a MIME
   // leaf `{maintype, subtype, type, payload, charset}`, and `ZipReader.infolist`'s entries.
   { file: 'src/docseams.ts', type: 'Utf8Scan', provider: 'doc_utf8_scan' },
   { file: 'src/docseams.ts', type: 'MimeLeaf', provider: 'doc_mime_leaves' },
   { file: 'src/docseams.ts', type: '{ filename: string; fileSize: number; isDir: boolean; }', provider: 'DocZipReader.infolist' },
-  // J96-P: `utf8Prefix`'s `{text, invalidAt, reason}` and a worksheet's `sheetTally`
-  // `{rows, blank, dated, unplaced, duplicated}`.
+  // J96-P: `utf8Prefix`'s `{text, invalidAt, reason}`.
   { file: 'src/docseams.ts', type: 'Utf8Prefix', provider: 'doc_utf8_prefix' },
-  { file: 'src/docseams.ts', type: 'SheetTally', provider: 'doc_sheet_tally' },
+  // #316: what stands at a document's path (`statPath`).
+  { file: 'src/docseams.ts', type: 'Stat', provider: 'doc_stat_path' },
   // J103-D6 (#316 G11): the engine's `{path, message, instance}` (`schemaFailure`; the Python half
   // is `jsonschema`, `bantamkit/contract.py`).
   { file: 'src/pyjsonschema.ts', type: 'SchemaFailure', provider: 'schema_failure' },
   // J103-A5 (#316): the `{command, args}` an older release wrote for this launcher (`olderCommands`).
   { file: 'src/hostinstallseams.ts', type: 'OlderCommand', provider: 'hi_older_commands' },
+  // J105-PT16 (#316): how one run of the `claude` CLI ended (`runClaude`).
+  { file: 'src/hostinstallseams.ts', type: 'ClaudeRun', provider: 'hi_run_claude' },
+  // #375: what `lookInto` and `gitPlace` answer the workflow cleanup (`workflow/host.ts`).
+  { file: 'src/workflow/host.ts', type: 'Contents', provider: 'wf_look_into' },
+  { file: 'src/workflow/host.ts', type: 'GitPlace', provider: 'wf_git_place' },
+  // #316: what one request came to (`send`), and a document read off the wire.
+  { file: 'src/clienthttp.ts', type: 'HttpAnswer', provider: 'client._HttpxTransport.send' },
+  { file: 'src/clienthttp.ts', type: 'WireJson', provider: 'cl_wire_arguments' },
+  // #316: one tool call of the agent loop, answered or raised.
+  { file: 'src/agentseams.ts', type: 'Attempt', provider: 'ag_attempt_call' },
+  { file: 'src/gateseams.ts', type: 'Checked', provider: 'gt_check_answer' },
 ];
 
 /**
@@ -90,8 +93,14 @@ function runtimeRow(file, type, member) {
     return 'a JS builtin the runtime implements (a list, str, Map, Set, Error, Math, JSON...): not an adapter object';
   }
   if (file.startsWith('node_modules/@types/node/')) {
+    if (type === 'typeof globalThis' && member === 'structuredClone') {
+      return 'a global crabpot lowers to the runtime\'s `_js_structured_clone` (ex-flow)';
+    }
     if (type.startsWith('typeof import(') || ['PlatformPath', 'Process', 'Performance', 'BufferConstructor'].includes(type)) {
-      return 'a module name ts2py resolves at compile time (an unlisted name is a compile error, adapters.rs)';
+      return 'a module name crabpot resolves at compile time (an unlisted name is a compile error, adapters.rs)';
+    }
+    if (type === 'TextEncoder' && member === 'encode') {
+      return 'a TextEncoder of the runtime (`_js_bin_textencoder_new`)';
     }
     if (/^(Buffer|NonSharedBuffer)\b/.test(type)) {
       return 'a Buffer method the runtime implements (`_js_m_*`; any other is refused)';
@@ -100,10 +109,19 @@ function runtimeRow(file, type, member) {
       return "an exception's `code` (`_js_get`'s exception branch; any other member is refused)";
     }
   }
+  // `src/osfs.ts` is a `[[facade]]` of `node:fs` (crabpot.toml): a name read off the module itself is
+  // resolved at compile time to the `node:fs` row of that name, as for `node:fs` (an unlisted name
+  // is a compile error). A `Stats` or a `Dirent` it answers is `node:fs`'s own type, still a class row.
+  if (file === 'src/osfs.ts' && type.startsWith('typeof import(')) {
+    return 'a module name crabpot resolves at compile time (an unlisted name is a compile error, adapters.rs)';
+  }
   // J96-4: `ZipReader.open(path)`, a static the generated code calls on the adapter class itself
   // (`DocZipReader.open`): a Python attribute lookup, which fails loudly if it is absent.
   if (file === 'src/docseams.ts' && type === 'typeof ZipReader' && member === 'open') {
     return 'a static the generated code calls on the adapter class (`DocZipReader.open`), never read off an instance';
+  }
+  if (file === 'src/clienthttp.ts' && type === 'HttpLimits') {
+    return 'an object literal the generated client builds and hands to the transport; no adapter makes it';
   }
   if (file === 'src/memory/pyfs.ts' && type === 'PyOSError' && member === 'code') {
     return "an exception's `code` (`_js_get`'s exception branch; any other member is refused)";
@@ -117,7 +135,7 @@ function runtimeRow(file, type, member) {
  * that class; `dicts[provider]` one entry per object shape read (`literals`: its string-literal
  * members, a discriminant such as `kind: 'str'`; `members`: what is read off it).
  */
-export function adapterReads(repoRoot, sources) {
+export function adapterReads(repoRoot, { files: sources, aliases = {} }) {
   const runtimeTs = join(repoRoot, 'runtime-ts');
   const require = createRequire(join(runtimeTs, 'package.json'));
   const ts = require('typescript');
@@ -127,8 +145,16 @@ export function adapterReads(repoRoot, sources) {
       throw new Error(ts.flattenDiagnosticMessageText(d.messageText, '\n'));
     },
   });
-  const files = sources.map((s) => join(repoRoot, s));
-  const program = ts.createProgram(files, config.options);
+  const files = sources.map((s) => resolve(repoRoot, s));
+  // An import of a compiled package is its pinned sources, as for the compiler, not the installed
+  // package's declarations: a member declared there would read as one no adapter row claims.
+  const paths = {};
+  for (const [name, target] of Object.entries(aliases)) {
+    const file = statSync(target).isFile();
+    paths[name] = [file ? target : join(target, 'index.ts')];
+    if (!file) paths[`${name}/*`] = [join(target, '*')];
+  }
+  const program = ts.createProgram(files, { ...config.options, paths: { ...config.options.paths, ...paths } });
   const checker = program.getTypeChecker();
   const compiled = new Set(files.map((f) => f.split(sep).join('/')));
   // A declaration under node_modules is named from there on (a worktree may link node_modules

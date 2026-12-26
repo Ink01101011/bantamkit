@@ -32,43 +32,46 @@
  * (2026-09-15): `--install` makes a one-time kept install under `~/.bantamkit`, and the host
  * launches it without the network. See `thisCommand`.
  *
- * GENERATED TO PYTHON (#316 G9, J97-4). This file is compiled by ts2py to
+ * GENERATED TO PYTHON (#316 G9, J97-4). This file is compiled by crabpot to
  * `runtime-py/src/bantamkit/_generated/hostinstall.py`, and `bantamkit/hostinstall.py` is its shim.
- * Every piece where the two runtimes answer from their own library or their own launcher — the
- * paths, the read, the write, the backup, the `claude` spawn, the recorded command, the kept install
- * — is a seam of `hostinstallseams.ts` (not compiled), whose Python half is the hand-written code,
- * so no Python answer moved; D1-D5 and D7-D15 of J97-1 and J97-4 answer as the owner ruled them on
- * 2026-12-10 (J97-L; docs/porting.md, "G9 as it stands"). What is here is what the two runtimes share: the hosts, the
- * entry, the merge and its refusals, the hook plan, ownership, the gate and every report line.
+ * What is here is what goes into a host's file: the hosts, the entry, the merge and its refusals, the
+ * hook plan, ownership, the gate and every report line. The file's own rules (where it is, the read,
+ * the write, the backup) are `hostfile.ts`, compiled too since #316 J105-PT16; what each runtime
+ * answers from its own library or launcher is a seam of `hostinstallseams.ts` (not compiled).
  */
-import { keptCli, keptPrefix } from './npminstall.js';
-import { dumpJson, type PyValue } from './pyjson.js';
 import {
   backup,
   backupTarget,
-  claudeAdd,
-  commandLine,
+  claudeOwnPath,
   configPath,
+  InstallError,
+  type PyDict,
+  readHostFile,
+  settingsPath,
+  writeHostFile,
+} from './hostfile.js';
+import {
+  type ClaudeRun,
   entryText,
   hookLine,
-  keepsEntry,
   lift,
-  noServers,
   olderCommands,
   ownCommand,
+  type OwnCommand,
   ownHookCommand,
   pathExists,
-  probeSettings,
-  quoted,
-  readConfig,
+  replacedRead,
+  replacedWrite,
+  runClaude,
   sameEntry,
-  settingsPath,
   truthy,
   wantedText,
-  writeConfig,
 } from './hostinstallseams.js';
+import { keptCli, keptPrefix } from './npminstall.js';
+import { dumpJson, type PyValue } from './pyjson.js';
+import { pyStrip } from './pysem.js';
 
-export { keptCli, keptPrefix };
+export { InstallError, keptCli, keptPrefix };
 
 /** The four hosts, in the order they print in `--help`. */
 export const HOSTS = ['claude', 'claude-desktop', 'copilot', 'cursor'] as const;
@@ -76,9 +79,6 @@ export type Host = (typeof HOSTS)[number];
 
 /** The entry name written into every host. */
 export const ENTRY = 'bantamkit';
-
-/** A refusal, carrying the sentence the operator should read. Never a stack. */
-export class InstallError extends Error {}
 
 /**
  * Each refusal is built here, by its class's name at call time (J97-4): the Python shim lets a
@@ -89,13 +89,6 @@ function refusal(message: string): InstallError {
   return new InstallError(message);
 }
 
-/**
- * THE HOST FILE IS HELD AS THE REFERENCE HOLDS IT (#118): a tagged `PyValue` (`readConfig`, in
- * `hostinstallseams.ts`, says why), so the int/float split, the arbitrary precision and the key
- * order the file had survive to the write.
- */
-/** A host file's object as pyjson holds it; exported for the seams (`hostinstallseams.ts`). */
-export type PyDict = { readonly t: 'dict'; readonly v: Map<string, PyValue> };
 const pyDict = (entries?: Iterable<readonly [string, PyValue]>): PyDict => ({ t: 'dict', v: new Map(entries) });
 
 /**
@@ -131,27 +124,98 @@ export function entryFor(host: Host, command: string, args: string[]): Record<st
  */
 export const ARGS_REFUSAL = 'install takes the command as a string and its args as a list';
 
+/**
+ * The refusal of a host that is not one of the four; `named` is the host as the sentence shows it.
+ * The Python shim calls it too, for a host that is not a string (by its `repr`).
+ */
+function unknownHost(named: string): InstallError {
+  return refusal(`unknown host ${named}; choose one of: ${HOSTS.join(', ')}`);
+}
+
+/** The host file, or what a test's own reader answers for it (Python's `_read_config`). */
+function readConfig(path: string): PyDict {
+  return replacedRead(path) ?? readHostFile(path);
+}
+
+/** The host file written, or handed to a test's own writer (Python's `_write_config`). */
+function writeConfig(path: string, data: PyDict): void {
+  if (!replacedWrite(path, data)) writeHostFile(path, data);
+}
+
+/**
+ * `claude mcp add ...` run, because `~/.claude.json` is the host's file and not an MCP file, and the
+ * report's lines for it.
+ */
+function claudeAdd(command: string, args: string[]): string {
+  const argv = ['mcp', 'add', ENTRY, '-s', 'user', '--', command, ...args];
+  const ran = runClaude(argv);
+  if (!ran.found) {
+    throw refusal(
+      'the `claude` command is not on PATH, so this cannot register with Claude Code. ' +
+        'Install Claude Code, or add the entry by hand — `docs/install.md` gives the shape.',
+    );
+  }
+  if (ran.failure !== null) throw refusal(`could not run ${ran.program}: ${ran.failure}`);
+  if (ran.status === 0) return `  ran    : claude ${argv.join(' ')}`;
+  const older = olderClaudeEntry(command, args);
+  if (older === null) throw refusal(claudeFailed('add', ran));
+  // The CLI has no replace: the entry an older release wrote comes out, then this one goes in.
+  const drop = ['mcp', 'remove', ENTRY, '-s', 'user'];
+  const dropped = runClaude(drop);
+  if (dropped.status !== 0) throw refusal(claudeFailed('remove', dropped));
+  const again = runClaude(argv);
+  if (again.status !== 0) {
+    throw refusal(`${claudeFailed('add', again)}\nthe entry that ran ${older} was removed; run --install claude again`);
+  }
+  return `  ran    : claude ${drop.join(' ')}\n  ran    : claude ${argv.join(' ')}\n${UPGRADE_LINE}${older}`;
+}
+
+/** The refusal of a `claude mcp <verb>` that did not end in 0. */
+function claudeFailed(verb: string, ran: ClaudeRun): string {
+  const detail = pyStrip(ran.stderr !== '' ? ran.stderr : ran.stdout);
+  return `\`claude mcp ${verb}\` failed (exit ${ran.status})${detail === '' ? '' : `\n${detail}`}`;
+}
+
+/**
+ * `olderEntry` for Claude Code's own file, read only when `claude mcp add` refused. The file is the
+ * host's: what cannot be read there, or is not exactly such an entry, answers `null`.
+ */
+function olderClaudeEntry(command: string, args: string[]): string | null {
+  try {
+    const servers = readHostFile(claudeOwnPath()).v.get('mcpServers');
+    const entry = servers !== undefined && servers.t === 'dict' ? servers.v.get(ENTRY) : undefined;
+    if (entry === undefined || entry.t !== 'dict') return null;
+    const bare = pyDict(entry.v);
+    const env = bare.v.get('env');
+    if (env !== undefined && env.t === 'dict' && env.v.size === 0) bare.v.delete('env');
+    if (strAt(bare, 'type') === 'stdio') bare.v.delete('type');
+    return olderEntry(bare, 'claude', command, args);
+  } catch {
+    return null;
+  }
+}
+
 /** Register this server with `host`. Returns the report to print; throws `InstallError`. */
 export function install(host: Host, command: string, args: string[], force = false): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
-    throw refusal(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
+    throw unknownHost(`'${host}'`);
   }
   if (typeof command !== 'string' || !Array.isArray(args)) throw new TypeError(ARGS_REFUSAL);
 
   if (host === 'claude') {
-    return `installed bantamkit into claude\n  ran    : ${claudeAdd(command, args)}`;
+    return `installed bantamkit into claude\n${claudeAdd(command, args)}`;
   }
 
   const path = hostConfigPath(host);
   const key = configKey(host);
   const wanted = entryFor(host, command, args);
 
-  const data = readConfig(path, key, ENTRY);
+  const data = readConfig(path);
   const raw = data.v.get(key);
-  if (raw !== undefined && !noServers(raw) && raw.t !== 'dict') {
-    throw refusal(`${path} has a ${quoted(key)} that is not an object; refusing to touch it`);
+  if (raw !== undefined && raw.t !== 'dict') {
+    throw refusal(`${path} has a '${key}' that is not an object; refusing to touch it`);
   }
-  const servers: PyDict = raw === undefined || raw.t !== 'dict' ? pyDict() : (raw as PyDict);
+  const servers: PyDict = raw === undefined ? pyDict() : raw;
 
   // MEMBERSHIP, not a null test: `"bantamkit": null` is an entry (`PY_NONE`, not `undefined`).
   const existing = servers.v.get(ENTRY);
@@ -180,7 +244,7 @@ export function install(host: Host, command: string, args: string[], force = fal
     `installed bantamkit into ${host}`,
     `  file   : ${path}`,
     `  key    : ${key}`,
-    commandLine(command, args),
+    `  command: ${command} ${args.join(' ')}`.replace(/\s+$/, ''),
   ];
   if (older !== null) lines.push(UPGRADE_LINE + older);
   if (copied !== null) lines.push(`  backup : ${copied}`);
@@ -195,23 +259,22 @@ const UPGRADE_LINE = '  upgrade: replaced the entry an older bantamkit wrote her
 
 /**
  * The command of the entry an older release of this runtime wrote for this launcher, when
- * `existing` is that entry and differs from the one this run writes only in its command; else
- * `null`.
+ * `existing` is that entry; else `null`.
  *
  * #316 J103-A5. Until J97-L the Python package, run from a virtual environment, recorded the base
  * interpreter the venv's interpreter links to, which cannot import bantamkit (migration row 109).
  * A plain `--install` from the same venv then met that entry and refused with "different
  * settings ... --force" (`docs/install.md` said to use `--force`). The entry is ours and stale,
  * so it is replaced. Which commands an older release wrote is each runtime's own fact
- * (`olderCommands`, a seam): the base interpreter of the running venv on Python, none on Node.
- * Nothing else is replaced: the args must be this run's args and the entry must be, to the key,
- * the entry that release would have written for this host.
+ * (`olderCommands`, a seam): on Python the running interpreter without `-P`, and the base
+ * interpreter of the running venv; none on Node. Nothing else is replaced: the entry must be, to
+ * the key, the entry that release would have written for this host.
  */
 function olderEntry(existing: PyValue, host: Host, command: string, args: string[]): string | null {
   for (const older of olderCommands()) {
-    if (older.command === command || older.args.length !== args.length) continue;
-    if (older.args.some((arg, index) => arg !== args[index])) continue;
-    if (sameEntry(existing, entryFor(host, older.command, args))) return older.command;
+    const line = [older.command, ...older.args].join(' ');
+    if (line === [command, ...args].join(' ')) continue;
+    if (sameEntry(existing, entryFor(host, older.command, older.args))) return line;
   }
   return null;
 }
@@ -232,9 +295,11 @@ export interface CommandOptions {
  * of it, and why). Every failure is an `InstallError` thrown BEFORE any host configuration is
  * read or written.
  */
-export function thisCommand(options: CommandOptions = {}): { command: string; args: string[] } {
+export function thisCommand(options: CommandOptions = {}): OwnCommand {
   return ownCommand(options);
 }
+
+const NOTE_LINE = '  note   : ';
 
 /**
  * `--install <host>` whole: resolve the command (making the kept install if this is an `npx`
@@ -243,10 +308,12 @@ export function thisCommand(options: CommandOptions = {}): { command: string; ar
  */
 export function installSelf(host: Host, force = false, options: CommandOptions = {}): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
-    throw refusal(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
+    throw unknownHost(`'${host}'`);
   }
-  const { command, args } = thisCommand(options);
-  return install(host, command, args, force);
+  const { command, args, note } = thisCommand(options);
+  const report = install(host, command, args, force);
+  // the note is about the command that was written; a matching entry is left as it is
+  return typeof note === 'string' && report.startsWith('installed ') ? `${report}\n${NOTE_LINE}${note}` : report;
 }
 
 /*
@@ -577,7 +644,7 @@ function plannedHooks(
     for (const entry of before) {
       const [trimmed, count] = withoutOurs(entry, own);
       removedHere += count;
-      if (keepsEntry(trimmed)) kept.push(trimmed as PyValue);
+      if (trimmed !== null) kept.push(trimmed);
     }
     removed += removedHere;
     if (remove) {
@@ -711,10 +778,10 @@ function removalPlan(path: string, events: readonly string[], entries: number): 
  * leaves and the bytes `--install` leaves are produced by one function (RULING Q3.5).
  */
 export function installHooks(options: HookOptions = {}): string {
-  const { command, args } = thisCommand(options);
+  const { command, args, note } = thisCommand(options);
   const rendered = hookCommand(command, args);
   const path = claudeSettingsPath();
-  const data = readConfig(path, 'hooks');
+  const data = readConfig(path);
   const current = readHooks(path, data);
   const { hooks } = plannedHooks(current, rendered, false, rendered);
 
@@ -748,6 +815,7 @@ export function installHooks(options: HookOptions = {}): string {
     `  command: ${rendered}`,
   ];
   if (copied !== null) lines.push(`  backup : ${copied}`);
+  if (typeof note === 'string') lines.push(NOTE_LINE + note);
   lines.push('restart Claude Code (or run /hooks) for this to take effect');
   return lines.join('\n');
 }
@@ -782,7 +850,7 @@ export function installHooks(options: HookOptions = {}): string {
  */
 export function removeHooks(options: HookOptions = {}): string {
   const path = claudeSettingsPath();
-  const data = readConfig(path, 'hooks');
+  const data = readConfig(path);
   const current = readHooks(path, data);
   const { hooks, touched, removed: entries } = plannedHooks(current, '', true, ownHookCommand(options));
 
@@ -824,7 +892,7 @@ export function removeHooks(options: HookOptions = {}): string {
  * but as an OBSERVATION: the capability tiers ask it, and a file this module would refuse to
  * touch (not JSON, not an object, a `hooks` of the wrong shape, unreadable, not UTF-8) answers
  * false rather than throwing. A missing tier is silent, never an error. The reference's
- * `has_bantamkit_hooks`; its `read_text` refuses bytes that are not UTF-8, so this does too.
+ * `has_bantamkit_hooks`.
  *
  * AMENDED 0.40.1: an entry the host stripped the marker from is seen here too, by the same
  * exact-command arm the two flags use ({@link isExactlyOurs}). The command compared is this
@@ -833,11 +901,9 @@ export function removeHooks(options: HookOptions = {}): string {
  */
 export function hasBantamkitHooks(path: string): boolean {
   const own = ownHookCommand({});
-  const data = probeSettings(path, 'hooks');
-  if (data === null) return false;
   let hooks: HookTable;
   try {
-    hooks = readHooks(path, data);
+    hooks = readHooks(path, readConfig(path));
   } catch {
     return false;
   }

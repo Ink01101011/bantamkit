@@ -5,7 +5,7 @@
  * difference is a defect unless docs/porting.md rules it. `recall-retrieval` conformance
  * pins it. `store.tokens` (v1) is NOT replaced: dream/dedupe's Jaccard still runs on it.
  *
- * #316 G3 (J89-2): ts2py compiles this file into `runtime-py/src/bantamkit/_generated/
+ * #316 G3 (J89-2): crabpot compiles this file into `runtime-py/src/bantamkit/_generated/
  * retrieval.py`, which `bantamkit.memory.retrieval` serves. CPython's own float and text rules
  * (`round`, `math.log`, `math.log1p`, NFKC + `lower`, the word-character test) are called through
  * `pysem.ts`, which the adapter seam maps onto CPython; read the note there.
@@ -85,7 +85,7 @@ export function tokenizeV2(text: string): string[] {
   const flushRun = (end: number): void => {
     if (runAt >= 0) {
       // `s.slice(runAt, end)` is the one unit `s[runAt]` (`end - runAt === 1`), and a `string`
-      // without the `undefined` an index may answer (J91-3: ts2py proves the tokens `str`s).
+      // without the `undefined` an index may answer (J91-3: crabpot proves the tokens `str`s).
       if (end - runAt === 1) out.push(s.slice(runAt, end));
       else for (let i = runAt; i + 1 < end; i++) out.push(s.slice(i, i + 2));
       runAt = -1;
@@ -236,8 +236,8 @@ export function bm25Segments(
   if (q.length === 0 || n <= 0) return lengths.map(() => 0.0);
   const avgdl = total / n || 1.0;
   const k1 = BM25_K1 + 1.0;
-  // Counted loops over Float64Arrays: ts2py proves each one's indexes and numbers once, before
-  // it runs (#316 G3, J89-3; tools/ts2py/SUBSET.md, *Typed arrays and counted loops*).
+  // Counted loops over Float64Arrays: crabpot proves each one's indexes and numbers once, before
+  // it runs (#316 G3, J89-3).
   const norm = new Float64Array(m);
   for (let i = 0; i < m; i += 1) norm[i] = BM25_K1 * (1.0 - BM25_B + (BM25_B * lengths[i]!) / avgdl);
   const s = new Float64Array(m);
@@ -260,7 +260,7 @@ export function bm25Segments(
     }
   }
   // Every element is overwritten: `slice` only allocates (V8 writes into it as fast as into the
-  // `new Array(m)` this was, which ts2py has no lowering for: it would hold holes).
+  // `new Array(m)` this was, which crabpot has no lowering for: it would hold holes).
   const out = lengths.slice();
   for (let i = 0; i < m; i += 1) out[i] = pyRoundFloat9(s[i]!);
   return out;
@@ -513,6 +513,11 @@ export function gate(scores: readonly number[], ratio = GATE_RATIO, floor = GATE
  */
 export function setContextWeight(x: number): void {
   W_CONTEXT = x;
+}
+
+/** `W_CONTEXT` as it is now, for a module that must see what `setContextWeight` set. */
+export function contextWeight(): number {
+  return W_CONTEXT;
 }
 
 /** `max(W_FLOOR, w_type + w_fresh + w_usage + w_context)`, the factor on relevance. */

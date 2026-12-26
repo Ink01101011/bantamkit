@@ -3,7 +3,7 @@ a recall scores.
 
 **Generated, not hand-written (#316 G3 U3, J89-5a).** Every rule is
 `bantamkit/_generated/queries.py`, compiled from `runtime-ts/src/memory/queries.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*). This module is the SHIM: it keeps the
+crabpot (`docs/porting.md`, *Generated modules*). This module is the SHIM: it keeps the
 Python surface the callers use (`Path` answers, dicts and tuples where the TypeScript has Maps and
 arrays, `OSError` where the TypeScript throws `SidecarWriteError`, which is what `component`
 catches), converted at every crossing.
@@ -22,8 +22,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsMap
+
 from bantamkit._generated import queries as _g
-from bantamkit._generated._ts2py_runtime import _JsMap
 
 from .store import MemoryValidationError
 

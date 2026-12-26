@@ -3,7 +3,7 @@
  * (J89-5b).
  *
  * ONE READER ON BOTH RUNTIMES (J103-B2, owner ruling R5, 2026-12-11). This module is compiled to
- * Python by `tools/ts2py` with layers.ts (`_generated/grantconfig.py`), so `runtime-py` reads the
+ * Python by `crabpot` with layers.ts (`_generated/grantconfig.py`), so `runtime-py` reads the
  * grants config with this code, not PyYAML. WAS (J89-5b to J103-B2): this module was not compiled,
  * the generated layers module reached `firstTokenTab` and `parseConfigDocument` through adapters
  * onto `yaml.safe_load`, and a document outside this reader's language (an anchor, an alias, a
@@ -157,7 +157,7 @@ export function parseConfigDocument(text: string): ConfigDocument {
     }
     // A key: not starting with a flow indicator, a quote or a comment, and followed by a
     // colon and whitespace — `a:b` is a plain SCALAR in YAML, not a mapping entry.
-    // The first character's class is `[^\s#:'"[\]{}&*!]` with JS's `\s` spelled out (ts2py
+    // The first character's class is `[^\s#:'"[\]{}&*!]` with JS's `\s` spelled out (crabpot
     // takes no `\s` inside a class: J103-B2, the same set, G3-25's list).
     const head =
       /^([ \t]*)([^\t\n\x0b\x0c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff#:'"\[\]{}&*!][^:]*):([ \t]|$)/.exec(
@@ -315,30 +315,32 @@ function unquote(text: string): string {
   const quote = text[0]!;
   let out = '';
   let i = 1;
+  let from = 1; // what is read and not yet in `out`
   for (;;) {
     if (i >= text.length) throw new ConfigParseError('an unterminated quoted scalar');
     const ch = text[i]!;
     if (ch === quote) {
       if (quote === "'" && text[i + 1] === "'") {
-        out += "'";
+        out += text.slice(from, i + 1);
         i += 2;
+        from = i;
         continue;
       }
       if (pyStrip(text.slice(i + 1)) !== '') {
         throw new ConfigParseError('trailing content after a quoted scalar');
       }
-      return out;
+      return out + text.slice(from, i);
     }
     if (quote === '"' && ch === '\\') {
       const esc = text[i + 1] ?? '';
       if (esc !== '' && !'\\"/ \t'.includes(esc)) {
         throw new ConfigParseError('a double-quoted escape other than \\\\, \\", \\/ and a backslash before a blank is outside this reader');
       }
-      out += esc;
+      out += text.slice(from, i) + esc;
       i += 2;
+      from = i;
       continue;
     }
-    out += ch;
     i += 1;
   }
 }

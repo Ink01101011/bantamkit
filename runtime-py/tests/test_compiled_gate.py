@@ -11,12 +11,15 @@ load logs, so a check that stopped refusing is red here, on the pure build, with
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 import sys
+import tarfile
 import zipfile
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -24,9 +27,9 @@ REPO = Path(__file__).resolve().parents[2]
 SUFFIX = EXTENSION_SUFFIXES[0]
 
 
-def _gate():
-    path = REPO / "tools" / "release" / "compiled_gate.py"
-    spec = importlib.util.spec_from_file_location("compiled_gate", path)
+def _gate(name="compiled_gate"):
+    path = REPO / "tools" / "release" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -42,7 +45,7 @@ def src(tmp_path: Path) -> Path:
     root = tmp_path / "src"
     gen = root / "bantamkit" / "_generated"
     gen.mkdir(parents=True)
-    for stem in ("__init__", "_ts2py_adapters", "_ts2py_runtime", "store"):
+    for stem in ("__init__", "_crabpot_adapters", "skills", "store"):
         (gen / f"{stem}.py").write_text("", encoding="utf-8")
     (root / "bantamkit" / "__init__.py").write_text("", encoding="utf-8")
     return root
@@ -60,7 +63,7 @@ def _wheel(tmp_path: Path, names: list[str]) -> Path:
 GROUP = f"0123456789abcdef0123__mypyc{SUFFIX}"
 FULL = [
     GROUP,
-    f"bantamkit/_generated/_ts2py_runtime{SUFFIX}",
+    f"bantamkit/_generated/skills{SUFFIX}",
     f"bantamkit/_generated/store{SUFFIX}",
 ]
 
@@ -93,11 +96,98 @@ def test_unpack_refuses_a_wheel_that_is_not_this_trees_compiled_build(
 
 
 def test_unpack_refuses_extensions_for_another_interpreter(src: Path, tmp_path: Path) -> None:
-    other = ".cpython-399-elsewhere.so"
+    other = ".cpython-399-elsewhere" + Path(SUFFIX).suffix
     names = [n.replace(SUFFIX, other) for n in FULL]
     with pytest.raises(SystemExit) as refused:
         gate.unpack(_wheel(tmp_path, names), src)
     assert "another interpreter" in str(refused.value)
+
+
+def test_a_release_archive_unpacks_to_no_more_than_the_limit(
+    src: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wheel = tmp_path / "bantamkit-0-cp3-cp3-any.whl"
+    tarball = tmp_path / "bantamkit-0.tar.gz"
+    with zipfile.ZipFile(wheel, "w") as z:
+        for name in FULL:
+            z.writestr(name, b"xx")
+    with tarfile.open(tarball, "w:gz") as tar:
+        for name in FULL:
+            info = tarfile.TarInfo(name)
+            info.size = 2
+            tar.addfile(info, io.BytesIO(b"xx"))
+    pack = _gate("check-asset-pack")
+    for tool in (gate, pack):
+        monkeypatch.setattr(tool, "MAX_UNPACKED", 6)
+    assert set(pack._read_members(wheel)) == set(pack._read_members(tarball)) == set(FULL)
+    for tool in (gate, pack):
+        monkeypatch.setattr(tool, "MAX_UNPACKED", 5)
+    with pytest.raises(SystemExit, match="unpacks to more than 5 bytes"):
+        gate.unpack(wheel, src)
+    for archive in (wheel, tarball):
+        with pytest.raises(SystemExit):
+            pack._read_members(archive)
+        assert "unpacks to more than 5 bytes" in capsys.readouterr().err
+
+
+def _module(text: str) -> ModuleType:
+    module = ModuleType("bantamkit._generated.zz")
+    exec(compile(text, "zz.py", "exec"), module.__dict__)
+    return module
+
+
+CLASSES = """
+from crabpot_runtime import _JsError, _JsObject
+class Finding(_JsObject): pass
+class StoreError(_JsError): pass
+class Locked(StoreError): pass
+class Plain: pass
+"""
+
+
+def test_the_probe_sees_a_class_that_lost_its_base() -> None:
+    """F-HP2-1: mypy did not see the runtime, so mypyc built the class without the base."""
+    assert gate.class_bases(CLASSES, _module(CLASSES)) == ([], 2)
+    hidden = CLASSES.replace("Finding(_JsObject)", "Finding")
+    lost, kept = gate.class_bases(CLASSES, _module(hidden))
+    assert lost == ["bantamkit._generated.zz.Finding(_JsObject)"]
+    assert kept == 1
+
+
+def _command(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "bantamkit-mcp"
+    path.write_text(f"#!{sys.executable}\nimport json, os, sys\n{body}\n", encoding="utf-8")
+    # platform-checked: only the tests below call it, and they skip on win32 (a shebang).
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in command is a `#!` script")
+def test_hook_passes_a_command_that_answers_and_keeps_it_out_of_home(tmp_path: Path) -> None:
+    seen = tmp_path / "seen"
+    body = (
+        "assert sys.argv[1:] == ['--hook']\n"
+        f"open({str(seen)!r}, 'a').write(sys.stdin.read() + '|' + os.environ['HOME'] + '\\n')"
+    )
+    assert "3 hook events answered" in gate.hook(_command(tmp_path, body))
+    lines = [ln.rsplit("|", 1) for ln in seen.read_text(encoding="utf-8").splitlines()]
+    assert json.loads(lines[0][0]) == {}, "the plain `echo '{}'` of the brief is one of them"
+    assert len(lines) == 3 and str(Path.home()) not in {home for _, home in lines}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in command is a `#!` script")
+@pytest.mark.parametrize(
+    "body, why",
+    [
+        ("raise AttributeError('no __code__')", "exit 1: AttributeError: no __code__"),
+        ("print('Traceback (most recent call last):', file=sys.stderr)", "exit 0: Traceback"),
+    ],
+    ids=["raises", "swallows-the-exception"],
+)
+def test_hook_fails_a_command_that_raises(tmp_path: Path, body: str, why: str) -> None:
+    with pytest.raises(SystemExit) as refused:
+        gate.hook(_command(tmp_path, body))
+    assert why in str(refused.value)
 
 
 def _log(tmp_path: Path, records: list[dict[str, str]]) -> Path:
@@ -113,7 +203,10 @@ def test_loads_passes_a_run_that_loaded_extensions_only(src: Path, tmp_path: Pat
     gen = src / "bantamkit" / "_generated"
     log = _log(tmp_path, [
         {"bantamkit._generated.store": str(gen / f"store{SUFFIX}"),
-         "bantamkit._generated._ts2py_adapters": str(gen / "_ts2py_adapters.py")},
+         "bantamkit._generated._crabpot_adapters": str(gen / "_crabpot_adapters.py"),
+         # an interpreted sub-package and a module of it
+         "bantamkit._generated.workflow": str(gen / "workflow" / "__init__.py"),
+         "bantamkit._generated.workflow.store": str(gen / "workflow" / "store.py")},
         # a test's own pure copy elsewhere is counted, not failed
         {"bantamkit._generated.store": str(tmp_path / "copy" / "store.py")},
     ])

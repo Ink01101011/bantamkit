@@ -112,7 +112,7 @@ def one_step(step: dict, timeout: float) -> dict:
 
 
 def main() -> None:
-    payload = json.load(sys.stdin)
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     timeout = float(payload.get("timeout", 60))
     try:
         steps = [one_step(step, timeout) for step in payload.get("steps", [])]

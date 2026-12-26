@@ -192,7 +192,7 @@ def word_class() -> dict:
 
 
 def main() -> None:
-    req = json.load(sys.stdin)
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     op = req["op"]
     if op == "constants":
         out = constants(req["module"])

@@ -2,7 +2,7 @@
  * The pack's YAML subset reader, and the contract loader that reads `contracts/<name>.yaml`
  * through it.
  *
- * #316 G11 (J103-D4): written once here and compiled to Python by `tools/ts2py`
+ * #316 G11 (J103-D4): written once here and compiled to Python by `crabpot`
  * (`runtime-py/src/bantamkit/_generated/contractdoc.py`). `contract.ts` re-exports every name, and
  * `bantamkit/contract.py`'s `load_contract` calls the compiled loader, so the Python runtime no
  * longer reads a contract with `yaml.safe_load`. Directions (J99-1's families C1-C5, derived by the
@@ -41,15 +41,17 @@
  * word carries for YAML, is structural: no tag handling, no anchor or alias expansion, no merge
  * key, no constructor dispatch. One left-to-right pass, no backtracking.
  *
- * ONE READER. A YAML asset that needs a wider subset (J102-C row 32: `profile`, `critique`,
- * `evalrun`, `criticreplay`) extends THIS module (a shape added to `readScalar`, or a reader built
- * from `documentLines` / `readRootEntry` / `readScalar`), so the pack has one documented subset and
- * one refusal sentence per shape, rather than a second reader.
+ * ONE MODULE, TWO ENTRY POINTS. `parseContractDocument` is the contract's flat subset above.
+ * `parseAssetDocument` (#316 J105-PT33) reads what the other YAML files of `assets/` use (profiles,
+ * rubrics, eval tasks, the perturbation and devteam manifests); its subset is written at
+ * `AssetReader`. Both answer only what `yaml.safe_load` answers and refuse the rest with one
+ * `ContractParseError` sentence naming the line.
  */
 import { assetsRoot, AssetNotFound } from './assets.js';
 import { BantamError } from './errors.js';
 import { pyExists, pyJoin, pyReadText } from './memory/pyfs.js';
 import { resolveImplicitTag } from './memory/pyyaml.js';
+import { parseJsonPlainHostDepth } from './pyjson.js';
 
 /**
  * `contract.REQUIRED_KEYS`, in Python's order: the order the error message lists them.
@@ -319,6 +321,25 @@ const YAML_ESCAPES = new Map<string, string>([
 ]);
 const YAML_HEX: Record<string, number> = { x: 2, u: 4, U: 8 };
 
+/** The escape whose backslash is `body[at]` and which has a next character: its text and its end. */
+function readEscape(body: string, at: number, lineNumber: number): [string, number] {
+  const esc = body[at + 1]!;
+  const width = YAML_HEX[esc];
+  if (width !== undefined) {
+    const digits = body.slice(at + 2, at + 2 + width);
+    const code = /^[0-9a-fA-F]+$/.test(digits) ? parseInt(digits, 16) : -1;
+    if (digits.length !== width || code < 0 || code > 0x10ffff) {
+      throw new ContractParseError(`line ${lineNumber} has a malformed \\${esc} escape, ${OUTSIDE}`);
+    }
+    return [String.fromCodePoint(code), at + 2 + width];
+  }
+  const mapped = YAML_ESCAPES.get(esc);
+  if (mapped === undefined) {
+    throw new ContractParseError(`line ${lineNumber} has an unknown escape \\${esc}, ${OUTSIDE}`);
+  }
+  return [mapped, at + 2];
+}
+
 function readDoubleQuoted(body: string, lineNumber: number): [string, number] {
   let out = '';
   let i = 1;
@@ -330,29 +351,551 @@ function readDoubleQuoted(body: string, lineNumber: number): [string, number] {
       i += 1;
       continue;
     }
-    const esc = body[i + 1];
-    if (esc === undefined) break; // a line-continuation fold: multi-line, outside this reader
-    const width = YAML_HEX[esc];
-    if (width !== undefined) {
-      const digits = body.slice(i + 2, i + 2 + width);
-      const code = /^[0-9a-fA-F]+$/.test(digits) ? parseInt(digits, 16) : -1;
-      if (digits.length !== width || code < 0 || code > 0x10ffff) {
-        throw new ContractParseError(`line ${lineNumber} has a malformed \\${esc} escape, ${OUTSIDE}`);
-      }
-      out += String.fromCodePoint(code);
-      i += 2 + width;
-      continue;
-    }
-    const mapped = YAML_ESCAPES.get(esc);
-    if (mapped === undefined) {
-      throw new ContractParseError(`line ${lineNumber} has an unknown escape \\${esc}, ${OUTSIDE}`);
-    }
-    out += mapped;
-    i += 2;
+    if (body[i + 1] === undefined) break; // a line-continuation fold: multi-line, outside this reader
+    const [text, next] = readEscape(body, i, lineNumber);
+    out += text;
+    i = next;
   }
   throw new ContractParseError(
     `line ${lineNumber} has a double-quoted scalar that does not close on its own line, ${OUTSIDE}`,
   );
+}
+
+/** What `parseAssetDocument` answers: what `yaml.safe_load` builds, as JSON has it. */
+export type AssetValue = string | number | boolean | null | AssetValue[] | { [key: string]: AssetValue };
+
+/** `---` or `...` at the start of a line: another document begins or this one ends. */
+const SEPARATOR = /^(?:---|\.\.\.)(?:[ \t]|$)/;
+const BLOCK_HEADER = /^[|>]([+-]?)([1-9]?)([+-]?)(?: *| +#.*)$/;
+const PLAIN_INT = /^[-+]?(?:0|[1-9][0-9]*)$/;
+const PLAIN_FLOAT = /^([-+]?)([0-9]*)\.([0-9]*)((?:[eE][-+][0-9]+)?)$/;
+/** A key JavaScript lists before the others (an array index), so the file's order would be lost. */
+const INDEX_KEY = /^(?:0|[1-9][0-9]{0,9})$/;
+/** How deep collections may nest: far past any asset, and short of either runtime's stack. */
+const ASSET_DEPTH = 64;
+
+function refuse(row: number, what: string): ContractParseError {
+  return new ContractParseError(`line ${row + 1} ${what}, ${OUTSIDE}`);
+}
+
+/** How many spaces `line` opens with. */
+function leadingSpaces(line: string): number {
+  let n = 0;
+  while (n < line.length && line[n] === ' ') n += 1;
+  return n;
+}
+
+/** The first position at or after `at` that is not a space. */
+function pastSpaces(line: string, at: number): number {
+  let i = at;
+  while (i < line.length && line[i] === ' ') i += 1;
+  return i;
+}
+
+/** What a line break followed by `breaks` blank lines folds to. */
+function fold(breaks: number): string {
+  return breaks === 0 ? ' ' : '\n'.repeat(breaks);
+}
+
+/** Whether `line[at]` is a `- ` entry of a block list. */
+function isDash(line: string, at: number): boolean {
+  return line[at] === '-' && (at + 1 === line.length || line[at + 1] === ' ');
+}
+
+/** PyYAML's `check_plain`: whether a plain scalar may open at `line[at]`. */
+function opensPlain(line: string, at: number, flow: boolean): boolean {
+  const ch = line[at]!;
+  if (ch === '-' || (!flow && (ch === '?' || ch === ':'))) {
+    const next = line[at + 1];
+    return next !== undefined && next !== ' ' && next !== '\t';
+  }
+  return !'-?:,[]{}#&*!|>\'"%@` \t'.includes(ch);
+}
+
+/** The value of a plain scalar: PyYAML's resolver, for the spellings JSON has too. */
+function plainValue(text: string, row: number): string | number | boolean | null {
+  const tag = resolveImplicitTag(text);
+  if (tag === 'tag:yaml.org,2002:str') return text;
+  if (tag === 'tag:yaml.org,2002:null') return null;
+  if (tag === 'tag:yaml.org,2002:bool') return /^(?:yes|true|on)$/i.test(text);
+  if (tag === 'tag:yaml.org,2002:int' && PLAIN_INT.test(text)) {
+    const value = Number(text);
+    if (Number.isSafeInteger(value)) return value === 0 ? 0 : value;
+  }
+  const float = tag === 'tag:yaml.org,2002:float' ? PLAIN_FLOAT.exec(text) : null;
+  if (float !== null) {
+    // Read as a JSON number, so `1.0` stays a float where the language has one (Python).
+    const sign = float[1] === '-' ? '-' : '';
+    const whole = float[2]!.replace(/^0+(?=[0-9])/, '');
+    const digits = `${sign}${whole === '' ? '0' : whole}.${float[3] === '' ? '0' : float[3]!}${float[4]!}`;
+    if (Number.isFinite(Number(digits))) return parseJsonPlainHostDepth(digits) as number;
+  }
+  throw refuse(row, `has the plain value '${text}', which YAML reads as ${tag} and JSON cannot hold as written`);
+}
+
+/**
+ * The reader behind `parseAssetDocument`: PyYAML's scanner and parser for the shapes the shipped
+ * assets use, line by line. THE SUBSET:
+ *
+ *   - block mappings and block lists, nested to `ASSET_DEPTH`, a list also at its key's own column;
+ *     `- key: value` and `- - item`; a root that is a mapping, a list or a flow collection;
+ *   - plain, single-quoted and double-quoted scalars, on one line or folded over several;
+ *   - block scalars `|` and `>` with `+`, `-` and an indentation digit;
+ *   - flow lists and maps (`[a, b]`, `{k: v}`), nested, over several lines, every key with a value;
+ *   - null, booleans, decimal integers a double holds exactly, decimal floats;
+ *   - comments, blank lines, one `---` before the first entry.
+ *
+ * REFUSED, though `yaml.safe_load` reads some of it: tags, anchors, aliases, merge keys, `? ` keys,
+ * directives, a second document, a key that is not text (`yes:`, `1:`), a key that is an array index
+ * or `__proto__`, a flow entry without a value or a `[k: v]` pair, dates, integers in another base
+ * or with `_`, `.inf` and `.nan`, a tab outside quotes, comments and block scalars, a byte order
+ * mark, U+0085, U+2028 and U+2029, a `\u` escape naming half a surrogate pair, a document that is
+ * one scalar.
+ *
+ * `row` is the next line to read; `col` is the position in it while a quoted scalar or a flow
+ * collection is read. Every reader of a block value leaves `row` on the line after the value.
+ */
+class AssetReader {
+  private readonly lines: string[];
+  /** Whether the last line ends with a line break (a block scalar keeps it). */
+  private readonly closed: boolean;
+  private row = 0;
+  private col = 0;
+
+  constructor(text: string) {
+    this.lines = documentLines(text);
+    this.closed = text.endsWith('\n') || text.endsWith('\r');
+    for (let i = 0; i < this.lines.length; i += 1) {
+      const bad = YAML_BREAK.exec(this.lines[i]!);
+      if (bad !== null) throw refuse(i, `holds ${codePointName(bad[0]!)}, a YAML line break`);
+    }
+    if (text.startsWith('\ufeff')) throw refuse(0, 'opens with a byte order mark');
+  }
+
+  document(): AssetValue {
+    let at = this.nextContent(true);
+    if (at === 0 && stripSpaces(this.lines[this.row]!) === '---') {
+      this.row += 1;
+      at = this.nextContent(false);
+    }
+    if (at === -1) return null;
+    const line = this.lines[this.row]!;
+    const start = this.row;
+    if (SEPARATOR.test(line)) throw refuse(start, 'opens or ends a document');
+    if (!isDash(line, at) && line[at] !== '[' && line[at] !== '{' && this.keyColon(line, at) === -1) {
+      throw refuse(start, 'is not a "key: value" entry or a list item');
+    }
+    const value = this.node(at, -1, 0);
+    if (this.nextContent(false) !== -1) throw refuse(this.row, 'does not belong to the document above it');
+    return value;
+  }
+
+  /** Move `row` to the next line that holds something; its column, or -1 at the end. */
+  private nextContent(first: boolean): number {
+    while (this.row < this.lines.length) {
+      const line = this.lines[this.row]!;
+      if (!isBlankOrComment(line, this.row + 1)) {
+        if (!first && SEPARATOR.test(line)) throw refuse(this.row, 'opens or ends a document');
+        const at = leadingSpaces(line);
+        if (line[at] === '\t') refuseOutsideQuotes(line, this.row + 1, true);
+        return at;
+      }
+      this.row += 1;
+    }
+    return -1;
+  }
+
+  /** The block value whose first character is at `at` of the line `row`; `parent` holds it. */
+  private node(at: number, parent: number, depth: number): AssetValue {
+    if (depth >= ASSET_DEPTH) throw refuse(this.row, `nests deeper than ${ASSET_DEPTH} levels`);
+    const line = this.lines[this.row]!;
+    if (isDash(line, at)) return this.list(at, false, depth);
+    if (this.keyColon(line, at) !== -1) return this.mapping(at, depth);
+    return this.scalarOrFlow(at, parent, depth);
+  }
+
+  private mapping(column: number, depth: number): AssetValue {
+    const out: { [key: string]: AssetValue } = {};
+    let at = column;
+    while (at === column) {
+      const line = this.lines[this.row]!;
+      const colon = isDash(line, column) ? -1 : this.keyColon(line, column);
+      if (colon === -1) throw refuse(this.row, 'is not a "key: value" entry');
+      const key = this.key(line, column, colon);
+      out[key] = this.entryValue(colon + 1, column, true, depth);
+      at = this.nextContent(false);
+    }
+    if (at > column) throw refuse(this.row, 'is indented under a value that is complete');
+    return out;
+  }
+
+  private list(column: number, atKey: boolean, depth: number): AssetValue {
+    const out: AssetValue[] = [];
+    let at = column;
+    while (at === column && isDash(this.lines[this.row]!, column)) {
+      out.push(this.entryValue(column + 1, column, false, depth));
+      at = this.nextContent(false);
+    }
+    if (at > column) throw refuse(this.row, 'is indented under a value that is complete');
+    if (at === column && !atKey) throw refuse(this.row, 'is not a list item, as the lines above it are');
+    return out;
+  }
+
+  /** What follows a key's `:` or a list's `-`, on its line or below it. */
+  private entryValue(from: number, column: number, atKey: boolean, depth: number): AssetValue {
+    const line = this.lines[this.row]!;
+    if (!isBlankOrComment(line.slice(from), this.row + 1)) {
+      const at = pastSpaces(line, from);
+      if (!atKey) return this.node(at, column, depth + 1);
+      return this.scalarOrFlow(at, column, depth + 1);
+    }
+    this.row += 1;
+    const at = this.nextContent(false);
+    if (at > column) return this.node(at, column, depth + 1);
+    if (atKey && at === column && isDash(this.lines[this.row]!, at)) return this.list(at, true, depth + 1);
+    return null;
+  }
+
+  /** Where the `:` of the key opening at `line[at]` is, or -1 when no key opens there. */
+  private keyColon(line: string, at: number): number {
+    const quote = line[at]!;
+    let colon: number;
+    if (quote === '"' || quote === "'") {
+      const close = closingQuote(line, at + 1, quote);
+      if (close === -1) return -1;
+      colon = pastSpaces(line, close + 1);
+      if (line[colon] !== ':' || (colon + 1 < line.length && line[colon + 1] !== ' ')) return -1;
+      return colon;
+    }
+    if (!opensPlain(line, at, false)) return -1;
+    const comment = line.indexOf(' #', at);
+    colon = line.indexOf(':', at);
+    while (colon !== -1 && colon + 1 < line.length && line[colon + 1] !== ' ') {
+      colon = line.indexOf(':', colon + 1);
+    }
+    return comment !== -1 && colon > comment ? -1 : colon;
+  }
+
+  /** The key between `at` and its colon. */
+  private key(line: string, at: number, colon: number): string {
+    if (line[at] === '"' || line[at] === "'") {
+      const row = this.row;
+      this.col = at;
+      const quoted = this.quoted();
+      this.row = row;
+      return this.checkedKey(quoted, line.slice(at, colon));
+    }
+    const text = line.slice(at, colon);
+    refuseOutsideQuotes(text, this.row + 1, true);
+    return this.checkedKey(this.plainKey(stripSpaces(text)), text);
+  }
+
+  private plainKey(key: string): string {
+    if (resolveImplicitTag(key) !== 'tag:yaml.org,2002:str') {
+      throw refuse(this.row, `has the key '${key}', which YAML does not read as text`);
+    }
+    return key;
+  }
+
+  private checkedKey(key: string, source: string): string {
+    if (codePoints(source) > 1024) throw refuse(this.row, 'has a key over 1024 characters');
+    if (key === '__proto__' || INDEX_KEY.test(key)) {
+      throw refuse(this.row, `has the key '${key}', which JavaScript does not keep in its place`);
+    }
+    return key;
+  }
+
+  /** A value that is no block collection, from `at` of the line `row`. */
+  private scalarOrFlow(at: number, parent: number, depth: number): AssetValue {
+    const line = this.lines[this.row]!;
+    const ch = line[at]!;
+    if (ch === '|' || ch === '>') return this.blockScalar(at, parent);
+    if (ch !== '"' && ch !== "'" && ch !== '[' && ch !== '{') return this.plain(at, parent);
+    this.col = at;
+    const value = this.flowOrQuoted(depth);
+    if (!isBlankOrComment(this.lines[this.row]!.slice(this.col), this.row + 1)) {
+      throw refuse(this.row, 'has content after the end of a value');
+    }
+    this.row += 1;
+    return value;
+  }
+
+  /** A plain scalar and the deeper lines it folds in. */
+  private plain(at: number, parent: number): AssetValue {
+    const start = this.row;
+    let from = at;
+    if (!opensPlain(this.lines[start]!, at, false)) {
+      throw refuse(start, `opens a value with the YAML indicator '${this.lines[start]![at]!}'`);
+    }
+    let text = '';
+    let breaks = 0;
+    for (;;) {
+      const line = this.lines[this.row]!;
+      const comment = line.indexOf(' #', from);
+      const part = comment === -1 ? line.slice(from) : line.slice(from, comment);
+      refuseOutsideQuotes(part, this.row + 1, true);
+      if (/:(?: |$)/.test(part)) throw refuse(this.row, "has ': ' or a final ':' inside a plain value");
+      text += (this.row === start ? '' : fold(breaks)) + stripSpaces(part);
+      this.row += 1;
+      if (comment !== -1) break;
+      let next = this.row;
+      while (next < this.lines.length && leadingSpaces(this.lines[next]!) === this.lines[next]!.length) next += 1;
+      if (next === this.lines.length) break;
+      from = leadingSpaces(this.lines[next]!);
+      if (from <= parent || this.lines[next]![from] === '#') break;
+      breaks = next - this.row;
+      this.row = next;
+    }
+    return plainValue(text, start);
+  }
+
+  /** `|` and `>`: PyYAML's `scan_block_scalar`, the header at `at`. */
+  private blockScalar(at: number, parent: number): string {
+    const head = BLOCK_HEADER.exec(this.lines[this.row]!.slice(at));
+    if (head === null || (head[1] !== '' && head[3] !== '')) {
+      throw refuse(this.row, 'has a malformed block scalar header');
+    }
+    const folded = this.lines[this.row]![at] === '>';
+    const chomp = head[1]! + head[3]!;
+    this.row += 1;
+    let indent = parent + 1;
+    if (head[2] !== '') {
+      indent = parent + Number(head[2]);
+    } else {
+      // The deepest of the blank lines before the text and of its first line.
+      for (let i = this.row; i < this.lines.length; i += 1) {
+        const lead = leadingSpaces(this.lines[i]!);
+        if (lead > indent) indent = lead;
+        if (lead < this.lines[i]!.length) break;
+      }
+    }
+    let breaks = this.blockBreaks(indent);
+    let out = '';
+    let lineBreak = '';
+    while (this.holdsText(indent)) {
+      out += '\n'.repeat(breaks);
+      const text = this.lines[this.row]!.slice(indent);
+      const flush = text[0] !== ' ' && text[0] !== '\t';
+      out += text;
+      lineBreak = this.row < this.lines.length - 1 || this.closed ? '\n' : '';
+      this.row += 1;
+      breaks = this.blockBreaks(indent);
+      if (!this.holdsText(indent)) break;
+      const next = this.lines[this.row]![indent];
+      if (!folded || !flush || next === ' ' || next === '\t') out += lineBreak;
+      else if (breaks === 0) out += ' ';
+    }
+    if (chomp !== '-') out += lineBreak;
+    if (chomp === '+') out += '\n'.repeat(breaks);
+    return out;
+  }
+
+  /** Pass the blank lines before a block scalar's next text; how many line breaks they hold. */
+  private blockBreaks(indent: number): number {
+    let breaks = 0;
+    while (this.row < this.lines.length) {
+      const line = this.lines[this.row]!;
+      if (line.length > indent || leadingSpaces(line) < line.length) break;
+      if (this.row < this.lines.length - 1 || this.closed) breaks += 1;
+      this.row += 1;
+    }
+    return breaks;
+  }
+
+  private holdsText(indent: number): boolean {
+    if (this.row >= this.lines.length) return false;
+    const line = this.lines[this.row]!;
+    return line.length > indent && leadingSpaces(line) >= indent;
+  }
+
+  /** The quoted scalar or flow collection at `row`, `col`; both end just after it. */
+  private flowOrQuoted(depth: number): AssetValue {
+    const ch = this.lines[this.row]![this.col]!;
+    if (ch === '"' || ch === "'") return this.quoted();
+    if (depth >= ASSET_DEPTH) throw refuse(this.row, `nests deeper than ${ASSET_DEPTH} levels`);
+    this.col += 1;
+    return ch === '[' ? this.flowList(depth) : this.flowMapping(depth);
+  }
+
+  private quoted(): string {
+    const start = this.row;
+    const quote = this.lines[start]![this.col]!;
+    let line = this.lines[start]!;
+    let i = this.col + 1;
+    let out = '';
+    // Spaces before a line break are dropped, except those an escape wrote (before `kept`).
+    let kept = 0;
+    for (;;) {
+      let end = line.indexOf(quote, i);
+      if (end === -1) end = line.length;
+      const slash = quote === '"' ? line.indexOf('\\', i) : -1;
+      if (slash !== -1 && slash < end) end = slash;
+      out += line.slice(i, end);
+      if (end < line.length && line[end] === '\\' && end + 1 < line.length) {
+        const [text, next] = readEscape(line, end, this.row + 1);
+        const code = text.codePointAt(0)!;
+        if (code >= 0xd800 && code <= 0xdfff) {
+          throw refuse(this.row, 'has an escape naming half a surrogate pair');
+        }
+        out += text;
+        kept = out.length;
+        i = next;
+        continue;
+      }
+      if (end < line.length && line[end] === quote) {
+        if (quote === '"' || line[end + 1] !== "'") {
+          this.col = end + 1;
+          return out;
+        }
+        out += "'";
+        i = end + 2;
+        continue;
+      }
+      const escaped = end < line.length;
+      if (!escaped) {
+        let cut = out.length;
+        while (cut > kept && (out[cut - 1] === ' ' || out[cut - 1] === '\t')) cut -= 1;
+        out = out.slice(0, cut);
+      }
+      let breaks = -1;
+      do {
+        breaks += 1;
+        this.row += 1;
+        if (this.row >= this.lines.length) throw refuse(start, 'opens a quoted value that does not close');
+        line = this.lines[this.row]!;
+        if (SEPARATOR.test(line)) throw refuse(this.row, 'opens or ends a document inside a quoted value');
+      } while (BLANK_LEAD.test(line));
+      out += escaped ? '\n'.repeat(breaks) : fold(breaks);
+      kept = out.length;
+      i = 0;
+      while (line[i] === ' ' || line[i] === '\t') i += 1;
+    }
+  }
+
+  /** Move to the next token of a flow collection and answer its first character. */
+  private flowToken(): string {
+    for (;;) {
+      if (this.row >= this.lines.length) throw refuse(this.lines.length - 1, 'ends inside a flow collection');
+      const line = this.lines[this.row]!;
+      if (this.col === 0 && SEPARATOR.test(line)) throw refuse(this.row, 'opens or ends a document');
+      this.col = pastSpaces(line, this.col);
+      if (this.col < line.length && line[this.col] !== '#') {
+        if (line[this.col] === '\t') refuseOutsideQuotes(line, this.row + 1, true);
+        return line[this.col]!;
+      }
+      this.row += 1;
+      this.col = 0;
+    }
+  }
+
+  private flowList(depth: number): AssetValue {
+    const out: AssetValue[] = [];
+    let ch = this.flowToken();
+    while (ch !== ']') {
+      out.push(this.flowValue(depth + 1));
+      ch = this.flowNext(']');
+    }
+    this.col += 1;
+    return out;
+  }
+
+  private flowMapping(depth: number): AssetValue {
+    const out: { [key: string]: AssetValue } = {};
+    let ch = this.flowToken();
+    while (ch !== '}') {
+      const row = this.row;
+      const at = this.col;
+      const line = this.lines[row]!;
+      const key = ch === '"' || ch === "'" ? this.quoted() : this.plainKey(this.flowPlain());
+      if (this.row !== row) throw refuse(row, 'has a flow key that does not end on its line');
+      const colon = pastSpaces(line, this.col);
+      if (line[colon] !== ':') throw refuse(row, 'has a flow mapping entry that is not "key: value"');
+      this.checkedKey(key, line.slice(at, colon));
+      this.col = colon + 1;
+      this.flowToken();
+      out[key] = this.flowValue(depth + 1);
+      ch = this.flowNext('}');
+    }
+    this.col += 1;
+    return out;
+  }
+
+  /** After a flow entry: past its comma to the next entry, or at the closing bracket. */
+  private flowNext(close: string): string {
+    const ch = this.flowToken();
+    if (ch === close) return ch;
+    if (ch !== ',') throw refuse(this.row, `has a flow collection entry not followed by ',' or '${close}'`);
+    this.col += 1;
+    return this.flowToken();
+  }
+
+  private flowValue(depth: number): AssetValue {
+    const ch = this.lines[this.row]![this.col]!;
+    if (ch === '"' || ch === "'" || ch === '[' || ch === '{') return this.flowOrQuoted(depth);
+    const row = this.row;
+    return plainValue(this.flowPlain(), row);
+  }
+
+  /** A plain scalar inside a flow collection, folded over lines as PyYAML's `scan_plain` does. */
+  private flowPlain(): string {
+    let line = this.lines[this.row]!;
+    if (!opensPlain(line, this.col, true)) {
+      throw refuse(this.row, `opens a flow entry with the YAML indicator '${line[this.col]!}'`);
+    }
+    let text = '';
+    for (;;) {
+      const end = flowPlainEnd(line, this.col);
+      const part = line.slice(this.col, end);
+      refuseOutsideQuotes(part, this.row + 1, true);
+      text += stripSpaces(part);
+      this.col = end;
+      if (end < line.length) return text;
+      let next = this.row + 1;
+      while (next < this.lines.length && leadingSpaces(this.lines[next]!) === this.lines[next]!.length) next += 1;
+      if (next === this.lines.length) return text;
+      const following = this.lines[next]!;
+      const from = leadingSpaces(following);
+      if (following[from] === '#' || SEPARATOR.test(following) || flowPlainEnd(following, from) === from) return text;
+      text += fold(next - this.row - 1);
+      this.row = next;
+      this.col = from;
+      line = following;
+    }
+  }
+}
+
+/** Where a plain scalar in a flow collection stops on `line`, read from `from`. */
+function flowPlainEnd(line: string, from: number): number {
+  for (let i = from; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (',?[]{}'.includes(ch)) return i;
+    if (ch === ' ' && line[i + 1] === '#') return i;
+    if (ch === ':' && (i + 1 === line.length || ' \t,[]{}'.includes(line[i + 1]!))) return i;
+  }
+  return line.length;
+}
+
+/** Where the quote opened before `from` closes on `line`, or -1. */
+function closingQuote(line: string, from: number, quote: string): number {
+  let i = from;
+  while (i < line.length) {
+    if (line[i] === quote) {
+      if (quote === '"' || line[i + 1] !== "'") return i;
+      i += 2;
+    } else {
+      i += quote === '"' && line[i] === '\\' ? 2 : 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The value of a pack YAML asset (`AssetReader` has the subset): what `yaml.safe_load` answers for
+ * the same text, or a `ContractParseError` naming the line. An empty document is `null`. `text` is a
+ * decoded file (`pyReadText`), so it holds no half of a surrogate pair.
+ */
+export function parseAssetDocument(text: string): AssetValue {
+  return new AssetReader(text).document();
 }
 
 /**

@@ -16,7 +16,7 @@
  * manifest, so a crash between them leaves rows no reader trusts. Every read goes through
  * `coldFs.readFileSync`, so a test can count the files a query opens.
  */
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { FIELD_BOOST, tokenizeV2 } from '../memory/retrieval.js';
@@ -24,6 +24,7 @@ import { cmpCodepoint } from '../pysem.js';
 import { coldErrorText, coldFs } from './coldfs.js';
 import { dumpIndex, SHARDS, shardOf, type IndexDoc } from './hotindex.js';
 import { exclusive, removeStaleTemps } from './lock.js';
+import { replaceFile } from './tempfile.js';
 
 export const COLD_VERSION = 1;
 const ID = /^[0-9]{6}$/;
@@ -277,7 +278,7 @@ export class ColdIndex {
   /**
    * A new immutable segment holding `docs`; its terms merged into the shards. Its id. Named
    * `addDocs`, not `add` (#316 G4, J90-3): an exported compiled class's method name is a method of
-   * every module of the ts2py call (J89-4a), and `add` would make every `Set.add` there a run-time
+   * every module of the crabpot call (J89-4a), and `add` would make every `Set.add` there a run-time
    * dispatch. The Python surface keeps `add` (`bantamkit.storage.coldindex`).
    */
   addDocs(docs: Map<string, IndexDoc>): string {
@@ -341,8 +342,8 @@ export class ColdIndex {
   }
 
   /**
-   * The temps of this index's own files a killed writer left (`<file>.<pid>.tmp`), once older than
-   * the lock's stale window (`removeStaleTemps`; #316 G4, J90-3F). Run under the lock, by every
+   * The temps of this index's own files a killed writer left (`removeStaleTemps`; #316 G4,
+   * J90-3F). Run under the lock, by every
    * write (`addDocs`, `compact`, so a retention run's compaction too).
    */
   private sweepTemps(): void {
@@ -358,7 +359,7 @@ export class ColdIndex {
   private publish(manifest: ColdManifest, id: string, docs: Map<string, IndexDoc>, replace: boolean): void {
     const names = [...docs.keys()].sort(cmpCodepoint);
     const sorted = new Map(names.map((n) => [n, docs.get(n)!]));
-    write(this.segmentPath(id), dumpIndex({ id, docs: sorted }));
+    replaceFile(this.segmentPath(id), dumpIndex({ id, docs: sorted }));
     const fresh: Array<Map<string, ColdRow[]>> = [];
     for (let i = 0; i < SHARDS; i += 1) fresh.push(new Map<string, ColdRow[]>());
     for (const name of names) {
@@ -367,7 +368,7 @@ export class ColdIndex {
       for (const [field] of FIELD_BOOST) {
         const counts = new Map<string, number>();
         for (const t of tokenizeV2(text[field]!)) {
-          // Through a local, so the store is of a plain value (#316 G4, J90-PF: ts2py writes such
+          // Through a local, so the store is of a plain value (#316 G4, J90-PF: crabpot writes such
           // a `set` inline in a loop).
           const n = (counts.get(t) ?? 0) + 1;
           counts.set(t, n);
@@ -387,7 +388,7 @@ export class ColdIndex {
     this.writeShards(this.tables(), live, fresh);
     const segments: ColdSegment[] = replace ? [] : [...manifest.segments];
     segments.push({ id, docs: names, created: isoNow(Date.now()) });
-    write(this.manifestPath, dumpIndex({ version: COLD_VERSION, segments }));
+    replaceFile(this.manifestPath, dumpIndex({ version: COLD_VERSION, segments }));
     if (replace) this.writeShards(this.tables(), new Set([id]), null);
   }
 
@@ -413,7 +414,7 @@ export class ColdIndex {
     for (let i = 0; i < SHARDS; i += 1) {
       const terms = new Map<string, ColdRow[]>();
       for (const [term, rows] of tables[i]!) {
-        // A loop, not a `filter` callback (#316 G4, J90-PF: ts2py writes the id read, `has` and
+        // A loop, not a `filter` callback (#316 G4, J90-PF: crabpot writes the id read, `has` and
         // `push` inline in a loop body); the same rows in the same order.
         const kept: ColdRow[] = [];
         for (const r of rows) {
@@ -429,7 +430,7 @@ export class ColdIndex {
           else list.push(...rows);
         }
       }
-      write(this.shardPath(i), dumpIndex({ terms }));
+      replaceFile(this.shardPath(i), dumpIndex({ terms }));
     }
   }
 }
@@ -442,19 +443,4 @@ function ownsName(n: string): boolean {
 function nextId(manifest: ColdManifest): string {
   const last = manifest.segments.reduce((m: number, s: ColdSegment) => Math.max(m, Number(s.id)), 0);
   return String(last + 1).padStart(6, '0');
-}
-
-function write(p: string, text: string): void {
-  const tmp = path.join(path.dirname(p), `${path.basename(p)}.${process.pid}.tmp`);
-  try {
-    fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, p);
-  } catch (e) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      /* nothing to clean */
-    }
-    throw e;
-  }
 }

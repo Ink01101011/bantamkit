@@ -370,7 +370,7 @@ export async function run(ctx) {
   // it can only ever be a bonus, never the thing the suite rests on.
   const liveCheckpoint = join(repoRoot, '.shiftwork', 'job38-npx-public-install', 'checkpoint.json');
   const realCheckpoints = {
-    example: join(repoRoot, 'tools', 'shiftwork', 'example-codefix-checkpoint.json'),
+    example: join(repoRoot, 'tools', 'conformance', 'fixtures', 'shiftwork-examples', 'example-codefix-checkpoint.json'),
     ...(existsSync(liveCheckpoint) ? { live: liveCheckpoint } : {}),
   };
 
@@ -1328,6 +1328,11 @@ export async function run(ctx) {
     ['^a$', 'a\n'],
     ['c\\Z', 'abcZ'],
     ['(?P<x>a)', 'a'],
+    // A group's name is Unicode 15.0's too.
+    ['(?P<\u1c89>a)', 'a'],
+    // J105-PT31: a letter and a digit assigned after the reference's Unicode 15 are neither there.
+    ['^\\W$', '\u{1c89}'],
+    ['^\\D$', '\u{10d40}'],
   ];
   ISSUE_131.forEach(([p, x], i) => j7add(`issue131/${i}`, sOf(p), JSON.stringify({ s: x })));
   // Every construct outside the shared dialect, in a branch the instance never reaches: the

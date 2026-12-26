@@ -161,56 +161,31 @@ const PHRASE_TEXTS = [
 ];
 
 /**
- * THE ONE RULED DIFFERENCE, and the two sites it reaches.
+ * A LETTER ONE UNICODE VERSION HAS AND ANOTHER HAS NOT, at the two sites that ask.
  *
- * `str.isalpha()` asks CPython's own Unicode database and `\p{L}` asks V8/ICU's, and the two
- * are compiled against different revisions of the standard. Measured 2026-09-05 on this
- * machine by brute force over all 1,112,064 code points (0x0000-0x10FFFF less the surrogate
- * range): CPython 3.12.13 carries `unicodedata.unidata_version` 15.0.0 and Node 25.2.1 carries
- * `process.versions.unicode` 16.0 / ICU 77.1. **4,924 code points disagree for alpha and 5,004
- * for alnum, and every one of them is one-directional** — the port says letter where the
- * reference does not, never the other way round, because 16.0 only ADDED characters. The first
- * is U+1C89 (CYRILLIC CAPITAL LETTER TJE), which is `Cn` — unassigned — in 15.0.0.
+ * Both runtimes read one table, UCD 15.0 (`runtime-ts/src/unicodetables.ts`, compiled to Python;
+ * #316, F15), so U+1C89 (CYRILLIC CAPITAL LETTER TJE, assigned in 16.0) is no letter on either,
+ * whatever Node and CPython carry themselves. Until then `str.isalpha()` answered from CPython's
+ * database and `\p{L}` from ICU's, and these two cases were ruled different: on Node 26.13
+ * (Unicode 17.0) against CPython 3.12.13, 9,568 code points were letters on one side only.
  *
- * The apostrophe guard (`_is_letter` / `isLetter` when this was measured; since #316 G6 the
- * generated `betweenApostrophes` asks `pysem.ts`'s `pyEndsWithAlpha` / `pyStartsWithAlpha`,
- * whose adapter rows answer `str.isalpha()` in Python and `\p{L}` on Node) decides whether an
- * apostrophe delimits, so a letter on one side and not the other flips it: the REFERENCE finds
- * a phrase here where the port finds none. `_has_content` / `hasContent` (since G6
- * `pyHasAlnum`) is the punctuation filter, so it flips the other way: the PORT keeps a
- * phrase the reference drops. Recounted by J94-D on Node v26.13.0 (Unicode 17.0) and CPython
- * 3.12.13 (15.0.0): 9,568 code points more are letters on Node and 9,661 more alphanumeric,
- * U+1C89 still among them. Both directions are ruled below, each with a literal companion
- * saying which side answers what. See docs/porting.md, "`str.isalpha()` against `\p{L}`".
+ * Each text carries the answer as a literal. A side that goes back to its own database fails
+ * wherever that database is 16.0 or newer.
  */
 const UNICODE_VERSION_TEXTS = [
-  // The guard. `'` flanked by U+1C89 on the left and `r`/`n` on the right and left: the
-  // reference sees a non-letter flank and delimits, the port sees a letter and does not.
-  ["the apostrophe guard", "\u1C89'race condition'\u1C89", ['race condition'], []],
-  // The filter. A phrase whose entire content is U+1C89: the reference finds no alnum in it
-  // and drops it as punctuation, the port keeps it.
-  ['the punctuation filter', '"\u1C89"', [], ['\u1C89']],
+  // The guard. `'` flanked by U+1C89: no letter beside it, so it delimits.
+  ['the apostrophe guard', "\u1C89'race condition'\u1C89", ['race condition']],
+  // The filter. A phrase whose entire content is U+1C89 has no letter and no digit in it.
+  ['the punctuation filter', '"\u1C89"', []],
 ];
 
 /**
- * …and the SAME two constructions with ASCII in the place of U+1C89, in both polarities.
- *
- * These are NOT ruled and they are the reason the rulings above are not the whole story: a
- * ruling only proves the two answers DIFFER, so a port whose `phrases` stopped working
- * altogether would keep a ruling green wherever the reference's answer is the non-empty one.
- * MEASURED 2026-09-05 by making `phrases` return `[]` for every input: the punctuation-filter
- * ruling self-detects (it goes `STALE RULING`, because both sides then answer `[]`), the
- * apostrophe-guard ruling does NOT, and only a companion can catch it.
- *
- * So each ruled site gets two twins: one where the shared rule SUPPRESSES the phrase (the two
- * sides agree on `[]`, which says the rule itself is still there) and one where it KEEPS the
- * phrase (the two sides agree on a non-empty list, which is the case a dead reader fails).
- * Without the second of each pair the first is vacuous — it passes for a reader that finds
- * nothing at all, which is precisely the mistake a ruling is blind to.
+ * …and the SAME two constructions with ASCII in the place of U+1C89, in both polarities: one where
+ * the rule SUPPRESSES the phrase and one where it KEEPS it, so a `phrases` that finds nothing at
+ * all, or everything, fails here with its answer named.
  */
 const UNICODE_VERSION_TWINS = [
-  // The guard fires on an ASCII letter exactly as the ruling says it does on U+1C89 for one
-  // side: both answer `[]`.
+  // The guard fires on an ASCII letter: both answer `[]`.
   ["the apostrophe guard, ascii twin, guard fires", "A'race condition'A", []],
   // …and where it does not fire, both find the phrase. This is the one a dead `phrases` fails.
   ["the apostrophe guard, ascii twin, guard does not fire", " 'race condition' ", ['race condition']],
@@ -219,24 +194,6 @@ const UNICODE_VERSION_TWINS = [
   // …and drops a phrase with no letter and no digit on both sides.
   ['the punctuation filter, ascii twin, filter fires', '"-"', []],
 ];
-
-/** The reason both cases above are allowed to differ, quoted in the failure when one stops. */
-const UNICODE_VERSION_RULING =
-  '`str.isalpha()` reads CPython\'s own Unicode database and `\\p{L}` reads V8/ICU\'s, and the ' +
-  'two are compiled against different revisions of the standard: measured 2026-09-05 by brute ' +
-  'force over all 1,112,064 code points, CPython 3.12.13 carries unidata 15.0.0 and Node ' +
-  '25.2.1 carries Unicode 16.0 (ICU 77.1), 4,924 code points disagree for alpha and 5,004 for ' +
-  'alnum, and every disagreement is one-directional — the port says letter where the reference ' +
-  'does not, never the reverse, because 16.0 only added characters. U+1C89 is the first of ' +
-  'them: a letter in 16.0 and unassigned (Cn) in 15.0.0. It reaches two sites. In `_is_letter` (since G6 `pyEndsWithAlpha` / `pyStartsWithAlpha`) ' +
-  'it is the apostrophe guard, so the REFERENCE emits a `shared-trigger-phrase` the port does ' +
-  'not; in `_has_content` it is the punctuation filter, so the PORT keeps a phrase the ' +
-  'reference drops. Not lifted, because the fix is one of two things this program will not ' +
-  'do: vendor a 136,104-entry category table into `runtime-ts` and re-vendor it on every ' +
-  'CPython upgrade, or make the reference stop asking CPython and consult a table of its own. ' +
-  'Neither side is wrong — each is telling the truth about the Unicode version it was built ' +
-  'against — and no `SKILL.md` in either measured corpus contains a code point from the ' +
-  'disagreeing set. docs/porting.md, "`str.isalpha()` against `\\p{L}`".';
 
 const LITERAL_DESCRIPTIONS = [
   'kit-market/trigger-kit/1.0.0/skills/quoted-scalar',
@@ -380,80 +337,35 @@ export async function run(ctx) {
     });
   }
 
-  // ------------------------------------------- 4b. the one ruled difference, and its twins
+  // ------------------------------------------- 4b. one Unicode table, and the ascii twins
 
-  const ruledTexts = UNICODE_VERSION_TEXTS.map(([, text]) => text);
-  const twinTexts = UNICODE_VERSION_TWINS.map(([, text]) => text);
-  const pyRuled = ctx.runPython(REF, { op: 'phrases', texts: [...ruledTexts, ...twinTexts].map(b64) })
+  const literalTexts = [
+    ...UNICODE_VERSION_TEXTS.map(([label, text, both]) => [`${label} over U+1C89`, text, both]),
+    ...UNICODE_VERSION_TWINS,
+  ];
+  const pyLiteral = ctx.runPython(REF, { op: 'phrases', texts: literalTexts.map(([, text]) => b64(text)) })
     .results.map((r) => r.map(unb64));
-
-  // THE DISCRIMINATOR IS THE TWO TABLES, NOT THE TWO ANSWERS.
-  //
-  // Asking "did the answers differ, and if so rule it" would be a gate that can never go red:
-  // agree and it compares, differ and it rules. So each side is asked what ITS OWN Unicode
-  // table says about U+1C89 — a fact about the runtime, not about `phrases` — and the
-  // expectation for each side is derived from that. `phrases` can still be wrong while the
-  // tables agree, and this catches it.
-  //
-  // WHY THIS IS NOT DEFENSIVE PROGRAMMING. Both directions have been MEASURED, 2026-09-05:
-  // node 18 carries ICU 15.1 and AGREES with CPython 3.12, which turned the ruling stale in
-  // CI while every laptop on node 22 stayed green; and CPython 3.14 carries Unicode 16.0 and
-  // agrees with a modern Node, which will do the same from the reference's side. The floor
-  // moved to node 20 for the first of those. This is the fix for both.
   const pyUnicode = ctx.runPython(REF, { op: 'unicode' });
-  const nodeLetter1C89 = /\p{L}/u.test('\u1C89');
-  const tablesAgree = pyUnicode.letter_1c89 === nodeLetter1C89;
   notes.push(
-    `skillaudit: U+1C89 is a letter to CPython ${pyUnicode.unidata_version}: ` +
-      `${pyUnicode.letter_1c89}; to Node ${process.versions.unicode}: ${nodeLetter1C89}. ` +
-      `The two tables ${tablesAgree ? 'AGREE, so the U+1C89 cases are compared like any other' : 'DIFFER, so those cases are ruled'}.`,
+    `skillaudit: U+1C89 is no letter to either side (UCD 15.0); this CPython's own database is ` +
+      `${pyUnicode.unidata_version}, this Node's ${process.versions.unicode}.`,
   );
-
-  for (let i = 0; i < UNICODE_VERSION_TEXTS.length; i += 1) {
-    const [label, text, wantPython, wantNode] = UNICODE_VERSION_TEXTS[i];
-    // Each side is required to answer as ITS OWN table dictates: the `wantNode` shape when it
-    // calls U+1C89 a letter, the `wantPython` shape when it does not.
-    const expectPy = pyUnicode.letter_1c89 ? wantNode : wantPython;
-    const expectNode = nodeLetter1C89 ? wantNode : wantPython;
+  literalTexts.forEach(([label, text, both], i) => {
     cases.push({
-      name: tablesAgree
-        ? `phrases: ${label} over U+1C89 (NOT ruled: both tables agree at ${pyUnicode.unidata_version})`
-        : `phrases: ${label} over U+1C89: the Unicode version is RULED`,
+      name: `phrases: ${label}`,
       kind: 'json',
-      expected: pyRuled[i],
-      actual: skillaudit.phrases(text),
-      ...(tablesAgree ? {} : { ruling: UNICODE_VERSION_RULING }),
-    });
-    // THE COMPANION. A ruling only proves the two answers differ; this one says what each
-    // answer IS, as a literal, so a reference that started calling U+1C89 a letter (a CPython
-    // Unicode upgrade) or a port that stopped (an ICU downgrade) fails on its own line rather
-    // than behind "they still differ". This is not a refusal-shaped difference — neither side
-    // refuses, both answer a list — so there is no refusal bit to compare side to side.
-    cases.push({
-      name: `phrases: ${label} over U+1C89: the answer each side is required to carry`,
-      kind: 'json',
-      expected: { python: expectPy, node: expectNode },
-      actual: { python: pyRuled[i], node: skillaudit.phrases(text) },
-    });
-  }
-  for (let i = 0; i < UNICODE_VERSION_TWINS.length; i += 1) {
-    const [label, text, both] = UNICODE_VERSION_TWINS[i];
-    cases.push({
-      name: `phrases: ${label} (NOT ruled: the rule is shared, only the table is not)`,
-      kind: 'json',
-      expected: pyRuled[UNICODE_VERSION_TEXTS.length + i],
+      expected: pyLiteral[i],
       actual: skillaudit.phrases(text),
     });
-    // …and the literal both sides are required to reach, so a twin cannot pass because both
-    // runtimes broke the same way. This is the case that fails when `phrases` stops finding
-    // anything, which no ruling can catch.
+    // …and the literal both sides are required to reach, so a case cannot pass because both
+    // runtimes broke the same way.
     cases.push({
       name: `phrases: ${label}: the answer BOTH sides are required to carry`,
       kind: 'json',
       expected: { python: both, node: both },
-      actual: { python: pyRuled[UNICODE_VERSION_TEXTS.length + i], node: skillaudit.phrases(text) },
+      actual: { python: pyLiteral[i], node: skillaudit.phrases(text) },
     });
-  }
+  });
 
   // ------------------------------------------------------------------ 5. the per-file table
 
@@ -720,16 +632,8 @@ export async function run(ctx) {
     `${cases.length} cases: ${configs.length} documents, ${UNWRAP_VALUES.length} unwrap values, ` +
       `${phraseTexts.length} phrase texts, 4 per-file tables, ${rootConfigs.length} audit_roots ` +
       `documents with 4 per-side literals, ` +
-      `${UNICODE_VERSION_TEXTS.length} RULED (the Unicode version under \`isalpha\`/\`\\p{L}\`) ` +
-      `with ${UNICODE_VERSION_TEXTS.length} literal companions and ${UNICODE_VERSION_TWINS.length} ` +
-      `NON-ruled ascii twins, each with its own both-sides literal`,
-    // J94-RF: this run's Node and Unicode are read, not written down; the counts are the
-    // measurement's, and say which runtimes they were measured on.
-    `ruled: the reference's unicodedata against Node ${process.version} Unicode ${process.versions.unicode} ` +
-      `(ICU ${process.versions.icu}) in this run. Measured on CPython 3.12.13 unidata 15.0.0 against ` +
-      'Node 25.2.1 Unicode 16.0: 4,924 of 1,112,064 code points disagreed for alpha and 5,004 for ' +
-      'alnum, all one-directional (the port says letter where the reference does not), U+1C89 the ' +
-      'first; the gap moves with either Unicode. See docs/porting.md, "`str.isalpha()` against `\\p{L}`"',
+      `${UNICODE_VERSION_TEXTS.length} phrase texts over U+1C89 and ${UNICODE_VERSION_TWINS.length} ` +
+      `ascii twins, each with its own both-sides literal`,
   );
   // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
   // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).

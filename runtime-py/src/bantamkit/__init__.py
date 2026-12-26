@@ -1,3 +1,4 @@
+from bantamkit import _launch  # noqa: F401 - first: it settles the module path
 from bantamkit.agent import Agent, AgentResult, MaxTurnsExceeded, ToolDef
 from bantamkit.client import (
     APIError,
@@ -24,6 +25,39 @@ from bantamkit.filegraph import FileAccessGraph
 from bantamkit.loopguard import LoopGuard
 from bantamkit.memory import Memory, MemoryStore
 from bantamkit.structured import StructuredOutputError, extract_json, structured
+
+__all__ = [
+    "APIError",
+    "Agent",
+    "AgentResult",
+    "BantamError",
+    "CONFIGS",
+    "CritiqueExhausted",
+    "CritiqueGate",
+    "FileAccessGraph",
+    "GroundedCritiqueGate",
+    "LoopGuard",
+    "MaxTurnsExceeded",
+    "Memory",
+    "MemoryStore",
+    "Message",
+    "ModelClient",
+    "OpenAICompatible",
+    "Response",
+    "Rubric",
+    "StructuredOutputError",
+    "Tool",
+    "ToolCall",
+    "ToolDef",
+    "TransportError",
+    "Usage",
+    "extract_json",
+    "format_report",
+    "load_rubric",
+    "render_evidence",
+    "run_suite",
+    "structured",
+]
 
 # RB-P45. The one place this checkout declares its version. `pyproject.toml` names this
 # file as its dynamic version source, so the wheel's metadata and the string the MCP

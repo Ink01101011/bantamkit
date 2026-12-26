@@ -10,8 +10,9 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -94,12 +95,7 @@ function uses(root) {
 const bytes = (p) => readFileSync(p);
 const text = (p) => readFileSync(p, 'utf8');
 /**
- * Expected ON-DISK text, with the newline translation `Path.write_text` performs.
- *
- * The assertions in this file are on BYTES, so they have to name the bytes THIS PLATFORM's
- * reference writes. `newline=None` puts CRLF on a Windows disk and LF everywhere else, and
- * a test that spells LF unconditionally is asserting that the port disagrees with CPython
- * on one of the two. MEASURED, run 32649940727: eight nodes here.
+ * Expected ON-DISK text, as a writer puts it: LF on every platform (J105-PT76).
  */
 const disk = (expected) => pyfs.pyNewlineOut(expected);
 /** ...and `Path.read_text`, which folds it back, for the assertions about CONTENT. */
@@ -1661,6 +1657,49 @@ test('an old fact is repaired once (#199 Task 6)', () => {
     assert.equal(s.repair(s.lookup('old', false), led, NOW), false);
     assert.deepEqual(bytes(p), after);
     assert.deepEqual(uses(root).filter(([, k]) => k === 'seed'), [['old', 'seed']]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('repair writes under the store lock (#316 J105-PT112)', () => {
+  const root = fresh();
+  const { renameSync } = fs;
+  try {
+    const s = store(root);
+    oldFact(s, root);
+    const old = s.lookup('old', false);
+    const held = [];
+    fs.renameSync = (from, to) => {
+      if (to.startsWith(root)) held.push(existsSync(join(root, 'store.lock')));
+      return renameSync(from, to);
+    };
+    syncBuiltinESMExports();
+    assert.equal(s.repair(old, new UsageLedger(homedir(), root), NOW), true);
+    assert.ok(held.length > 0 && held.every(Boolean));
+    assert.equal(existsSync(join(root, 'store.lock')), false);
+  } finally {
+    fs.renameSync = renameSync;
+    syncBuiltinESMExports();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('repair does not put a fact back over what landed after it was read (#316 J105-PT112)', () => {
+  const root = fresh();
+  try {
+    const s = store(root);
+    const p = oldFact(s, root);
+    const led = new UsageLedger(homedir(), root);
+    const old = s.lookup('old', false);
+    s.save('project', 'old', 'an old fact called old', 'a newer body');
+    const newer = bytes(p);
+    assert.equal(s.repair(old, led, NOW), false);
+    assert.deepEqual(bytes(p), newer);
+    s.archive('old');
+    assert.equal(s.repair(old, led, NOW), false);
+    assert.equal(existsSync(p), false);
+    assert.deepEqual(uses(root).filter(([, k]) => k === 'seed'), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

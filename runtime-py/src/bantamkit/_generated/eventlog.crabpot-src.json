@@ -1,0 +1,13 @@
+{"crabpot_function_sources":1,"source_sha256":"1f88372ad5f05464692d336ebd3ffe74a7ead13c971c776339c456303a68c044","functions":[
+{"qualname":"_switch_key","line":82,"text":null,"name":"switchKey","length":1},
+{"qualname":"_default_clock","line":86,"text":null,"name":"defaultClock","length":0},
+{"qualname":"format_timestamp","line":90,"text":null,"name":"formatTimestamp","length":1},
+{"qualname":"encode_record","line":101,"text":null,"name":"encodeRecord","length":4},
+{"qualname":"_record_object","line":112,"text":null,"name":"recordObject","length":4},
+{"qualname":"default_path","line":119,"text":null,"name":"defaultPath","length":1},
+{"qualname":"resolve_path","line":137,"text":null,"name":"resolvePath","length":2},
+{"qualname":"EventLog","line":150,"text":null},
+{"qualname":"_type_name_of","line":239,"text":null,"name":"typeNameOf","length":1},
+{"qualname":"_is_link","line":250,"text":null,"name":"isLink","length":1},
+{"qualname":"_is_system_error","line":265,"text":null,"name":"isSystemError","length":1}
+]}

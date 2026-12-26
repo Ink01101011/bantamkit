@@ -453,7 +453,7 @@ export function fixtures() {
       xlsxBytes([['Sales', 'worksheets/sheet1.xml', row([inlineCell('A1', 'ok')])]]),
     ),
     // ---- job43 G2: the zip member arms
-    // bzip2 / lzma: the reference reads both; the port refuses by method — the ruling.
+    // bzip2 / lzma: both runtimes read both (J105-PT51).
     'bzip2.docx': docxRaw(HELLO_BZIP2),
     // Review round 4 (M1): the SAME undecompressable method, on an OPTIONAL member. The
     // reference reads the whole workbook (its `bz2` decompresses the styles); this port
@@ -525,6 +525,34 @@ export function fixtures() {
     // the payload comes back undecoded.
     'uu-truncated.eml': Buffer.from('MIME-Version: 1.0\r\nContent-Type: text/plain; charset=us-ascii\r\nContent-Transfer-Encoding: x-uuencode\r\n\r\nbegin 644 f\r\n#0V%T\r\n\r\nend\r\n', 'latin1'),
     'uu-broken-line.eml': Buffer.from('MIME-Version: 1.0\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: uue\r\n\r\nbegin 644 f\r\n#0V%Tzz\r\n`\r\nend\r\n', 'latin1'),
+  };
+}
+
+/**
+ * Damaged directories where `zipfile`'s own rule decides (J105-PT100): each is one field of a
+ * good workbook changed. Both suites build them from here.
+ */
+export function zipShapes() {
+  const good = xlsxBytes([['Sales', 'worksheets/sheet1.xml', '<row r="1"><c r="A1" t="inlineStr"><is><t>ok</t></is></c></row>']]);
+  const patch = (write) => {
+    const bytes = Buffer.from(good);
+    const eocd = bytes.length - 22;
+    const entries = [];
+    for (let at = bytes.readUInt32LE(eocd + 16); at < eocd; ) {
+      entries.push(at);
+      at += 46 + bytes.readUInt16LE(at + 28) + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+    }
+    const name = (at) => bytes.toString('latin1', at + 46, at + 46 + bytes.readUInt16LE(at + 28));
+    write(bytes, eocd, entries.find((at) => name(at) === 'xl/workbook.xml'), entries.at(-1));
+    return bytes;
+  };
+  return {
+    'overlapped.xlsx': patch((b, _eocd, book) => b.writeUInt32LE(b.readUInt32LE(book + 20) + 4096, book + 20)),
+    'entry-count-lies.xlsx': patch((b, eocd) => b.writeUInt16LE(0, eocd + 10)),
+    'truncated-directory.xlsx': patch((b, _eocd, _book, last) => b.writeUInt16LE(b.readUInt16LE(last + 28) - 1, last + 28)),
+    'version-64.xlsx': patch((b, _eocd, book) => b.writeUInt8(64, book + 6)),
+    'patched-data.xlsx': patch((b, _eocd, book) => b.writeUInt16LE(b.readUInt16LE(book + 8) | 0x20, book + 8)),
+    'header-past-end.xlsx': patch((b, _eocd, book) => b.writeUInt32LE(b.length, book + 42)),
   };
 }
 

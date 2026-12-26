@@ -19,16 +19,15 @@
  * The ledger is an enhancement: no `fs` error leaves this module. A write that cannot
  * happen returns `false`; a read that cannot happen reads as no usage.
  *
- * #316 G3 (J89-2): ts2py compiles this file into `runtime-py/src/bantamkit/_generated/usage.py`,
+ * #316 G3 (J89-2): crabpot compiles this file into `runtime-py/src/bantamkit/_generated/usage.py`,
  * which `bantamkit.memory.usage` serves; CPython's `**` is `pysem.pyPow` (read the note there).
  */
-import { createHash } from 'node:crypto';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
 import { pyPow } from '../pysem.js';
-import { pyRealpath } from './pyfs.js';
+import { pyPathSha256, pyRealpath } from './pyfs.js';
 
 export const USAGE_HALF_LIFE_DAYS = 14.0;
 export const LEDGER_FOLD_LINES = 5000;
@@ -90,12 +89,13 @@ interface UsageEvent {
  * `pyRealpath` IS `os.path.realpath` (#316 G3, J89-1F): a dangling symlink, and a path below
  * one, hash as the link's TARGET, as on the reference. The parent fallback over
  * `realpathSync.native` this replaced kept the link's own name, so one store had two ledgers.
- * The bytes hashed are the string's UTF-8 with a lone surrogate as U+FFFD (the G2 path policy:
- * what Node's fs would hand the OS); the reference hashes a POSIX surrogateescape code point as
- * its real byte, the one target-specific difference (docs/porting.md).
+ * The bytes hashed are the path's bytes as the OS receives them (`pyPathSha256`, the G2 path
+ * policy): the string's UTF-8, a POSIX surrogateescape code point (U+DC80..U+DCFF) as the real
+ * byte it stands for, any other lone surrogate as U+FFFD. One id on both runtimes (J103-K2;
+ * Node hashed U+FFFD for the escape before, and gave one store two ledgers across runtimes).
  */
 export function storeId(storeRoot: string): string {
-  return createHash('sha256').update(pyRealpath(storeRoot), 'utf8').digest('hex').slice(0, 16);
+  return pyPathSha256(pyRealpath(storeRoot)).slice(0, 16);
 }
 
 /**
@@ -134,7 +134,7 @@ function parseStamp(ts: string): number {
 /**
  * Days from 1970-01-01 to the proleptic Gregorian `y-mo-d` (Hinnant's `days_from_civil`), the
  * day `Date.UTC` counts: every intermediate is an integer far below 2**53, so it is exact. It
- * replaced `new Date(0)` + `setUTCFullYear` + `setUTCHours` (#316 G3, J89-2: ts2py has no
+ * replaced `new Date(0)` + `setUTCFullYear` + `setUTCHours` (#316 G3, J89-2: crabpot has no
  * `Date` arithmetic); `test/usage.test.mjs` holds the two equal on every day of years 1..9999.
  */
 function daysFromCivil(y: number, mo: number, d: number): number {

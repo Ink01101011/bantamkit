@@ -1,0 +1,10 @@
+{"crabpot_function_sources":1,"source_sha256":"3929097c8f370271d59a3ff18c90a783842931b4cc77f6d9ba8cfc941cf5cd91","functions":[
+{"qualname":"first_token_tab","line":135,"text":null,"name":"firstTokenTab","length":1},
+{"qualname":"_ConfigParseError","line":200,"text":null},
+{"qualname":"parse_config_document","line":252,"text":null,"name":"parseConfigDocument","length":1},
+{"qualname":"_scan_block_sequence","line":322,"text":null,"name":"scanBlockSequence","length":2},
+{"qualname":"_scan_value","line":432,"text":null,"name":"scanValue","length":1},
+{"qualname":"_scan_scalar","line":535,"text":null,"name":"scanScalar","length":1},
+{"qualname":"_unquote","line":585,"text":null,"name":"unquote","length":1},
+{"qualname":"_strip_comment","line":644,"text":null,"name":"stripComment","length":1}
+]}

@@ -22,20 +22,48 @@ from jsonschema.exceptions import _WrappedReferencingError
 from referencing.exceptions import NoSuchAnchor, PointerToNowhere
 
 from bantamkit.client import Message
-from bantamkit.textutil import truncate
 
 from . import stdlib312 as _stdlib312
 from ._generated import contract as _contract
 from ._generated import contractdoc as _contractdoc
 from ._generated import contractrender as _contractrender
 from ._generated import schemacheck as _schemacheck
-from ._generated._ts2py_adapters import (
+from ._generated._crabpot_adapters import (
     PyBuiltinValueError,
     PyJsonSchemaRefusal,
     PyJsonSchemaUnsupported,
     PyUnicodeDecodeError,
     _tagged,
 )
+
+__all__ = [
+    "ContractParseError",
+    "PATTERN_BUDGET_MS",
+    "PyJsonSchemaUnsupported",
+    "REQUIRED_KEYS",
+    "bantamkit_read_unknown_part",
+    "critique_feedback",
+    "document_error",
+    "document_manifest",
+    "document_offset_past_end",
+    "document_page",
+    "document_paste",
+    "document_unknown",
+    "extract_json",
+    "json_answer_retry",
+    "load_contract",
+    "loop_note",
+    "loop_warn",
+    "parse_error_message",
+    "render_evidence",
+    "schema_error",
+    "schema_instruction",
+    "schema_retry_feedback",
+    "tool_argument_types",
+    "tool_arguments",
+    "tool_failed",
+    "validation_error_message",
+]
 
 # J103-D4 (#316 G11): the contract asset is read by the pack's YAML subset reader, compiled from
 # `runtime-ts/src/contractdoc.ts` (`_generated/contractdoc.py`), as Node reads it; `yaml.safe_load`
@@ -83,7 +111,6 @@ def _decoded(render):
 # naming the template, C6), a field is `str()` of its value (C7), a record is read with `[]`,
 # `.get`, `int()` and `", ".join` as CPython's builtins (C8; `contractseams.ts`), and a contract
 # without the key a renderer reads raises `BantamError: contract missing key: <key>`.
-# `render_evidence` stays here until job G's `Message` type (J103-G2).
 schema_instruction = _decoded(_contractrender.schema_instruction)
 schema_retry_feedback = _decoded(_contractrender.schema_retry_feedback)
 critique_feedback = _decoded(_contractrender.critique_feedback)
@@ -433,29 +460,19 @@ for _module in ("jsonschema._keywords", "jsonschema._utils", "jsonschema._legacy
 
 def render_evidence(messages: list[Message], budget: int = 4096) -> str:
     """Tool call/observation pairs from a run's transcript, as critic-readable lines."""
-    contract = load_contract()
-    lines = []
-    consumed: set[int] = set()
-    for position, message in enumerate(messages):
-        for tc in message.tool_calls:
-            observation = contract["evidence_no_observation"]
-            for later in range(position + 1, len(messages)):
-                candidate = messages[later]
-                if (
-                    later not in consumed
-                    and candidate.role == "tool"
-                    and candidate.tool_call_id == tc.id
-                ):
-                    observation = candidate.content
-                    consumed.add(later)
-                    break
-            lines.append(
-                contract["evidence_line"].format(
-                    name=tc.name,
-                    arguments=json.dumps(tc.arguments),
-                    observation=observation,
-                )
-            )
-    if not lines:
-        return contract["evidence_empty"]
-    return truncate("\n".join(lines), budget)
+    records = [
+        {
+            "role": message.role,
+            "content": message.content,
+            "tool_call_id": message.tool_call_id,
+            "tool_calls": [
+                {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
+                for tc in message.tool_calls
+            ],
+        }
+        for message in messages
+    ]
+    return _render_evidence(records, budget)
+
+
+_render_evidence = _decoded(_contractrender.render_evidence)

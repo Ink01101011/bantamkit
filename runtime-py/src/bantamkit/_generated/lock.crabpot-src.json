@@ -1,0 +1,9 @@
+{"crabpot_function_sources":1,"source_sha256":"68cc50f33eb5f3636f35da0737af27867c494d12938fef55d51bc3ef6e84c8b9","functions":[
+{"qualname":"_refused","line":72,"text":null,"name":"refused","length":2},
+{"qualname":"acquire_lock","line":113,"text":null,"name":"acquireLock","length":4},
+{"qualname":"release_lock","line":152,"text":null,"name":"releaseLock","length":2},
+{"qualname":"exclusive","line":178,"text":null,"name":"exclusive","length":2},
+{"qualname":"_temp_of","line":210,"text":null,"name":"tempOf","length":1},
+{"qualname":"remove_dead_temp","line":224,"text":null,"name":"removeDeadTemp","length":2},
+{"qualname":"remove_stale_temps","line":243,"text":null,"name":"removeStaleTemps","length":2}
+]}

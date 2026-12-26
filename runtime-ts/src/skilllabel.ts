@@ -4,7 +4,7 @@
  * `skillpromote`, and that edge from the recall component closes an import cycle whose first
  * module evaluated (`skillfile`) is not yet initialised. `skillmine` re-exports all three names;
  * the reference kept them in `skillmine.py`, which since #316 G6 (J94-3) re-exports this module
- * compiled by ts2py (`_generated/skilllabel.py`). The CPython semantics it ports (NFKC and
+ * compiled by crabpot (`_generated/skilllabel.py`). The CPython semantics it ports (NFKC and
  * `str.lower`, the `L`/`N`/`M` and `Mn`/`Mc` categories) are `pysem.ts` calls, so the adapter
  * seam maps each onto CPython; a unit and a word are gathered as a list of parts and joined once,
  * so a long run of joining characters stays linear in the compiled Python as in the reference.

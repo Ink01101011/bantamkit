@@ -20,7 +20,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-from bantamkit import stdlib312
+from bantamkit._generated.identitycore import origin_state
 from bantamkit.mcpserver import (
     INSTALL_SHAPES,
     _derive_install,
@@ -43,28 +43,15 @@ def answer(scenario: dict) -> dict:
         "shape": install.shape,
         "source": install.source,
         "source_reason": install.source_reason,
-        # The same expression `build_identity` uses, and it is a SEPARATE fact from the
-        # condition: `null` is a check that could not be made, which neither side reports as
-        # a missing origin. `Path.exists()` swallows exactly the errnos in
-        # `pathlib._ignore_error`; the port's `originStat` reproduces that set by name.
-        "source_exists": None if install.source is None else _exists(install.source),
+        # What `build_identity` asks, and a SEPARATE fact from the condition: `null` is a check
+        # that could not be made, which neither side reports as a missing origin.
+        "source_exists": None if install.source is None else origin_state(install.source)["present"],
         "condition": None if condition is None else {"key": condition.key, "sentence": condition.sentence},
     }
 
 
-def _exists(source: str) -> bool | None:
-    # J90-P8F: `Path.exists()` as CPython 3.12 answers it, which `build_identity` asks on every
-    # interpreter (`stdlib312.path_exists`): 3.14 answers `False` for a denied stat, where 3.12
-    # raises and this reports `None`. The live method below 3.13.
-    exists = stdlib312.path_exists if sys.version_info >= (3, 13) else Path.exists
-    try:
-        return exists(Path(source))
-    except OSError:
-        return None
-
-
 def main() -> int:
-    payload = json.loads(sys.stdin.read())
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     print(
         json.dumps(
             {

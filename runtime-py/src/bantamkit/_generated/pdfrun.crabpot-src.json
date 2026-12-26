@@ -1,0 +1,17 @@
+{"crabpot_function_sources":1,"source_sha256":"a11936d002f75e0d00c5a4ec133786dfc4eac352d75331fd616516a89ded2f1a","functions":[
+{"qualname":"_multiply","line":99,"text":null,"name":"multiply","length":2},
+{"qualname":"_last_name","line":138,"text":null,"name":"lastName","length":1},
+{"qualname":"_numbers","line":173,"text":null,"name":"numbers","length":2},
+{"qualname":"_number","line":204,"text":null,"name":"number","length":2},
+{"qualname":"_way_back","line":268,"text":null,"name":"wayBack","length":2},
+{"qualname":"_spaced_way_back","line":287,"text":null,"name":"spacedWayBack","length":5},
+{"qualname":"_text_of","line":308,"text":null,"name":"textOf","length":2},
+{"qualname":"_count_gaps","line":327,"text":null,"name":"countGaps","length":2},
+{"qualname":"_show_codes","line":357,"text":null,"name":"showCodes","length":6},
+{"qualname":"_add_unmapped","line":388,"text":null,"name":"addUnmapped","length":3},
+{"qualname":"_run_content","line":783,"text":null,"name":"runContent","length":3},
+{"qualname":"run_page","line":1182,"text":null,"name":"runPage","length":4},
+{"qualname":"_draw","line":1250,"text":null,"name":"draw","length":3},
+{"qualname":"_form_matrix","line":1305,"text":null,"name":"formMatrix","length":2},
+{"qualname":"is_gap","line":1316,"text":null,"name":"isGap","length":2}
+]}

@@ -2,7 +2,7 @@
 status` at Stop. A path already dirty before the turn is caught by its stat moving.
 
 Generated since #316 G7 (J95-4): the body is `bantamkit._generated.bashturn`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/bashturn.ts`, whose header holds the rules. This module is
+crabpot from `runtime-ts/src/touch/bashturn.ts`, whose header holds the rules. This module is
 the Python surface the tests and `tools/conformance/ref/touch_ref.py` import (the hook arms,
 generated since J95-7B, call the generated module directly): a snapshot is a `dict` of `path ->
 [xy, mtime_ns, size]` lists (the generated `Map` converted at the crossing), `load_turn` answers
@@ -20,15 +20,20 @@ is kept in `<hooks>/ledger-<session>.turn.json` (the ledger file-name rule), so 
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
+from crabpot_runtime import _JsMap
+
 from bantamkit._generated import bashturn as _generated
-from bantamkit._generated._ts2py_runtime import _JsMap
 
 from .repo import Repo, _plain
 
-_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")  # the ledger file-name rule, `hookadapter._LEDGER_UNSAFE`
+__all__ = [
+    "changed",
+    "load_turn",
+    "save_turn",
+    "snapshot",
+]
 
 
 def _dict(snap: _JsMap) -> dict[str, Any]:

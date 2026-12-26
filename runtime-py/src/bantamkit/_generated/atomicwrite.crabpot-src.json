@@ -1,0 +1,11 @@
+{"crabpot_function_sources":1,"source_sha256":"4912a9ddab3ef0bfd190d676f03776d53b1b25ab2d94c4533da19463958507b7","functions":[
+{"qualname":"py_write_text_atomic","line":53,"text":null,"name":"pyWriteTextAtomic","length":3},
+{"qualname":"_write_new","line":71,"text":null,"name":"writeNew","length":3},
+{"qualname":"_close_quietly","line":102,"text":null,"name":"closeQuietly","length":1},
+{"qualname":"_discard","line":116,"text":null,"name":"discard","length":1},
+{"qualname":"move_to_new","line":144,"text":null,"name":"moveToNew","length":2},
+{"qualname":"is_link","line":162,"text":null,"name":"isLink","length":1},
+{"qualname":"_move_over_own","line":175,"text":null,"name":"moveOverOwn","length":2},
+{"qualname":"_code_of","line":200,"text":null,"name":"codeOf","length":1},
+{"qualname":"is_inside","line":204,"text":null,"name":"isInside","length":2}
+]}

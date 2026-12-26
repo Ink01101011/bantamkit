@@ -17,32 +17,23 @@
  *      which insertion-order tie-breaking is observable) and the three refusals, each with
  *      the input that triggers it and each compared BOTH as the whole answer and as the bare
  *      sentence, because the sentence is what a caller reads.
- *   3. `shiftwork_plan` — `shiftwork.plan_batches` / `planBatches` — over the tracked
- *      template copied into scratch, over checkpoints carrying terminal units, and over the
- *      four refusals a checkpoint can produce before the graph is ever reached. Compared as
- *      the `json.dumps` TEXT of the answer, so key order and `width`'s integer spelling are
- *      under test and not merely the ids.
- *   4. THE `work_plan` TOOL, over stdio, on both servers. This one is not decoration: the
+ *   3. THE `work_plan` TOOL, over stdio, on both servers. This one is not decoration: the
  *      `depends_on` default does not live in the same layer on the two sides. The reference
  *      reads `node.get("depends_on") or []` inside `workplan.plan`; the port reads it in
  *      `planNodes` in `runtime-ts/src/mcp/server.ts` and hands the core a complete
  *      `PlanNode`, so `plan()` on the Node side would throw on a node that omits it. The
  *      only place both runtimes perform that default is the tool surface, so the case that
- *      proves they default it the same way has to speak to a server. `shiftwork_plan` cannot
- *      carry it either: `depends_on` is `required` in
- *      `assets/schemas/shiftwork-checkpoint.json`, so `_read_valid` refuses such a unit
- *      before the adapter maps it.
+ *      proves they default it the same way has to speak to a server.
  *
  * THE 21 GRAPHS ARE LITERAL DATA, EXTRACTED ONCE — 2026-09-19, by
  * `{id, depends_on}` out of `plan.units` of all 20 `.shiftwork/*.json` in the main checkout
  * plus this job's own `.shiftwork/checkpoint-workplan.json`. 228 units, 126 batches. Since J85-2
  * that data, and the synthetic corpus below, lives in `fixtures/workplan-cases.json` rather than
- * in this file (see `fixtureCases`), so `suites/ts2py.mjs` compares the same inputs.
- * NOTHING HERE READS A LIVE CHECKPOINT, and `tools/conformance/suites/shiftwork.mjs`
- * records what happened the last time a suite did: `.shiftwork/` is `.gitignore`d, the
- * module threw ENOENT at IMPORT time on a runner and took `store`, `validate` and `wire`
- * down with it; and a live checkpoint MUTATES while a job runs, so two runs an hour apart
- * compared different documents under one case name.
+ * in this file (see `fixtureCases`), so `suites/crabpot.mjs` compares the same inputs.
+ * NOTHING HERE READS A LIVE CHECKPOINT: `.shiftwork/` is `.gitignore`d, so a suite that read
+ * one threw ENOENT at IMPORT time on a runner and took three other suites down with it; and a
+ * live checkpoint MUTATES while a job runs, so two runs an hour apart compared different
+ * documents under one case name.
  *
  * That second failure is not hypothetical here — it is measured in this very extraction. The
  * spec's table of 2026-09-18 recorded 19 checkpoints, 215 units, 119 batches. One day later
@@ -64,7 +55,7 @@
  * THERE IS NO `ruling:` CASE IN THIS SUITE, deliberately. Nothing in the planner is supposed
  * to differ. If one of these ever has to be ruled rather than fixed, the port is wrong.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -77,8 +68,6 @@ const repoRoot = dirname(dirname(here));
 const REF = join(here, 'ref', 'workplan_ref.py');
 const ASSETS = join(repoRoot, 'assets');
 const CLI = join(repoRoot, 'runtime-ts', 'dist', 'cli.js');
-/** The tracked template, never a live job file — `shiftwork.mjs` gives the reason at length. */
-const TEMPLATE = join(repoRoot, 'tools', 'shiftwork', 'example-codefix-checkpoint.json');
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 const unb64 = (s) => Buffer.from(s, 'base64').toString('utf8');
@@ -88,9 +77,9 @@ const unb64 = (s) => Buffer.from(s, 'base64').toString('utf8');
 /**
  * The 21 real graphs, `{id, depends_on}` in `plan.units` order as extracted 2026-09-19. Since
  * J85-2 they live, with every other planner input, in `fixtures/workplan-cases.json` (#312:
- * expected outcomes written once, as data, where both runtimes and `suites/ts2py.mjs` read them),
+ * expected outcomes written once, as data, where both runtimes and `suites/crabpot.mjs` read them),
  * as the cases named `graph/<checkpoint name>`. Read in `run()`, never at import time, and the
- * file is tracked, so the import-time ENOENT `shiftwork.mjs` records cannot happen here.
+ * file is tracked, so there is no import-time ENOENT here.
  *
  * Ids and edges only: a graph is all this suite compares, and the titles, briefs and
  * verify commands of 228 real units would be 200 kB of noise that no case reads.
@@ -178,7 +167,7 @@ const nodesOf = (nodes) => nodes.map(({ id, depends_on }) => ({ id, depends_on, 
  * below, and the `touches/*` ones (#257) in `TOUCHES_LITERALS`, because a sentence both
  * runtimes copied is invisible to the differential. `3.0` is deliberately absent from THIS
  * suite's use of the corpus: it travels to the reference as a JSON payload, and
- * `JSON.stringify(3.0)` is `3`. `suites/ts2py.mjs` has the Python side read the file itself,
+ * `JSON.stringify(3.0)` is `3`. `suites/crabpot.mjs` has the Python side read the file itself,
  * which is where the float is exercised.
  */
 
@@ -234,59 +223,6 @@ const TOUCHES_LITERALS = new Map([
   ['refuse/touches/unicode', 'node a touches "ไฟล์/../x", which is not a plain relative path'],
   ['refuse/touches/shape-beats-duplicate', 'node a touches "/x", which is not a plain relative path'],
 ]);
-
-// ================================================================= the checkpoint corpus
-
-/** #262: the budget views, typed out. The fallback 60000 and the lower median are the point. */
-const BUDGET_LITERALS = new Map([
-  [
-    'budget/fallback',
-    {
-      limit: { tokens: 200000 },
-      spent: { tokens: 0, units: 0, wallclock_ms: 0 },
-      in_flight: 0,
-      remaining: { tokens: 200000 },
-      per_unit: 60000,
-      affordable: 3,
-    },
-  ],
-  [
-    'budget/median-reserve-uncommitted',
-    {
-      limit: { tokens: 500000, units: 9, wallclock_ms: 100000 },
-      spent: { tokens: 60, units: 3, wallclock_ms: 400 },
-      in_flight: 1,
-      remaining: { tokens: 499920, units: 5, wallclock_ms: 99600 },
-      per_unit: 20,
-      affordable: 5,
-    },
-  ],
-]);
-
-/** #263: one checkpoint per review-independence sentence, and the sentence it must produce. */
-const reviewFaults = () => [
-  ['reviews/undeclared', [unit('A', []), { ...unit('R', ['A']), role: 'reviewer', reviews: ['GHOST'] }]],
-  ['reviews/not-a-dependency', [unit('A', []), { ...unit('R', []), role: 'reviewer', reviews: ['A'] }]],
-  ['reviews/same-role', [unit('A', []), { ...unit('R', ['A']), reviews: ['A'] }]],
-  ['reviews/first-fault-wins', [unit('A', []), { ...unit('R', ['A']), role: 'reviewer', reviews: ['NOPE', 'A'] }]],
-];
-const REVIEW_LITERALS = new Map([
-  ['reviews/undeclared', 'unit R reviews GHOST, which no unit declares'],
-  ['reviews/not-a-dependency', 'unit R reviews A but does not depend on it'],
-  ['reviews/same-role', 'unit R reviews A in the same role implementer; a review needs another role'],
-  ['reviews/first-fault-wins', 'unit R reviews NOPE, which no unit declares'],
-]);
-
-/** A unit the shipped schema accepts. `title`, `brief_path`, `role` and `verify` are required. */
-const unit = (id, depends_on, status = 'todo') => ({
-  id,
-  title: `unit ${id}`,
-  brief_path: `.shiftwork/briefs/${id}.md`,
-  status,
-  role: 'implementer',
-  depends_on,
-  verify: 'pytest -q',
-});
 
 // =========================================================================== the wire side
 
@@ -420,7 +356,6 @@ function framesById(frames) {
 export async function run(ctx) {
   const dist = pathToFileURL(join(ctx.runtimeTs, 'dist', '/'));
   const { plan } = await import(new URL('workplan.js', dist));
-  const { planBatches } = await import(new URL('shiftwork.js', dist));
   const { dumpJson, parseJson } = await import(new URL('pyjson.js', dist));
 
   const cases = [];
@@ -546,165 +481,7 @@ export async function run(ctx) {
     }
   });
 
-  // -------------------------------------------------------------- shiftwork_plan, the module
-
   const bed = join(ctx.scratch, 'workplan');
-  mkdirSync(bed, { recursive: true });
-  const template = JSON.parse(readFileSync(TEMPLATE, 'utf8'));
-  const withUnits = (units, cursor) => ({
-    ...template,
-    plan: { cursor: cursor ?? template.plan.cursor, units },
-  });
-  const write = (base, body) => {
-    const path = join(bed, base);
-    writeFileSync(path, typeof body === 'string' ? body : `${JSON.stringify(body, null, 2)}\n`);
-    return path;
-  };
-
-  /** #262: the template with `job.budget` and a ledger written beside it. */
-  const withBudget = (base, limit, lines) => {
-    const path = write(base, { ...template, job: { ...template.job, budget: limit } });
-    writeFileSync(`${path}.log.jsonl`, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
-    return path;
-  };
-
-  // The tracked template, COPIED and exercised in scratch — byte for byte what git holds.
-  const templatePath = join(bed, 'template.json');
-  cpSync(TEMPLATE, templatePath);
-
-  const checkpoints = [
-    ['template', templatePath],
-    // A job part-way through: `CF1` done and `CF2` dropped are both SATISFIED, so they leave
-    // the graph AND the edges into them resolve. `ready` must be `["CF3"]`, and an adapter
-    // that dropped the units but kept the edges would refuse the whole checkpoint instead.
-    [
-      'half-terminal',
-      write(
-        'half-terminal.json',
-        withUnits(
-          [
-            unit('CF1', [], 'done'),
-            unit('CF2', ['CF1'], 'dropped'),
-            unit('CF3', ['CF2'], 'todo'),
-            unit('CF4', ['CF3'], 'todo'),
-          ],
-          'CF3',
-        ),
-      ),
-    ],
-    // Nothing left to do. `batches` is empty, `ready` is empty, `width` is 0 — an ANSWER.
-    [
-      'all-terminal',
-      write(
-        'all-terminal.json',
-        withUnits([unit('CF1', [], 'done'), unit('CF2', ['CF1'], 'done'), unit('CF3', ['CF2'], 'dropped')], 'CF3'),
-      ),
-    ],
-    // `blocked` and `in_progress` are still WORK and stay in the graph.
-    [
-      'blocked-and-in-progress-stay',
-      write(
-        'blocked-in-progress.json',
-        withUnits([unit('A', [], 'in_progress'), unit('B', [], 'blocked'), unit('C', ['A', 'B'], 'todo')], 'A'),
-      ),
-    ],
-    // A wide first batch beside a terminal unit: the width an orchestrator reads.
-    [
-      'wide',
-      write(
-        'wide.json',
-        withUnits(
-          [
-            unit('DONE', [], 'done'),
-            unit('W1', ['DONE']),
-            unit('W2', []),
-            unit('W3', []),
-            unit('W4', ['W1', 'W2', 'W3']),
-          ],
-          'W1',
-        ),
-      ),
-    ],
-    // The core's cycle sentence, passed through the adapter verbatim, tail trimmed.
-    [
-      'cycle',
-      write('cycle.json', withUnits([unit('Z', ['X']), unit('X', ['Y']), unit('Y', ['X'])], 'Z')),
-    ],
-    // #257: `held` passes through the adapter, and a bad path is the core's sentence.
-    [
-      'touches-held',
-      write(
-        'touches-held.json',
-        withUnits([{ ...unit('A', []), touches: ['f'] }, { ...unit('B', []), touches: ['f'] }, unit('C', [])], 'A'),
-      ),
-    ],
-    ['touches-bad-path', write('touches-bad-path.json', withUnits([{ ...unit('A', []), touches: ['../x'] }], 'A'))],
-    // #263: review independence, read where the graph is. Each sentence is also a literal
-    // per side below (`REVIEW_LITERALS`).
-    ...reviewFaults().map(([caseName, units]) => [caseName, write(`${caseName.replace('/', '-')}.json`, withUnits(units, 'A'))]),
-    [
-      'reviews/valid',
-      write('reviews-valid.json', withUnits([unit('A', []), { ...unit('R', ['A']), role: 'reviewer', reviews: ['A'] }], 'A')),
-    ],
-    // #262: the budget view, read off a ledger planted beside the checkpoint. The literals
-    // per side are below (`BUDGET_LITERALS`); every case above has no job.budget, so they
-    // already pin that the key is absent when nothing is declared.
-    ['budget/fallback', withBudget('budget-fallback.json', { tokens: 200000 }, [])],
-    [
-      'budget/median-reserve-uncommitted',
-      withBudget('budget-median.json', { tokens: 500000, units: 9, wallclock_ms: 100000 }, [
-        { unit: 'X1', tokens: 10, duration_ms: 100 },
-        { unit: 'X2', tokens: 40, duration_ms: 300 },
-        { event: 'uncommitted', unit: 'X2' },
-        { unit: 'X2', tokens: 20, duration_ms: 300 },
-        { unit: 'X3', tokens: 30 },
-        { event: 'brief', unit: 'CF2' },
-      ]),
-    ],
-    // The four refusals a checkpoint can produce BEFORE the graph is reached. Each one is
-    // `_read_valid`'s, and each embeds the absolute path — which is why both runtimes are
-    // pointed at the same one.
-    ['missing', join(bed, 'nowhere', 'gone.json')],
-    ['not-json', write('not-json.json', '{ this is not json\n')],
-    ['not-an-object', write('not-an-object.json', '[1, 2, 3]\n')],
-    ['schema-invalid', write('schema-invalid.json', { version: 1, plan: { cursor: 'A', units: [] } })],
-  ];
-
-  const planned = ctx.runPython(REF, {
-    op: 'plan_batches',
-    cases: checkpoints.map(([caseName, path]) => ({ name: caseName, checkpoint: path })),
-  }).results;
-
-  checkpoints.forEach(([caseName, path], i) => {
-    // `json.dumps(answer)` against `dumpJson(answer)`: the TEXT, so key order and `width`'s
-    // integer spelling are compared and not only the ids.
-    cases.push({
-      name: `shiftwork_plan/${caseName}`,
-      kind: 'bytes',
-      expected: unb64(planned[i]),
-      actual: dumpJson(planBatches(path)),
-    });
-    // #262: the budget view as a literal, once per side.
-    const budgetLiteral = BUDGET_LITERALS.get(caseName);
-    if (budgetLiteral !== undefined) {
-      for (const [side, answer] of [
-        ['python', JSON.parse(unb64(planned[i]))],
-        ['node', JSON.parse(dumpJson(planBatches(path)))],
-      ]) {
-        cases.push({ name: `budget-literal/${caseName} — ${side}`, kind: 'json', expected: budgetLiteral, actual: answer.budget ?? null });
-      }
-    }
-    // #263: the sentence as a literal, once per side.
-    const reviewLiteral = REVIEW_LITERALS.get(caseName);
-    if (reviewLiteral !== undefined) {
-      for (const [side, answer] of [
-        ['python', JSON.parse(unb64(planned[i]))],
-        ['node', JSON.parse(dumpJson(planBatches(path)))],
-      ]) {
-        cases.push({ name: `review-literal/${caseName} — ${side}`, kind: 'string', expected: reviewLiteral, actual: answer.reason ?? '(no refusal)' });
-      }
-    }
-  });
 
   // ------------------------------------------------------------------ work_plan, over stdio
 
@@ -744,8 +521,6 @@ export async function run(ctx) {
     // the key in single quotes, so the envelope reads `Error executing tool work_plan: 'id'`
     // — a refusal shape, compared as the whole frame.
     ['no-id', callTool(15, 'work_plan', { nodes: [{ depends_on: [] }] })],
-    ['shiftwork_plan-through-the-tool', callTool(16, 'shiftwork_plan', { checkpoint: templatePath })],
-    ['shiftwork_plan-refusal', callTool(17, 'shiftwork_plan', { checkpoint: join(bed, 'nowhere', 'gone.json') })],
     // #127 (job65), the three inputs the issue filed, over the real surface. Before the fix
     // the port answered a PLAN over every one of them — `a` beside the `b` it depended on,
     // `"3"` as priority 0, `5` and `"5"` as one node — while the reference refused the
@@ -765,6 +540,8 @@ export async function run(ctx) {
     ['no-id-after-touches-fault', callTool(24, 'work_plan', { nodes: [{ id: 'a', touches: 'x' }, { depends_on: [] }] })],
     // And the other order: the missing id comes first, so it is the raise on both sides.
     ['no-id-before-a-fault', callTool(25, 'work_plan', { nodes: [{ depends_on: [] }, { id: 'b', depends_on: 5 }] })],
+    // `held` over the wire: two nodes that claim the same path
+    ['touches-held', callTool(26, 'work_plan', { nodes: [{ id: 'a', touches: ['f'] }, { id: 'b', touches: ['f'] }] })],
   ];
 
   const session = {

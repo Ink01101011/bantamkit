@@ -1,7 +1,9 @@
 /**
  * An expired-wait appender caught mid-flight (#208 items 2-3), for `storage-lock`.
  *
- * usage: node inflight_appender.cjs <log> <marker> <b64 chunk>...
+ * usage: node inflight_appender.cjs <log> <marker> <chunks file: a JSON array of b64 chunks>
+ *
+ * A FILE, not argv: a case carries 70,000 bytes and Windows takes a 32,767-character command line.
  *
  * BOTH sides of the suite start this same script, so the appender is not one of the two
  * implementations under test. The caller has created `<marker>` (as an unlocked `append` does
@@ -12,7 +14,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const [log, mark, ...chunks] = process.argv.slice(2);
+const [log, mark, data] = process.argv.slice(2);
+const chunks = JSON.parse(fs.readFileSync(data, 'utf8'));
 const dir = path.dirname(log);
 const deadline = Date.now() + 10000;
 const nap = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);

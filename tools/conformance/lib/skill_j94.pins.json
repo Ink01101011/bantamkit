@@ -2506,7 +2506,7 @@
     "skipped": [
      {
       "file": "a\nb.tmp-1/SKILL.md",
-      "reason": "malformed skill <dir>/skills/a\nb.tmp-1/SKILL.md: name 'a-b' does not match its directory 'a\\nb.tmp-1'"
+      "reason": "malformed skill <dir>/skills/a b.tmp-1/SKILL.md: name 'a-b' does not match its directory 'a\\nb.tmp-1'"
      }
     ]
    }

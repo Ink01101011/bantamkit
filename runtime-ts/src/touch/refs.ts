@@ -19,7 +19,7 @@ export const RENAME_HOPS = 32;
 // matches and each match's groups in order, scanning as `matchAll` does (leftmost match, the next
 // scan from its end; neither pattern matches the empty string), so the pieces at 1, 4, 7, ... of
 // `REF_SPLIT` are each match's group 1 and those at 2, 5, 8, ... its group 2 (`undefined` when
-// it took no part). ts2py lowers `split` and not `matchAll` or a `replace` callback.
+// it took no part). crabpot lowers `split` and not `matchAll` or a `replace` callback.
 const URL_SPLIT = /([a-z][a-z0-9+.-]*:\/\/[^ \t\n<>"')]*)/;
 const REF_SPLIT =
   /(?<![A-Za-z0-9_./~-])(\/?(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*)(?::[0-9]+(?:-[0-9]+)?|#([A-Za-z_][A-Za-z0-9_.]*))?/;

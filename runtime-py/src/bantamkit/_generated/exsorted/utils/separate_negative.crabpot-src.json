@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"49ed2011ee714b25d3244e010aadacd1458470049839255f43dd0b627f7a0e02","functions":[
+{"qualname":"abs_values","line":29,"text":null,"name":"absValues","length":1},
+{"qualname":"separate_by_sign_with_keys","line":63,"text":null,"name":"separateBySignWithKeys","length":2},
+{"qualname":"build_stable_negative_prefix","line":110,"text":null,"name":"buildStableNegativePrefix","length":2}
+]}

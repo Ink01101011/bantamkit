@@ -69,3 +69,27 @@ export function nestedDeeperThan(text: string, limit: number): boolean {
   }
   return false;
 }
+
+/** The most values `holdsTooManyValues` lets through: each takes many times its text in memory. */
+export const MAX_JSON_VALUES = 1_000_000;
+
+/** The refusal for a document `holdsTooManyValues` finds, `what` naming what was being read. */
+export function tooManyValues(what: string): string {
+  return `${what} holds more than ${MAX_JSON_VALUES} values, so this refuses to read it`;
+}
+
+const JSON_STRING = /"[^"\\]*(?:\\[\u0000-\uffff][^"\\]*)*"?/g;
+
+function commasAndOpeners(text: string): number {
+  return text.split(',').length + text.split('[').length + text.split('{').length - 3;
+}
+
+/**
+ * Whether `text` holds more than `MAX_JSON_VALUES` values, by the commas and opening brackets outside
+ * its strings, or that many strings, by its quotes (one inside a string counts too); whether or not it
+ * is well-formed. A text of ordinary size is answered by the counts alone.
+ */
+export function holdsTooManyValues(text: string): boolean {
+  if (commasAndOpeners(text) <= MAX_JSON_VALUES) return false;
+  return text.split('"').length > 2 * MAX_JSON_VALUES || commasAndOpeners(text.replace(JSON_STRING, '')) > MAX_JSON_VALUES;
+}

@@ -16,7 +16,8 @@ import { test } from 'node:test';
 import * as sf from '../dist/skillfile.js';
 import * as si from '../dist/skillinstall.js';
 import * as sm from '../dist/skillmine.js';
-// J90-3 (#316 G4): retention.ts is compiled by ts2py; its archive write (`retentionFs`) and the
+import { doneHere } from './_workdone.mjs';
+// J90-3 (#316 G4): retention.ts is compiled by crabpot; its archive write (`retentionFs`) and the
 // child's async half (`childMain`) moved to two modules it cannot hold, re-gathered here.
 import * as retentionCore from '../dist/storage/retention.js';
 import { retentionFs } from '../dist/storage/retentionfs.js';
@@ -26,12 +27,13 @@ const retention = { ...retentionCore, retentionFs, childMain };
 const NOW = '2026-10-27T00:00:00.000Z';
 const DAY_S = 86_400;
 const NAME = 'fixing-lexer-crashes';
+const SID = 'a1b2c3d4-0000';
 const FILLERS = ['amber', 'birch', 'cedar', 'delta', 'ember', 'fjord', 'grove'];
 
 const goodDraft = (name = NAME) =>
   `---\nname: ${name}\ndescription: Fixes lexer crashes. Use when the lexer crashes.\n---\n\n` +
-  '## When to use\n\nThe lexer crashes on input.\n\n## Steps\n\n1. Read the crash [j/U1].\n' +
-  '2. Fix the token table [j/U2].\n\n## Pitfalls\n\nNone.\n\n## Example\n\nx\n';
+  '## When to use\n\nThe lexer crashes on input.\n\n## Steps\n\n1. Read the crash [sa1b2c3d4#1].\n' +
+  '2. Fix the token table [sa1b2c3d4#2].\n\n## Pitfalls\n\nNone.\n\n## Example\n\nx\n';
 
 const draft = (name) =>
   `---\nname: ${name}\ndescription: Does ${name}. Use when ${name} is asked.\n---\n\n` +
@@ -102,11 +104,32 @@ function bed(trap = true, units = 6) {
   const sw = join(proj, '.shiftwork');
   put(join(sw, 'checkpoint-j.json'), JSON.stringify(ckpt));
   put(join(sw, 'checkpoint-j.json.log.jsonl'), ids.map((u, i) => JSON.stringify({ unit: u, role: 'implementer', status: 'done', ts: `2026-10-0${1 + (i % 9)}T00:00:00Z` })).join('\n') + '\n');
+  doneHere(home, proj);
   if (trap) {
     put(join(home, '.bantamkit', 'hooks', 'ledger-old.json'), '{"seen":{}}', 8);
     put(join(home, '.bantamkit', 'usage', 'idle.jsonl'), '{"ts":"2026-09-10T00:00:00Z","fact":"g","kind":"seed"}\n', 31);
   }
   return { base, home, proj };
+}
+
+/** The same work, asked for in the user's own sessions: `n` turns for the lexer, then one per filler. */
+function sessionBed(n = 10, more = 14, b = bed(false)) {
+  const words = [...FILLERS, ...Array.from({ length: more }, (_, i) => `extra${i}`)];
+  const prompts = [...Array(n).fill('fix the lexer crash'), ...words.map((w) => `${w} ${w}notes`)];
+  const at = (i, s) => new Date(Date.parse('2026-10-10T00:00:00Z') + i * 60_000 + s * 1000).toISOString();
+  const lines = prompts.flatMap((prompt, i) => {
+    const rec = (type, s, content, extra = {}) =>
+      JSON.stringify({ type, sessionId: SID, cwd: b.proj, timestamp: at(i, s), uuid: `u${i}-${s}`, isSidechain: false, message: { role: type, content }, ...extra });
+    return [
+      rec('user', 0, prompt),
+      rec('assistant', 1, [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: 'git commit -m "fix: it"' } }]),
+      rec('user', 2, [{ type: 'tool_result', tool_use_id: `t${i}`, content: 'ok', is_error: false }], { toolUseResult: 'ok' }),
+    ];
+  });
+  const file = join(b.home, '.claude', 'projects', '-p', `${SID}.jsonl`);
+  put(file, `${lines.join('\n')}\n`, 1);
+  put(join(b.home, '.bantamkit', sm.WORK_LOG), '');
+  return b;
 }
 
 function snapshot(base) {
@@ -179,7 +202,7 @@ test('the child with the audit on writes the proposals file', async () => {
     assert.equal(doc.miner.error, null);
     assert.deepEqual(doc.miner.pieces, { session: 0, shiftwork: 13 });
     const [c] = doc.clusters.filter((x) => x.successes === 6);
-    assert.deepEqual([c.auto_eligible, c.status, c.level], [true, 'pending', 'project']);
+    assert.deepEqual([c.auto_eligible, c.status, c.level], [false, 'pending', 'project']);
     assert.ok(existsSync(bk(b.home, sm.CACHE_NAME)));
     assert.ok(!existsSync(bk(b.home, 'skill-drafts.jsonl')));
   });
@@ -195,7 +218,7 @@ test('the audit off writes no proposals file', async () => {
 });
 
 test('J69-6: retention off changes only the listed files', async () => {
-  const b = bed();
+  const b = sessionBed(10, 14, bed());
   const old = record('old-skill', 6, { okDraft: false });
   si.install(old, draft('old-skill'), null, b.home, si.iso(retention.parseNow('2026-10-27T12:00:00.000Z') - 31 * si.DAY_MS), true);
   await withStub(async (url, hits) => {
@@ -230,7 +253,7 @@ test('J69-6: retention off changes only the listed files', async () => {
       const state = sf.readState(b.home);
       assert.deepEqual(Object.keys(state.skills), [NAME]);
       assert.deepEqual(state.events.map((e) => e.event), [`installed skill ${NAME}`, 'removed unused skill old-skill']);
-      const [c] = sm.readProposals(b.home).clusters.filter((x) => x.successes === 6);
+      const [c] = sm.readProposals(b.home).clusters.filter((x) => x.successes === 10);
       assert.equal(c.status, 'installed');
       assert.equal(c.draft.drafter, 'endpoint m');
       const line = sm.statusLine(b.home);
@@ -238,6 +261,25 @@ test('J69-6: retention off changes only the listed files', async () => {
       assert.ok(line.endsWith(' ms; 0 pending, 1 of 5 auto-installed live, 0 promoted; drafter endpoint m; auto on'), line);
     });
   });
+});
+
+test('with auto on, job units stay proposals until a person says yes', async () => {
+  const b = bed();
+  await withStub(async (url, hits) => {
+    await withEnv({ BANTAMKIT_LLM_URL: url, BANTAMKIT_LLM_MODEL: 'm', [si.AUTO_ENV]: 'on' }, () => child(b));
+    assert.equal(hits(), 0);
+  });
+  assert.ok(!existsSync(join(b.proj, '.bantamkit')));
+  assert.deepEqual(sf.readState(b.home).skills, {});
+  const [c] = sm.readProposals(b.home).clusters.filter((x) => x.successes === 6);
+  assert.deepEqual([c.status, c.auto_eligible, c.draft], ['pending', false, undefined]);
+});
+
+test('job files whose units ended elsewhere are no work of this machine', async () => {
+  const b = bed();
+  put(join(b.home, '.bantamkit', sm.WORK_LOG), '');
+  await withEnv({}, () => child(b));
+  assert.deepEqual(sm.readProposals(b.home).miner.pieces, { session: 0, shiftwork: 0 });
 });
 
 test('with auto off the child neither drafts nor installs', async () => {
@@ -362,35 +404,22 @@ test('the daily run backfills triggers on an older install', async () => {
   // #301: a skill installed before the miner had triggers gets them from its cluster's record
   // on the next daily run, as a new version, and the run logs the event. The Python side puts
   // the record's triggers in by hand (monkeypatched `mine`); an ESM export cannot be patched,
-  // so here the corpus grows instead: 42 more unrelated units make n = 48, and the bed's
-  // "fix lexer crash" (in 6 pieces, 6 * 8 <= 48) becomes the record's one trigger phrase.
-  const b = bed(false);
+  // so here the corpus grows instead: 49 more unrelated turns make n = 80, and the bed's
+  // "fix lexer crash" (in 10 pieces, 10 * 8 <= 80) becomes the record's one trigger phrase.
+  const b = sessionBed();
   await withEnv({}, async () => {
     assert.equal(await child(b), 0);
-    const [c] = sm.readProposals(b.home).clusters.filter((x) => x.successes === 6);
+    const [c] = sm.readProposals(b.home).clusters.filter((x) => x.successes === 10);
     assert.deepEqual(c.triggers, []);
     si.install(c, goodDraft(), null, b.home, NOW, false);
     const skill = join(b.proj, '.bantamkit', 'skills', NAME, 'SKILL.md');
     assert.ok(!Object.hasOwn(sf.parseSkill(readFileSync(skill, 'utf8')).metadata, si.TRIGGERS_KEY));
 
-    const sw = join(b.proj, '.shiftwork');
-    const ckpt = JSON.parse(readFileSync(join(sw, 'checkpoint-j.json'), 'utf8'));
-    const extra = Array.from({ length: 42 }, (_, i) => `X${i + 1}`);
-    for (const [i, id] of extra.entries()) {
-      ckpt.plan.units.push({ ...ckpt.plan.units[0], id, title: `extra${i} extra${i}notes` });
-    }
-    writeFileSync(join(sw, 'checkpoint-j.json'), JSON.stringify(ckpt));
-    const log = join(sw, 'checkpoint-j.json.log.jsonl');
-    writeFileSync(
-      log,
-      readFileSync(log, 'utf8') +
-        extra.map((u) => JSON.stringify({ unit: u, role: 'implementer', status: 'done', ts: '2026-10-10T00:00:00Z' })).join('\n') +
-        '\n',
-    );
+    sessionBed(10, 63, b);
 
     const later = '2026-10-28T00:00:00.000Z';
     await sm.daily(b.home, b.proj, later);
-    const [c2] = sm.readProposals(b.home).clusters.filter((x) => x.successes === 6);
+    const [c2] = sm.readProposals(b.home).clusters.filter((x) => x.successes === 10);
     assert.equal(c2.id, c.id);
     assert.deepEqual(c2.triggers, ['fix lexer crash']);
     const text = readFileSync(skill, 'utf8');

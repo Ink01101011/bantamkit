@@ -405,7 +405,7 @@ def test_the_endpoint_as_configured_serves_and_names_this_checkout_as_its_source
     `"$@"` gone. Every assertion in this node still passes, because none of them is about
     what the server was ASKED for -- and this node's own isolation argument, four
     paragraphs up, is exactly that. With argv forwarded the server binds the `--store` it
-    was handed; without it `_build_memory` falls through to `Memory.layered(start=None)`,
+    was handed; without it `build_memory` falls through to `Memory.layered(start=None)`,
     which is `--start` semantics, and `discover_project_store` walks up from the client's
     `cwd`. Measured 2026-08-23 on the same two archive copies, by opening the same session
     this node opens and then asking the server to WRITE:

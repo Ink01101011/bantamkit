@@ -117,6 +117,21 @@ def test_approve_with_a_stored_draft_installs_it_off_probation(tmp_path):
     assert _render(home, "approve", "c-fixing-a") == "proposal c-fixing-a is already installed"
 
 
+@pytest.mark.parametrize("folder", [".bantamkit", ".bantamkit/skills", ".claude", ".claude/skills"])
+def test_approve_writes_nothing_through_a_folder_that_leads_out(tmp_path, folder):
+    home = _home(tmp_path)
+    top, out = tmp_path / "proj", tmp_path / "out"
+    (top / folder).parent.mkdir(parents=True)
+    out.mkdir()
+    (top / folder).symlink_to(out, target_is_directory=True)
+    _write(home, record("fixing-a", level="project", top=str(top)))
+    said = _render(home, "approve", "c-fixing-a")
+    refused = "\nnot promoted: " if folder.startswith(".claude") else "could not install proposal "
+    assert refused in said
+    assert "skills leads out of its project, to " in said
+    assert list(out.iterdir()) == []
+
+
 def test_approve_promotes_right_after_install(tmp_path):
     home = _home(tmp_path)
     _write(home, record("fixing-a"))
@@ -228,6 +243,29 @@ def test_a_sampling_draft_that_fails_the_gate_does_not_fall_through(tmp_path, en
     assert "step 1 cites job9/U9, which is not in the evidence" in text
     assert endpoint.hits == 0
     assert not (sf.skills_root(home) / "fixing-a").exists()
+
+
+def test_a_sampler_is_called_as_python_calls_it(tmp_path):
+    """The generated walks call `sampler`: a default of its own stays its default, an `Exception`
+    it raises is "unreachable" (the host agent is next), a `BaseException` still escapes."""
+    home = _home(tmp_path)
+    _write(home, record("fixing-a", ok_draft=False), record("fixing-b", ok_draft=False))
+
+    def raising(system: str, user: str) -> str:
+        raise RuntimeError("no answer")
+
+    def cancelled(system: str, user: str) -> str:
+        raise KeyboardInterrupt
+
+    assert "so you draft it" in _render(home, "approve", "c-fixing-a", sampler=raising)
+    with pytest.raises(KeyboardInterrupt):
+        _render(home, "approve", "c-fixing-a", sampler=cancelled)
+
+    def with_default(system: str, user: str, name: str = "fixing-a") -> str:
+        return draft(name)
+
+    text = _render(home, "approve", "c-fixing-a", sampler=with_default)
+    assert text.startswith("installed skill fixing-a at ")
 
 
 def test_the_host_agent_is_told_the_path_and_the_second_approve_installs(tmp_path):

@@ -725,14 +725,21 @@ def test_a_tab_where_a_yaml_token_starts_is_refused_in_one_sentence(tmp_path, te
     )
 
 
-def test_a_tab_inside_a_comment_or_a_quoted_grant_is_not_refused(tmp_path):
+def test_a_tab_inside_a_comment_or_a_quoted_grant_is_not_refused(tmp_path, monkeypatch):
+    from bantamkit._generated import layers
+
     store = tmp_path / "proj" / ".bantamkit" / "memory"
     store.mkdir(parents=True)
-    (tmp_path / "proj" / ".bantamkit" / "a\tb").mkdir()
+    grant = store.parent / "a\tb"
+    # Win32 forbids TAB in a filename. Supply only that directory lookup to the reader.
+    if os.name == "nt":
+        monkeypatch.setattr(layers, "py_is_dir", lambda path, *_: path == str(grant.resolve()))
+    else:
+        grant.mkdir()
     (store.parent / "config.yaml").write_text(
         "# a\tcomment\nextra_stores:\n  - 'a\tb'\n", encoding="utf-8"
     )
-    assert load_grants(store) == [(store.parent / "a\tb").resolve()]
+    assert load_grants(store) == [grant.resolve()]
 
 
 # ---------------------------------------------------------------------------

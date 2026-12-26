@@ -306,3 +306,23 @@ def test_the_note_survives_observation_truncation():
     assert observations[0] == observations[1]  # streak counted on the raw bytes
     assert not observations[1].startswith(loop_note(2))
     assert observations[2].startswith(f"{loop_note(3)}\n")
+
+
+def test_a_subclass_may_override_how_a_tool_is_wrapped_and_unwrapped():
+    """0.40.1's two steps of `setup` (J105-PT113)."""
+    seen = []
+
+    class Marked(LoopGuard):
+        @staticmethod
+        def _unwrap(tooldef):
+            seen.append("unwrap")
+            return LoopGuard._unwrap(tooldef)
+
+        def _wrap(self, tooldef):
+            seen.append(f"wrap {tooldef.tool.name}")
+            return super()._wrap(tooldef)
+
+    tool = echo_tool({"out": "same"})
+    agent = guarded_agent(Marked(), tool)
+    assert seen == ["unwrap", "wrap lookup"]
+    assert LoopGuard._unwrap(agent.tools[0]) is tool

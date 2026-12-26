@@ -31,7 +31,7 @@
  * total`), never as a comparison afterwards: a `number` past 2**53 is already rounded, so the
  * check would be reading a value this side had got wrong.
  */
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from './osfs.js';
 import { join } from 'node:path';
 
 import { BantamError } from './errors.js';
@@ -44,6 +44,7 @@ import {
   type TokenClass,
 } from './pricing.js';
 import { cmpCodepoint } from './pysem.js';
+import { readRegular } from './regularfile.js';
 
 /**
  * Every omission subject, in the order they are reported. Fixed here rather than derived from
@@ -196,7 +197,7 @@ function readUtf8Strict(path: string): string {
   // only, where `read_text(encoding="utf-8")` keeps it and `json.loads` refuses it; kept, the
   // line is `unparsed-line` on both sides, as a BOM on any later line already was.
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  return decoder.decode(readFileSync(path));
+  return decoder.decode(readRegular(path));
 }
 
 function usageOf(record: Record<string, unknown>): unknown {

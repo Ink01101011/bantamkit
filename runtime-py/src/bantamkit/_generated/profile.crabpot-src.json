@@ -1,0 +1,7 @@
+{"crabpot_function_sources":1,"source_sha256":"7707770a74357ef52ef4701ec2cc0ed039d143678ae2657e7b0cd89aa938808b","functions":[
+{"qualname":"_is_mapping","line":37,"text":null,"name":"isMapping","length":1},
+{"qualname":"load_profile","line":41,"text":null,"name":"loadProfile","length":0},
+{"qualname":"profile_value","line":57,"text":null,"name":"profileValue","length":2},
+{"qualname":"profile_default","line":68,"text":null,"name":"profileDefault","length":2},
+{"qualname":"profile_default_float","line":86,"text":null,"name":"profileDefaultFloat","length":2}
+]}

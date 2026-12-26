@@ -2,7 +2,7 @@
 a Bash turn changed. A #204 `LogSegment` at `home/.bantamkit/touch/<repo-id>.jsonl`; paths
 only, never content.
 
-Generated since #316 G7 (J95-3): the body is `bantamkit._generated.log`, compiled by `tools/ts2py`
+Generated since #316 G7 (J95-3): the body is `bantamkit._generated.log`, compiled by crabpot
 from `runtime-ts/src/touch/log.ts`, whose header holds the rules (line shapes, the bound on append,
 `boundBody`'s fold, the seq counter, `useNames`' anchored header). This module is the Python
 surface its Python callers (skillmine's `AGENT_ID`, the `bantamkit.touch` package, the tests and
@@ -36,16 +36,35 @@ from typing import Any
 from bantamkit._generated import log as _generated
 from bantamkit.storage.logsegment import LogSegment
 
+__all__ = [
+    "AGENT_ID",
+    "TOUCH_LOG_CAP_BYTES",
+    "TOUCH_LOG_FOLD_TARGET_BYTES",
+    "TOUCH_N_CAP",
+    "TOUCH_OPS",
+    "TOUCH_TAIL_BYTES",
+    "TouchLog",
+    "USE_HEADER",
+    "agent_of",
+    "bound_body",
+    "current_seq",
+    "fold_cutoff",
+    "is_agent_id",
+    "next_seq",
+    "touch_reducer",
+    "use_names",
+]
+
 TOUCH_OPS: dict[str, str] = {op: kind for op, kind in _generated.TOUCH_OPS}
 TOUCH_TAIL_BYTES = int(_generated.TOUCH_TAIL_BYTES)
 TOUCH_LOG_CAP_BYTES = int(_generated.TOUCH_LOG_CAP_BYTES)  # equal to `logsegment.ROTATE_BYTES`
 TOUCH_LOG_FOLD_TARGET_BYTES = int(_generated.TOUCH_LOG_FOLD_TARGET_BYTES)
 # A folded row's `n` is clamped to +/- this, per row and per sum (#208 item 5): 2**53 - 1.
 TOUCH_N_CAP = int(_generated.TOUCH_N_CAP)
-USE_HEADER = re.compile(r"^(?:\[[^\]\n]+\] )*\[([^\]\n]+)\] \([a-z]+\) ")
-#: #266: a subagent id the use row may carry; the rule `shiftwork.AGENT_ID` checks at clock-out.
-#: `AGENT_ID.fullmatch(s)` answers as the generated `is_agent_id(s)` (`/^[A-Za-z0-9_-]{1,64}$/`).
-AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+USE_HEADER: re.Pattern[str] = _generated.USE_HEADER.program.fast
+#: #266: a subagent id the use row may carry; the rule Shiftwork checked at clock-out.
+#: `AGENT_ID.fullmatch(s)` answers as the generated `is_agent_id(s)`, whose pattern it is.
+AGENT_ID: re.Pattern[str] = _generated.AGENT_ID.program.fast
 
 is_agent_id = _generated.is_agent_id
 fold_cutoff = _generated.fold_cutoff

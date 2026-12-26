@@ -461,9 +461,11 @@ def test_the_two_input_paths_are_escaped_so_the_report_is_ascii_whatever_they_ho
     assert text.encode("ascii")  # raises if any byte is not ASCII
     assert "แคช" not in text and "ชื่อ" not in text
     assert _field(text, "host-log-root") == escape_ascii(str(root))
-    assert _field(text, "host-log-root").endswith("\\u0e41\\u0e04\\u0e0a-\\ud83d\\ude00/hostlogs")
+    host_suffix = os.path.join("\\u0e41\\u0e04\\u0e0a-\\ud83d\\ude00", "hostlogs")
+    assert _field(text, "host-log-root").endswith(host_suffix)
     assert _field(text, "event-log") == escape_ascii(str(events))
-    assert "store-\\u0e0a\\u0e37\\u0e48\\u0e2d/events/mcp.jsonl" in _field(text, "event-log")
+    store = "store-\\u0e0a\\u0e37\\u0e48\\u0e2d"
+    assert os.path.join(store, "events", "mcp.jsonl") in _field(text, "event-log")
 
     # Both other arms carry a path too, and both are the same two lines.
     absent = tmp_path / "ไม่มี"
@@ -471,7 +473,7 @@ def test_the_two_input_paths_are_escaped_so_the_report_is_ascii_whatever_they_ho
     assert missing.encode("ascii")
     assert _field(missing, "host-log-root") == f"not found at {escape_ascii(str(absent))}"
     assert _field(missing, "event-log").startswith("not found at ")
-    assert "store-\\u0e0a\\u0e37\\u0e48\\u0e2d/events/nope.jsonl" in _field(missing, "event-log")
+    assert os.path.join(store, "events", "nope.jsonl") in _field(missing, "event-log")
 
 
 def test_the_window_is_a_reported_input_not_a_hidden_constant(tmp_path):
@@ -741,7 +743,7 @@ def test_the_mcp_report_flag_returns_before_a_store_or_a_transport_exists(monkey
     monkeypatch.setenv(HOST_LOG_ROOT_ENV, str(tmp_path / "nope"))
     monkeypatch.setenv("BANTAMKIT_EVENT_LOG", "off")
     monkeypatch.setattr(sys, "argv", ["bantamkit-mcp", "--mcp-report"])
-    monkeypatch.setattr(m, "_build_memory", boom)
+    monkeypatch.setattr(m._mcp_command, "build_memory", boom)
     monkeypatch.setattr(m, "build_server", boom)
     monkeypatch.setattr(m.asyncio, "run", boom)
 
@@ -749,10 +751,10 @@ def test_the_mcp_report_flag_returns_before_a_store_or_a_transport_exists(monkey
 
 
 def test_the_flag_defaults_off_so_a_bare_invocation_still_serves():
-    from bantamkit.mcpserver import _parse_args
+    from bantamkit._generated.servecommand import parse_args
 
-    assert _parse_args([]).mcp_report is False
-    assert _parse_args(["--mcp-report"]).mcp_report is True
+    assert parse_args([])["mcpReport"] is False
+    assert parse_args(["--mcp-report"])["mcpReport"] is True
 
 
 def test_the_pinned_first_line_of_the_usage_did_not_move(tmp_path):

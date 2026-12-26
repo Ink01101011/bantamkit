@@ -548,7 +548,9 @@ if (list) {
   process.exit(0);
 }
 
-const selected = all ? available : wanted;
+// The suites of J105's rename: branches cut before it still ask for the old names.
+const RENAMED = { ts2py: 'crabpot', 'ts2py-codec': 'crabpot-codec' };
+const selected = all ? available : wanted.map((s) => (Object.hasOwn(RENAMED, s) ? RENAMED[s] : s));
 if (selected.length === 0) {
   die('nothing to run: pass --suite <name>, --all, or --list');
 }
@@ -731,6 +733,20 @@ process.on('exit', (code) => {
  * stack showing the child parked at `sys.stdin.read()`. The references still read stdin;
  * only what stands behind it changed, and a regular file always reaches EOF.
  */
+/**
+ * SELF-TEST KNOB (J105-PT74). `BANTAMKIT_CONFORMANCE_REF_ENV=NAME=value` puts one variable into
+ * the environment of every reference child `runPython` starts, and of nothing this process runs
+ * itself. It exists to make a Windows-only fault reproducible here: with
+ * `PYTHONIOENCODING=cp1252` a reference that reads its request in TEXT mode decodes it through
+ * the code page, as it does on a Windows runner. No suite and no CI job sets it.
+ */
+function refEnv() {
+  const knob = process.env.BANTAMKIT_CONFORMANCE_REF_ENV ?? '';
+  const eq = knob.indexOf('=');
+  if (knob !== '' && eq < 1) die(`BANTAMKIT_CONFORMANCE_REF_ENV must be NAME=value, got ${JSON.stringify(knob)}`);
+  return knob === '' ? {} : { [knob.slice(0, eq)]: knob.slice(eq + 1) };
+}
+
 let payloadSeq = 0;
 function runPython(scriptPath, payload, env = {}) {
   const payloadPath = join(scratch, `ref-payload-${process.pid}-${(payloadSeq += 1)}.json`);
@@ -742,7 +758,7 @@ function runPython(scriptPath, payload, env = {}) {
       stdio: [stdin, 'pipe', 'pipe'],
       encoding: 'utf8',
       maxBuffer: 256 * 1024 * 1024,
-      env: { ...process.env, ...env },
+      env: { ...process.env, ...env, ...refEnv() },
       timeout: REF_TIMEOUT_MS,
       killSignal: 'SIGKILL',
     });
@@ -874,7 +890,7 @@ announce(null);
 // process's native home is that exported scratch home: a nested run inherits HOME and USERPROFILE.
 // A stale operator variable in an operator's shell (no matching scratch home) is ignored and homedir() is
 // captured instead, or the guard below would list names under a directory the run never touches and
-// pass blind. Read-only from here on: the guard lists names under it, `ts2py-codec` copies stores
+// pass blind. Read-only from here on: the guard lists names under it, `crabpot-codec` copies stores
 // out of it, and nothing writes to it.
 const ownHome = homedir();
 const handoffTrusted =
@@ -903,11 +919,13 @@ function operatorHomeNames() {
 }
 const operatorNamesAtStart = operatorHomeNames();
 // The cargo toolchain lives under the operator's home (`~/.cargo/bin`, rustup's `~/.rustup`), and
-// the `ts2py` suites find it there. Pin it by absolute path BEFORE HOME moves, or they go red
-// with `spawnSync cargo ENOENT` the moment the scratch home hides it.
+// the `crabpot` suites find it there. Pin it by absolute path BEFORE HOME moves, or they go red
+// with `spawnSync cargo ENOENT` the moment the scratch home hides it. The package sources too.
 {
   const cargoBin = join(operatorHome, '.cargo', 'bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo');
-  if (!process.env.TS2PY_CARGO && existsSync(cargoBin)) process.env.TS2PY_CARGO = cargoBin;
+  if (!process.env.CRABPOT_CARGO && existsSync(cargoBin)) process.env.CRABPOT_CARGO = cargoBin;
+  // The pinned package sources `regen.py` reads (provision.sh puts them there), for the same reason.
+  if (!process.env.CRABPOT_SOURCES) process.env.CRABPOT_SOURCES = join(operatorHome, '.cache', 'bantamkit-offline', 'sources');
   if (!process.env.CARGO_HOME && existsSync(join(operatorHome, '.cargo'))) process.env.CARGO_HOME = join(operatorHome, '.cargo');
   if (!process.env.RUSTUP_HOME && existsSync(join(operatorHome, '.rustup'))) process.env.RUSTUP_HOME = join(operatorHome, '.rustup');
 }
@@ -933,6 +951,8 @@ process.env.BANTAMKIT_RETENTION = 'off';
 // #205 Amendment A3: the daily skill audit wakes the same child on its own switch. `skill-host`
 // turns it back on per call.
 process.env.BANTAMKIT_SKILL_AUDIT = 'off';
+// #316 PT28: no suite's SessionStart starts the detached registry probe, which asks npm and PyPI.
+process.env.BANTAMKIT_UPDATE_CHECK = 'off';
 // #206 Task 8: that child now mines, drafts and installs. No suite installs a skill or reaches an
 // endpoint unless it says so per call: the auto switch is off and no endpoint is named.
 process.env.BANTAMKIT_SKILL_AUTO = 'off';

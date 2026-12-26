@@ -1,0 +1,14 @@
+[package]
+name = "crabpot-bantamkit"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "bantamkit's host input to crabpot (#337): its adapter table and config, and the tests that compile bantamkit's own TypeScript."
+license = "MIT"
+
+# The compiler, pinned by commit (crabpot 1.0.0). Cargo.lock is committed.
+[dependencies]
+crabpot = { git = "https://github.com/Ink01101011/crabpot", rev = "5114e271a6dc8958d75f621439c7a8f6bd12798a" }
+
+[dev-dependencies]
+sha2 = "=0.10.9"

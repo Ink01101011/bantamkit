@@ -1,7 +1,7 @@
 """Path references in fact text, resolved against the repo (#200, E4).
 
 Generated since #316 G7 (J95-1C): the body is `bantamkit._generated.refs`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/refs.ts`, whose header holds the rules. This module is the
+crabpot from `runtime-ts/src/touch/refs.ts`, whose header holds the rules. This module is the
 Python surface its Python callers (the `touch/recallfile` shim, the `bantamkit.touch` package, the
 tests and tools; the generated hook dispatch calls the generated module directly since J95-7B)
 import.
@@ -18,8 +18,7 @@ still resolve to exactly that path.
 
 ASCII classes only, and `REF_RE`'s source text is the TypeScript's: the two runtimes' regex
 engines disagree on Unicode classes (`\\w` takes Thai letters in Python and not in JavaScript).
-`REF_RE` and `URL_RE` stay compiled `re` patterns here (the generated module's, which match over
-UTF-16 code units; every class in them is ASCII, so a match is the same text either way).
+`REF_RE` and `URL_RE` are the generated module's own, as the `re` patterns it runs.
 
 `touch-refs` compares the two runtimes.
 """
@@ -31,8 +30,19 @@ from collections.abc import Iterable
 
 from bantamkit._generated import refs as _generated
 
-REF_RE: re.Pattern[str] = _generated.REF_RE.pattern
-URL_RE: re.Pattern[str] = _generated.URL_RE.pattern
+__all__ = [
+    "FileSet",
+    "REF_RE",
+    "RENAME_HOPS",
+    "URL_RE",
+    "extract_refs",
+    "fact_refs",
+    "resolve_ref",
+    "shortest_suffix",
+]
+
+REF_RE: re.Pattern[str] = _generated.REF_RE.program.fast
+URL_RE: re.Pattern[str] = _generated.URL_RE.program.fast
 RENAME_HOPS = int(_generated.RENAME_HOPS)
 
 extract_refs = _generated.extract_refs

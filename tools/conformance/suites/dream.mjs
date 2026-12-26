@@ -358,6 +358,11 @@ function scenarios() {
     identicalStore('shared-ruling', '2026-08-20'),
     { dry_run: false });
 
+  // The profile root is a link to the project's: refused in one sentence, applied or previewed.
+  for (const dry_run of [false, true]) {
+    add(`two stores over one directory are refused, dry_run ${dry_run}`, divergedProject(), null, { dry_run });
+  }
+
   // 5-6. THE TIE-BREAK, both arms. J45-3 measured a mutation of this rule that survived
   // every node on both sides; these two scenarios differ ONLY in the profile file's mtime,
   // so a port that broke the comparison keeps one of them and loses the other.
@@ -940,7 +945,8 @@ export async function run(ctx) {
     for (const side of ['py', 'node']) {
       roots[side] = { project: join(bed, side, 'project'), profile: join(bed, side, 'profile') };
       materialise(roots[side].project, project);
-      materialise(roots[side].profile, profile);
+      if (profile === null) symlinkSync(roots[side].project, roots[side].profile, 'junction');
+      else materialise(roots[side].profile, profile);
     }
     const request = (side) => ({
       op: 'run',
@@ -1226,45 +1232,43 @@ export async function run(ctx) {
         cases.push({ name: `LITERAL: J89-5d python on ${label}`, kind: 'json', expected, actual: py });
         cases.push({ name: `LITERAL: J89-5d node on ${label}`, kind: 'json', expected, actual: nd });
       });
-      // The sweep: every codepoint CPython's `int()` accepts as a digit, alone, through node's
-      // `pyIntDigits` against the value `int()` gives it (the reference lists them).
+      // The sweep: every digit of the table both runtimes read (`unicodetables.ts`, UCD 15.0: 680),
+      // alone, through node's `pyIntDigits` against the value CPython's `int()` gives it (the
+      // reference lists every codepoint `int()` accepts). CPython 3.11 (UCD 14.0) has not the last
+      // 20 of them; the digits a newer CPython has beyond the table are no digits to either side.
       const { digits, unidata_version: ucd } = ctx.runPython(REF, { op: 'int_digits' });
-      const wrong = digits.filter(([cp, v]) => dreamre.pyIntDigits(String.fromCodePoint(cp)) !== v);
-      cases.push({ name: 'J89-5d pyIntDigits: every codepoint CPython\'s int() accepts as a digit reads its int() value', kind: 'json', expected: [], actual: wrong.map(([cp]) => cp.toString(16)) });
-      // J89-7 (J89-R F2): the count is a fact about the INTERPRETER's Unicode table, so the
-      // literal is keyed on the version the reference reports, each count measured by running
-      // `int(chr(cp))` over every codepoint on that CPython (2026-11-16: 3.11.15, 3.12.13,
-      // 3.13.18, 3.14.10). A version with no count written here is red, never skipped.
-      const DIGITS_BY_UCD = { '14.0.0': 660, '15.0.0': 680, '15.1.0': 680, '16.0.0': 760 };
-      cases.push({
-        name: `LITERAL: J89-5d the digits CPython's int() accepts on this interpreter (UCD ${ucd})`,
-        kind: 'json',
-        expected: DIGITS_BY_UCD[ucd] ?? `a count written for UCD ${ucd}`,
-        actual: digits.length,
-      });
-      // ...and what that costs a user on 3.11 (docs/porting.md, "Relative dates and the
-      // interpreter's Unicode table"): a count spelled in a Unicode 15.0 digit (U+11F53, KAWI
-      // DIGIT THREE) is a `\d` to node's pinned 15.0 table and to CPython from 3.12, and not to
-      // 3.11's 14.0 one, so 3.11 leaves the term unresolved where node dates it. RULED on UCD
-      // 14.0 and agreeing from 15.0, each side pinned to its own literal either way.
-      {
-        const body = 'It landed \u{11f53} days ago.';
-        const pyRow = ctx.runPython(REF, { op: 'absolutise', cases: [[b64(body), BOUNDARY_BASIS, b64('kawi'), 'project']] }).out[0];
-        const py = pyRow.error ? { error: pyRow.error.type } : { body: pyRow.body, hits: pyRow.hits.length };
+      const { DIGITS } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'unicodetables.js')).href);
+      const byInt = new Map(digits);
+      let count = 0;
+      const missing = [];
+      const wrong = [];
+      for (let i = 0; i < DIGITS.length; i += 2) {
+        for (let cp = DIGITS[i]; cp <= DIGITS[i + 1]; cp += 1) {
+          count += 1;
+          if (!byInt.has(cp)) missing.push(cp.toString(16));
+          else if (dreamre.pyIntDigits(String.fromCodePoint(cp)) !== byInt.get(cp)) wrong.push(cp.toString(16));
+        }
+      }
+      cases.push({ name: 'J89-5d pyIntDigits: every digit of the table reads its int() value', kind: 'json', expected: [], actual: wrong });
+      cases.push({ name: 'LITERAL: J89-5d the digits of the table (UCD 15.0)', kind: 'json', expected: 680, actual: count });
+      cases.push({ name: `J89-5d the digits of the table int() refuses on this interpreter (UCD ${ucd})`, kind: 'json', expected: ucd === '14.0.0' ? 20 : 0, actual: missing.length });
+      // ...and a digit only one Unicode version has, each side pinned to its own literal: U+11F53
+      // (KAWI DIGIT THREE, 15.0) is a count on every interpreter, CPython 3.11 included (F15;
+      // ruled different there until J105-PT21), and U+10D43 (GARAY DIGIT THREE, 16.0) on none.
+      const versions = [
+        ['a Unicode 15.0 digit', 'It landed \u{11f53} days ago.', { body: b64('It landed \u{11f53} days ago (2026-09-03).'), hits: 1 }],
+        ['a Unicode 16.0 digit', 'It landed \u{10d43} days ago.', { body: b64('It landed \u{10d43} days ago.'), hits: 0 }],
+      ];
+      const pyVersions = ctx.runPython(REF, { op: 'absolutise', cases: versions.map(([, body]) => [b64(body), BOUNDARY_BASIS, b64('kawi'), 'project']) }).out;
+      versions.forEach(([label, body, expected], i) => {
+        const row = pyVersions[i];
+        const py = row.error ? { error: row.error.type } : { body: row.body, hits: row.hits.length };
         const [text, hits] = dreamer.absolutise(body, BOUNDARY_BASIS, 'kawi', 'project');
         const nd = { body: b64(text), hits: hits.length };
-        const resolved = { body: b64('It landed \u{11f53} days ago (2026-09-03).'), hits: 1 };
-        const before15 = ucd === '14.0.0';
-        cases.push({
-          name: `J89-7 absolutise: a count in a Unicode 15.0 digit, python against node (UCD ${ucd})`,
-          kind: 'json',
-          expected: py,
-          actual: nd,
-          ...(before15 ? { ruling: 'CPython 3.11 (UCD 14.0) has no U+11F53 in `\\d`; node reads 3.12\'s 15.0 table. docs/porting.md, Relative dates and the interpreter\'s Unicode table' } : {}),
-        });
-        cases.push({ name: `LITERAL: J89-7 python on a Unicode 15.0 digit (UCD ${ucd})`, kind: 'json', expected: before15 ? { body: b64(body), hits: 0 } : resolved, actual: py });
-        cases.push({ name: 'LITERAL: J89-7 node on a Unicode 15.0 digit', kind: 'json', expected: resolved, actual: nd });
-      }
+        cases.push({ name: `J89-7 absolutise: a count in ${label}, python against node (UCD ${ucd})`, kind: 'json', expected: py, actual: nd });
+        cases.push({ name: `LITERAL: J89-7 python on ${label} (UCD ${ucd})`, kind: 'json', expected, actual: py });
+        cases.push({ name: `LITERAL: J89-7 node on ${label}`, kind: 'json', expected, actual: nd });
+      });
     }
   }
 
@@ -1450,7 +1454,7 @@ export async function run(ctx) {
         {
           reply:
             'nothing to consolidate: no profile layer is bound, so the project store ' +
-            '<BED>/home/.bantamkit/memory is the only layer there is.',
+            join('<BED>', 'home', '.bantamkit', 'memory') + ' is the only layer there is.',
         },
       ),
       ...literalCases(

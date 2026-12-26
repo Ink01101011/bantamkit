@@ -184,15 +184,26 @@ test('the command drafts a tune through sampling; reject drops one', async () =>
 
 const missed = (n) => ({
   clusters: [
-    record(
+    { ...record(
       'sk-one',
       Array.from({ length: n }, (_, k) => {
         const i = k + 1;
         return { id: `s${i}${i}${i}${i}aaaa#1`, ok: true, prompt: 'fix the lexer tokens', ts: AFTER };
       }),
       ['k1', 'lexer', 'tokens', 'absent'],
-    ),
+    ), source: 'session' },
   ],
+});
+
+test('two misses of a cluster of job units only propose the wider triggers', async () => {
+  const h = home();
+  installed(h);
+  const doc = missed(2);
+  doc.clusters[0].source = 'shiftwork';
+  const before = skill(h);
+  const [events] = await step(h, { doc });
+  assert.deepEqual(events, ['proposed a change to sk-one', 'waiting on a drafter to tune sk-one']);
+  assert.equal(skill(h), before);
 });
 
 test('one miss never widens; two do', async () => {

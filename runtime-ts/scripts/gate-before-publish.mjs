@@ -16,7 +16,7 @@
  * WHAT IT RUNS: `tools/conformance/npx-cold-start.mjs`, unmodified, in its plain form. That
  * gate does a REAL `npm pack`, installs the tarball through `npx` into a cache that has never
  * seen it, and drives it over stdio — and it derives the tool roster it expects from
- * `MCP_TOOLS` in `src/mcp/server.ts`, a declaration the pack did not produce. It is therefore
+ * `MCP_TOOLS` in `src/mcp/toolrun.ts`, a declaration the pack did not produce. It is therefore
  * the only check in the repository that can see a tarball whose advertised surface disagrees
  * with the source, which is exactly what `bantamkit-mcp@0.35.0` shipped (job56; the numbers
  * are in `docs/porting.md`'s divergence table). The `--offline` arm is NOT used: job56

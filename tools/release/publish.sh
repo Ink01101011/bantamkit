@@ -71,6 +71,11 @@
 # uploaded. So a release now needs Docker running and `uv` (or UV=/path/to/uv); preflight
 # refuses without either.
 #
+# THE RUNTIME PACKAGE (#375). bantamkit requires `crabpot-runtime` at exactly the version in
+# tools/crabpot/pin.json, and its generated modules refuse a runtime that declares another hash.
+# That package is released from its own repository, BEFORE this script runs: phase 0 downloads it
+# from PyPI and refuses when it is not there or is not the pinned runtime. So --dry-run refuses too.
+#
 # WHAT IT DOES NOT DO: it does not tag, it does not create a GitHub release, and it does not
 # write release notes. Those are decisions, and the summary at the end says so.
 
@@ -228,6 +233,43 @@ npm_dist_tag() {
   esac
 }
 
+# Whether an index serves the crabpot-runtime that pin.json names: pip downloads that version, and
+# the RUNTIME_SHA256 inside the wheel must be the pin's, because every generated module compares it
+# at import. Only the index may answer. `--isolated` drops PIP_FIND_LINKS (CLAUDE.md has the
+# operator set it) and PIP_CONFIG_FILE=/dev/null every pip.conf; with either, the local wheelhouse
+# would answer for PyPI. The wheel is read, never imported.
+# runtime-py/tests/test_packaging.py reads this function out of this file and pins it.
+runtime_on_index() { # python, pin.json, index URL, scratch directory -> 0 or 1, and one line why
+  PIP_CONFIG_FILE=/dev/null "$1" -I - "${@:2}" <<'PY'
+import hashlib, json, pathlib, re, subprocess, sys, zipfile
+
+pin = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+index, out = sys.argv[2], pathlib.Path(sys.argv[3])
+wanted = f"crabpot-runtime=={pin['version']}"
+pip = [sys.executable, "-I", "-m", "pip", "download", "--isolated", "--disable-pip-version-check"]
+only = ["--quiet", "--no-cache-dir", "--no-deps", "--only-binary", ":all:", "--index-url", index]
+done = subprocess.run([*pip, *only, "-d", str(out), wanted], capture_output=True, text=True)
+if done.returncode:
+    why = (done.stderr.strip().splitlines() or ["pip said nothing"])[-1]
+    print(f"{wanted} cannot be downloaded from {index} ({why}). "
+          "Publish it first; if it is published, rerun when the index answers.")
+    sys.exit(1)
+[wheel] = out.glob("*.whl")
+with zipfile.ZipFile(wheel) as zf:
+    if zf.getinfo("crabpot_runtime/__init__.py").file_size > 64_000_000:
+        sys.exit(f"{wanted} on {index} unpacks to more than 64,000,000 bytes")
+    source = zf.read("crabpot_runtime/__init__.py").decode("utf-8")
+found = re.findall(r'^RUNTIME_SHA256 = "([^"]*)"', source, re.M)
+if found != [pin["runtime_sha256"]]:
+    print(f"{wanted} on {index} declares runtime sha256 {', '.join(found) or '(none)'}, pin.json "
+          f"wants {pin['runtime_sha256']}: every generated module would refuse to import.")
+    sys.exit(1)
+same = hashlib.sha256(wheel.read_bytes()).hexdigest() == pin["wheel_sha256"]
+print(f"{wanted} on {index} is the pinned runtime"
+      + ("" if same else " (its wheel is not byte-equal to pin.json's wheel_sha256)"))
+PY
+}
+
 PROBLEM_COUNT=0
 problem() { PROBLEM_COUNT=$((PROBLEM_COUNT + 1)); bad "$1"; }
 
@@ -336,19 +378,6 @@ if [ "$IS_GIT" -eq 1 ]; then
   if [ -n "$DIRTY" ]; then
     problem "the working tree has uncommitted changes to tracked files:"
     printf '%s\n' "$DIRTY" | sed 's/^/            /' >&2
-    # PHASE 1 DIRTIES THIS FILE ITSELF. The shiftwork suites APPEND to the tracked log
-    # `tools/shiftwork/example-codefix-checkpoint.json.log.jsonl`, so a completed run leaves
-    # the tree dirty and the NEXT run — the resume, the whole point of this script — refuses
-    # on a file the script's own gates wrote. It is still a refusal, because a cleanliness
-    # check with a quiet exception is a check nobody can trust. What it gets instead is the
-    # remedy, named, so the rerun is one command away. (The file is in neither artifact:
-    # npm packs `dist` and `assets`, the wheel packs `src/bantamkit` and its asset pack.)
-    ONLY_GATE_LOG="$(printf '%s\n' "$DIRTY" | grep -vE '^ ?M tools/shiftwork/[^ ]*\.log\.jsonl$' || true)"
-    if [ -z "$ONLY_GATE_LOG" ]; then
-      printf '            ^ that is the append-only log phase 1 writes, and nothing else.\n' >&2
-      printf '              It ships in neither artifact. Commit it, or reset it and rerun:\n' >&2
-      printf '                git -C %s checkout -- tools/shiftwork/\n' "$REPO" >&2
-    fi
   else
     ok "working tree clean (tracked files)"
   fi
@@ -480,6 +509,17 @@ if [ "$PYPI_ALREADY" = "yes" ]; then
   note "PyPI ALREADY carries bantamkit==$VERSION -- it will be verified, never re-uploaded."
 else
   ok "PyPI does not yet carry bantamkit==$VERSION"
+fi
+
+# --- the runtime package every install of this release will need (#375) -------------------------
+# The smoke step takes it from the wheelhouse, so nothing after this line would notice its absence
+# before both uploads are done.
+if [ -x "$VENV_PY" ]; then
+  if RUNTIME_FOUND="$(runtime_on_index "$VENV_PY" "$REPO/tools/crabpot/pin.json" https://pypi.org/simple/ "$SCRATCH/runtime-on-pypi" 2>&1)"; then
+    ok "$RUNTIME_FOUND"
+  else
+    problem "$RUNTIME_FOUND"
+  fi
 fi
 
 if [ "$PROBLEM_COUNT" -gt 0 ]; then
@@ -643,6 +683,9 @@ say "  --- npx cold start (a real npm pack, installed through npx, driven over s
 node "$REPO/tools/conformance/npx-cold-start.mjs" || die "the npx cold-start gate failed. Nothing has been published."
 ok "npx cold start: 0 failed checks"
 
+say "  --- the tarball in an empty folder: exports, declarations, commands (smoke-tarball.mjs)"
+node "$SCRIPT_DIR/smoke-tarball.mjs" "$TGZ" || die "the npm tarball does not do what it declares."
+
 # The asset pack, BY BYTES. Both packaging gates compare asset NAMES, and job56 measured a pack
 # with the right names and the wrong bytes going all the way through a green build, a green
 # packaging gate and an installed server that advertised a description and an input schema no
@@ -656,6 +699,17 @@ for wheel in "$WHEEL" "${PLATFORM_WHEELS[@]}"; do
 done
 "$VENV_PY" "$SCRIPT_DIR/check-asset-pack.py" "$SDIST" "bantamkit-$VERSION/_assets" "$REPO/assets" \
   || die "the sdist's asset pack disagrees with the checkout."
+
+# Everything else inside them (#317): a closed list of files, each from a tracked source; no
+# secret, no local path; the dependencies and the sizes of tools/release/limits.toml.
+say "  --- what is inside each artifact, and how big it is (tools/release/check-artifact.py)"
+"$VENV_PY" "$SCRIPT_DIR/check-artifact.py" "$TGZ" "${PYPI_ARTIFACTS[@]}" \
+  || die "an artifact holds something it must not, or is over its size (named above)."
+
+say "  --- published advisories against the dependencies (tools/release/check-advisories.py)"
+bash "$SCRIPT_DIR/stage-runtime.sh" "$VENV_PY" "$SCRATCH/advisory-runtime"
+"$VENV_PY" "$SCRIPT_DIR/check-advisories.py" "$WHEEL" "$SCRATCH/advisory-runtime" \
+  || die "a dependency has a security advisory, or a registry gave no answer (named above)."
 
 say "  --- twine check, by exact filename"
 "$TWINE" check "${PYPI_ARTIFACTS[@]}" || die "twine check failed."
@@ -687,10 +741,17 @@ if [ -n "$LANES_FAILED" ]; then
   die "a wheel did not install and run: $LANES_FAILED (its lane log is printed above). Nothing has been published."
 fi
 
+# The record of what was checked: name, bytes, sha256, commit, pins (#317). It stays beside the
+# artifacts; nothing uploads it.
+MANIFEST="$OUT_DIR/manifest.json"
+"$VENV_PY" "$SCRIPT_DIR/write-manifest.py" "$MANIFEST" "$TGZ" "${PYPI_ARTIFACTS[@]}" \
+  || die "the release manifest could not be written."
+
 if [ "$DRY_RUN" -eq 1 ]; then
   phase "--dry-run: stopping before the first publish"
   say "  This tree is publishable: built, gated and checked, and nothing left the machine."
   say "  artifacts     : $OUT_DIR"
+  say "  manifest      : $MANIFEST"
   if [ "$NPM_ALREADY" = "yes" ]; then
     say "  would do  npm : SKIP, the registry already carries bantamkit-mcp@$NPM_VERSION"
   else

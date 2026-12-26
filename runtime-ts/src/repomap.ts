@@ -113,8 +113,9 @@
  */
 import { readdirSync, statSync } from 'node:fs';
 
-import { pyJoin, pyReadText } from './memory/pyfs.js';
+import { pyJoin } from './memory/pyfs.js';
 import { cmpCodepoint } from './pysem.js';
+import { readRegularText } from './regularfile.js';
 
 // --- pinned constants -------------------------------------------------------------
 // Every one of these is measured in the header above. A port that changes one changes the
@@ -354,7 +355,7 @@ let stripLastLanguage = '';
 let stripLastLines: string[] = [];
 
 function stripLines(text: string, language: string): string[] {
-  // `String(...)` changes nothing on Node (a string is itself); it proves a `str` to ts2py, whose
+  // `String(...)` changes nothing on Node (a string is itself); it proves a `str` to crabpot, whose
   // `.replace` here is the general dispatch (a compiled class declares `replace`), so the split
   // and every line after it lower to `str` operations (#316 G8, J96-3).
   const lines = String(text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')).split('\n');
@@ -720,7 +721,7 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
         // `pyReadText` is `Path.read_text(encoding="utf-8")`: STRICT UTF-8 (node's own
         // `readFileSync(p, 'utf8')` substitutes U+FFFD and would make an unreadable file
         // scan clean) plus the universal-newline fold CPython's text mode applies.
-        text = pyReadText(full);
+        text = readRegularText(full);
       } catch {
         unreadable += 1;
         unreadableBytes += size;
@@ -900,7 +901,7 @@ export function selectDefinitions(
 }
 
 /**
- * `count` zeros, written as a loop rather than `new Array(count).fill(0)`: ts2py lowers a
+ * `count` zeros, written as a loop rather than `new Array(count).fill(0)`: crabpot lowers a
  * growing list and refuses `new Array(n)` (a sparse array has no Python value), and the value
  * is the same array (#316 G8, J96-3).
  */
@@ -1082,7 +1083,7 @@ function render(ranked: readonly RankedFile[], budget: number): Rendered {
  * still print its count.
  */
 /**
- * `o.count`. Read through a parameter whose declared type names the field as data: ts2py reads
+ * `o.count`. Read through a parameter whose declared type names the field as data: crabpot reads
  * `x.count` as `NativeStore.count()` unless the receiver is declared (#316 G8, J96-3).
  */
 function countOf(o: Omission): number {

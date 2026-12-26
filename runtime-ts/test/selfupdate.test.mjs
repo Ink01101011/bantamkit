@@ -26,7 +26,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -601,6 +601,12 @@ test('shlexJoin quotes the way shlex.quote does, so the printed command can be p
   assert.equal(shlexJoin(['/usr/local/lib']), '/usr/local/lib', 'a plain path is not quoted');
 });
 
+test('the update check and --update fill their sentences with one function (J105-PT87)', async () => {
+  assert.equal(fill, (await import('../dist/versionseams.js')).fill);
+  const src = (name) => readFileSync(new URL(`../src/${name}.ts`, import.meta.url), 'utf8');
+  for (const name of ['updatecheck', 'selfupdatecore']) assert.doesNotMatch(src(name), /function fill\b/, name);
+});
+
 test('fill throws on a missing key rather than leaking a placeholder', () => {
   assert.equal(fill(COMPARISON, { program: PROGRAM, installed: '1', latest: '2' }), 'bantamkit-mcp 1 is installed; the package index has 2.');
   assert.throws(() => fill(COMPARISON, { program: PROGRAM }), /no value for \{installed\}/);
@@ -683,13 +689,14 @@ test('cli.ts is the ONLY module in src/ that reaches this one', () => {
   // claim is not "we didn't do that" — it is that exactly one module imports `selfupdate` at
   // all, and it is the one the flag lives in. The reference makes the same claim over
   // `mcpserver.py`'s AST; here the unit is the module, because that is what an import is.
+  const REACHES = /(?:from |import\()'\.[^']*selfupdate\.js'/;
   const reaching = [];
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) walk(path);
       else if (entry.name.endsWith('.ts') && entry.name !== 'selfupdate.ts') {
-        if (/from '\.[^']*selfupdate\.js'/.test(readFileSync(path, 'utf8'))) reaching.push(entry.name);
+        if (REACHES.test(readFileSync(path, 'utf8'))) reaching.push(entry.name);
       }
     }
   };
@@ -698,8 +705,9 @@ test('cli.ts is the ONLY module in src/ that reaches this one', () => {
 
   // RED-PROOF, on a sample rather than by mutating the tree: the same matcher against the line
   // `server.ts` would have to grow for this gate to be pointed at nothing.
-  assert.ok(/from '\.[^']*selfupdate\.js'/.test("import { update } from '../selfupdate.js';"));
-  assert.ok(!/from '\.[^']*selfupdate\.js'/.test('// selfupdate.js is never imported here'));
+  assert.ok(REACHES.test("import { update } from '../selfupdate.js';"));
+  assert.ok(REACHES.test("await import('./selfupdate.js')"));
+  assert.ok(!REACHES.test('// selfupdate.js is never imported here'));
 });
 
 /**
@@ -1179,7 +1187,9 @@ test('the real npm, asked through indexCommand, honours npm_config_registry — 
       "  if (req.url.startsWith('/' + pkg)) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(doc)); return; }",
       "  res.statusCode = 404; res.end('{\"error\":\"not found\"}');",
       '});',
-      `server.listen(0, '127.0.0.1', () => fs.writeFileSync(${JSON.stringify(portFile)}, String(server.address().port)));`,
+      // Written under a temporary name and renamed: the test polls for \`portFile\`, so the file must
+      // appear only with its bytes (a bare write creates it empty first, and the test read '').
+      `server.listen(0, '127.0.0.1', () => { fs.writeFileSync(${JSON.stringify(portFile + '.tmp')}, String(server.address().port)); fs.renameSync(${JSON.stringify(portFile + '.tmp')}, ${JSON.stringify(portFile)}); });`,
       '',
     ].join('\n'),
     'utf8',
@@ -1394,6 +1404,36 @@ test('an unreadable record is replaced rather than merged into', async () => {
 
   assert.equal(readRecordFile().npm.latest, '0.31.0');
   assert.equal(updateStatus('0.31.0').state, 'current');
+});
+
+test('a record whose bytes cannot be read is left alone', { skip: process.platform === 'win32' || process.geteuid() === 0 }, () => {
+  // It may hold the other registry's answer, which a record of one entry would lose.
+  const path = join(FILE_HOME, '.bantamkit', 'update-check.json');
+  const held = '{"pypi":{"latest":"3.0.0","checked_at":"2026-01-02T00:00:00Z"}}';
+  clearRecord();
+  writeFileSync(path, held);
+  chmodSync(path, 0);
+  assert.equal(recordUpdate('0.31.0'), false);
+  chmodSync(path, 0o600);
+  assert.equal(readFileSync(path, 'utf8'), held);
+});
+
+test('bytes that are not UTF-8 cost the other entry nothing', () => {
+  clearRecord();
+  writeFileSync(join(FILE_HOME, '.bantamkit', 'update-check.json'), Buffer.from('{"pypi":{"latest":"3.0.0","distribution":"\xff"}}', 'latin1'));
+  assert.equal(recordUpdate('0.31.0'), true);
+  assert.equal(readRecordFile().pypi.latest, '3.0.0');
+  assert.equal(readRecordFile().npm.latest, '0.31.0');
+});
+
+test('the record is written under its lock', () => {
+  // a lock its holder left behind a minute ago: only a writer that takes the lock removes it
+  clearRecord();
+  const lock = join(FILE_HOME, '.bantamkit', 'update-check.json.lock');
+  writeFileSync(lock, '');
+  utimesSync(lock, Date.now() / 1000 - 60, Date.now() / 1000 - 60);
+  assert.equal(recordUpdate('0.31.0'), true);
+  assert.equal(existsSync(lock), false);
 });
 
 test('the record is these bytes', () => {

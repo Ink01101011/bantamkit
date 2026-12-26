@@ -30,7 +30,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -40,8 +40,10 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -925,6 +927,64 @@ test('job65/#154: an `on` log never creates the store it lives in', () => {
     log.record('work_plan', 'plan');
     assert.deepEqual(readFileSync(defaultPath(store), 'utf8').trim().split('\n').map((l) => JSON.parse(l).tool), ['work_plan']);
   } finally {
+    rmSync(bed, { recursive: true, force: true });
+  }
+});
+
+test('an `on` log is written only as a file of the store; a path the operator names may be a link', { skip: process.platform === 'win32' }, () => {
+  const bed = mkdtempSync(join(tmpdir(), 'bk-linked-'));
+  try {
+    const outside = join(bed, 'outside');
+    for (const [tag, target] of [['file', join(outside, 'f')], ['dir', outside]]) {
+      const store = join(bed, tag);
+      mkdirSync(store, { recursive: true });
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, 'f'), 'mine\n');
+      if (tag === 'file') mkdirSync(join(store, 'events'));
+      symlinkSync(target, tag === 'file' ? join(store, 'events', 'mcp.jsonl') : join(store, 'events'));
+      const log = EventLog.fromEnv(store, { [EVENT_LOG_ENV]: 'on' });
+      log.record('work_plan', 'plan');
+      assert.deepEqual([log.writeFailed, readdirSync(outside), readFileSync(join(outside, 'f'), 'utf8')], [true, ['f'], 'mine\n'], tag);
+    }
+    symlinkSync(join(outside, 'f'), join(bed, 'named'));
+    EventLog.fromEnv(bed, { [EVENT_LOG_ENV]: join(bed, 'named') }).record('work_plan', 'plan');
+    assert.equal(readFileSync(join(outside, 'f'), 'utf8').split('\n').length, 3);
+  } finally {
+    rmSync(bed, { recursive: true, force: true });
+  }
+});
+
+test('an `on` log that becomes a link after the check is not written through', { skip: process.platform === 'win32' }, () => {
+  const bed = mkdtempSync(join(tmpdir(), 'bk-swapped-'));
+  const real = fs.mkdirSync;
+  try {
+    const outside = join(bed, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'mcp.jsonl'), 'mine\n');
+    for (const swapped of ['mcp.jsonl', '.']) {
+      const store = join(bed, `store${swapped}`);
+      const events = join(store, 'events');
+      const at = swapped === '.' ? events : join(events, swapped);
+      mkdirSync(events, { recursive: true });
+      const log = EventLog.fromEnv(store, { [EVENT_LOG_ENV]: 'on' });
+      log.record('work_plan', 'plan');
+      assert.equal(log.writeFailed, false);
+      // the folder is made after the check and before the write
+      fs.mkdirSync = (...args) => {
+        rmSync(at, { recursive: true });
+        symlinkSync(join(outside, swapped), at);
+        fs.mkdirSync = real;
+        syncBuiltinESMExports();
+        return real(...args);
+      };
+      syncBuiltinESMExports();
+      log.record('work_plan', 'plan');
+      assert.equal(fs.mkdirSync, real, 'the swap was made');
+      assert.deepEqual([log.writeFailed, readFileSync(join(outside, 'mcp.jsonl'), 'utf8')], [true, 'mine\n'], swapped);
+    }
+  } finally {
+    fs.mkdirSync = real;
+    syncBuiltinESMExports();
     rmSync(bed, { recursive: true, force: true });
   }
 });

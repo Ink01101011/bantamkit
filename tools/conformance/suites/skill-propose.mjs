@@ -21,6 +21,12 @@
  *     path; a file there that fails the gate (nothing installed, the file kept); a good file
  *     (installed, the hand-off directory removed);
  *   - approve on a host with no Claude Code directory: the stamped file printed, nothing written;
+ *   - approve through a sampler that raises and one that answers a number; a split and a tune
+ *     approved with and without a sampler (`render`'s dispatch, J105-PT13);
+ *   - each approve (proposal, tune, split) over a staged file that is missing, a directory or not
+ *     UTF-8, and with a sampler that answers, raises or answers no string; a split whose second
+ *     half fails the gate (the skill, the state and the records as they were), one that succeeds
+ *     and its undo; a tune applied to a skill nobody edited (J105-PT14);
  *   - reject (rejected_at = successes), promote / undo-as-demote / undo, a needs-user removal
  *     approved and undone, a needs-user change rejected, and every refusal sentence;
  *   - the line: nothing new is null with the home unchanged (the 0-byte bar); seven items are
@@ -259,6 +265,93 @@ function opList() {
   add('approve a change that carries no text', R('h8', 'approve', 'change-y'));
   add('reject the change: kept, dropped', R('h8', 'reject', 'change-y'));
   add('line after all that: nothing the daily run did', { op: 'line', home: 'h8' });
+
+  // h9: a sampler that raises, and one that answers something that is not text
+  claude('h9');
+  add('h9: a proposal with no draft', { op: 'put', home: 'h9', rel: '.bantamkit/skill-proposals.json', text: proposals([record('odd-a')]) });
+  add('approve with a sampler that raises', R('h9', 'approve', 'c-odd-a', { sampler: { raise: true } }));
+  add('approve with a sampler that answers a number', R('h9', 'approve', 'c-odd-a', { sampler: { answer: 7 } }));
+
+  // h10: the dispatch to the split and tune approves, each with its sampler
+  claude('h10');
+  add('h10: two clusters', { op: 'put', home: 'h10', rel: '.bantamkit/skill-proposals.json', text: proposals([record('half-a'), record('half-b')]) });
+  add('h10: the skill to split', { op: 'put', home: 'h10', rel: '.bantamkit/skills/wide-x/SKILL.md', text: draft('wide-x') });
+  add('h10: the skill to tune', { op: 'put', home: 'h10', rel: '.bantamkit/skills/tuned-y/SKILL.md', text: draft('tuned-y') });
+  add('h10: a split waiting on the user, a tune waiting on a drafter', {
+    op: 'put',
+    home: 'h10',
+    rel: '.bantamkit/skills-state.json',
+    text: stateText({
+      'tuned-y': entry('tuned-y', { home: 'h10', extra: { tune: { at: NOW, kinds: ['narrow'] } } }),
+      'wide-x': entry('wide-x', { home: 'h10', extra: { proposal: { at: NOW, into: ['c-half-a', 'c-half-b'], kind: 'split', status: 'pending', successes: 12 } } }),
+    }),
+  });
+  add('approve a split with no sampler: the hand-off', R('h10', 'approve', 'wide-x'));
+  add('approve a split with a sampler: the draft fails the gate', R('h10', 'approve', 'wide-x', { sampler: { answer: draft('half-a', 'job9/U9') } }));
+  add('approve a tune with no sampler: the hand-off', R('h10', 'approve', 'tuned-y'));
+  add('approve a tune with a sampler', R('h10', 'approve', 'tuned-y', { sampler: { answer: draft('tuned-y') } }));
+
+  // J105-PT14: the three walks over a bad staged file, an odd sampler, and to their end
+  const staged = (home, id, o) => ({ op: 'put', home, rel: `.bantamkit/skill-handoff/${id}/SKILL.md`, ...o });
+  const bad = [
+    ['missing', (home, id) => ({ op: 'put', home, rel: `.bantamkit/skill-handoff/${id}/notes.txt`, text: 'x\n' })],
+    ['a directory', (home, id) => staged(home, id, { dir: true })],
+    ['not UTF-8', (home, id) => staged(home, id, { b64: Buffer.from([0x2d, 0xff, 0xfe]).toString('base64') })],
+  ];
+  const odd = [
+    ['raises', { raise: true }],
+    ['answers a number', { answer: 7 }],
+  ];
+  const wide = (home, o = {}) => {
+    claude(home);
+    add(`${home}: two clusters`, { op: 'put', home, rel: '.bantamkit/skill-proposals.json', text: proposals([record('half-a', 6, { stored: o.stored }), record('half-b')]) });
+    add(`${home}: the skill to split`, { op: 'put', home, rel: '.bantamkit/skills/wide-x/SKILL.md', text: draft('wide-x') });
+    add(`${home}: the skill to tune`, { op: 'put', home, rel: '.bantamkit/skills/tuned-y/SKILL.md', text: draft('tuned-y') });
+    add(`${home}: a split and a tune wait`, {
+      op: 'put',
+      home,
+      rel: '.bantamkit/skills-state.json',
+      text: stateText({
+        'tuned-y': entry('tuned-y', { home, extra: { tune: { at: NOW, kinds: ['narrow', 'widen'] } } }),
+        'wide-x': entry('wide-x', { home, extra: { proposal: { at: NOW, into: ['c-half-a', 'c-half-b'], kind: 'split', status: 'pending', successes: 12 } } }),
+      }),
+    });
+  };
+  for (const [i, [what, put]] of bad.entries()) {
+    const home = `bad${i}`;
+    wide(home);
+    for (const [target, id] of [['c-half-b', 'c-half-b'], ['tuned-y', 'tune-tuned-y'], ['wide-x', 'c-half-b']]) {
+      add(`${home}: the staged file of ${id} is ${what}`, put(home, id));
+      add(`approve ${target}, its staged file ${what}`, R(home, 'approve', target));
+    }
+  }
+  for (const [i, [what, sampler]] of odd.entries()) {
+    const home = `odd${i}`;
+    wide(home);
+    for (const target of ['tuned-y', 'wide-x']) add(`approve ${target} with a sampler that ${what}`, R(home, 'approve', target, { sampler }));
+  }
+
+  // the first half is installed, then the second fails (its name is taken): everything goes back
+  wide('back');
+  add('back: a draft for half b with the name of half a', staged('back', 'c-half-a', { text: draft('half-a') }));
+  add('back: the same draft staged for half b', staged('back', 'c-half-b', { text: draft('half-a') }));
+  add('approve a split whose second half fails the gate: nothing was split', R('back', 'approve', 'wide-x'));
+  wide('back2');
+  add('approve a split, a sampler answering one draft for both halves', R('back2', 'approve', 'wide-x', { sampler: { answer: draft('half-a') } }));
+
+  wide('done', { stored: true });
+  add('done: half b staged', staged('done', 'c-half-b', { text: draft('half-b') }));
+  add('approve a split: a stored half and a staged half installed, the skill removed', R('done', 'approve', 'wide-x'));
+  add('undo the split', R('done', 'undo', 'wide-x'));
+  add('done: the skill to tune was learned from half a', { op: 'set', home: 'done', rel: '.bantamkit/skills-state.json', at: ['skills', 'tuned-y', 'cluster'], value: 'c-half-a' });
+  add('done: a draft staged for the tune', staged('done', 'tune-tuned-y', { text: draft('tuned-y').replace('Does tuned-y.', 'Does tuned-y well.') }));
+  add('approve the tune of a skill edited by hand: a proposed change', R('done', 'approve', 'tuned-y'));
+
+  claude('tune');
+  add('tune: a stored draft', { op: 'put', home: 'tune', rel: '.bantamkit/skill-proposals.json', text: proposals([record('kept-z', 6, { stored: true })]) });
+  add('tune: installed', R('tune', 'approve', 'c-kept-z'));
+  add('tune: a tune waits', { op: 'set', home: 'tune', rel: '.bantamkit/skills-state.json', at: ['skills', 'kept-z', 'tune'], value: { at: NOW, kinds: ['widen'] } });
+  add('approve the tune through a sampler: applied', R('tune', 'approve', 'kept-z', { sampler: { answer: draft('kept-z').replace('Does kept-z.', 'Does kept-z well.') } }));
   return { ops, label };
 }
 
@@ -310,16 +403,24 @@ async function runNode(ctx, bed, ops) {
       const home = join(bed, op.home);
       if (op.op === 'put') {
         const p = join(home, op.rel);
-        fs.mkdirSync(dirname(p), { recursive: true });
-        fs.writeFileSync(p, op.text, 'utf8');
+        fs.mkdirSync(op.dir ? p : dirname(p), { recursive: true });
+        if (!op.dir) fs.writeFileSync(p, op.b64 === undefined ? Buffer.from(op.text, 'utf8') : Buffer.from(op.b64, 'base64'));
+        out = {};
+      } else if (op.op === 'set') {
+        const p = join(home, op.rel);
+        const doc = JSON.parse(fs.readFileSync(p, 'utf8'));
+        op.at.slice(0, -1).reduce((o, k) => o[k], doc)[op.at.at(-1)] = op.value;
+        fs.writeFileSync(p, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
         out = {};
       } else if (op.op === 'render') {
         const calls = [];
         let sampler = null;
         if (op.sampler !== null && op.sampler !== undefined) {
+          const raise = op.sampler.raise === true;
           const answer = op.sampler.answer ?? null;
           sampler = async (system, user) => {
             calls.push(createHash('sha256').update(`${system}\0${user}`, 'utf8').digest('hex'));
+            if (raise) throw new Error('sampler raised');
             return answer;
           };
         }
@@ -487,7 +588,7 @@ export async function run(ctx) {
   const py = ctx.runPython(REF, { bed: bed('py'), ops }).results;
   const nd = await runNode(ctx, bed('node'), ops);
   ops.forEach((op, i) => {
-    if (op.op === 'put') return;
+    if (op.op === 'put' || op.op === 'set') return;
     cases.push({ name: label[i], kind: 'json', expected: py[i], actual: nd[i] });
   });
 
@@ -519,7 +620,7 @@ export async function run(ctx) {
         4096,
         'skill-handoff',
         200,
-        'bantamkit skill proposals: nothing is pending and no skill is installed. The daily run proposes a skill once the same work has succeeded 3 times in shiftwork units or 5 times in sessions.',
+        'bantamkit skill proposals: nothing is pending and no skill is installed. The daily run proposes a skill once the same work has succeeded 3 times in shiftwork or workflow units or 5 times in sessions.',
       ],
       actual: got[0],
     });
@@ -602,6 +703,41 @@ export async function run(ctx) {
         kept: refused.tree.some((l) => l.startsWith('.bantamkit/skill-handoff/c-handed-a/SKILL.md: ')),
       },
     });
+    // Both sides are one source since J105-PT14, so what the walks must leave is pinned here.
+    const files = (lines) =>
+      Object.fromEntries(
+        lines
+          .filter((l) => !l.endsWith('/') && !l.startsWith('.bantamkit/skill-drafts.jsonl: '))
+          .map((l) => [l.slice(0, l.indexOf(': ')), l.slice(l.indexOf(': ') + 2)])
+          .map(([rel, text]) => [rel, rel.endsWith('.json') ? JSON.parse(text) : text]),
+      );
+    const back = got[find('approve a split whose second half fails the gate: nothing was split')];
+    cases.push({
+      name: `LITERAL: a split whose second half fails leaves every file as it was — ${side}`,
+      kind: 'json',
+      expected: { said: 'The SKILL.md for cluster c-half-b did not pass the gate, so nothing was installed:', files: files(ops.filter((o) => o.op === 'put' && o.home === 'back').map((o) => `${o.rel}: ${o.text}`)) },
+      actual: { said: back.text.split('\n')[0], files: files(back.tree) },
+    });
+    cases.push({
+      name: `LITERAL: the ends of the split and tune walks — ${side}`,
+      kind: 'json',
+      expected: {
+        split: 'split skill wide-x into half-a and half-b.',
+        edited: `tuned-y was edited by hand, so its tuned description waits on you as a proposed change: ${COMMAND} list shows it`,
+        applied: 'improved skill kept-z to v2, its description tuned (widen)',
+        bad: ['c-half-b/SKILL.md is not UTF-8 text; nothing was installed', 'tune-tuned-y/SKILL.md is not UTF-8 text; nothing was applied', 'c-half-b/SKILL.md is not UTF-8 text; nothing was split'],
+        raised: [1, true, 2, true],
+        used: [], // a used hand-off file left behind would answer the next tune (J105-PT87)
+      },
+      actual: {
+        split: got[find('approve a split: a stored half and a staged half installed, the skill removed')].text.split('\n')[0],
+        edited: got[find('approve the tune of a skill edited by hand: a proposed change')].text,
+        applied: got[find('approve the tune through a sampler: applied')].text,
+        bad: ['c-half-b', 'tuned-y', 'wide-x'].map((t) => got[find(`approve ${t}, its staged file not UTF-8`)].text.split('/skill-handoff/')[1]),
+        raised: ['tuned-y', 'wide-x'].map((t) => got[find(`approve ${t} with a sampler that raises`)]).flatMap((r) => [r.calls.length, r.text.includes('so you draft it')]),
+        used: got[find('approve the tune of a skill edited by hand: a proposed change')].tree.filter((l) => l.includes('skill-handoff/tune-')),
+      },
+    });
   }
 
   // ------------------------------------------------------------------- Part 2: the wire
@@ -633,7 +769,7 @@ export async function run(ctx) {
       name: `LITERAL: wire status line 3 and the drafter, without and with sampling — ${who}`,
       kind: 'json',
       expected: {
-        line3: 'serving 16 tools, 3 prompts, 2 resource templates',
+        line3: 'serving 22 tools, 3 prompts, 2 resource templates',
         plain: 'skills: off; mined 2026-10-27T12:00:00.000Z in 0 ms; 1 pending, 0 of 5 auto-installed live, 0 promoted; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)',
         // #301: the sampled approve installs AND promotes, so one skill is promoted.
         sampled: 'skills: off; mined 2026-10-27T12:00:00.000Z in 0 ms; 0 pending, 0 of 5 auto-installed live, 1 promoted; drafter sampling; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)',

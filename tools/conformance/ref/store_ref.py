@@ -38,6 +38,8 @@ survive byte-exactly travels as base64.
      "resolves": [...]}
       -> {"str": [...], "parents": [...], "parent": [...], "name": [...], "absolute": [...],
           "expanduser": [...], "joined": [...], "suffixed": [...], "resolved": [...]}
+    {"op": "ospaths",  "paths": [...], "names": [[byte, ...]]}
+      -> {"sent": [hex], "text": [str]}   (J103-K2: `os.fsencode` / `os.fsdecode`, POSIX)
     {"op": "winerror", "numbers": [int, ...]}     -> {"messages": {n: text}}  (Windows only)
     {"op": "index_ceiling", "budgets": [int, ...], "sizes": [[int, ...], ...]}
       -> {"percent": int, "ceiling": [int], "degraded": [[bool]]}
@@ -296,6 +298,14 @@ def main() -> None:
             except UnicodeDecodeError as e:
                 decoded.append({"ok": False, "message": str(e)})
         out = {"decoded": decoded}
+    elif op == "ospaths":
+        # The bytes the generated runtime hands the OS for each path, and the string it gives a name.
+        from bantamkit._generated._crabpot_adapters import _os_text
+
+        out = {
+            "sent": [os.fsencode(_os_text(p)).hex() for p in request["paths"]],
+            "text": [os.fsdecode(bytes(n)) for n in request["names"]],
+        }
     elif op == "oserror":
         # `str(OSError)` and pathlib's symlink-loop `RuntimeError`, both of which use `%r`
         # for the path. Real syscalls on real paths, because the point is the path a failing

@@ -19,11 +19,14 @@ import {
   matchesMd,
   pyExists,
   pyIsDir,
+  pyHome,
   pyIsFile,
   pyJoin,
+  pyName,
   pyParent,
   pyParents,
   pyReadText,
+  pyRealpath,
   pyRepr,
   pyResolve,
   pyScandirNames,
@@ -35,8 +38,9 @@ import {
   pyOSErrorStrerror,
   pyOSErrorText,
 } from './pyfs.js';
+import { isInside } from './atomicwrite.js';
 import { pyStrip } from './factfile.js';
-import { MemoryValidationError } from './store.js';
+import { MemoryValidationError, refusedByStore } from './store.js';
 
 /** `Path(".bantamkit") / "memory"`, kept as its components so `pyJoin` builds it. */
 export const PROJECT_STORE: readonly string[] = ['.bantamkit', 'memory'];
@@ -159,7 +163,7 @@ function countIntoBinding(
     count = countFacts(path);
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
-    throw new MemoryValidationError(
+    throw refusedByStore(
       `memory store is unreadable: ${pyJoin(path, 'facts')}: ${pyOSErrorStrerror(e)}; a store that ` +
         'could not be listed is not a store with nothing in it, and answering ' +
         "'empty' here is the conflation this binding exists to end",
@@ -192,7 +196,7 @@ function pinnedStore(): string | null {
   if (raw === undefined || pyStrip(raw) === '') return null;
   const pin = pyExpanduser(raw);
   if (!pyIsAbsolute(pin)) {
-    throw new MemoryValidationError(
+    throw refusedByStore(
       `pinned memory store must be an absolute path, got ${pyRepr(raw)} ` +
         `(${MEMORY_DIR_ENV}=${raw}); a relative pin is resolved against a cwd ` +
         'the MCP host chose, which is what the pin exists to override',
@@ -203,13 +207,13 @@ function pinnedStore(): string | null {
     isDir = pyStatIsDir(pin);
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
-    throw new MemoryValidationError(
+    throw refusedByStore(
       `pinned memory store is unreachable: ${pin}: ${pyOSErrorStrerror(e)} ` +
         `(${MEMORY_DIR_ENV}=${raw}); nothing was created`,
     );
   }
   if (!isDir) {
-    throw new MemoryValidationError(
+    throw refusedByStore(
       `pinned memory store is not a directory: ${pin} (${MEMORY_DIR_ENV}=${raw})`,
     );
   }
@@ -231,7 +235,7 @@ function walkToStore(base: string): string {
 
 // ------------------------------------------------------------------------------- grants
 
-/** The mapping arm of grantconfig.ts's `ConfigDocument`, declared here for ts2py (J89-5b). */
+/** The mapping arm of grantconfig.ts's `ConfigDocument`, declared here for crabpot (J89-5b). */
 interface ConfigMapping {
   kind: 'mapping';
   entries: Map<string, ConfigValue>;
@@ -249,7 +253,7 @@ export function loadGrants(projectStore: string): string[] {
   const configPath = pyJoin(pyParent(projectStore), CONFIG_NAME);
   if (!pyExists(configPath)) return [];
   if (!pyIsFile(configPath)) {
-    throw new MemoryValidationError(`invalid memory config ${configPath}: not a file`);
+    throw refusedByStore(`invalid memory config ${configPath}: not a file`);
   }
   let data: ConfigDocument;
   let text: string;
@@ -259,7 +263,7 @@ export function loadGrants(projectStore: string): string[] {
     // `pyReadText` raises a `PyOSError` (CPython's `str(e)` is `pyOSErrorText`, J89-4b) or a
     // `PyUnicodeDecodeError` (its message is CPython's).
     const why = e instanceof PyOSError ? pyOSErrorText(e) : e instanceof Error ? e.message : String(e);
-    throw new MemoryValidationError(`invalid memory config ${configPath}: ${why}`);
+    throw refusedByStore(`invalid memory config ${configPath}: ${why}`);
   }
   // job65/#158: a tab where a YAML token would start is refused BEFORE the reader runs, in
   // the sentence `load_grants` gives for PyYAML's own refusal of the same byte. The reader
@@ -267,7 +271,7 @@ export function loadGrants(projectStore: string): string[] {
   // and refused at startup by the reference: one config, two verdicts.
   const tab = firstTokenTab(text);
   if (tab !== null) {
-    throw new MemoryValidationError(`invalid memory config ${configPath}: ${tabSentence(tab[0], tab[1])}`);
+    throw refusedByStore(`invalid memory config ${configPath}: ${tabSentence(tab[0], tab[1])}`);
   }
   try {
     data = parseConfigDocument(text);
@@ -275,16 +279,16 @@ export function loadGrants(projectStore: string): string[] {
     // `except (yaml.YAMLError, OSError, UnicodeDecodeError)`. `pyReadText` raises the last
     // two with CPython's own text; the first is where this port's reason differs — see the
     // ruling on `parseConfigDocument` (grantconfig.ts).
-    throw new MemoryValidationError(
+    throw refusedByStore(
       `invalid memory config ${configPath}: ${e instanceof Error ? e.message : String(e)}`,
     );
   }
   if (data.kind === 'null') return [];
   if (data.kind !== 'mapping') {
-    throw new MemoryValidationError(`invalid memory config ${configPath}: expected a mapping`);
+    throw refusedByStore(`invalid memory config ${configPath}: expected a mapping`);
   }
   // J89-5b: read through a binding of the local `ConfigMapping`, whose declared type makes
-  // `entries` a data field for ts2py (J87-12) rather than `Map.prototype.entries`.
+  // `entries` a data field for crabpot (J87-12) rather than `Map.prototype.entries`.
   const mapping: ConfigMapping = data;
   const raw = mapping.entries.get('extra_stores') ?? { kind: 'seq', items: [] };
   // J89-5d's ruling (a crash is a bug), written once here since J103-B2: a string holding NUL
@@ -295,7 +299,7 @@ export function loadGrants(projectStore: string): string[] {
     !raw.items.every((item) => item.kind === 'str') ||
     raw.items.some((item) => item.value.includes('\0'))
   ) {
-    throw new MemoryValidationError(
+    throw refusedByStore(
       `invalid memory config ${configPath}: extra_stores must be a list of paths`,
     );
   }
@@ -306,11 +310,39 @@ export function loadGrants(projectStore: string): string[] {
       // job65/#184: a path that EXISTS but is not a directory is its own sentence; a regular
       // file used to be called nonexistent. `pyExists` raises for EACCES exactly as `pyIsDir`.
       const shape = pyExists(resolved) ? 'is not a directory' : 'does not exist';
-      throw new MemoryValidationError(`granted store ${shape}: ${resolved} (from ${configPath})`);
+      throw refusedByStore(`granted store ${shape}: ${resolved} (from ${configPath})`);
     }
     grants.push(resolved);
   }
   return grants;
+}
+
+/**
+ * The ones of `grants`, `loadGrants(projectStore)`'s answer, that are not layered: a store outside the
+ * project that the user has not listed too. A project's config may come with the project, so it grants
+ * what is inside the project; another project's store needs the user's own word, which is the same
+ * `extra_stores` key in the config beside the profile store, `~/.bantamkit/config.yaml`.
+ */
+export function heldGrants(projectStore: string, grants: readonly string[]): string[] {
+  const beside = pyParent(projectStore);
+  const project = pyName(beside) === '.bantamkit' ? pyParent(beside) : beside;
+  const outside = grants.filter((grant) => !isInside(grant, project));
+  if (outside.length === 0) return [];
+  const users = pyJoin(pyHome(), ...PROJECT_STORE);
+  if (pyRealpath(pyParent(users)) === pyRealpath(beside)) return [];
+  // A config of the user's that cannot be read lists nothing; the notice names why.
+  const listed = grantsRefusal(users) === null ? loadGrants(users) : [];
+  return outside.filter((grant) => !listed.includes(grant));
+}
+
+/** What `bantamkit_status` says of `held`, `heldGrants`' answer. */
+function grantsHeldNotice(held: readonly string[]): string {
+  const users = pyJoin(pyHome(), '.bantamkit', CONFIG_NAME);
+  const refusal = grantsRefusal(pyJoin(pyHome(), ...PROJECT_STORE));
+  return (
+    `this project's memory config lists ${held.length === 1 ? 'a store' : 'stores'} outside the project, not read ` +
+    `until you list ${held.length === 1 ? 'it' : 'them'} under extra_stores in ${users} too: ${held.join(', ')}${refusal === null ? '' : `; now that file is refused: ${refusal}`}`
+  );
 }
 
 /**
@@ -355,7 +387,9 @@ export function grantsRefusedNotice(refusal: string): string {
 export function grantsCondition(projectStore: string | null): { key: string; sentence: string } | null {
   if (projectStore === null) return null;
   const refusal = grantsRefusal(projectStore);
-  return refusal === null ? null : { key: 'memory-grants-refused', sentence: grantsRefusedNotice(refusal) };
+  if (refusal !== null) return { key: 'memory-grants-refused', sentence: grantsRefusedNotice(refusal) };
+  const held = heldGrants(projectStore, loadGrants(projectStore));
+  return held.length === 0 ? null : { key: 'memory-grants-held', sentence: grantsHeldNotice(held) };
 }
 
 // ------------------------------------------------------------------------- the config

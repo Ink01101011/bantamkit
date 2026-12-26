@@ -26,10 +26,27 @@
   },
   "node": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 1 attempts: <the OS words>"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
-   "requests": []
+   "requests": [
+    {
+     "viaProxy": true,
+     "method": "POST",
+     "path": "/ok/<k>/chat/completions",
+     "authorization": "Bearer none",
+     "contentType": "application/json",
+     "contentLength": "56",
+     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
+    }
+   ]
   }
  },
  "llm-client::HTTP_PROXY names a proxy, the base a closed port": {
@@ -59,10 +76,27 @@
   },
   "node": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 1 attempts: <the OS words>"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
-   "requests": []
+   "requests": [
+    {
+     "viaProxy": true,
+     "method": "POST",
+     "path": "/ok/<k>/chat/completions",
+     "authorization": "Bearer none",
+     "contentType": "application/json",
+     "contentLength": "56",
+     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
+    }
+   ]
   }
  },
  "llm-client::HTTP_PROXY with NODE_USE_ENV_PROXY=1 names a proxy, the base a closed port": {
@@ -92,24 +126,41 @@
   },
   "node": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 1 attempts: <the OS words>"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
-   "requests": []
+   "requests": [
+    {
+     "viaProxy": true,
+     "method": "POST",
+     "path": "/ok/<k>/chat/completions",
+     "authorization": "Bearer none",
+     "contentType": "application/json",
+     "contentLength": "56",
+     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
+    }
+   ]
   }
  },
  "llm-client::HTTP_PROXY with NO_PROXY naming the host names a proxy, the base a closed port": {
   "py": {
    "answer": {
     "threw": "TransportError",
-    "message": "chat failed after 1 attempts: <the OS words>"
+    "message": "chat failed after 1 attempts: connection refused"
    },
    "requests": []
   },
   "node": {
    "answer": {
     "threw": "TransportError",
-    "message": "chat failed after 1 attempts: <the OS words>"
+    "message": "chat failed after 1 attempts: connection refused"
    },
    "requests": []
   }
@@ -355,7 +406,7 @@
     {
      "viaProxy": false,
      "method": "POST",
-     "path": "/ok/<k>/x/chat/completions",
+     "path": "/ok/<k>\\x/chat/completions",
      "authorization": "Bearer none",
      "contentType": "application/json",
      "contentLength": "56",
@@ -467,48 +518,31 @@
  "llm-client::a base URL led by a space": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Request URL is missing an 'http://' or 'https://' protocol."
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "ok": {
-     "role": "assistant",
-     "content": "drafted",
-     "promptTokens": 12,
-     "completionTokens": 3,
-     "finishReason": "stop",
-     "verdict": "UNCHECKED",
-     "memo": false
-    }
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
-   "requests": [
-    {
-     "viaProxy": false,
-     "method": "POST",
-     "path": "/ok/<k>/chat/completions",
-     "authorization": "Bearer none",
-     "contentType": "application/json",
-     "contentLength": "56",
-     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
-    }
-   ]
+   "requests": []
   }
  },
  "llm-client::a base URL whose host reads as a scheme": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Request URL is missing an 'http://' or 'https://' protocol."
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "threw": "TypeError",
-    "message": "Protocol \"localhost:\" not supported. Expected \"http:\""
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   }
@@ -616,15 +650,15 @@
  "llm-client::a base URL with no scheme": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Request URL is missing an 'http://' or 'https://' protocol."
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "threw": "TypeError",
-    "message": "Invalid URL"
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   }
@@ -839,8 +873,8 @@
     "ok": {
      "role": "assistant",
      "content": "x",
-     "promptTokens": "big-number:1.1805916207174113e+21",
-     "completionTokens": "big-number:18446744073709552000",
+     "promptTokens": "bigint:1180591620717411303424",
+     "completionTokens": "bigint:18446744073709551617",
      "finishReason": null,
      "verdict": "UNCHECKED",
      "memo": false
@@ -1274,9 +1308,9 @@
   "node": {
    "answer": {
     "threw": "APIError",
-    "message": "API error 404: 'caf�'",
+    "message": "API error 404: 'café'",
     "status": 404,
-    "body": "caf�"
+    "body": "café"
    },
    "requests": [
     {
@@ -1314,9 +1348,9 @@
   "node": {
    "answer": {
     "threw": "APIError",
-    "message": "API error 404: 'n\\x00f\\x00'",
+    "message": "API error 404: 'nf'",
     "status": 404,
-    "body": "n\u0000f\u0000"
+    "body": "nf"
    },
    "requests": [
     {
@@ -1442,7 +1476,7 @@
   "node": {
    "answer": {
     "threw": "TransportError",
-    "message": "chat failed after 3 attempts: server error 500: caf�"
+    "message": "chat failed after 3 attempts: server error 500: café"
    },
    "requests": [
     {
@@ -1588,8 +1622,15 @@
   },
   "node": {
    "answer": {
-    "threw": "JSONDecodeError",
-    "message": "Expecting value: line 1 column 1 (char 0)"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
    "requests": [
     {
@@ -1624,15 +1665,8 @@
   },
   "node": {
    "answer": {
-    "ok": {
-     "role": "assistant",
-     "content": "caf�",
-     "promptTokens": 0,
-     "completionTokens": 0,
-     "finishReason": null,
-     "verdict": "UNREPORTED",
-     "memo": false
-    }
+    "threw": "UnicodeDecodeError",
+    "message": "'utf-8' codec can't decode byte 0xe9 in position 38: invalid continuation byte"
    },
    "requests": [
     {
@@ -1753,15 +1787,8 @@
   },
   "node": {
    "answer": {
-    "ok": {
-     "role": "assistant",
-     "content": "caf�",
-     "promptTokens": 0,
-     "completionTokens": 0,
-     "finishReason": null,
-     "verdict": "UNREPORTED",
-     "memo": false
-    }
+    "threw": "UnicodeDecodeError",
+    "message": "'utf-8' codec can't decode byte 0xe9 in position 38: invalid continuation byte"
    },
    "requests": [
     {
@@ -1929,8 +1956,15 @@
   },
   "node": {
    "answer": {
-    "threw": "JSONDecodeError",
-    "message": "Expecting value: line 1 column 1 (char 0)"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
    "requests": [
     {
@@ -1972,8 +2006,15 @@
   },
   "node": {
    "answer": {
-    "threw": "JSONDecodeError",
-    "message": "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
    "requests": [
     {
@@ -2015,8 +2056,15 @@
   },
   "node": {
    "answer": {
-    "threw": "JSONDecodeError",
-    "message": "Expecting value: line 1 column 1 (char 0)"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
    "requests": [
     {
@@ -2223,7 +2271,7 @@
      "viaProxy": false,
      "method": "POST",
      "path": "/ok/<k>/chat/completions",
-     "authorization": "Bearer none",
+     "authorization": "Basic dTo=",
      "contentType": "application/json",
      "contentLength": "56",
      "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
@@ -2273,7 +2321,7 @@
      "viaProxy": false,
      "method": "POST",
      "path": "/ok/<k>/chat/completions",
-     "authorization": "Bearer none",
+     "authorization": "Basic dTpwQHNz",
      "contentType": "application/json",
      "contentLength": "56",
      "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
@@ -2285,47 +2333,30 @@
   "py": {
    "answer": {
     "threw": "TransportError",
-    "message": "chat failed after 3 attempts: <the library or OS words>"
+    "message": "chat failed after 3 attempts: timed out"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "ok": {
-     "role": "assistant",
-     "content": "drafted",
-     "promptTokens": 12,
-     "completionTokens": 3,
-     "finishReason": "stop",
-     "verdict": "UNCHECKED",
-     "memo": false
-    }
+    "threw": "TransportError",
+    "message": "chat failed after 3 attempts: timed out"
    },
-   "requests": [
-    {
-     "viaProxy": false,
-     "method": "POST",
-     "path": "/ok/<k>/chat/completions",
-     "authorization": "Bearer none",
-     "contentType": "application/json",
-     "contentLength": "56",
-     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
-    }
-   ]
+   "requests": []
   }
  },
  "llm-client::an empty base URL": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Request URL is missing an 'http://' or 'https://' protocol."
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "threw": "TypeError",
-    "message": "Invalid URL"
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   }
@@ -2449,15 +2480,15 @@
  "llm-client::an ftp base URL": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Request URL has an unsupported protocol 'ftp://'."
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "threw": "TypeError",
-    "message": "Protocol \"ftp:\" not supported. Expected \"http:\""
+    "threw": "BantamError",
+    "message": "the model endpoint URL must start with http:// or https://"
    },
    "requests": []
   }
@@ -2539,10 +2570,27 @@
   },
   "node": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 1 attempts: <the OS words>"
+    "ok": {
+     "role": "assistant",
+     "content": "drafted",
+     "promptTokens": 12,
+     "completionTokens": 3,
+     "finishReason": "stop",
+     "verdict": "UNCHECKED",
+     "memo": false
+    }
    },
-   "requests": []
+   "requests": [
+    {
+     "viaProxy": true,
+     "method": "POST",
+     "path": "/ok/<k>/chat/completions",
+     "authorization": "Bearer none",
+     "contentType": "application/json",
+     "contentLength": "56",
+     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
+    }
+   ]
   }
  },
  "llm-client::no messages": {
@@ -2611,18 +2659,15 @@
    "requests": [
     {
      "names": [
-      "accept",
-      "accept-encoding",
       "authorization",
       "connection",
       "content-length",
       "content-type",
-      "host",
-      "user-agent"
+      "host"
      ],
      "connection": "keep-alive",
-     "acceptEncoding": "gzip, deflate",
-     "userAgent": "python-httpx/<v>"
+     "acceptEncoding": null,
+     "userAgent": null
     }
    ]
   },
@@ -2647,24 +2692,10 @@
       "content-type",
       "host"
      ],
-     "connection": "close",
+     "connection": "keep-alive",
      "acceptEncoding": null,
      "userAgent": null
     }
-   ]
-  }
- },
- "validate::CANDIDATE_DIMENSIONS": {
-  "py": {
-   "ok": [
-    "tokens",
-    "wallclock_ms"
-   ]
-  },
-  "node": {
-   "ok": [
-    "tokens",
-    "wallclock_ms"
    ]
   }
  },
@@ -4228,94 +4259,6 @@
   },
   "node": {
    "ok": "[1]"
-  }
- },
- "validate::full_sha/\"\"": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"": {
-  "py": {
-   "ok": true
-  },
-  "node": {
-   "ok": true
-  }
- },
- "validate::full_sha/\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n\"": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
-  "py": {
-   "ok": true
-  },
-  "node": {
-   "ok": true
-  }
- },
- "validate::full_sha/\"gggggggggggggggggggggggggggggggggggggggg\"": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/\"٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠\"": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/40": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
-  }
- },
- "validate::full_sha/null": {
-  "py": {
-   "ok": false
-  },
-  "node": {
-   "ok": false
   }
  },
  "validate::json_answer_retry": {
@@ -8042,394 +7985,6 @@
    "message": "unsupported operand type(s) for +: 'bool' and 'dict'"
   }
  },
- "validate::rank/-0 ties 0": {
-  "py": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "0",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "-0",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "0",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "-0",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/a list entry": {
-  "py": {
-   "threw": "TypeError",
-   "message": "list indices must be integers or slices, not str"
-  },
-  "node": {
-   "threw": "TypeError",
-   "message": "list indices must be integers or slices, not str"
-  }
- },
- "validate::rank/a null entry": {
-  "py": {
-   "threw": "TypeError",
-   "message": "'NoneType' object is not subscriptable"
-  },
-  "node": {
-   "threw": "TypeError",
-   "message": "'NoneType' object is not subscriptable"
-  }
- },
- "validate::rank/a numeric id": {
-  "py": {
-   "ok": [
-    {
-     "id": 1,
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": 2,
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": 1,
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": 2,
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/a numeric score": {
-  "py": {
-   "ok": [
-    {
-     "id": "a",
-     "score": 2,
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": 1,
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "a",
-     "score": 2,
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": 1,
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/a str id tied with an int id": {
-  "py": {
-   "threw": "TypeError",
-   "message": "'<' not supported between instances of 'int' and 'str'"
-  },
-  "node": {
-   "threw": "TypeError",
-   "message": "'<' not supported between instances of 'int' and 'str'"
-  }
- },
- "validate::rank/an empty list": {
-  "py": {
-   "ok": []
-  },
-  "node": {
-   "ok": []
-  }
- },
- "validate::rank/an entry without id": {
-  "py": {
-   "threw": "KeyError",
-   "message": "'id'"
-  },
-  "node": {
-   "threw": "KeyError",
-   "message": "'id'"
-  }
- },
- "validate::rank/an entry without score": {
-  "py": {
-   "threw": "KeyError",
-   "message": "'score'"
-  },
-  "node": {
-   "threw": "KeyError",
-   "message": "'score'"
-  }
- },
- "validate::rank/an infinite score": {
-  "py": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "1e400",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "c",
-     "score": "0",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "-1e400",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "1e400",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "c",
-     "score": "0",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "-1e400",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/an unknown direction minimizes": {
-  "py": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "2",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "2",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/an unparseable score counts 0": {
-  "py": {
-   "ok": [
-    {
-     "id": "b",
-     "score": "-1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "a",
-     "score": "x",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "c",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "b",
-     "score": "-1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "a",
-     "score": "x",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "c",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/maximize": {
-  "py": {
-   "ok": [
-    {
-     "id": "c",
-     "score": "3",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "2",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "c",
-     "score": "3",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "2",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/minimize": {
-  "py": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "2",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "c",
-     "score": "3",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "b",
-     "score": "2",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "c",
-     "score": "3",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
- "validate::rank/ties fall to the id by code point": {
-  "py": {
-   "ok": [
-    {
-     "id": "B",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "￿",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "😀",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  },
-  "node": {
-   "ok": [
-    {
-     "id": "B",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "a",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "￿",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "😀",
-     "score": "1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   ]
-  }
- },
  "validate::schema_error/1e400": {
   "py": {
    "ok": "JSON does not match schema at 'root': [inf, -inf, -0.0, 100000.0] is not of type 'object'"
@@ -8724,392 +8279,6 @@
   },
   "node": {
    "ok": "\nReturn ONLY a JSON object matching the schema."
-  }
- },
- "validate::score_value/\" 1\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"+1\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"-0\"": {
-  "py": {
-   "ok": "negzero"
-  },
-  "node": {
-   "ok": "negzero"
-  }
- },
- "validate::score_value/\"-1.5e3\"": {
-  "py": {
-   "ok": -1500
-  },
-  "node": {
-   "ok": -1500
-  }
- },
- "validate::score_value/\"-1e400\"": {
-  "py": {
-   "ok": "nonfinite:-inf"
-  },
-  "node": {
-   "ok": "nonfinite:-inf"
-  }
- },
- "validate::score_value/\".5\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"0\"": {
-  "py": {
-   "ok": 0
-  },
-  "node": {
-   "ok": 0
-  }
- },
- "validate::score_value/\"0.1\"": {
-  "py": {
-   "ok": 0.1
-  },
-  "node": {
-   "ok": 0.1
-  }
- },
- "validate::score_value/\"00\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"01\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"0x10\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"1 \"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"1\"": {
-  "py": {
-   "ok": 1
-  },
-  "node": {
-   "ok": 1
-  }
- },
- "validate::score_value/\"1.5\"": {
-  "py": {
-   "ok": 1.5
-  },
-  "node": {
-   "ok": 1.5
-  }
- },
- "validate::score_value/\"1E5\"": {
-  "py": {
-   "ok": 100000
-  },
-  "node": {
-   "ok": 100000
-  }
- },
- "validate::score_value/\"1\\n\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"1_0\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"1e-400\"": {
-  "py": {
-   "ok": 0
-  },
-  "node": {
-   "ok": 0
-  }
- },
- "validate::score_value/\"1e400\"": {
-  "py": {
-   "ok": "nonfinite:inf"
-  },
-  "node": {
-   "ok": "nonfinite:inf"
-  }
- },
- "validate::score_value/\"5.\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"9007199254740993\"": {
-  "py": {
-   "ok": 9007199254740992
-  },
-  "node": {
-   "ok": 9007199254740992
-  }
- },
- "validate::score_value/\"Infinity\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"NaN\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"١\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/\"１\"": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/5": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/null": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::score_value/true": {
-  "py": {
-   "ok": null
-  },
-  "node": {
-   "ok": null
-  }
- },
- "validate::spent/a big float": {
-  "py": {
-   "ok": {
-    "tokens": "bigint:100000000000000000000",
-    "wallclock_ms": 5
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": "bigint:100000000000000000000",
-    "wallclock_ms": 5
-   }
-  }
- },
- "validate::spent/a missing figure": {
-  "py": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 0
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 0
-   }
-  }
- },
- "validate::spent/a negative zero": {
-  "py": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 5
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 5
-   }
-  }
- },
- "validate::spent/floats are truncated": {
-  "py": {
-   "ok": {
-    "tokens": 2,
-    "wallclock_ms": 0
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 2,
-    "wallclock_ms": 0
-   }
-  }
- },
- "validate::spent/negatives and strings count 0": {
-  "py": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 0
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 0
-   }
-  }
- },
- "validate::spent/no lines": {
-  "py": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 0
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 0,
-    "wallclock_ms": 0
-   }
-  }
- },
- "validate::spent/not lines": {
-  "py": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
-  }
- },
- "validate::spent/other units and events": {
-  "py": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
-  }
- },
- "validate::spent/two lines": {
-  "py": {
-   "ok": {
-    "tokens": 13,
-    "wallclock_ms": 10
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 13,
-    "wallclock_ms": 10
-   }
-  }
- },
- "validate::spent/uncommitted annuls the line above": {
-  "py": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
-  }
- },
- "validate::spent/uncommitted first": {
-  "py": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
-  },
-  "node": {
-   "ok": {
-    "tokens": 10,
-    "wallclock_ms": 5
-   }
   }
  },
  "validate::tool_argument_types/a number": {

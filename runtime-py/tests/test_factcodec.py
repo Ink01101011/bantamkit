@@ -2,7 +2,7 @@
 
 From #315 to 0.40.x the seam fell back to PyYAML where the codec refused; R5 dropped both
 fallbacks, so Python reads, refuses and writes exactly as the generated codec does (as Node does).
-The cross-runtime side is `node tools/conformance/run.mjs --suite ts2py-codec` (and `codec`,
+The cross-runtime side is `node tools/conformance/run.mjs --suite crabpot-codec` (and `codec`,
 `store`); this file holds the Python seam itself, including the values only a Python caller can
 put into a Fact (floats at the edges, aware datetimes, a shared list, a set), which the
 conformance fuzz cannot build, and a `!!set` value, refused as on Node (owner ruling Q4,
@@ -17,8 +17,8 @@ from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 import yaml
+from crabpot_runtime import _JsError
 
-from bantamkit._generated._ts2py_runtime import _JsError
 from bantamkit.memory import factcodec
 from bantamkit.memory.store import Fact, MemoryStore
 
@@ -228,6 +228,27 @@ def test_a_refusal_is_the_codecs_sentence(front, sentence):
     assert str(got.value) == sentence
 
 
+@pytest.mark.parametrize(("front", "sentence"), [
+    ("name: " + "n" * 32762 + "\n",
+     "the frontmatter has 32769 characters, and at most 32768 are read"),
+    ("k:\n" + "- " * 65 + "a\n", "a list or mapping more than 64 levels deep is not read"),
+    ("k:\n" + "- " * 5000 + "a\n", "a list or mapping more than 64 levels deep is not read"),
+])
+def test_a_frontmatter_over_a_limit_is_refused_with_the_limit(front, sentence):
+    with pytest.raises(_JsError) as got:
+        factcodec.load_frontmatter(front)
+    assert str(got.value) == sentence
+
+
+def test_a_frontmatter_at_the_limits_is_read():
+    name = "n" * 32761
+    assert factcodec.load_frontmatter(f"name: {name}\n") == {"name": name}
+    read = factcodec.load_frontmatter("k:\n" + "- " * 64 + "a\n")["k"]
+    for _ in range(64):
+        (read,) = read
+    assert read == "a"
+
+
 # ------------------------------------------------------------------ J86-5: the read cache
 
 
@@ -278,6 +299,7 @@ def test_only_the_generated_answers_are_kept_and_the_cache_is_bounded(monkeypatc
             factcodec.load_frontmatter(front)
     assert factcodec._READ == {}
     # A text longer than the bound is answered and not kept.
+    monkeypatch.setattr(factcodec, "_READ_LONGEST", 1000)
     long = "name: " + "x" * (factcodec._READ_LONGEST + 1) + "\n"
     assert factcodec.load_frontmatter(long) == yaml.safe_load(long)
     assert factcodec._READ == {}

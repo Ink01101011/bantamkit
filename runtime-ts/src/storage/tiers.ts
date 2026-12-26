@@ -14,7 +14,7 @@
  * `touch/*`) summing its files, because a long-lived home holds thousands of usage ledgers and
  * one line each buried the report. `bantamkit_status` with `detail: true` lists every ledger.
  */
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { nativeMemoryDir } from '../hooknative.js';

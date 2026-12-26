@@ -31,8 +31,9 @@ keywords = [
     "token-usage",
     "llm",
 ]
-# Python versions are the CI matrix in .github/workflows/ci.yml. No License classifier:
-# PEP 639 forbids one beside the `license` expression below.
+# Python versions are those a release builds a compiled wheel for and then installs and runs it on
+# (tools/release/build-wheels.sh `PYTHONS`, smoke-wheel.sh); CI runs the suite on 3.11 and 3.12.
+# No License classifier: PEP 639 forbids one beside the `license` expression below.
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -40,6 +41,8 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -74,8 +77,19 @@ license = "MIT"
 # that its text travel with them; `THIRD_PARTY_NOTICES.txt` names both and carries CPython
 # 3.12.13's own `LICENSE.txt` unchanged. Additive only: the expression above still says MIT
 # (whether it should read `MIT AND PSF-2.0` is the owner's call, not this line's).
+# #375: the same file ends with the MIT texts of ex-workflow, ex-flow and exsorted, from which
+# `_generated/`'s sub-folders are compiled.
 license-files = ["THIRD_PARTY_NOTICES.txt"]
-dependencies = ["httpx>=0.27", "jsonschema>=4.21", "pyyaml>=6.0"]
+# J105-S27 (#375): `crabpot-runtime` is what the modules in `_generated/` call for JavaScript's
+# semantics. Exact, not a range: each of them checks its version and declared hash (`RUNTIME_SHA256`,
+# not the installed bytes) at import. The version is `tools/crabpot/pin.json`'s;
+# `tests/test_crabpot_fresh.py` holds the two together.
+dependencies = [
+    "crabpot-runtime==1.0.0",
+    "httpx>=0.27",
+    "jsonschema>=4.21",
+    "pyyaml>=6.0",
+]
 
 [project.optional-dependencies]
 # RB-P85: `hatchling` is the build backend, and the packaging bar
@@ -88,13 +102,13 @@ dependencies = ["httpx>=0.27", "jsonschema>=4.21", "pyyaml>=6.0"]
 # release hit the same refusal and fixed it by hand. Added 2026-09-21, J62-15.
 dev = ["pytest>=8.0", "ruff>=0.4", "hatchling>=1.24", "build>=1.0"]
 # Bounds measured, not guessed (#268). The floor is 2.3.0, the wheel `pip-audit` reports
-# clean; it also has `UnexpectedToolError` (absent in 2.0.x), which `mcpserver._Tool` imports.
+# clean.
 # The cap protects the private names `mcpstdio.serve_stdio` reaches: `_claim_fd`,
 # `_open_stdin_diversion` and `_UnownedTextWrapper` in `mcp/server/stdio.py`, and
 # `MCPServer._lowlevel_server`; all four are unchanged in 2.3.0. From 2.1 the SDK drops the
-# `: <exc>` suffix from a tool crash; `mcpserver._Tool.run` re-attaches it, so the text is
-# still the one runtime-ts/src/mcp/server.ts mirrors. Raise the cap only after rerunning
-# `--suite wire` and `--suite workplan` against the new wheel.
+# `: <exc>` suffix from a tool crash; `mcpserver` answers its tools itself (`_answer_tool`) and
+# writes it, so the text is still the one runtime-ts/src/mcp/server.ts mirrors. Raise the cap only
+# after rerunning `--suite wire` and `--suite workplan` against the new wheel.
 mcp = ["mcp>=2.3,<2.4"]
 
 [project.scripts]
@@ -115,6 +129,12 @@ path = "src/bantamkit/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bantamkit"]
+
+# The sdist is what the wheels are built from, not a copy of the test bench (#317): the tests need
+# the rest of the repository, and were 1.1 MB of its 2.7 MB.
+[tool.hatch.build.targets.sdist]
+# A tree compiled in place (the compiled gate) holds extension modules of one machine: never in an sdist.
+exclude = ["/tests", "*.so", "*.pyd"]
 
 # RB-P85. The asset pack sits at the REPOSITORY root, outside this project's root, so
 # it cannot be named by a static path that survives packing: `"../assets"` here built a
@@ -247,7 +267,8 @@ select = ["E", "F", "W", "I", "UP", "B"]
 [tool.ruff.lint.per-file-ignores]
 "src/bantamkit/__init__.py" = ["F401"]  # package re-exports
 "src/bantamkit/memory/__init__.py" = ["F401"]  # package re-exports
-# Written by tools/ts2py, never by hand (#315): a multi-module compile imports every name a module
+# Written by crabpot (tools/crabpot/regen.py), never by hand (#315): a multi-module compile imports every name a module
 # might use, in the order the compiler meets them. Freshness is gated byte for byte instead.
 # J93-3: and `!xs.includes(s)` on the list fast path is `not s in xs`, the same test as `s not in xs`.
-"src/bantamkit/_generated/*.py" = ["I001", "F401", "E713"]
+# J105-S27: E501 for the adapters, whose refusals say `crabpot: `, two characters more than before.
+"src/bantamkit/_generated/*.py" = ["I001", "F401", "E713", "E501"]

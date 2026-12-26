@@ -2,10 +2,10 @@
 
 **Generated, not hand-written (#316 G3 U4, J89-6).** Every rule is
 `bantamkit/_generated/component.py`, compiled from `runtime-ts/src/memory/component.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so the two
+crabpot (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so the two
 runtimes run one source and every sentence an agent reads off its memory is spelled once. The
 modules component.ts calls that are not compiled yet are the hand-written ones, reached through
-adapter rows (`tools/ts2py-bantamkit/ts2py.toml`): the touch modules (`touch.context`'s via
+adapter rows (`tools/crabpot-bantamkit/crabpot.toml`): the touch modules (`touch.context`'s via
 admission, `recall_file`'s repository half), `assets.load_skill` and `str.lower()`. The skill
 layer was one until #316 G6 (J94-6) compiled `memory/skills.ts` in the same call: the generated
 component builds and fires the generated `SkillStore` itself, `replynative.frame` its one row.
@@ -21,10 +21,9 @@ crossing (`docs/porting.md`, *The component's shim*):
   Python caller holds (the generated component holds their cores).
 - `_layers` is a list a caller may append to, as before: the layer it is handed is bound into the
   generated component's own list.
-- `setup()` and `batch()` stay Python-only and hand-written here (J89-6 ruling 1): their only
-  consumer is `agent.py`, a Python-only library, and component.ts deliberately omits them. `batch()`
-  is built on the stores' `snapshot()`, which pins the cores the generated component reads.
-- `RECALL_MIN_SCORE_RATIO` and `_profile_store`, which the eval harness and a test rebind on this
+- `setup()` hands the generated one a small agent object and this surface's bound methods;
+  `batch()` stays a context manager over the generated `enterBatch` / `leaveBatch`.
+- `RECALL_MIN_SCORE_RATIO`, which the eval harness rebinds, and `_profile_store`, a test, on this
   module, are forwarded to the generated module, as `retrieval`'s weights are.
 """
 
@@ -34,17 +33,18 @@ import functools
 import sys
 import types
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
+from crabpot_runtime import _JsObject, _JsTypeError
+
 from bantamkit._generated import component as _g
 from bantamkit._generated import native as _gnative
 from bantamkit._generated import skills as _gskills
-from bantamkit._generated._ts2py_runtime import _JsTypeError
 from bantamkit.agent import Agent, ToolDef
-from bantamkit.assets import load_skill, load_tool
+from bantamkit.assets import load_tool
 from bantamkit.memory import queries as _queries
 from bantamkit.memory import usage as _usage
 from bantamkit.memory.dream import DreamResult
@@ -54,7 +54,6 @@ from bantamkit.memory.native import NativeStore
 from bantamkit.memory.skills import SkillStore
 from bantamkit.memory.store import (
     DEFAULT_INDEX_BUDGET,
-    MIN_RATIO_RANGE,  # noqa: F401 -- importable from here, as before
     RECALL_MIN_SCORE_RATIO,
     Fact,
     MemoryStore,
@@ -64,17 +63,32 @@ from bantamkit.memory.store import (
 )
 from bantamkit.memory.usage import UsageLedger
 
-# The generated component builds its layers through these names: the store shim's core (so every
-# layer is one a Python caller can be handed back), and a usage ledger configured as the usage
-# shim configures one (its fold and rotate thresholds read at call time).
-_g.MemoryStore = _Core
+__all__ = [
+    "CompactOutcome",
+    "DreamOutcome",
+    "Memory",
+    "RecallOutcome",
+    "SaveOutcome",
+    "normalize_name",
+]
 
 
 def _ledger(home: Any, root: Any, *_: Any) -> Any:
     return _usage.UsageLedger(home, root)._now()
 
 
-_g.UsageLedger = _ledger
+def _factories() -> dict[str, Any]:
+    """What the generated component builds a `Memory`'s layers with (`MemoryOptions.factories`):
+    the store shim's core (so every layer is one a Python caller can be handed back), a usage
+    ledger configured as the usage shim configures one (its fold and rotate thresholds read at
+    call time), and `_profile_store` as this module holds it at each call."""
+    return {
+        # A function, not the class: the generated code calls it without `new`.
+        "makeStore": lambda root, options, *_: _Core(root, options),
+        "makeLedger": _ledger,
+        "profileStore": lambda *_: str(_profile_store()),
+    }
+
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -260,6 +274,26 @@ def _list_or_none(values: Any) -> Any:
     return None if values is None else list(values)
 
 
+class _Host(_JsObject):
+    """An `Agent` as component.ts's `AgentHost`: a tool's definition is loaded on this side."""
+
+    _js_name = "AgentHost"
+    _js_own = frozenset({"registerTool", "addBatchScope", "addSystem"})
+    _js_own_methods = _js_own
+
+    def __init__(self, agent: Agent) -> None:
+        object.__setattr__(self, "_bk_agent", agent)
+
+    def registerTool(self, name: str, handler: Any, *_: Any) -> None:  # noqa: N802 -- TypeScript names
+        self._bk_agent.register_tool(ToolDef(tool=load_tool(name), handler=handler))
+
+    def addBatchScope(self, scope: Any, *_: Any) -> None:  # noqa: N802
+        self._bk_agent.add_batch_scope(scope)
+
+    def addSystem(self, text: str, *_: Any) -> None:  # noqa: N802
+        self._bk_agent.add_system(text)
+
+
 class _Layers(list):  # type: ignore[type-arg]
     """`Memory._layers`: `(label, store, writable)` per layer, the reference's list. A caller that
     appends or inserts a layer (the eval harness, the dream and queries tests) binds it into the
@@ -301,10 +335,6 @@ def _profile_store() -> Path:
     return Path(_g.profile_store())
 
 
-_PROFILE_STORE = _profile_store
-_GENERATED_PROFILE_STORE = _g.profile_store
-
-
 @_bare
 def _same_directory(a: Path, b: Path) -> bool:
     """Whether two paths name ONE directory, symlinks and `/var` vs `/private/var` included."""
@@ -329,7 +359,9 @@ class Memory:
         binding: StoreBinding | None = None,
     ):
         self._core = _bare(_g.Memory)(
-            str(store), {"k": k, "indexBudget": index_budget}, _binding_in(binding)
+            str(store),
+            {"k": k, "indexBudget": index_budget, "factories": _factories()},
+            _binding_in(binding),
         )
 
     @classmethod
@@ -389,7 +421,12 @@ class Memory:
     ) -> Memory:
         """Project store (resolved) + configured read-only grants + profile store + skills +
         `native` (the caller's resolved auto-memory directory, or `None`)."""
-        options = {"k": k, "indexBudget": index_budget, "native": _opt_str(native)}
+        options = {
+            "k": k,
+            "indexBudget": index_budget,
+            "native": _opt_str(native),
+            "factories": _factories(),
+        }
         return cls._of(_bare(_g.Memory.layered)(_opt_str(start), options))
 
     @classmethod
@@ -403,44 +440,36 @@ class Memory:
     ) -> Memory:
         """A project + profile memory over two COPIES, for `tools/eval/recall/score.py`."""
         if engine != "v2":
-            # The reference's refusal, kept at the boundary (component.ts throws a JS Error with
-            # the engine JSON-quoted; this Python-only harness API answers as it always did).
-            raise ValueError(f"unknown engine: {engine!r}")
+            # Python's class at the edge (component.ts throws a JS Error); the sentence is its.
+            raise ValueError(_g.unknown_engine(engine))
         roots = None if skills is None else [str(r) for r in skills]
         core = _bare(_g.Memory.layeredForEval)(
-            str(project), str(profile), engine, _opt_str(native), roots
+            str(project), str(profile), engine, _opt_str(native), roots, _factories()
         )
         return cls._of(core)
 
-    # -- Python only: the eval agent's tool table and its batch scope (J89-6 ruling 1)
+    # -- the agent's tools and its batch scope
 
     def setup(self, agent: Agent) -> None:
-        """PYTHON ONLY, hand-written in the shim: `agent.py`'s tool table. component.ts omits it."""
-        agent.register_tool(ToolDef(tool=load_tool("memory_save"), handler=self.save))
-        agent.register_tool(ToolDef(tool=load_tool("memory_recall"), handler=self.recall))
-        # Bound here so the refused-budget reply is TRUE on this surface too: it tells the model to
-        # call `memory_compact`, and until 2026-08-28 the eval agent had no such tool.
-        agent.register_tool(ToolDef(tool=load_tool("memory_compact"), handler=self.compact))
-        agent.add_batch_scope(self.batch)
-        agent.add_system(load_skill("memory"))
+        """Register the memory tools, the batch scope and the memory skill with `agent`. The
+        handlers are this surface's bound methods, so a subclass's `save` is the one called."""
+        handlers = {
+            "save": self.save,
+            "recall": self.recall,
+            "compact": self.compact,
+            "batch": self.batch,
+        }
+        self._core.setup(_Host(agent), handlers)
 
     @contextmanager
     def batch(self) -> Iterator[None]:
-        """One assistant turn's recalls read the store as it was before the turn.
-
-        PYTHON ONLY, hand-written in the shim (component.ts omits it; `agent.py` is its consumer).
-        Measured cause (RB-P1, seed 2418578173): the model dispatched recall / save / recall in a
-        single turn, the speculative save updated `payments-api-owner` between the two reads, and
-        it then answered off its own fabrication. Only writable layers are pinned: a read-only
-        grant cannot be written by `save`, and pinning it would move a corrupt-layer error from
-        `recall` (where it is caught and the layer skipped) to the batch boundary. The pin is each
-        store's `snapshot()`, which holds the core the generated component reads.
-        """
-        with ExitStack() as stack:
-            for _, store, writable in self._layers:
-                if writable:
-                    stack.enter_context(store.snapshot())
+        """One assistant turn's recalls read the store as it was before the turn (component.ts,
+        `batch`)."""
+        held = self._core.enterBatch()
+        try:
             yield
+        finally:
+            self._core.leaveBatch(held)
 
     # -- save
 
@@ -637,7 +666,7 @@ class Memory:
     @_bare
     def _is_profile_store(root: Path) -> bool:
         """Is this store also the machine-wide profile layer `layered` appends?"""
-        return bool(_g.Memory.isProfileStore(str(root)))
+        return bool(_g.Memory.isProfileStore(str(root), _factories()))
 
     @_bare
     def _walk_ascended(self) -> bool:
@@ -700,17 +729,12 @@ class Memory:
 
 
 class _Module(types.ModuleType):
-    """`RECALL_MIN_SCORE_RATIO` and `_profile_store` rebound on this module (the eval harness's
-    grid, a test's profile) reach the generated component, which reads them at call time."""
+    """`RECALL_MIN_SCORE_RATIO` rebound on this module (the eval harness's grid,
+    `tools/eval/recall/tune.py`) reaches the generated component, which reads it at call time."""
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "RECALL_MIN_SCORE_RATIO":
             _g.RECALL_MIN_SCORE_RATIO = value
-        elif name == "_profile_store":
-            if value is _PROFILE_STORE:
-                _g.profile_store = _GENERATED_PROFILE_STORE
-            else:
-                _g.profile_store = lambda *_: str(value())
         super().__setattr__(name, value)
 
 

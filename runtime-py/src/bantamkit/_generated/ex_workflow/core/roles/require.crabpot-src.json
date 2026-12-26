@@ -1,0 +1,6 @@
+{"crabpot_function_sources":1,"source_sha256":"e36ce0088a95272fd8c465e668a067c1eb9ac05af4baf1bef48f07fa1a311bb9","functions":[
+{"qualname":"assert_role_id","line":32,"text":null,"name":"assertRoleId","length":1},
+{"qualname":"require_role","line":45,"text":null,"name":"requireRole","length":2},
+{"qualname":"role_ids","line":51,"text":null,"name":"roleIds","length":1},
+{"qualname":"first_with","line":59,"text":null,"name":"firstWith","length":4}
+]}

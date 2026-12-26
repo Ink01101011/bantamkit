@@ -33,7 +33,7 @@
  * slower than `JSON.parse` on the hook path.
  */
 import { createHash } from 'node:crypto';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { BantamError } from '../errors.js';
@@ -43,11 +43,13 @@ import { FIELD_BOOST, pyRound9, stale, tokenizeV2 } from '../memory/retrieval.js
 import { MemoryStore, pyText, tokens } from '../memory/store.js';
 import { cmpCodepoint } from '../pysem.js';
 import { dumpJsValue } from '../pyjson.js';
+import { readRegularText } from '../regularfile.js';
 import { extractRefs, factRefs } from '../touch/refs.js';
 import { exclusive, removeStaleTemps } from './lock.js';
 import { parseNative } from './nativefact.js';
 import { statFile, statMtimeNs, statStamp } from './statstamp.js';
 import { nodeRealpath } from './realpath.js';
+import { replaceFile } from './tempfile.js';
 
 // 2: the head + 16-shard layout. A version-1 single file is rebuilt, never read as a head.
 /**
@@ -155,7 +157,7 @@ interface IndexData {
 }
 
 /**
- * A parsed head's two keys that a HotIndex method also names, typed so `tools/ts2py` reads them
+ * A parsed head's two keys that a HotIndex method also names, typed so `crabpot` reads them
  * as data (`load`; J89-4a: the declared type decides). `cols` is checked by `isCols` when read.
  */
 interface HeadParts {
@@ -226,7 +228,7 @@ export function decodeSegments(names: ArrayLike<string>, seg: unknown): Posting[
   const n = names.length;
   const m = seg.length;
   const out: Posting[] = [];
-  // A segment's five numbers read once, each run one counted loop (#316 G4, J90-P3: ts2py proves
+  // A segment's five numbers read once, each run one counted loop (#316 G4, J90-P3: crabpot proves
   // both loops once, for the whole array and for each run, and reads the elements directly).
   for (let j = 0; j < m; j += SEG) {
     const start = seg[j] as number;
@@ -376,7 +378,7 @@ export function daysFromCivil(y: number, m: number, d: number): number {
  *
  * A stamp reads as itself only when each field is in range and the year is 100 or later:
  * `Date.UTC` takes a year 0..99 as 1900..1999, so such a stamp never round-tripped and was
- * unreadable. Spelled as arithmetic (#316 G4, J90-2), which `tools/ts2py` lowers: the old
+ * unreadable. Spelled as arithmetic (#316 G4, J90-2), which `crabpot` lowers: the old
  * `Date.UTC` and `getUTC*` round trip answered exactly this on 760,087 stamps (every year
  * 0000..9999 at the edge months and days, every time edge, 200,000 seeded) at five clocks.
  */
@@ -432,7 +434,7 @@ function frontOf(text: string): string {
 /** The frontmatter as a mapping, read only when it holds a key `pattern` names. */
 function secondary(p: string, pattern: RegExp): Record<string, unknown> {
   try {
-    const front = frontOf(pyReadText(p));
+    const front = frontOf(readRegularText(p));
     if (!pattern.test(front)) return {};
     return parseFrontmatter(front) as Record<string, unknown>;
   } catch {
@@ -1017,20 +1019,7 @@ export class HotIndex {
       exclusive(this.path, () => {
         // A killed writer's temps of this index's own files, once stale (#316 G4, J90-3F).
         removeStaleTemps(path.dirname(this.path), (b) => this.writesName(b));
-        for (const [p, text] of texts) {
-          const tmp = path.join(path.dirname(p), `${path.basename(p)}.${process.pid}.tmp`);
-          try {
-            fs.writeFileSync(tmp, text, 'utf8');
-            fs.renameSync(tmp, p);
-          } catch (e) {
-            try {
-              fs.rmSync(tmp, { force: true });
-            } catch {
-              /* nothing to clean */
-            }
-            throw e;
-          }
-        }
+        for (const [p, text] of texts) replaceFile(p, text);
       });
     } catch (e) {
       // An fs call's error (or Node's argument TypeError): the ones that carry a string `code`.
@@ -1285,7 +1274,7 @@ export class HotIndex {
     }
     const df = new Map<string, number>();
     // term -> its shard, memoized per derive. Read inline (no closure per term): `Map.get` in a
-    // loop is the one call ts2py expands to the dict read (#316 G4, J90-RF).
+    // loop is the one call crabpot expands to the dict read (#316 G4, J90-RF).
     const at = new Map<string, number>();
     let total = 0;
     const lens = new Map<string, unknown>();
@@ -1315,7 +1304,7 @@ export class HotIndex {
             fresh[k] = 1;
             tfs.set(t, fresh);
           } else {
-            // Through a local, so the store is of a plain value (#316 G4, J90-PF: ts2py writes
+            // Through a local, so the store is of a plain value (#316 G4, J90-PF: crabpot writes
             // such a store inline in a loop; `row[k] = row[k]! + 1` read the row inside it).
             const n = row[k]! + 1;
             row[k] = n;

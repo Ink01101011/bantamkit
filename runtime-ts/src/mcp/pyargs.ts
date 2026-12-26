@@ -21,14 +21,14 @@
  *     sends `body, name, description, type` and gets `type` before `name`);
  *   * `int` is LAX — `True`, `'2'`, `'  3  '`, `'2_0'`, `'+2'` and `3.0` all validate, while
  *     `'2.5'`, `'1e3'`, `'0x10'` and `''` are `int_parsing` and `2.5` is `int_from_float`;
- *   * a float too large for an i64 is `int_parsing_size`, with a DIFFERENT message shape
- *     (no "Input should be a valid integer," prefix);
+ *   * an integer, and a string of at most 4,300 digits, has no size limit; a FLOAT outside an i64
+ *     is `int_parsing_size`, and `1e999` (an infinity) is `finite_number`;
  *   * `input_value` is truncated on the UTF-8 BYTE length of `repr(value)`: over 50 bytes it
  *     becomes head-25-bytes + `...` + tail-24-bytes, each end floored to a character
  *     boundary. Thirty Thai characters are 34 repr CHARACTERS and are still truncated.
  */
 import { nestedDeeperThan, PARSE_JSON_DEPTH } from '../jsondepth.js';
-import { parseJsonHostDepth, reprValue, type PyValue } from '../pyjson.js';
+import { parseJsonIntLimited, reprValue, type PyValue } from '../pyjson.js';
 
 /** What a parameter accepts. `optional` is `| None = None` in the signature. */
 export interface FieldSpec {
@@ -125,35 +125,6 @@ export const ARG_MODELS: Readonly<Record<string, ArgModel>> = {
     fields: [opt('query', 'str'), opt('k', 'int'), opt('include_archived', 'bool'), opt('file', 'str'), opt('outcome', 'str')],
   },
   validate_json: { model: 'validate_jsonArguments', fields: [req('output', 'str'), req('schema', 'dict')] },
-  // `clock_in(checkpoint: str, unit_id: str | None = None)` since job60: the optional field
-  // is the same `opt(...)` `shiftwork_clock_out`'s `accounting` already is, and `str` is the
-  // strict string `unit_id` is on `shiftwork_clock_out` — one spelling for one argument name
-  // across the two tools. An omitted or explicitly null `unit_id` is the default, which is
-  // the cursor unit and is byte for byte what the tool did before it had the field.
-  shiftwork_clock_in: {
-    model: 'shiftwork_clock_inArguments',
-    fields: [req('checkpoint', 'str'), opt('unit_id', 'str')],
-  },
-  shiftwork_clock_out: {
-    model: 'shiftwork_clock_outArguments',
-    fields: [
-      req('checkpoint', 'str'),
-      req('unit_id', 'str'),
-      req('status', 'str'),
-      req('handoff_patch', 'dict'),
-      req('history_entry', 'dict'),
-      opt('accounting', 'dict'),
-      // #260: `follow_ups: list[dict[str, Any]] | None = None` on the reference.
-      opt('follow_ups', 'listDict'),
-      // #261: `agreements: dict[str, Any] | None = None` on the reference.
-      opt('agreements', 'dict'),
-      // #264: `conclusion: dict[str, Any] | None = None` on the reference.
-      opt('conclusion', 'dict'),
-      // #266: `agent_id: str | None = None` on the reference.
-      opt('agent_id', 'str'),
-    ],
-  },
-  shiftwork_status: { model: 'shiftwork_statusArguments', fields: [req('checkpoint', 'str'), opt('search', 'str')] },
   build_identity: { model: 'build_identity_toolArguments', fields: [] },
   // `bantamkit_statusArguments`, not `bantamkit_status_toolArguments`: the model name is
   // pydantic's, derived from the reference's CLOSURE name, and the status handler is called
@@ -250,28 +221,24 @@ export const ARG_MODELS: Readonly<Record<string, ArgModel>> = {
   // no constraint on what is INSIDE a node, so `{}` and `{'id': 5}` both validate here and
   // reach `workplan.plan`, exactly as they do on the reference.
   work_plan: { model: 'work_planArguments', fields: [req('nodes', 'listDict')] },
-  // `shiftwork_plan(checkpoint: str)` — the same one strict `str` the other four
-  // shift-work tools take.
-  shiftwork_plan: { model: 'shiftwork_planArguments', fields: [req('checkpoint', 'str')] },
   // `memory_queries(facts: list[dict[str, Any]] | None = None)` (#207 amendment 3, Q6): the
   // `listDict` `work_plan` uses, optional; omitted or null lists the facts missing queries.
   memory_queries: { model: 'memory_queriesArguments', fields: [opt('facts', 'listDict')] },
-  // #226: `shiftwork_draft(job: dict[str, Any], tickets: list[dict[str, Any]], repo: dict[str,
-  // Any], checkpoint: str | None = None, briefs_dir: str | None = None, handoff: dict[str, Any]
-  // | None = None, artifacts: list[dict[str, Any]] | None = None, write: bool | None = None)`.
-  shiftwork_draft: {
-    model: 'shiftwork_draftArguments',
-    fields: [
-      req('job', 'dict'),
-      req('tickets', 'listDict'),
-      req('repo', 'dict'),
-      opt('checkpoint', 'str'),
-      opt('briefs_dir', 'str'),
-      opt('handoff', 'dict'),
-      opt('artifacts', 'listDict'),
-      opt('write', 'bool'),
-    ],
+  // The six workflow tools (J105): their top-level arguments. What is inside one is checked against
+  // the advertised schema in `workflowtools.ts`. The five `shiftwork_*` names have no model: they
+  // take any arguments.
+  workflow_draft: {
+    model: 'workflow_draftArguments',
+    fields: [opt('repo', 'str'), opt('job', 'dict'), opt('units', 'listDict'), opt('config', 'dict'), opt('from', 'str'), opt('write', 'bool')],
   },
+  workflow_plan: { model: 'workflow_planArguments', fields: [req('state', 'str')] },
+  workflow_next: { model: 'workflow_nextArguments', fields: [req('state', 'str'), opt('units', 'listStr'), opt('max', 'int', { ge: 1n })] },
+  workflow_complete: {
+    model: 'workflow_completeArguments',
+    fields: [req('state', 'str'), req('unit', 'str'), opt('run', 'int', { ge: 1n }), req('verdict', 'str'), req('handoff', 'dict'), req('usage', 'dict')],
+  },
+  workflow_status: { model: 'workflow_statusArguments', fields: [opt('state', 'str'), opt('repo', 'str'), opt('search', 'str')] },
+  workflow_change: { model: 'workflow_changeArguments', fields: [req('state', 'str'), req('op', 'str'), opt('args', 'dict')] },
 };
 
 /** `type(value).__name__`, for the `input_type=` half of the sentence. */
@@ -329,14 +296,75 @@ interface RawError {
 const BOOL_TRUE = new Set(['1', 'on', 't', 'true', 'y', 'yes']);
 const BOOL_FALSE = new Set(['0', 'off', 'f', 'false', 'n', 'no']);
 
-/** i64, which is the width pydantic parses an int into before it complains about size. */
+/** i64: past it a number is no candidate for a lax `bool`, and a float none for an `int`. */
 const I64_MAX = 9223372036854775807n;
 const I64_MIN = -9223372036854775808n;
+/** 2**63 as a double: the first float past an i64. pydantic refuses `-2**63` as a float too. */
+const I64_FLOAT_LIMIT = 9223372036854775808;
 
-/** `int(text)` as Python accepts it: optional sign, underscores between digits. */
-const PY_INT_TEXT = /^[+-]?\d+(?:_\d+)*$/;
-/** …and pydantic additionally accepts a trailing `.0`-style fraction that is all zeros. */
-const PY_INT_DECIMAL_TEXT = /^([+-]?\d+(?:_\d+)*)\.0+$/;
+/** What Rust's `str::trim` strips (Unicode `White_Space`): U+0085, which `trim()` keeps, and not U+FEFF. */
+const RUST_SPACE =
+  '\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000';
+
+function rustTrim(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && RUST_SPACE.includes(text.charAt(start))) start += 1;
+  while (end > start && RUST_SPACE.includes(text.charAt(end - 1))) end -= 1;
+  return text.slice(start, end);
+}
+
+/** The most digits pydantic-core reads into an integer (CPython's `sys.int_max_str_digits`). */
+const INT_MAX_DIGITS = 4300;
+
+/** The integer `text` spells, plain digits after an optional `-`; else the type of the error. */
+function plainInt(text: string): bigint | 'int_parsing' | 'int_parsing_size' {
+  const digits = /^-?([0-9]*)/.exec(text)![1]!;
+  if (digits.length > 1 && digits.startsWith('0')) return 'int_parsing';
+  if (digits.length > INT_MAX_DIGITS) return 'int_parsing_size';
+  if (digits === '' || !/^-?[0-9]+$/.test(text)) return 'int_parsing';
+  return BigInt(text);
+}
+
+/** `text` from its first digit that counts, as pydantic-core's `strip_leading_zeros`; null refuses it. */
+function withoutLeadingZeros(text: string): string | null {
+  if (/^[1-9-]/.test(text)) return text;
+  const zeros = /^0[0_]*/.exec(text);
+  if (zeros === null) return null;
+  const end = zeros[0].length;
+  if (end === text.length) return text.slice(-1);
+  if (text[end] === '.') return text.slice(end - 1);
+  return /^[1-9-]/.test(text.slice(end)) ? text.slice(end) : null;
+}
+
+/**
+ * pydantic-core's `str_as_int`: the text as it stands, and only then without `+`, leading zeros, an
+ * all-zero fraction and single underscores. Compared with pydantic over every text of up to seven
+ * characters of `01_+-. ` (J105-PT39); so `'0__1'` is 1 and `'0-1'` is -1 here too, and
+ * `int_parsing_size` is said only of a text that starts with its 4,301 digits.
+ */
+function intFromText(raw: string): bigint | 'int_parsing' | 'int_parsing_size' {
+  let text = rustTrim(raw);
+  const read = plainInt(text);
+  if (read !== 'int_parsing') return read;
+  if (text.startsWith('+')) {
+    text = text.slice(1);
+    if (text.startsWith('-')) return 'int_parsing';
+  }
+  const minus = text.startsWith('-') ? '-' : '';
+  const digits = withoutLeadingZeros(text.slice(minus.length));
+  if (digits === null || (minus !== '' && digits.startsWith('-'))) return 'int_parsing';
+  const whole = digits.replace(/\.0+$/, '');
+  if (/^_|__|_$/.test(whole)) return 'int_parsing';
+  const cleaned = plainInt(minus + whole.replace(/_/g, ''));
+  return cleaned === 'int_parsing_size' ? 'int_parsing' : cleaned;
+}
+
+/** A dict key in an error's location: in backticks when it holds a dot, a lone surrogate as its 3 bytes. */
+function keyLocation(key: string): string {
+  const text = key.replace(LONE_SURROGATES, '\ufffd\ufffd\ufffd');
+  return text.includes('.') ? `\`${text}\`` : text;
+}
 
 /**
  * Validate one field, returning either the coerced value or the error pydantic reports.
@@ -365,7 +393,7 @@ function checkField(spec: FieldSpec, value: PyValue): { value: PyValue } | RawEr
       for (const [key, item] of value.v) {
         if (item.t !== 'str') {
           bad.push({
-            loc: `${spec.name}.${key}`,
+            loc: `${spec.name}.${keyLocation(key)}`,
             type: 'string_type',
             msg: 'Input should be a valid string',
             input: item,
@@ -385,7 +413,7 @@ function checkField(spec: FieldSpec, value: PyValue): { value: PyValue } | RawEr
       const bad: RawError[] = [];
       const coerced = new Map<string, PyValue>();
       for (const [key, item] of value.v) {
-        const checked = checkBoundedInt(spec, `${spec.name}.${key}`, item);
+        const checked = checkBoundedInt(spec, `${spec.name}.${keyLocation(key)}`, item);
         if ('value' in checked) coerced.set(key, checked.value);
         else bad.push(checked);
       }
@@ -443,13 +471,14 @@ function checkField(spec: FieldSpec, value: PyValue): { value: PyValue } | RawEr
       if (value.t === 'bool') return { value };
       if (value.t === 'int') {
         if (value.v === 0n || value.v === 1n) return { value: { t: 'bool', v: value.v === 1n } };
-        return parsing();
+        return value.v > I64_MAX || value.v < I64_MIN ? wrongType() : parsing();
       }
       if (value.t === 'float') {
         // A FRACTIONAL float is `bool_type` and an out-of-range integral one is
         // `bool_parsing`. Measured, and not a distinction anyone would guess: `0.5` and
         // `2.0` are both floats and they refuse under different frames.
-        if (!Number.isInteger(value.v)) return wrongType();
+        // So is one outside an i64.
+        if (!Number.isInteger(value.v) || Math.abs(value.v) >= I64_FLOAT_LIMIT) return wrongType();
         if (value.v === 0 || value.v === 1) return { value: { t: 'bool', v: value.v === 1 } };
         return parsing();
       }
@@ -494,18 +523,15 @@ function checkBoundedInt(spec: FieldSpec, loc: string, value: PyValue): { value:
   return checked;
 }
 
+const INT_TOO_LONG = 'Unable to parse input string as an integer, exceeded maximum size';
+
 function checkInt(loc: string, value: PyValue): { value: PyValue } | RawError {
-  const tooBig = (): RawError => ({
-    loc,
-    type: 'int_parsing_size',
-    msg: 'Unable to parse input string as an integer, exceeded maximum size',
-    input: value,
-  });
-  if (value.t === 'int') {
-    return value.v > I64_MAX || value.v < I64_MIN ? tooBig() : { value };
-  }
+  if (value.t === 'int') return { value };
   if (value.t === 'bool') return { value: { t: 'int', v: value.v ? 1n : 0n } };
   if (value.t === 'float') {
+    if (!Number.isFinite(value.v)) {
+      return { loc, type: 'finite_number', msg: 'Input should be a finite number', input: value };
+    }
     if (!Number.isInteger(value.v)) {
       return {
         loc,
@@ -514,58 +540,23 @@ function checkInt(loc: string, value: PyValue): { value: PyValue } | RawError {
         input: value,
       };
     }
-    if (!(Math.abs(value.v) <= 9223372036854775807)) return tooBig();
+    if (Math.abs(value.v) >= I64_FLOAT_LIMIT) return { loc, type: 'int_parsing_size', msg: INT_TOO_LONG, input: value };
     return { value: { t: 'int', v: BigInt(value.v) } };
   }
   if (value.t === 'str') {
-    const text = value.v.trim();
-    const decimal = PY_INT_DECIMAL_TEXT.exec(text);
-    const digits = PY_INT_TEXT.test(text) ? text : decimal?.[1];
-    if (digits === undefined) {
+    const parsed = intFromText(value.v);
+    if (parsed === 'int_parsing_size') return { loc, type: parsed, msg: INT_TOO_LONG, input: value };
+    if (parsed === 'int_parsing') {
       return {
         loc,
-        type: 'int_parsing',
+        type: parsed,
         msg: 'Input should be a valid integer, unable to parse string as an integer',
         input: value,
       };
     }
-    const parsed = BigInt(digits.replace(/_/g, ''));
-    return parsed > I64_MAX || parsed < I64_MIN ? tooBig() : { value: { t: 'int', v: parsed } };
+    return { value: { t: 'int', v: parsed } };
   }
   return { loc, type: 'int_type', msg: 'Input should be a valid integer', input: value };
-}
-
-/**
- * CPython's default `sys.int_max_str_digits`, which `json.loads` hits before it returns.
- *
- * `int(<4301 digits>)` is a `ValueError` since CPython 3.11, and the reference's
- * `_ArgMetadata.pre_parse_json` catches exactly that and leaves the key as the string it was
- * — measured in `runtime-py/src/bantamkit/mcpserver.py`'s own docstring, review round 3, on
- * `memory_save(links="[" + "1"*4301 + "]")`. `parseJson` here has no such cap (Python's ints
- * do not overflow and neither does a `bigint`), so the cap is applied to the RESULT instead:
- * a document CPython would have refused mid-decode is one holding an integer literal of more
- * than 4300 digits, and that literal is exactly an `int` node this wide. The observable
- * effect is the same one — the original string survives into validation — which is why this
- * is a check on the tree and not a second decoder. Same number as `docread.ts`'s.
- */
-const INT_MAX_STR_DIGITS = 4300;
-
-/** Does any integer in this document spell wider than CPython's decoder will convert? */
-function exceedsIntDigitCap(value: PyValue): boolean {
-  switch (value.t) {
-    case 'int': {
-      const magnitude = value.v < 0n ? -value.v : value.v;
-      return magnitude.toString().length > INT_MAX_STR_DIGITS;
-    }
-    case 'list':
-      return value.v.some(exceedsIntDigitCap);
-    case 'dict': {
-      for (const nested of value.v.values()) if (exceedsIntDigitCap(nested)) return true;
-      return false;
-    }
-    default:
-      return false;
-  }
 }
 
 /**
@@ -591,7 +582,7 @@ function exceedsIntDigitCap(value: PyValue): boolean {
  *     'null')` reaches the handler as `None` on the reference. Here that is exactly
  *     "required `str`" — every other kind, and every OPTIONAL `str`, qualifies;
  *   * `json.loads` succeeds. It can fail two ways and both keep the string: a decode error,
- *     and the digit cap above;
+ *     and an integer of more than 4,300 digits, which CPython refuses (`parseJsonIntLimited`);
  *   * the result is not a `str`, `int` or `float`. `isinstance(True, int)` is true in
  *     Python, so a `bool` is skipped by that same line — `dry_run='true'` stays the string
  *     `'true'` and pydantic's lax bool parse is what reads it. What is left, and what this
@@ -610,17 +601,16 @@ export function preParseJson(model: ArgModel, args: PyValue): PyValue {
     if (spec === undefined || value.t !== 'str') continue;
     if (spec.kind === 'str' && !spec.optional) continue;
     // #316 J103-AY (J103-AR M6): a string nested past `PARSE_JSON_DEPTH` stays the string, as a
-    // string that is not JSON does, on both runtimes (`mcpserver._ArgMetadata.pre_parse_json`).
+    // string that is not JSON does, on both runtimes (the SDK's `pre_parse_json`).
     // Before, Node kept it past its stack (~1,600) and Python unwrapped it to CPython's limit.
     if (nestedDeeperThan(value.v, PARSE_JSON_DEPTH)) continue;
     let parsed: PyValue;
     try {
-      parsed = parseJsonHostDepth(value.v);
+      parsed = parseJsonIntLimited(value.v);
     } catch {
       continue;
     }
     if (parsed.t === 'str' || parsed.t === 'int' || parsed.t === 'float' || parsed.t === 'bool') continue;
-    if (exceedsIntDigitCap(parsed)) continue;
     if (unwrapped === null) unwrapped = new Map(args.v);
     unwrapped.set(key, parsed);
   }
@@ -630,8 +620,8 @@ export function preParseJson(model: ArgModel, args: PyValue): PyValue {
 /**
  * The pydantic `ValidationError` text, WITHOUT the `Error executing tool <name>: ` prefix.
  *
- * The prefix is the SDK's, added by `Tool.run`'s `except Exception` for every failure a tool
- * can have — not just an argument one — so it belongs at the one place that catches them all.
+ * Every failure a tool can have gets that prefix — not just an argument one — so it belongs at the
+ * one place that catches them all.
  */
 export class PyValidationFailure extends Error {
   constructor(readonly detail: string) {
@@ -653,8 +643,24 @@ export class PyValidationFailure extends Error {
  * the unknown-key refusal (#133) on both sides.
  */
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+const LONE_SURROGATES = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 export function loneSurrogateArgument(args: PyValue): string | null {
+  // A path is a text per value, so it is built only when there is something to name.
+  const holds = (value: PyValue): boolean => {
+    const tag = value.t;
+    if (tag === 'str') return LONE_SURROGATE.test(value.v);
+    if (tag === 'list') {
+      for (const item of value.v) {
+        if (holds(item)) return true;
+      }
+    } else if (tag === 'dict') {
+      for (const [, item] of value.v) {
+        if (holds(item)) return true;
+      }
+    }
+    return false;
+  };
   const walk = (value: PyValue, where: string): string | null => {
     if (value.t === 'str') {
       const found = LONE_SURROGATE.exec(value.v);
@@ -676,7 +682,7 @@ export function loneSurrogateArgument(args: PyValue): string | null {
     }
     return null;
   };
-  if (args.t !== 'dict') return null;
+  if (args.t !== 'dict' || !holds(args)) return null;
   for (const [key, item] of args.v) {
     const hit = walk(item, key);
     if (hit !== null) return hit;
@@ -710,8 +716,7 @@ export function unknownArgument(model: ArgModel, args: PyValue): string | null {
  * model's fields, in schema order, comma-separated>` (`known: (none)` for a tool that takes
  * no argument), the first unknown key in the order the arguments arrived. Until 0.36.0 both
  * runtimes IGNORED such a key, pydantic's default, so `unitId` for `unit_id` ran the call as
- * if the argument had never been sent. The reference says the same sentence from
- * `_ArgMetadata.validate_arguments` (`bantamkit.mcpserver`), and every served asset now
+ * if the argument had never been sent. Python runs this function, compiled, and every served asset now
  * advertises `additionalProperties: false` at the top level. The absent-key case
  * and the explicit-`null` case are different: `{}` is `missing`, `{"handoff_patch": null}` is
  * `dict_type`, and only an OPTIONAL field treats `null` as its default.

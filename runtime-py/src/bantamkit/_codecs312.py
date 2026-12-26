@@ -16,6 +16,11 @@ measured 0.114 ms here and 0.292 ms over the generated module (pure), 0.113 / 0.
 (best of 7), which showed in the reader's small MHTML row. The `docread` units import it anyway.
 """
 
+__all__ = [
+    "CODEC_ALIASES_312",
+    "CODEC_MODULES_312",
+]
+
 CODEC_MODULES_312 = frozenset(
     (
         'aliases',

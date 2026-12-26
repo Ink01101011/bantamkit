@@ -3,7 +3,7 @@
  * its own library, cut out so that `updatecheck.ts` can be compiled to Python
  * (`_generated/updatecheck.py`) while the Python reader keeps the answers it has always given.
  * This file is NOT compiled: each export is an `[[adapter]]` row in
- * `tools/ts2py-bantamkit/ts2py.toml` whose Python half is the hand-written
+ * `tools/crabpot-bantamkit/crabpot.toml` whose Python half is the hand-written
  * `bantamkit/updatecheck.py` code the TypeScript was ported from.
  *
  * What is here, and what the Python half is:
@@ -12,16 +12,14 @@
  *   -> `Path.read_text(encoding='utf-8-sig')`; which failure is "absent" is the OS's answer;
  * - `parseRecordText`: `JSON.parse` -> `stdlib312.json_loads` refusing `NaN` / `Infinity`, and
  *   a nesting check on both;
- * - `trimText`: one explicit set of whitespace on both;
- * - `fill`: the `{name}` substitution of the five sentences -> `str.format` (equal on the shipped
- *   templates; a caller who rebinds a template on the Python shim gets `str.format`'s answer);
  * - `updateCommand`: what `UPDATE_AVAILABLE` tells the operator to run, each runtime's own
  *   interpreter (the `docs/porting.md` row *the update command names each runtime's own
  *   interpreter*, ruled);
  * - `RECORD_KEY`: the record key each runtime reads, `npm` here and `pypi` there (ruled, J57-5).
  *
  * U1-U4 are J97-1's, RULED by the owner on 2026-12-10 and landed by J97-L: U1 as Node (a record
- * holding NaN / Infinity is unreadable), U2 as Node and U3 as Python (`trimText` strips only the
+ * holding NaN / Infinity is unreadable), U2 as Node and U3 as Python (`trimText`, in the compiled
+ * `versionseams.ts` since #316 J105-PT19, strips only the
  * whitespace both `trim()` and `str.strip()` strip: not U+001C-001F or U+0085, which only Python
  * stripped, and not U+FEFF, which only JS trimmed), U4 neither raises (a record nested deeper than
  * the limit is unreadable on both; Python raised `RecursionError` past CPython's limit, Node read
@@ -92,35 +90,6 @@ export function parseRecordText(text: string): [boolean, unknown] {
 }
 
 /**
- * Whether the code unit `c` is whitespace to both `String.prototype.trim` and CPython's
- * `str.strip()`: U+001C-001F and U+0085 (only Python strips them) are not (U2 as Node), nor is
- * U+FEFF (only JS trims it; U3 as Python).
- */
-function bothStrip(c: number): boolean {
-  return (
-    (c >= 0x09 && c <= 0x0d) ||
-    c === 0x20 ||
-    c === 0xa0 ||
-    c === 0x1680 ||
-    (c >= 0x2000 && c <= 0x200a) ||
-    c === 0x2028 ||
-    c === 0x2029 ||
-    c === 0x202f ||
-    c === 0x205f ||
-    c === 0x3000
-  );
-}
-
-/** The whitespace a record's strings are trimmed of before their shape is checked (`bothStrip`). */
-export function trimText(text: string): string {
-  let start = 0;
-  let end = text.length;
-  while (start < end && bothStrip(text.charCodeAt(start))) start += 1;
-  while (end > start && bothStrip(text.charCodeAt(end - 1))) end -= 1;
-  return start === 0 && end === text.length ? text : text.slice(start, end);
-}
-
-/**
  * The command `UPDATE_AVAILABLE` tells the operator to run: THIS node, absolute (job66/#171).
  *
  * WAS: `` `{program} --update` ``, the bare command, which `--install` puts only in
@@ -140,14 +109,3 @@ export function updateCommand(): string {
  * reference reads `pypi`. Registered as a `docs/porting.md` divergence row by J57-5.
  */
 export const RECORD_KEY = 'npm';
-
-/**
- * `{name}` substitution, the four lines of `str.format` these sentences use.
- *
- * `selfupdate.ts` exports the same function and `updatecheck.ts` may not import it (see that
- * module's docstring). Kept to exactly the braces the five sentences carry: a missing key is left
- * alone rather than rendered as `undefined`, which is what makes a typo visible instead of silent.
- */
-export function fill(template: string, values: Readonly<Record<string, string>>): string {
-  return template.replace(/\{([a-z]+)\}/g, (whole, name: string) => values[name] ?? whole);
-}

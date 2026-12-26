@@ -1,0 +1,9 @@
+{"crabpot_function_sources":1,"source_sha256":"f9e89cf1ced4ffb12273c791120df3ad6f23b6efcc76a61f0ded168db311d55c","functions":[
+{"qualname":"_assert_droppable","line":62,"text":null,"name":"assertDroppable","length":2},
+{"qualname":"_drop_one","line":87,"text":null,"name":"dropOne","length":6},
+{"qualname":"_drop_one__typed.<locals>._js_fn1","line":79,"text":null,"name":"","length":1},
+{"qualname":"_drop_one.<locals>._js_fn4","line":95,"text":null,"name":"","length":1},
+{"qualname":"drop_with","line":103,"text":null,"name":"dropWith","length":4},
+{"qualname":"drop_with.<locals>._js_fn9","line":153,"text":null,"name":"","length":1},
+{"qualname":"drop_item","line":168,"text":null,"name":"dropItem","length":4}
+]}

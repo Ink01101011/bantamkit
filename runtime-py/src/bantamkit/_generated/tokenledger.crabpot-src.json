@@ -1,0 +1,14 @@
+{"crabpot_function_sources":1,"source_sha256":"6a68137c72855459f68e79d535d8c3de50d105bed250b23e20d17cc23c68ebdc","functions":[
+{"qualname":"TokenLedgerError","line":102,"text":null},
+{"qualname":"_is_count","line":109,"text":null,"name":"isCount","length":1},
+{"qualname":"_is_plain_object","line":113,"text":null,"name":"isPlainObject","length":1},
+{"qualname":"_decode_line","line":117,"text":null,"name":"decodeLine","length":1},
+{"qualname":"walk","line":124,"text":null,"name":"walk","length":1},
+{"qualname":"_read_utf8_strict","line":168,"text":null,"name":"readUtf8Strict","length":1},
+{"qualname":"_usage_of","line":176,"text":null,"name":"usageOf","length":1},
+{"qualname":"_what_of","line":189,"text":null,"name":"whatOf","length":2},
+{"qualname":"read","line":314,"text":null,"name":"read","length":1},
+{"qualname":"as_dict","line":433,"text":null,"name":"asDict","length":1},
+{"qualname":"as_dict.<locals>._js_fn10","line":437,"text":null,"name":"","length":1},
+{"qualname":"as_json","line":448,"text":null,"name":"asJson","length":1}
+]}

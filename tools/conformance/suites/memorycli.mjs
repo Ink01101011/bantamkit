@@ -85,12 +85,8 @@
  *    silently on POSIX; the port replaced on both. `d239480` moved the reference onto
  *    `path.replace`, so the two now agree on both operating systems.
  *
- *    `compact re-archives over an existing archive entry` below STAYS, because it is the only
- *    fixture here that reaches an occupied `archive/<name>.md` during compaction — `restore`
- *    moves the archived copy OUT and so cannot build that state. But note what it can and
- *    cannot see: on POSIX `rename` and `replace` are indistinguishable over an occupied
- *    destination, so a regression back to `rename` would leave this case GREEN on this
- *    platform and redden only on a Windows cell. It is a Windows-only regression guard.
+ *    `compact re-archives over an existing archive entry` below holds the rule since: the
+ *    archived copy that is there stays, and the later one is `archive/<name>.2.md`.
  *
  *
  * NOTHING TOUCHES A REAL STORE. `BANTAMKIT_MEMORY_DIR` outranks `--start` and the cwd walk in
@@ -430,13 +426,7 @@ function canSymlink(scratch) {
  * identically. That is the property this suite's comparison rests on, and it holds on every
  * platform because it is a property of the harness rather than of the filesystem.
  *
- * WHAT IS NOT CLAIMED, and it is not claimed because it is not measured: whether the
- * resulting comparison still has teeth on Windows. It does not — an unrestricted bed answers
- * a question nobody asked — and this repository has no Windows run to show it with, because
- * Actions is off on this account. `recall-strings.mjs` shows the shape that would measure it:
- * a probe that tries the denied operation, and a `notes.push('NOT MEASURED: ...')` when the
- * mode was not honoured. Registered rather than written here, because a sentence asserting
- * Windows behaviour nobody has run is the thing this gate's own docstring warns about.
+ * The archive refusal literal also probes that the mode actually denied creation.
  */
 const applyModes = (root, spec, on) => {
   for (const [path, mode] of Object.entries(spec.modes ?? {})) {
@@ -511,7 +501,13 @@ const ARGV_SHAPES = [
 /** The tail every `merge` row that writes `zeta-pattern` shares. */
 const MERGE_TAIL = ['--type', 'feedback', '--description', 'the zeta pattern', '--body', 'always zeta'];
 
+/** The files of a fixture, moved under `dir`. */
+const under = (dir, files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [`${dir}/${path}`, text]));
+/** A store's fixture as the store of the project `p`, without its `archive`. */
+const inProject = (spec) => ({ files: under('p/.bantamkit/memory', spec.files) });
+
 function scenarios(symlinksWork) {
+  const factsPath = join('<BED>', 'facts');
   const brokenFacts = (content) => ({ dirs: ['facts', 'archive'], files: { 'facts/bad.md': content } });
   const archived = (names) => ({
     dirs: ['facts', 'archive'],
@@ -592,13 +588,41 @@ function scenarios(symlinksWork) {
       { remediation: 'restore one with: ', archived: ['seven'], exits: [0] }],
     ['lint-names-a-file-whose-name-is-not-the-facts', MISNAMED_FILE, [['lint', '--store', '{BED}']],
       { exits: [1], stderr: ["lint: FAIL — fact 'fresh-one' in stale.md: the file name does not match the fact name; rename the file to fresh-one.md or the fact to stale\n"] }],
-    // The occupied-destination reach: `archive/alpha.md` is already there when `compact` moves
-    // `facts/alpha.md` on top of it, and nothing else here builds that state. Both sides now
-    // `replace`, so this is a REGRESSION GUARD rather than a live difference — and only on
-    // Windows, where `rename` and `replace` part company. See the header.
+    // `archive/alpha.md` is already there when `compact` archives `facts/alpha.md`: the copy that
+    // is there stays, the later one gets a name of its own, and `restore` takes the later one.
     ['compact-re-archives-over-an-existing-entry',
       { ...FOUR_FACTS, files: { ...FOUR_FACTS.files, 'archive/alpha.md': factFile('alpha', { description: 'a STALE archived copy' }) } },
-      [['compact', '--store', '{BED}', '--budget', '200']]],
+      [['compact', '--store', '{BED}', '--budget', '200'], ['archived', '--store', '{BED}'], ['restore', 'alpha', '--store', '{BED}']],
+      { exits: [0, 0, 0], archived: ['alpha', 'beta', 'gamma'], archivedAt: { 2: ['alpha', 'beta', 'gamma'] },
+        files: { 'archive/alpha.md': factFile('alpha', { description: 'a STALE archived copy' }), 'facts/alpha.md': FOUR_FACTS.files['facts/alpha.md'] } }],
+    // Links in a store (`docs/memory.md`): `{BED}/p` is a project, so what its `.bantamkit` links to
+    // must be inside it; `{BED}/named` is a path the user names, so its own place is not asked.
+    ...(symlinksWork
+      ? [
+          ['compact-in-a-store-whose-archive-leads-out',
+            { ...inProject(FOUR_FACTS), links: { 'p/.bantamkit/memory/archive': '../../../elsewhere' }, dirs: ['elsewhere'] },
+            [['compact', '--store', '{BED}/p/.bantamkit/memory', '--budget', '200'], ['archive', 'alpha', '--store', '{BED}/p/.bantamkit/memory'], ['repair', '--store', '{BED}/p/.bantamkit/memory'], ['status', '--store', '{BED}/p/.bantamkit/memory']],
+            { treeUnchanged: true }],
+          ['compact-in-a-project-store-that-is-a-link-out',
+            { dirs: [...FOUR_FACTS.dirs.map((d) => `elsewhere/${d}`), 'p/.bantamkit'], files: under('elsewhere', FOUR_FACTS.files), links: { 'p/.bantamkit/memory': '../../elsewhere' } },
+            [['compact', '--store', '{BED}/p/.bantamkit/memory', '--budget', '200'], ['archive', 'alpha', '--store', '{BED}/p/.bantamkit/memory'], ['list', '--store', '{BED}/p/.bantamkit/memory']],
+            { treeUnchanged: true }],
+          ['compact-in-a-store-named-through-a-link',
+            { dirs: FOUR_FACTS.dirs.map((d) => `real/${d}`), files: under('real', FOUR_FACTS.files), links: { named: 'real' } },
+            [['compact', '--store', '{BED}/named', '--budget', '200']],
+            { exits: [0] }],
+          ['an-index-that-leads-out',
+            { ...inProject(FOUR_FACTS), links: { 'p/.bantamkit/memory/index.md': '../../../notes.md' } },
+            [['compact', '--store', '{BED}/p/.bantamkit/memory', '--budget', '200'], ['archive', 'alpha', '--store', '{BED}/p/.bantamkit/memory'], ['status', '--store', '{BED}/p/.bantamkit/memory']],
+            { treeUnchanged: true }],
+          ['an-index-that-is-a-link-inside-the-store',
+            { ...FOUR_FACTS, files: { ...FOUR_FACTS.files, 'kept.md': 'old' }, links: { 'index.md': 'kept.md' } },
+            [['compact', '--store', '{BED}', '--budget', '200'], ['archive', 'delta', '--store', '{BED}']]],
+          ['a-fact-that-is-a-link',
+            { ...FOUR_FACTS, files: { ...FOUR_FACTS.files, 'other.md': factFile('zulu') }, links: { 'facts/zulu.md': '../other.md' } },
+            [['list', '--store', '{BED}'], ['lint', '--store', '{BED}'], ['compact', '--store', '{BED}', '--budget', '200']]],
+        ]
+      : []),
     // A `feedback` fact is a standing instruction from the user: it holds until revoked and its
     // worth does not decay with time-since-last-recall, so the temporal key ranks that class
     // exactly backwards — the better an instruction is internalised, the less anything recalls
@@ -893,7 +917,7 @@ function scenarios(symlinksWork) {
     // beside the differential: `stdoutAll` (the step's whole stdout), `treeUnchanged` (the
     // bed against a fresh copy of its fixture), `refusal` (stderr past the prog), `archived`.
     ['list-all', LIFECYCLE, [['list', '--store', '{BED}']], { stdoutAll: { 1: [
-      'facts: 6 (<BED>/facts)',
+      'facts: 6 (' + factsPath + ')',
       'bad-one\tfeedback\terror\tactive\tlesson about zeta failed',
       'f-word\tfeedback\t-\tactive\tclose issues when done',
       'good-one\tfeedback\tsuccess\tactive\tlesson about zeta worked',
@@ -902,16 +926,16 @@ function scenarios(symlinksWork) {
       'p-live\tproject\t-\tactive\ta live thing',
     ] }, treeUnchanged: true }],
     ['list-outcome-error', LIFECYCLE, [['list', '--outcome', 'error', '--store', '{BED}']],
-      { stdoutAll: { 1: ['facts: 2 (<BED>/facts)', 'bad-one\tfeedback\terror\tactive\tlesson about zeta failed', 'old-keeper\tfeedback\terror\tdone\ta memory-keeper lesson'] } }],
+      { stdoutAll: { 1: ['facts: 2 (' + factsPath + ')', 'bad-one\tfeedback\terror\tactive\tlesson about zeta failed', 'old-keeper\tfeedback\terror\tdone\ta memory-keeper lesson'] } }],
     ['list-outcome-success', LIFECYCLE, [['list', '--outcome', 'success', '--store', '{BED}']],
-      { stdoutAll: { 1: ['facts: 1 (<BED>/facts)', 'good-one\tfeedback\tsuccess\tactive\tlesson about zeta worked'] } }],
+      { stdoutAll: { 1: ['facts: 1 (' + factsPath + ')', 'good-one\tfeedback\tsuccess\tactive\tlesson about zeta worked'] } }],
     ['list-type-status', LIFECYCLE, [['list', '--type', 'project', '--status', 'active', '--store', '{BED}']],
-      { stdoutAll: { 1: ['facts: 1 (<BED>/facts)', 'p-live\tproject\t-\tactive\ta live thing'] } }],
+      { stdoutAll: { 1: ['facts: 1 (' + factsPath + ')', 'p-live\tproject\t-\tactive\ta live thing'] } }],
     ['list-bad-filter', LIFECYCLE, [['list', '--outcome', 'meh', '--store', '{BED}']], { exits: [2] }],
     ['list-type-null', TYPE_NULL, [['list', '--store', '{BED}']],
-      { stdoutAll: { 1: ['facts: 1 (<BED>/facts)', 't\tNone\t-\tactive\ta null type'] } }],
+      { stdoutAll: { 1: ['facts: 1 (' + factsPath + ')', 't\tNone\t-\tactive\ta null type'] } }],
     ['candidates-dry', LIFECYCLE, [['candidates', '--store', '{BED}'], ['archived', '--store', '{BED}']],
-      { archived: [], treeUnchanged: true, stdoutAll: { 1: ['archive candidates: 2 (<BED>/facts)', 'old-keeper\tstatus: done\ta memory-keeper lesson', 'p-done\tstatus: done\ta finished thing', 'dry run; rerun with --apply to archive these 2'] } }],
+      { archived: [], treeUnchanged: true, stdoutAll: { 1: ['archive candidates: 2 (' + factsPath + ')', 'old-keeper\tstatus: done\ta memory-keeper lesson', 'p-done\tstatus: done\ta finished thing', 'dry run; rerun with --apply to archive these 2'] } }],
     ['candidates-apply', LIFECYCLE, [['candidates', '--apply', '--store', '{BED}'], ['status', '--store', '{BED}']],
       { archived: ['old-keeper', 'p-done'], exits: [0, 0] }],
     ['candidates-apply-stops-midway', { ...LIFECYCLE, files: { ...LIFECYCLE.files, 'archive/p-done.md': factFile('p-done', { description: 'an older archived copy' }) } },
@@ -920,7 +944,7 @@ function scenarios(symlinksWork) {
         refusal: ["candidates failed at 'p-done': fact 'p-done' is already archived; refusing to overwrite it; 1 already archived\n"],
         files: { 'facts/p-done.md': factFile('p-done', { description: 'a finished thing', status: 'done' }) } }],
     ['candidates-odd-created', ODD_CREATED, [['candidates', '--older-than', '3', '--store', '{BED}']],
-      { stdoutAll: { 1: ['archive candidates: 1 (<BED>/facts)', 'c-iso\tolder than 3d (created 2026-01-01)\tan iso day', 'dry run; rerun with --apply to archive these 1'] } }],
+      { stdoutAll: { 1: ['archive candidates: 1 (' + factsPath + ')', 'c-iso\tolder than 3d (created 2026-01-01)\tan iso day', 'dry run; rerun with --apply to archive these 1'] } }],
     ['merge-dry', LIFECYCLE, [['merge', '--names', 'bad-one', 'good-one', 'f-word', '--name', 'zeta-pattern', ...MERGE_TAIL, '--store', '{BED}']],
       { archived: [], treeUnchanged: true }],
     ['merge-apply-then-restore', LIFECYCLE, [
@@ -1022,6 +1046,12 @@ const UNREADABLE_SCENARIOS = [
   ['unreadable-facts-archived', ['archived'], 'facts'],
   ['unreadable-facts-archive', ['archive', 'a'], 'facts'],
   ['unreadable-archive-archive', ['archive', 'a'], 'archive'],
+  // J105-PT29: a fact file or a `--body-file` that cannot be read was a traceback on both
+  // sides (an `OSError` is no `BantamError`); the last column says one sentence is expected.
+  ['unreadable-fact-file-status', ['status'], 'facts/a.md', true],
+  ['unreadable-fact-file-list', ['list'], 'facts/a.md', true],
+  ['unreadable-fact-file-lint', ['lint'], 'facts/a.md', true],
+  ['missing-body-file-merge', ['merge', '--names', 'a', 'b', '--name', 'm', '--type', 'project', '--description', 'd', '--body-file', 'nofile'], null, true],
 ];
 
 // ------------------------------------------------------------------------------------ run
@@ -1141,6 +1171,25 @@ export async function run(ctx) {
     for (const side of ['py', 'node']) {
       materialise(beds[side], spec);
       applyModes(beds[side], spec, true);
+    }
+    if (spec.modes?.archive === 0o555) {
+      // Probe both directories before either CLI runs. Windows chmod cannot deny creation.
+      const writable = Object.values(beds).map((dir) => {
+        const probe = join(dir, 'archive', 'write-probe');
+        try {
+          writeFileSync(probe, '', { flag: 'wx' });
+        } catch (e) {
+          if (e.code === 'EACCES' || e.code === 'EPERM') return false;
+          throw e;
+        }
+        rmSync(probe);
+        return true;
+      });
+      if (writable.some(Boolean)) {
+        for (const side of ['py', 'node']) applyModes(beds[side], spec, false);
+        notes.push(`NOT MEASURED: ${label} — chmod 0555 allowed creation, so move refusal, exit 1 and the unchanged store are untested`);
+        continue;
+      }
     }
     const shape = (raw) => (Array.isArray(raw) ? { argv: raw } : raw);
     const stepsFor = (side) =>
@@ -1405,13 +1454,13 @@ export async function run(ctx) {
   // -------------------------------------------- the commands run over an unreadable store
 
   const unreadableReached = [];
-  for (const [label, argv, denied] of UNREADABLE_SCENARIOS) {
+  for (const [label, argv, denied, oneSentence] of UNREADABLE_SCENARIOS) {
     // One fixture shape, one directory of it denied. `facts/a.md` is there in both, because
     // the `archive/`-denied row needs the FIRST guard to pass before the second is reached.
     const unreadable = {
       dirs: ['facts', 'archive'],
       files: { 'facts/a.md': factFile('a') },
-      modes: { [denied]: 0o000 },
+      modes: denied === null ? {} : { [denied]: 0o000 },
     };
     const bed = join(root, label);
     const beds = { py: join(bed, 'py'), node: join(bed, 'node') };
@@ -1452,6 +1501,19 @@ export async function run(ctx) {
       expected: { exit: py.exit, timedOut: py.timedOut },
       actual: { exit: node.exit, timedOut: node.timedOut },
     });
+    if (oneSentence && py.exit !== 0) {
+      cases.push({
+        name: `${label}/one-sentence`,
+        kind: 'json',
+        expected: { python: [true, 1], node: [true, 1] },
+        actual: Object.fromEntries(
+          [['python', py], ['node', node]].map(([side, r]) => {
+            const lines = dec(r.stderr).split('\n');
+            return [side, [lines[0].startsWith(`${PROG}: `), lines.length - 1]];
+          }),
+        ),
+      });
+    }
     cases.push({
       name: `${label}/stderr-said-something`,
       kind: 'json',
@@ -1523,20 +1585,6 @@ export async function run(ctx) {
       'design (a store is judged the same number on every machine that opens it) and the ' +
       'sibling store suite\'s notes carry the full argument. this suite still does NOT ' +
       'normalise newlines: ref/cli_ref.py states that rule for this directory.',
-  );
-  notes.push(
-    'HANDED BACK, FIXED, AND NOW A WINDOWS-ONLY GUARD (3/3): compact no longer moves an ' +
-      'archived fact with os.rename. d239480 moved it onto path.replace — the call ' +
-      'runtime-ts already made as pyReplace — so both runtimes now replace on both operating ' +
-      'systems and the difference is closed. `compact-re-archives-over-an-existing-entry` ' +
-      'STAYS, and this is what it still distinguishes: it is the only fixture in this ' +
-      'repository that reaches an occupied archive/<name>.md during compaction, because ' +
-      'restore moves the archived copy OUT and so cannot build that state. but it ' +
-      'distinguishes it ONLY ON WINDOWS. measured on this platform: Path.rename and ' +
-      'Path.replace over an occupied destination both replace silently and both leave no ' +
-      'source, so a regression from replace back to rename would keep this case GREEN here ' +
-      'and redden only on a Windows cell. it is a Windows-only regression guard, and the ' +
-      'suite says so rather than going quiet about it.',
   );
   // J103-DX (the driver's row 2): a store at the filesystem root, and reads that made directories.
   // Was: `status --store /` (and `list`, `candidates`, `archived`) ran the store's mkdir; Python

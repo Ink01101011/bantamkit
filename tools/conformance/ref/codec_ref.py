@@ -27,8 +27,8 @@ survive byte-exactly travel as base64, because the point of the exercise is byte
     {"op": "windows_write", "facts": [...]}      # the SAME facts, written the way `newline=
       -> {"written_b64": [...]}                  # None` writes them where os.linesep is CRLF
 
-    {"op": "native_write", "facts": [...]}       # Path.write_text with the default newline,
-      -> {"written_b64": [...]}                  # i.e. what THIS platform actually writes
+    {"op": "native_write", "facts": [...]}       # Path.write_text with newline="\n",
+      -> {"written_b64": [...]}                  # as the writers put it on every platform
 
     {"op": "nested_edges"}                       # the two nested shapes node refuses (J86-4):
       -> {"shared": "...", "index_key": "..."}   # what safe_dump writes for each
@@ -300,15 +300,13 @@ def main() -> None:
                 written.append(base64.b64encode(path.read_bytes()).decode("ascii"))
         json.dump({"written_b64": written}, sys.stdout)
     elif op == "native_write":
-        # `Path.write_text` with the DEFAULT newline, on whatever platform this is. Where
-        # `windows_write` names the target translation explicitly so a POSIX runner can see
-        # it at all, this one asks for no translation in particular and reports what the
-        # running CPython actually put on the disk. That is the byte the port has to match.
+        # `Path.write_text` as the store's writers call it now (J105-PT76): `newline="\n"`, so LF
+        # on whatever platform this is. That is the byte the port has to match.
         written = []
         with tempfile.TemporaryDirectory() as tmp:
             for i, fact in enumerate(request["facts"]):
                 path = Path(tmp) / f"{i}.md"
-                path.write_text(write_fact(fact), encoding="utf-8")
+                path.write_text(write_fact(fact), encoding="utf-8", newline="\n")
                 written.append(base64.b64encode(path.read_bytes()).decode("ascii"))
         json.dump({"written_b64": written}, sys.stdout)
     elif op == "today":

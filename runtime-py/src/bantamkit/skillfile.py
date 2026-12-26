@@ -1,7 +1,7 @@
 """The Agent Skills file (#206, X9): parse, validate, hash, render, atomic write, undo.
 
 **Generated, not hand-written (#316 G6, J94-4).** Every rule is `bantamkit/_generated/skillfile.py`,
-compiled from `runtime-ts/src/skillfile.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/skillfile.ts` by crabpot (`docs/porting.md`, *Generated
 modules*); the TypeScript is the documentation (the directory shape, THE HASH, the frontmatter
 reader and what it refuses, the temp-then-rename writes, `skills-state.json`). This module is
 the SHIM: it keeps the Python surface the hand-written module had, converted at every crossing:
@@ -33,11 +33,52 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsTypeError
+
 from bantamkit._generated import skillfile as _g
-from bantamkit._generated._ts2py_runtime import _JsTypeError
 from bantamkit._generated.pyyaml import PyScalar as _PyScalar
-from bantamkit.storage.lock import exclusive  # noqa: F401 - the surface it had
 from bantamkit.storage.retention import parse_now  # noqa: F401 - the surface it had
+
+__all__ = [
+    "ABSENT_MARKER",
+    "BODY_MAX_LINES",
+    "DESC_MAX",
+    "GENERIC_NAMES",
+    "HASH_KEY",
+    "KEY_PREFIX",
+    "NAME_MAX",
+    "SKILL_FILE",
+    "STATE_NAME",
+    "STATE_VERSION",
+    "SkillDoc",
+    "SkillFileError",
+    "TEMP_TRIES",
+    "backup_absent",
+    "backup_dir",
+    "backup_root",
+    "backup_stamp",
+    "body_lines",
+    "canonical_hash",
+    "has_steps",
+    "history_add",
+    "is_edited",
+    "parse_skill",
+    "project_skills_root",
+    "read_state",
+    "render",
+    "replace_dir_atomic",
+    "rewrite_dir_atomic",
+    "skills_root",
+    "stamp",
+    "state_bytes",
+    "state_path",
+    "undo",
+    "update_state",
+    "validate",
+    "write_dir_atomic",
+    "write_state",
+    "yaml_quote",
+]
 
 NAME_MAX = _g.NAME_MAX
 DESC_MAX = _g.DESC_MAX

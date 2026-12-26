@@ -11,7 +11,7 @@ what the package *is*, see [`runtime-ts/README.md`](../runtime-ts/README.md).
 
 ```
 name      bantamkit-mcp
-version   0.40.0          (runtime-ts/package.json at #333)
+version   0.40.1          (runtime-ts/package.json; 1.0.0 is not released)
 type      module            (ESM)
 license   MIT               LICENSE vendored from the repository root at prepack
 engines   node >= 20        raised from 18 by 856bc128: 18 is a floor the conformance suite cannot keep
@@ -20,13 +20,25 @@ bin       bantamkit-mcp     -> dist/cli.js        the MCP server, what a host la
 files     dist, assets      plus README.md, LICENSE and package.json, which npm packs
                             unconditionally
 deps      @modelcontextprotocol/sdk  pinned exactly 1.32.2
+          ex-workflow                pinned exactly 1.5.1
 ```
 
-One runtime dependency, pinned exactly. `devDependencies` do not ship.
+Two runtime dependencies, each pinned exactly. `devDependencies` do not ship.
 
 `files` is an allow-list: `src/`, `test/`, `tsconfig.json` and everything under `tools/` stay
 out of the tarball. That is what makes "no Python at runtime" true — the conformance harness
 shells out to CPython, and it is not in the package.
+
+## The order of a release
+
+1. **crabpot and `crabpot-runtime`**: from crabpot's repository, at the commit and hashes
+   `tools/crabpot/pin.json` names.
+2. **ex-workflow**, at the version `runtime-ts/package.json` pins (1.5.1; on npm): the Node package
+   installs it from there.
+3. **bantamkit**, with the script below.
+
+The script checks the first: phase 0 refuses, `--dry-run` too, until `crabpot-runtime` on PyPI is
+the pinned runtime. It does not ask about ex-workflow; `npm view ex-workflow@1.5.1 version` does.
 
 ## The asset pack has to be vendored first
 
@@ -72,7 +84,7 @@ checked before the first upload is checked before the first upload:
 
 | phase | what it does |
 |---|---|
-| 0 preflight | version sites agree, tree clean, toolchain present (including **`uv` and a running Docker**, for the platform wheels), PyPI credential present, **and both registries asked what they already carry** |
+| 0 preflight | version sites agree, tree clean, toolchain present (including **`uv` and a running Docker**, for the platform wheels), PyPI credential present, **and both registries asked what they already carry**, and `crabpot-runtime` on PyPI being the pinned runtime |
 | 1 test | the four gates, in two lanes: pytest in the background beside ruff → npm test → conformance `--all`. Every gate reports even when one fails; 0 failures is the bar. Measured 2026-10-30 on one commit (macOS arm64): median 1036 s one after another, 682 s in two lanes |
 | 2 build | every artifact, into a **clean directory named for the version**: the npm tarball, the sdist and the pure wheel, then the mypyc platform wheels **from that sdist** in two lanes at once (`tools/release/build-wheels.sh`: macOS arm64 on this Mac, manylinux x86_64 + aarch64 in Docker) |
 | 3 prepublish | `npx-cold-start.mjs`, `twine check` on every Python file, the asset pack inside each artifact **hashed** against `assets/`, and **every wheel installed into a clean venv on its own platform and run** (`tools/release/smoke-wheel.sh`: the `compiled` field must name the build the tag promises, then the roster over stdio; Linux wheels inside their manylinux image) |
@@ -112,6 +124,10 @@ description and an input schema no commit carries — silently. And both publish
 **driven over real stdio** (`tools/release/roster-probe.mjs`) and compared against `MCP_TOOLS`,
 because every local gate rebuilds before it looks, and the artifact that reaches a user is the
 one nothing was asking.
+
+Phase 3 also checks what each artifact holds and weighs (`check-artifact.py`, `limits.toml`), uses
+the npm tarball from an empty folder, asks npm and PyPI for advisories, and writes `manifest.json`
+with each file's sha256, the commit and the pins.
 
 ### The PyPI set: compiled platform wheels and the pure fallback (#316 G4)
 
@@ -157,8 +173,7 @@ semver one. Phase 0 maps the first onto the second before it compares them:
   print the exact `npm publish` command, and the summary prints `gh release create …
   --prerelease`.
 - **A stable version maps to itself and gets no `--tag`, so it runs exactly as before.** The
-  same dry-run on an unbumped tree prints the same output before and after this change (job68,
-  J68-9).
+  same dry-run on an unbumped tree prints the same output before and after this change.
 
 `tools/release/test_version_map.sh` pins the mapping and the dist-tag. It reads both functions
 out of `publish.sh` itself. Run it with `bash tools/release/test_version_map.sh`.
@@ -175,7 +190,7 @@ Everything here is verification, and none of it contacts the registry.
 ```bash
 cd runtime-ts
 npm test                                    # includes the packaging gate
-node ../tools/conformance/run.mjs --all     # both runtimes, all seven suites
+node ../tools/conformance/run.mjs --all     # both runtimes, every suite
 npm pack --dry-run                          # what the tarball would contain
 ```
 
@@ -193,8 +208,9 @@ Then check, in order:
       listing to 130, and `test/packaging.test.mjs` asserts it byte-for-byte.
 - [ ] **`version` is the one you mean.** See the version-float question below.
 - [ ] **`npm whoami`** is the account you intend to publish from.
-- [ ] **The name resolves as expected.** `npm view bantamkit-mcp version` — an `E404` means
-      the name is still free.
+- [ ] **The registry holds what you expect.** `npm view bantamkit-mcp version` answers the last
+      release, not the version you are about to publish.
+- [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.1 version`.
 
 ## Publishing
 
@@ -272,7 +288,7 @@ TypeScript. That is the price of the identity, and it is now paid deliberately. 
 versioning was the alternative; it was rejected because it buys a few skipped publishes at
 the cost of the one number that says which build you are running.
 
-**A prerelease has two spellings of the one number** (job68 J68-12, user ruling 2026-10-15).
+**A prerelease has two spellings of the one number** (user ruling 2026-10-15).
 PyPI requires PEP 440 and npm requires semver, so `__version__ = "0.37.0b1"` is followed by
 `"version": "0.37.0-beta.1"` in `package.json` — the mapping `tools/release/publish.sh`
 applies (`aN` → `-alpha.N`, `bN` → `-beta.N`, `rcN` → `-rc.N`). Both nodes below compare the
@@ -310,8 +326,8 @@ If publishing is not wanted, the package still works — the team just loses "no
 all":
 
 ```bash
-npm pack                                       # -> bantamkit-mcp-0.25.0.tgz
-npx -y --package=./bantamkit-mcp-0.25.0.tgz bantamkit-mcp
+npm pack                                       # -> bantamkit-mcp-<version>.tgz
+npx -y --package=./bantamkit-mcp-<version>.tgz bantamkit-mcp
 ```
 
 Note the form. **`npx ./some.tgz` does not work** — npx execs the bare path and the shell

@@ -1,16 +1,17 @@
 """The Python answers the `hostinstall` shim and its seams hold (#316 G9, J97-4).
 
 `runtime-ts/src/hostinstall.ts` is generated; where the TypeScript's own spelling would answer
-differently from the hand-written module (82fc1f3c), a seam of `runtime-ts/src/hostinstallseams.ts`
-or the shim keeps Python's answer. Each case below names what Node answers instead; none is
-reachable from the command line, which passes neither odd arguments nor an unknown host. The
-owner's rulings of 2026-12-10 (J97-L) moved D12, D15 and the unknown host's quoting to one answer
-on both runtimes; the tests below hold the ruled answers.
+differently from the hand-written module (82fc1f3c), a seam (`runtime-ts/src/hostinstallseams.ts`,
+`hostfileseams.ts`) or the shim keeps Python's answer. Each case below names what Node
+answers instead; none is reachable from the command line, which passes neither odd arguments nor
+an unknown host. The owner's rulings of 2026-12-10 (J97-L) moved D12, D15 and the
+unknown host's quoting to one answer on both runtimes; the tests below hold the ruled answers.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import random
 import shutil
 import sys
@@ -20,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from bantamkit import hostinstall as M
+from bantamkit._generated import jsondepth
 
 
 @pytest.fixture
@@ -94,6 +96,28 @@ def test_an_unknown_host_that_is_not_a_string_is_spelled_by_repr(home: Path, hos
     )
 
 
+@pytest.mark.parametrize("host", [("a",), None, 5], ids=["tuple", "None", "int"])
+def test_the_config_path_of_a_host_that_is_not_a_string_is_refused(
+    home: Path, host: object
+) -> None:
+    """J105-PT87: 0.40.1's class and sentence, the host by its `str` (`None`, not `null`); the
+    generated `String()` raised a crabpot `TypeError` for the tuple."""
+    with pytest.raises(M.InstallError) as raised:
+        M.host_config_path(host)  # type: ignore[arg-type]
+    assert str(raised.value) == f"no configuration file is written for {host}"
+
+
+@pytest.mark.parametrize("host", ["cursor", "claude"])
+def test_an_arg_that_is_not_a_string_is_refused_before_anything_is_written(
+    home: Path, host: str
+) -> None:
+    """J105-PT87: 0.40.1's `TypeError`, which `" ".join(args)` raised once the file was written."""
+    with pytest.raises(TypeError) as raised:
+        M.install(host, "/b", ["a", 1])  # type: ignore[list-item]
+    assert str(raised.value) == "sequence item 1: expected str instance, int found"
+    assert list(home.iterdir()) == []
+
+
 def test_a_str_path_reaches_the_read_as_given(home: Path) -> None:
     """The hand-written `has_bantamkit_hooks(str)` handed the `str` to `_read_config`, which needs a
     `Path` (`AttributeError` for a file that exists); the generated tiers' `str` is a `Path`, as the
@@ -128,7 +152,7 @@ def test_a_file_nested_past_the_limit_is_refused_and_nothing_raises(home: Path) 
     J97-X (S1): the call no longer raises the recursion limit, so on CPython 3.11, whose C parser
     counts the caller's frames, a file this deep under a deep caller (pytest's) is refused with
     the same sentence; 3.12 and later read it at any caller depth and write it without recursing
-    (`_dumps_flat`)."""
+    (`hostfile.ts`)."""
     if sys.version_info >= (3, 12):
         assert _install(988).startswith("installed bantamkit into cursor")
     else:
@@ -221,24 +245,24 @@ def test_a_deep_caller_gets_the_file_written_or_the_refusal(home: Path) -> None:
             assert M.host_config_path("cursor").read_bytes() == written
 
 
-def test_the_flat_dump_is_json_dumps() -> None:
-    """`_dumps_flat`, asked where `json.dumps(indent=...)` met the recursion limit, spells what
-    `json.dumps` spells: every scalar and key kind, `NaN` / `Infinity`, subclasses, tuples, empty
-    containers, a circular list, an unserialisable value or key (J97-X: 20,000 seeded cases on
-    3.11-3.14 in the unit's scratch; 3,000 here)."""
+def _written(path: Path, data: object, unit: str) -> bytes:
+    """The bytes `_write_config` leaves for `data` over a file indented by `unit`."""
+    path.write_text("{\n" + unit + '"x": 1\n}\n', encoding="utf-8")
+    M._write_config(path, data)  # type: ignore[arg-type]
+    return path.read_bytes()
+
+
+def test_the_file_written_is_json_dumps(tmp_path: Path) -> None:
+    """The one writer (`hostfile.ts`, compiled; J105-PT16) spells what `json.dumps(data,
+    indent=<unit>, ensure_ascii=False)` spells, a lone surrogate as its escape: every scalar and
+    container JSON has, three units, 1,500 seeded documents, and a file 988 levels deep, where
+    `json.dumps` with an indent meets the recursion limit."""
     rnd = random.Random(97)
-
-    class S(str):
-        pass
-
-    class F(float):
-        pass
-
     leaves = [
-        None, True, False, 0, -7, 10**30, 1.5, -0.0, 1e300, float("nan"), float("inf"),
-        float("-inf"), "", "ไทย 🎉", 'q"\\\n\x1f\u2028', S("s"), F(2.5), (), [], {}, (1, "t"),
+        None, True, False, 0, -7, 10**30, 1.0, 1.5, -0.0, 1e300, 5e-324, "", "ไทย 🎉", "\ud800x",
+        "x\udc00", 'q"\\\n\r\x1f\x7f\x85\u2028', "a, b: [c]", [], {},
     ]
-    keys = ["k", "", 3, -1, 2.5, float("nan"), True, False, None, S("s"), "ไทย"]
+    keys = ["k", "", "9", "10", "a\nb", "ไทย", "\udfff", "__proto__", "constructor"]
 
     def value(level: int):
         roll = rnd.random()
@@ -248,33 +272,72 @@ def test_the_flat_dump_is_json_dumps() -> None:
             return [value(level + 1) for _ in range(rnd.randint(0, 3))]
         return {rnd.choice(keys): value(level + 1) for _ in range(rnd.randint(0, 3))}
 
-    def both(data, indent):
-        answers = []
-        for dump in (lambda: json.dumps(data, indent=indent, ensure_ascii=False),
-                     lambda: M._dumps_flat(data, indent)):
-            try:
-                answers.append(dump())
-            except (TypeError, ValueError) as exc:
-                answers.append((type(exc), str(exc)))
-        return answers
+    path = tmp_path / "host.json"
+    for _ in range(1500):
+        data = {rnd.choice(keys): value(1) for _ in range(rnd.randint(0, 4))}
+        unit = rnd.choice(["  ", "\t", "    "])
+        text = json.dumps(data, indent=unit, ensure_ascii=False) + "\n"
+        want = "".join(f"\\u{ord(c):04x}" if "\ud800" <= c <= "\udfff" else c for c in text)
+        assert _written(path, data, unit) == want.encode("utf-8")
+    if sys.version_info >= (3, 12):  # 3.11's C encoder counts the caller's frames
+        deep: list = []
+        for _ in range(986):  # 987 lists, so the file is 988 levels deep
+            deep = [deep]
+        opened = "".join("\n" + "  " * level + "[" for level in range(2, 987))
+        closed = "".join("\n" + "  " * level + "]" for level in range(986, 0, -1))
+        inner = "\n" + "  " * 987 + "[]"
+        want = '{\n  "x": [' + opened + inner + closed + "\n}\n"
+        assert _written(path, {"x": deep}, "  ") == want.encode("utf-8")
 
-    for _ in range(3000):
-        data = value(0)
-        indent = rnd.choice(["  ", "\t", "    ", ""])
-        first, second = both(data, indent)
-        assert first == second
-    loop: list = [1]
+
+def test_a_write_json_cannot_hold_is_refused_and_the_file_kept(tmp_path: Path) -> None:
+    """What reaches `_write_config` from a Python caller and is no JSON raises `json.dumps`' own
+    error."""
+    path = tmp_path / "host.json"
+    path.write_text("{}", encoding="utf-8")
+    loop: list = []
     loop.append(loop)
-    for odd in ({"a": {1, 2}}, [b"x"], {(1,): 1}, {"x": loop}):
-        first, second = both(odd, "  ")
-        assert first == second and type(first) is tuple
-    deep: list = []
-    for _ in range(986):  # 987 lists, so the file is 988 levels deep
-        deep = [deep]
-    opened = "".join("\n" + "  " * level + "[" for level in range(2, 987))
-    closed = "".join("\n" + "  " * level + "]" for level in range(986, 0, -1))
-    inner = "\n" + "  " * 987 + "[]"
-    assert M._dumps_flat({"x": deep}, "  ") == '{\n  "x": [' + opened + inner + closed + "\n}"
+    for odd in ({"a": {1, 2}}, {"a": b"x"}, {(1,): 1}, {"x": loop}):
+        with pytest.raises((TypeError, ValueError)):
+            M._write_config(path, odd)
+        assert path.read_text(encoding="utf-8") == "{}"
+    assert [p.name for p in tmp_path.iterdir()] == ["host.json"]
+
+
+@pytest.mark.parametrize(
+    ("number", "shown"),
+    [
+        ("1e400", "Infinity"), ("-1E+999", "-Infinity"), ("1.0e400", "Infinity"), ("NaN", "NaN"),
+        ("Infinity", "Infinity"), ("-Infinity", "-Infinity"), ("9" * 309 + ".0", "Infinity"),
+        ("-" + "9" * 400 + ".5", "-Infinity"),
+    ],
+    ids=["e", "E+", "fraction-e", "NaN", "Infinity", "minus", "309-digits", "400-digits"],
+)
+def test_every_spelling_of_a_number_json_cannot_carry_is_found(
+    home: Path, number: str, shown: str
+) -> None:
+    """The premise of `MAY_NOT_BE_FINITE` (`hostfile.ts`): a text it does not match holds no such
+    number, so the values are not walked. The first in document order is named."""
+    path = _seed('{"a": [1, {"b": ' + number + '}], "c": NaN}')
+    with pytest.raises(M.InstallError) as raised:
+        M.install("cursor", "/b", [])
+    assert str(raised.value) == (
+        f"{path} has a number at a[1].b that JSON cannot carry ({shown}); refusing to touch it"
+    )
+    assert _backups(path) == []
+
+
+def test_the_constants_are_the_generated_ones() -> None:
+    """J105-PT16: `HOSTS`, `HOOK_EVENTS`, `HOOK_TIMEOUT` and `_EVENT_NAMES` were typed here a second
+    time; they are read off the compiled module, in the shapes they had."""
+    from bantamkit._generated import hostinstall as generated
+
+    assert M.HOSTS == ("claude", "claude-desktop", "copilot", "cursor")
+    assert M.HOSTS == tuple(generated.HOSTS)
+    assert type(M.HOOK_EVENTS) is tuple and all(type(pair) is tuple for pair in M.HOOK_EVENTS)
+    assert [list(pair) for pair in M.HOOK_EVENTS] == generated.HOOK_EVENTS
+    assert type(M.HOOK_TIMEOUT) is int and M.HOOK_TIMEOUT == generated.HOOK_TIMEOUT == 10
+    assert M._EVENT_NAMES == " ".join(event for event, _ in M.HOOK_EVENTS)
 
 
 @pytest.mark.parametrize(
@@ -294,8 +357,7 @@ def test_the_ownership_tests_answer_a_bool(command: str) -> None:
         assert type(answer) is bool
 
 
-# J97-P: the read seam tags only the member of a host file the generated module reads (`hooks`, or
-# the server key and its entry) and holds every other value as `json.loads` read it.
+# What nothing in the installer reads goes back as it was read.
 
 
 def test_the_members_nothing_reads_are_written_back_as_read(home: Path) -> None:
@@ -407,8 +469,6 @@ def test_a_users_null_hook_entry_is_kept(home: Path) -> None:
 def test_an_unsearchable_directory_and_a_parent_that_is_a_file_are_refused(home: Path) -> None:
     """D11 ("cannot read") and D13 ("cannot write"), each with the OS's own text (D14); both raised
     out of the installer before (`PermissionError`, `FileExistsError`)."""
-    import os
-
     if os.name != "posix" or os.geteuid() == 0:
         pytest.skip("needs a POSIX user a mode-000 directory stops")
     path = _seed('{"mcpServers": {}}')
@@ -426,27 +486,6 @@ def test_an_unsearchable_directory_and_a_parent_that_is_a_file_are_refused(home:
     with pytest.raises(M.InstallError) as raised:
         M.install("cursor", "/b", [])
     assert str(raised.value).startswith(f"cannot write {path}: [Errno 17] File exists")
-
-
-def test_a_rebound_read_hooks_that_changes_the_document_reaches_the_file(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Restored by J97-L (885af931's answer): the hand-written installer handed `_read_hooks` the
-    document it then wrote, so a rebound one's change to it was written (lost since 57ed4824)."""
-    settings = M.claude_settings_path()
-    settings.parent.mkdir(parents=True)
-    settings.write_text('{"model": "x"}\n', encoding="utf-8")
-    original = M._read_hooks
-
-    def reading(path: Path, data: dict) -> dict:
-        data["seen"] = [1, {"k": None}]
-        return original(path, data)
-
-    monkeypatch.setattr(M, "_read_hooks", reading)
-    M.install_hooks(yes=True)
-    written = json.loads(settings.read_text(encoding="utf-8"))
-    assert written["model"] == "x" and written["seen"] == [1, {"k": None}]
-    assert list(written) == ["model", "seen", "hooks"]
 
 
 @pytest.mark.parametrize(
@@ -492,7 +531,6 @@ def test_this_command_from_a_venv_names_the_venv_interpreter(
     """J97-L (the owner: a bug, fixed before 1.0.0): `python -m bantamkit.mcpserver --install` run
     from a virtual environment named the BASE interpreter (the link resolved), which cannot import
     bantamkit. The link is what finds the environment; outside one the answer is as it was."""
-    import os
     import sys
 
     base = tmp_path / "base" / "python3"
@@ -505,9 +543,9 @@ def test_this_command_from_a_venv_names_the_venv_interpreter(
     monkeypatch.setattr(sys, "executable", str(link))
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
     monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
-    assert M.this_command() == (os.path.abspath(link), ["-m", "bantamkit.mcpserver"])
+    assert M.this_command() == (os.path.abspath(link), ["-P", "-m", "bantamkit.mcpserver"])
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))
-    assert M.this_command() == (str(base.resolve()), ["-m", "bantamkit.mcpserver"])
+    assert M.this_command() == (str(base.resolve()), ["-P", "-m", "bantamkit.mcpserver"])
 
 
 def _fake_venv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
@@ -531,44 +569,53 @@ def _fake_venv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, P
 def test_the_older_command_from_a_venv_is_the_base_interpreter(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#316 J103-A5: what `this_command` wrote from a venv until J97-L, and nothing elsewhere."""
-    base, _link = _fake_venv(monkeypatch, tmp_path)
-    assert M._older_commands() == [(str(base.resolve()), ["-m", "bantamkit.mcpserver"])]
+    """What `this_command` wrote from a venv until J97-L, after every form this launcher had:
+    without a flag, with `-P`, and the console script."""
+    base, link = _fake_venv(monkeypatch, tmp_path)
+    args = ["-m", "bantamkit.mcpserver"]
+    script = Path(os.path.abspath(link)).with_name(
+        "bantamkit-mcp.exe" if os.name == "nt" else "bantamkit-mcp"
+    )
+
+    def forms(python: Path) -> list[tuple[str, list[str]]]:
+        found = str(script.resolve())
+        return [(str(python), args), (str(python), ["-P", *args]), (found, [])]
+
+    stale = (str(base.resolve()), args)
+    assert M._older_commands() == [*forms(link), stale]
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))
-    assert M._older_commands() == []
+    assert M._older_commands() == forms(base.resolve())
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
-    script = tmp_path / "venv" / "bin" / "bantamkit-mcp"
     script.write_text("", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", [str(script)])
-    assert M._older_commands() == []
+    assert M._older_commands() == [*forms(link), stale]
     # J103-AX (J103-AR M1): a base interpreter that can import bantamkit wrote a working entry,
     # and a probe with no answer is no older command either.
     monkeypatch.setattr(sys, "argv", ["-m"])
     for answer in (True, None):
         monkeypatch.setattr(M, "_base_can_import", lambda _base, answer=answer: answer)
-        assert M._older_commands() == []
+        assert M._older_commands() == forms(link)
 
 
 @pytest.mark.parametrize("host", ["cursor", "copilot", "claude-desktop"])
 def test_an_entry_an_older_release_wrote_from_this_venv_is_replaced(
     home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str
 ) -> None:
-    """#316 J103-A5: the entry differs from this run's only in naming the base interpreter, so it
-    is ours and stale: replaced without `--force`, with one line saying so. Any other command, or
+    """#316 J103-A5: the entry names the base interpreter, or this one without `-P`, so it is ours
+    and stale: replaced without `--force`, with one line saying so. Any other command, or
     the base interpreter with other args, is refused as before."""
-    import os
-
     base, link = _fake_venv(monkeypatch, tmp_path)
-    args = ["-m", "bantamkit.mcpserver"]
+    old = ["-m", "bantamkit.mcpserver"]
+    args = ["-P", *old]
     path = M.host_config_path(host)
     key = M.config_key(host)
     path.parent.mkdir(parents=True, exist_ok=True)
-    older = M.entry_for(host, str(base.resolve()), args)
+    older = M.entry_for(host, str(base.resolve()), old)
     path.write_text(json.dumps({key: {"bantamkit": older}}), encoding="utf-8")
     report = M.install(host, os.path.abspath(link), args)
     assert (
         "  upgrade: replaced the entry an older bantamkit wrote here, which ran "
-        + str(base.resolve())
+        f"{base.resolve()} -m bantamkit.mcpserver"
     ) in report.splitlines()
     assert json.loads(path.read_text(encoding="utf-8"))[key]["bantamkit"] == M.entry_for(
         host, os.path.abspath(link), args
@@ -579,8 +626,12 @@ def test_an_entry_an_older_release_wrote_from_this_venv_is_replaced(
     forced = M.install(host, os.path.abspath(link), args, True)
     assert (
         "  upgrade: replaced the entry an older bantamkit wrote here, which ran "
-        + str(base.resolve())
+        f"{base.resolve()} -m bantamkit.mcpserver"
     ) in forced.splitlines()
+    own = M.entry_for(host, os.path.abspath(link), old)
+    path.write_text(json.dumps({key: {"bantamkit": own}}), encoding="utf-8")
+    replaced = M.install(host, os.path.abspath(link), args)
+    assert f"which ran {link} -m bantamkit.mcpserver" in replaced
     stale = str(base.resolve())
     others = (M.entry_for(host, "/usr/bin/python3", args), M.entry_for(host, stale, []))
     for other in others:
@@ -595,6 +646,55 @@ def test_an_entry_an_older_release_wrote_from_this_venv_is_replaced(
     with pytest.raises(M.InstallError, match="different settings"):
         M.install(host, os.path.abspath(link), args)
     assert path.read_text(encoding="utf-8") == seeded
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stub is a sh script")
+def test_the_claude_arm_replaces_an_entry_without_the_flag(
+    home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`claude mcp add` refuses a name it holds: an older release's own entry is removed and added
+    again; any other stays, with the CLI's own refusal. The CLI runs in the user's home."""
+    _base, link = _fake_venv(monkeypatch, tmp_path)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    log, held = tmp_path / "log", tmp_path / "held"
+    stub = stubs / "claude"
+    stub.write_text(
+        f"""#!/bin/sh
+echo "$PWD $*" >> '{log}'
+if [ "$2" = remove ]; then rm '{held}'; exit 0; fi
+if [ -f '{held}' ]; then echo "already exists" >&2; exit 1; fi
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
+    command, args = M.this_command()
+    entry = {"type": "stdio", "command": command, "args": args[1:], "env": {}}
+    own = home / ".claude.json"
+
+    own.write_text(json.dumps({"mcpServers": {"bantamkit": entry}}), encoding="utf-8")
+    held.write_text("", encoding="utf-8")
+    report = M.install("claude", command, args).splitlines()
+    add = f"mcp add bantamkit -s user -- {link} -P -m bantamkit.mcpserver"
+    drop = "mcp remove bantamkit -s user"
+    assert report == [
+        "installed bantamkit into claude",
+        f"  ran    : claude {drop}",
+        f"  ran    : claude {add}",
+        "  upgrade: replaced the entry an older bantamkit wrote here, which ran "
+        f"{link} -m bantamkit.mcpserver",
+    ]
+    ran = [line.split(" ", 1) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [what for _, what in ran] == [add, drop, add]
+    assert {Path(where).resolve() for where, _ in ran} == {home.resolve()}
+
+    held.write_text("", encoding="utf-8")
+    for other in ({**entry, "env": {"A": "1"}}, {**entry, "args": ["x"]}, None):
+        own.write_text(json.dumps({"mcpServers": {"bantamkit": other}}), encoding="utf-8")
+        with pytest.raises(M.InstallError, match="already exists"):
+            M.install("claude", command, args)
+    assert held.exists()
 
 
 def _user_site(base: str, home: Path) -> Path:
@@ -645,7 +745,6 @@ def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Pat
     a `.pth`), a scratch HOME, `python -m bantamkit.mcpserver --install cursor`. The entry 5dd8f340
     wrote from that venv (the resolved base interpreter, J97-L's defect) is replaced with no
     `--force`; an entry naming any other interpreter is still refused, and the file kept."""
-    import os
     import subprocess
     import sysconfig
 
@@ -687,9 +786,10 @@ def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Pat
         assert done.returncode == want, done.stderr
         if want == 0:
             line = f"  upgrade: replaced the entry an older bantamkit wrote here, which ran {real}"
+            line += " -m bantamkit.mcpserver"
             assert line in done.stdout.splitlines()
             entry = json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["bantamkit"]
-            assert entry == {"command": str(python), "args": ["-m", "bantamkit.mcpserver"]}
+            assert entry == {"command": str(python), "args": ["-P", "-m", "bantamkit.mcpserver"]}
         else:
             assert "different settings" in done.stderr
             assert cfg.read_text(encoding="utf-8") == seeded
@@ -719,17 +819,12 @@ def _walk_deeper_than(text: str, limit: int) -> bool:
 
 
 def test_the_depth_scan_and_limit_are_the_compiled_jsondepth_ones() -> None:
-    """#316 J103-AY: one source for the host-file prescan on both runtimes. The hand-written twin
-    of the Node walk (and its own 988) gave way to `jsondepth.ts`'s `nestedDeeperThan` and
-    `HOST_FILE_DEPTH`, compiled; `hostinstallseams.ts` imports the same two."""
-    from bantamkit._generated import jsondepth
+    """#316 J103-AY: one source for the host-file prescan on both runtimes, `jsondepth.ts`'s
+    `nestedDeeperThan` and `HOST_FILE_DEPTH`; `hostfile.ts` imports the two (J105-PT16)."""
+    from bantamkit._generated import hostfile
 
-    assert M._nested_deeper_than is jsondepth.nested_deeper_than
-    assert M._DEPTH_LIMIT == jsondepth.HOST_FILE_DEPTH == 988
-    seams = Path(__file__).resolve().parents[2] / "runtime-ts" / "src" / "hostinstallseams.ts"
-    source = seams.read_text(encoding="utf-8")
-    assert "import { HOST_FILE_DEPTH, nestedDeeperThan } from './jsondepth.js';" in source
-    assert "function nestedDeeperThan" not in source and "DEPTH_LIMIT = " not in source
+    assert hostfile.nested_deeper_than is jsondepth.nested_deeper_than
+    assert hostfile.HOST_FILE_DEPTH == jsondepth.HOST_FILE_DEPTH == 988
 
 
 def test_the_depth_scan_answers_what_the_character_walk_answered() -> None:
@@ -745,10 +840,10 @@ def test_the_depth_scan_answers_what_the_character_walk_answered() -> None:
         text = "".join(rnd.choice(alphabet) for _ in range(rnd.choice([0, 1, 2, 5, 10, 30, 80])))
         for limit in (0, 1, 2, 3, 5):
             want = _walk_deeper_than(text, limit)
-            assert M._nested_deeper_than(text, limit) is want, (text, limit)
+            assert jsondepth.nested_deeper_than(text, limit) is want, (text, limit)
     for depth in (986, 987, 988, 989, 990):
         body = "[" * depth + "]" * depth
         for text in (body, '{"x": ' + body + "}", '{"k\\"[": ' + body + ', "s": "[[[\\\\"}',
                      '{"a": "]]]]", "b": ' + body + "}"):
             for limit in (987, 988, 989):
-                assert M._nested_deeper_than(text, limit) is _walk_deeper_than(text, limit)
+                assert jsondepth.nested_deeper_than(text, limit) is _walk_deeper_than(text, limit)

@@ -1,11 +1,11 @@
 """#316 G8 (J96-4): each of docread's seams answers the same on both sides of its adapter row.
 
 `runtime-ts/src/docseams.ts` is not compiled. Each function the generated reader reaches there is an
-`[[adapter]]` row (`tools/ts2py-bantamkit/ts2py.toml`) whose Python half is the hand-written
+`[[adapter]]` row (`tools/crabpot-bantamkit/crabpot.toml`) whose Python half is the hand-written
 reader's own primitive (`zipfile` / `zlib`, expat, `html.parser`, `email`, CPython's codecs). This
 asks the Node half (`runtime-ts/dist/docseams.js`) and the Python half
-(`bantamkit._generated._ts2py_adapters`) the same questions and holds the answers equal, OUTSIDE the
-divergences J96-1 pinned UNRULED (DZ1-DZ4, DX1-DX7, DC1-DC6, DH1: `reader_j96.pins.json`,
+(`bantamkit._generated._crabpot_adapters`) the same questions and holds the answers equal, OUTSIDE
+the divergences J96-1 pinned UNRULED (DZ1-DZ4, DX1-DX7, DC1-DC6, DH1: `reader_j96.pins.json`,
 `charsets_j96.pins.json`), which the inputs here stay clear of. `KNOWN` lists the seam answers
 this probe found differing; each is a pin, not a pass.
 
@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import base64
 import io
+import itertools
 import json
 import shutil
 import subprocess
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -27,7 +29,9 @@ from pathlib import Path
 
 import pytest
 
-from bantamkit._generated import _ts2py_adapters as A
+from bantamkit._generated import _crabpot_adapters as A
+from bantamkit._generated import docread as G
+from bantamkit._generated.doclimits import MIME_LIMITS
 
 REPO = Path(__file__).resolve().parents[2]
 DIST = REPO / "runtime-ts" / "dist" / "docseams.js"
@@ -60,6 +64,8 @@ def _zip(entries: list[tuple[str, bytes]], method: int = zipfile.ZIP_DEFLATED) -
 # stack overflow (which both `JSON.stringify` and `json.loads` hit on a nested shape).
 _NODE = r"""
 import * as s from %s;
+// The four walks are `docread.ts`'s own, compiled since J105-PT96.
+import * as r from %s;
 const cases = JSON.parse(await new Promise((ok) => {
   let t = ''; process.stdin.on('data', (c) => (t += c)); process.stdin.on('end', () => ok(t));
 }));
@@ -101,11 +107,12 @@ const out = cases.map(([seam, args]) => {
     if (seam === 'relTarget') return s.normJoin(s.posixDirname(a[0]), a[1]);
     if (seam === 'sheetTally') {
       const budget = a[3];
-      return shape({ tally: s.sheetTally(s.parseXml(a[0]), a[1], a[2], budget), budget });
+      return shape({ tally: r.sheetTally(s.parseXml(a[0]), a[1], a[2], budget), budget });
     }
     if (seam === 'sharedStringTexts' || seam === 'paragraphRows') {
-      return shape(s[seam](s.parseXml(a[0])));
+      return shape(r[seam](s.parseXml(a[0])));
     }
+    if (seam === 'textRows' || seam === 'htmlRows') return r[seam](a[0]);
     return shape(s[seam](...a));
   } catch (err) {
     // Every raise is compared by its class (the JS `name`, or the constructor's name for a
@@ -123,26 +130,25 @@ _PY = {
     "bytesRepr": A.doc_bytes_repr,
     "utf8Scan": A.doc_utf8_scan,
     "utf8Prefix": A.doc_utf8_prefix,
-    "textRows": A.doc_text_rows,
+    "textRows": G.text_rows,
     "decodeUtf8": A.doc_decode_utf8,
     "utf8Length": A.doc_utf8_length,
     "utf8Cut": A.doc_utf8_cut,
     "pySplit": A.doc_py_split,
     "pySplitlines": A.doc_py_splitlines,
     "pyInt": A.doc_py_int,
-    "htmlHead": A.doc_html_head,
     "pyNormalizeEncoding": A.doc_py_normalize_encoding,
     "pyCodecModule": A.doc_py_codec_module,
     "decodeCharset": A.doc_decode_charset,
-    "decodeBody": A.doc_decode_body,
     "crc32": A.doc_crc32,
     "decodeQuotedPrintable": A.doc_decode_quoted_printable,
     "a2bUu": A.doc_a2b_uu,
     "decodeUu": A.doc_decode_uu,
     "parseXml": A.doc_parse_xml,
     "unescape": A.doc_unescape,
-    "htmlRows": A.doc_html_rows,
+    "htmlRows": G.html_rows,
     "mimeLeaves": A.doc_mime_leaves,
+    "countBytes": A.doc_count_bytes,
     "normJoin": A.doc_norm_join,
     "relsMemberOf": A.doc_rels_member_of,
     "posixDirname": A.doc_posix_dirname,
@@ -155,8 +161,8 @@ def _py_tree(root) -> dict:
     todo = [(root, 0)]
     while todo:
         e, depth = todo.pop()
-        flat.append([depth, e.tag, [list(kv) for kv in e._element.attrib.items()], e.text])
-        todo.extend((c, depth + 1) for c in reversed(e.children))
+        flat.append([depth, e.tag, [list(kv) for kv in e.attrib.items()], e.text or ""])
+        todo.extend((c, depth + 1) for c in reversed(e))
     return {"tree": flat}
 
 
@@ -171,8 +177,16 @@ def _raised(error: BaseException) -> dict:
 
 # A port class that stands for a Python one under another name: the port's `BinasciiError`
 # (docseams.ts) is `binascii.Error` (named `Error`) and the `ValueError` `_decode_uu` raises for a
-# missing `begin` line, both of which `get_payload` catches as a `ValueError`.
-_SAME_CLASS = {("BinasciiError", "Error"), ("BinasciiError", "ValueError")}
+# missing `begin` line, both of which `get_payload` catches as a `ValueError`; and the library
+# classes the reader catches as they are (the rows' `raises`, J105-PT96).
+_SAME_CLASS = {
+    ("BinasciiError", "Error"),
+    ("BinasciiError", "ValueError"),
+    ("XmlParseError", "ParseError"),
+    ("RangeError", "KeyError"),
+    ("ZipMemberUnreadable", "RuntimeError"),
+    ("ZipMemberUnreadable", "NotImplementedError"),
+}
 
 
 def _same(node, python) -> bool:
@@ -222,12 +236,10 @@ def _python(cases: list) -> list:
                 value = A.doc_norm_join(A.doc_posix_dirname(real[0]), real[1])
             elif seam == "sheetTally":
                 budget = real[3]
-                tally = A.doc_sheet_tally(A.doc_parse_xml(real[0]), real[1], real[2], budget)
+                tally = G.sheet_tally(A.doc_parse_xml(real[0]), real[1], real[2], budget)
                 value = {"tally": tally, "budget": budget}
             elif seam in ("sharedStringTexts", "paragraphRows"):
-                walk = A.doc_paragraph_rows
-                if seam == "sharedStringTexts":
-                    walk = A.doc_shared_string_texts
+                walk = G.paragraph_rows if seam == "paragraphRows" else G.shared_string_texts
                 value = walk(A.doc_parse_xml(real[0]))
             else:
                 value = _PY[seam](*real)
@@ -238,7 +250,7 @@ def _python(cases: list) -> list:
 
 
 def _node(cases: list) -> list:
-    script = _NODE % json.dumps(DIST.as_uri())
+    script = _NODE % (json.dumps(DIST.as_uri()), json.dumps(DIST.with_name("docread.js").as_uri()))
     got = subprocess.run(
         [NODE, "--input-type=module", "-e", script],
         input=json.dumps(cases),
@@ -348,7 +360,17 @@ _MIME = [
     b"Content-Type: text/html; charset=iso-8859-1\r\n\r\ncaf\xe9\r\n--b\r\n"
     b"Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n--b--\r\n",
     b"Content-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\na=3Db",
+    # Folded, repeated and commented headers, nested parts, a digest, a charset with no decoder.
+    b"X: y\nContent-Type:\n text/plain;\n\tcharset=latin1\nContent-Type: text/html\n\n\xe9\n",
+    b"Content-Type: multipart/mixed; boundary=a (((one)))\n\n--a\nContent-Type: multipart/digest;"
+    b" boundary=\"b;c\"\n\n--b;c\n\nA: b\n\nx\n--b;c--\n--a\n\n--b;c\ny\n--a--\n",
+    b"Content-Type: message/rfc822\r\rContent-Type: message/rfc822\r\rA: b\r\rx",
+    b"Content-Type: text/plain; charset*=idna''utf-8\n\nx",
+    b"Content-Type: text/plain; charset*=undefined'en'utf-8; a*0*=punycode''%41\n\nx",
+    b"Content-Type: text/plain; charset*" + b"1" * 4301 + b"=x\n\nx",
 ]
+_MIME_LIMITS = dict(MIME_LIMITS)
+_TIGHT = dict(parts=3, depth=2, lines=40, header=60, headers=100, marks=8, comments=2)
 _PATHS = [
     ("xl", "worksheets/sheet1.xml"), ("xl/worksheets", "../drawings/d.xml"), ("", "a.xml"),
     ("xl", "./a/./b.xml"), ("a/b", "../../../c"), ("xl", "worksheets/sheet1.xml/"),
@@ -364,9 +386,11 @@ _NS_S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 
-def _sheet(rows: list[list[str]]) -> bytes:
-    """A worksheet whose rows hold these `<c>` bodies (attributes and children, as written)."""
-    body = "".join("<row>" + "".join(f"<c {c}" for c in row) + "</row>" for row in rows)
+def _sheet(rows: list[list[str]], number: str = "") -> bytes:
+    """A worksheet whose rows hold these `<c>` bodies (attributes and children, as written), each
+    row with the attribute `r="number"` where one is given."""
+    tag = f'<row r="{number}">' if number else "<row>"
+    body = "".join(tag + "".join(f"<c {c}" for c in row) + "</row>" for row in rows)
     return f'<worksheet xmlns="{_NS_S}"><sheetData>{body}</sheetData></worksheet>'.encode()
 
 
@@ -396,6 +420,15 @@ _BAD_CELLS = [
 ]
 
 
+def _column_name(index: int) -> str:
+    name = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        name = chr(65 + rest) + name
+    return name
+
+
 def _sheet_cases() -> list:
     rnd = __import__("random").Random(9601)
     sheets = [[], [[]], [[], []], [_CELLS], [[c] for c in _CELLS], [_CELLS[:5], [], _CELLS[5:]]]
@@ -407,7 +440,10 @@ def _sheet_cases() -> list:
             {"remaining": 1 << 24, "total": 0, "dropped": 0},
             {"remaining": 9, "total": 2, "dropped": 1},
         ):
-            cases.append(["sheetTally", [_b(_sheet(rows)), _SHARED, _STYLES, dict(budget)]])
+            # A row that says its number places most cells without `columnIndex` (J105-PT96).
+            for number in ("", "1"):
+                sheet = _b(_sheet(rows, number))
+                cases.append(["sheetTally", [sheet, _SHARED, _STYLES, dict(budget)]])
     zero = {"remaining": 0, "total": 0, "dropped": 0}
     cases.append(["sheetTally", [_b(_sheet([_CELLS])), [], [], zero]])
     # J96-X (J96-R's M1): rows of non-ASCII text at the budget, where a budget charged in
@@ -418,6 +454,27 @@ def _sheet_cases() -> list:
     for remaining in (1, 6, 7, 10, 12, 13, 17, 20, 27, 40):
         budget = {"remaining": remaining, "total": 0, "dropped": 0}
         cases.append(["sheetTally", [_b(_sheet(wide)), [], [], budget]])
+    # J105-PT96: the cell after the last one is placed by comparing its reference with the next
+    # column's name and the row's number. Each sheet here is one that guess could get wrong: a row
+    # number that is no number, another row's, none beside a reference of letters only; cells past
+    # the names made so far and past `XFD`; gaps, empty cells, small letters and a step back.
+    value = "><v>7</v></c>"
+    wide_row = [f'r="{_column_name(k)}1"' + value for k in range(600)]
+    guesses = [
+        ("", ['r="A"', 'r="B"']), ("x", ['r="Ax"', 'r="B1"']), ("1 ", ['r="A1 "', 'r="B1"']),
+        ("\u0661", ['r="A\u0661"', 'r="B1"']), ("2", ['r="A1"', 'r="B2"', 'r="D2"', 'r="E2"']),
+        ("1", ['r="A1"', 'r="A1"', 'r="B1"', 'r="A1"', 'r="C1"']),
+        ("1", ['r="a1"', 'r="b1"', 'r="C1"']), ("11", ['r="A11"', 'r="B1"', 'r="B11"']),
+        ("1", ['r="XFC1"', 'r="XFD1"', 'r="XFE1"', 'r="XFF1"']),
+    ]
+    big = {"remaining": 1 << 24, "total": 0, "dropped": 0}
+    rows = [(number, [ref + value for ref in refs]) for number, refs in guesses]
+    rows += [("1", wide_row), ("1", ['r="A1"/>', 'r="B1"/>'] + wide_row[2:5])]
+    for text in ("a\tb", "a&#13;b", "a\nb"):
+        rows.append(("1", [f'r="A1" t="str"><v>{text}</v></c>', wide_row[1]]))
+    for number, cells in rows:
+        # Twice each: the second row meets the names and the texts the first one left.
+        cases.append(["sheetTally", [_b(_sheet([cells, cells], number)), [], [], dict(big)]])
     bad_budget = {"remaining": 9, "total": 0, "dropped": 0}
     for cell in _BAD_CELLS:
         cases.append(["sheetTally", [_b(_sheet([[cell]])), _SHARED, _STYLES, dict(bad_budget)]])
@@ -450,6 +507,8 @@ _DOCS = [
     + "</w:body></w:document>",
 ]
 _TEXT_FILES = ["", "a", "a\n", "a\r\n", "a\r\nb\rc\n\n", "\n", "\r", "x\n\r\n", "😀\n\x85\u2028y"]
+# J105-PT96: every text of up to five of these.
+_TEXT_FILES += ["".join(t) for n in range(1, 6) for t in itertools.product("é\r\n", repeat=n)]
 
 
 _M3_LABELS = [
@@ -478,20 +537,16 @@ def _cases() -> list:
     ]
     cases += [["pySplit", [s]] for s in _WS] + [["pySplitlines", [s]] for s in _WS]
     cases += [["pyInt", [s]] for s in _INTS]
-    cases += [["htmlHead", [s]] for s in _HEADS]
     cases += [["pyNormalizeEncoding", [s]] for s in _LABELS]
     cases += [["pyCodecModule", [s]] for s in _LABELS]
     simple = ["utf-8", "latin-1", "cp1252", "ascii", "nonsense", "utf-8-sig"]
     cases += [["decodeCharset", [_b(t), label]] for t in _TEXTS for label in simple]
-    cases += [["decodeBody", [_b(t), label]] for t in _TEXTS for label in simple]
-    cases += [["decodeBody", [None, "utf-8"]], ["decodeBody", [_b(b"x"), None]]]
     # J98-X: G8 DC3-DC5 (ruled "Node (UTF-8)"): the text codecs the reader reads as UTF-8, on
     # bytes each codec would read otherwise or refuse (an escape, a lone surrogate's escape, a
     # truncated escape, punycode digits, a latin-1 byte).
     utf8_read = ["unicode_escape", "raw_unicode_escape", "charmap", "punycode"]
     escapes = [b"caf\\u00e9", b"\\ud800", b"\\x", b"abc-def", "caf\u00e9".encode() + b" \xe9"]
-    for seam in ("decodeCharset", "decodeBody"):
-        cases += [[seam, [_b(t), label]] for t in _TEXTS + escapes for label in utf8_read]
+    cases += [["decodeCharset", [_b(t), label]] for t in _TEXTS + escapes for label in utf8_read]
     cases += [["crc32", [_b(b)]] for b in (b"", b"a", b"hello world", bytes(range(256)) * 9)]
     cases += [["decodeQuotedPrintable", [_b(b)]] for b in _QP]
     cases += [["a2bUu", [_b(b)]] for b in _UU]
@@ -522,7 +577,11 @@ def _cases() -> list:
         ]],
     ]  # fmt: skip
     cases += [["unescape", [s]] for s in _HTML] + [["htmlRows", [s]] for s in _HTML]
-    cases += [["mimeLeaves", [_b(b)]] for b in _MIME]
+    cases += [["mimeLeaves", [_b(b), _MIME_LIMITS]] for b in _MIME]
+    cases += [["mimeLeaves", [_b(b), _TIGHT]] for b in _MIME]
+    for name, most in _TIGHT.items():
+        cases += [["mimeLeaves", [_b(b), {**_MIME_LIMITS, name: most}]] for b in _MIME]
+    cases += [["countBytes", [_b(b), p]] for b in _MIME for p in ("\n", "--", "=", "aa", "\xe9")]
     cases += [["normJoin", list(p)] for p in _PATHS]
     cases += [["relsMemberOf", [m]] for m in _MEMBERS + _ODD_MEMBERS]
     cases += [["posixDirname", [m]] for m in _MEMBERS]
@@ -602,8 +661,8 @@ def test_the_generated_reader_reaches_every_seam_through_its_row():
 
 
 def test_the_probe_sees_a_walk_that_answers_differently(monkeypatch):
-    """Red proof for the J96-P walks: a column fold off by one in the Python half is caught."""
-    monkeypatch.setattr(A, "_doc_column", lambda ref, fallback: (fallback + 1, ""))
+    """Red proof for the walks: a compiled one whose shared-string index is off is caught."""
+    monkeypatch.setattr(G, "doc_py_int", lambda text, *_: 1)
     differ = _compare(_sheet_cases()[:20])
     assert differ and all(d.startswith("sheetTally") for d in differ)
 
@@ -709,8 +768,9 @@ def test_the_reader_closes_every_zip_it_opens(tmp_path, monkeypatch):
     assert left == []
 
 
-# Every class a member read can raise past the reader's own `catch`es (they hold `_JsError`s and
-# `OSError`), and two it does hold, injected at the one call every read goes through.
+# Every class a member read can raise past the reader's own `catch`es (they hold `_JsError`s,
+# `OSError` and the classes the `ZipReader` row's `raises` names), and three it does hold, injected
+# at the one call every read goes through.
 _INJECTED = [
     UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
     ValueError("injected"),
@@ -768,7 +828,15 @@ def test_a_read_that_raises_anything_closes_its_zip(tmp_path, monkeypatch, membe
                 hit += caught is error
                 held.append(caught)
     # `zipKind`'s `catch` holds an `OSError` (a damaged zip, no raise); every other class leaves.
-    assert hit or (member == "mimetype" and isinstance(error, OSError)), member
+    # The classes the row declares are the reader's own refusal now, over the library's exception.
+    declared = type(error) in (RuntimeError, zipfile.BadZipFile)
+    if declared:
+        assert not hit
+        assert member == "mimetype" or any(
+            isinstance(h, docread.DocumentReadError) and h.__context__ is error for h in held
+        )
+    else:
+        assert hit or (member == "mimetype" and isinstance(error, OSError)), member
     assert [r for r in opened if r._zf.fp is not None] == []
 
 
@@ -786,7 +854,7 @@ gc.disable()
 fds = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
 count = lambda: len(os.listdir(fds))
 if sys.argv[1] == "noop-close":
-    from bantamkit._generated import _ts2py_adapters as A
+    from bantamkit._generated import _crabpot_adapters as A
     A.DocZipReader.close = lambda self, *_: None
 before = count()
 held = []
@@ -957,13 +1025,10 @@ def _answer(doc, key):
         ("intname", 1, (1, 2)),
         ("intname", 2, (1, 2)),
         ("intname", "1", (0, 1)),
-        ("intname", None, ("DocumentReadError", "no part None; this document has 3: 'zero', 0, 1")),
         ("intname", True, (1, 2)),
         ("nonename", 0, (None, 0)),
         ("nonename", 1, ("None", 1)),
-        ("nonename", 2, ("DocumentReadError", "no part 2; this document has 2: None, 'None'")),
         ("nonename", "1", ("None", 1)),
-        ("nonename", None, (None, 0)),
         ("nonename", True, ("None", 1)),
     ],
 )
@@ -1046,9 +1111,157 @@ def test_an_optional_member_forgives_every_error_the_hand_written_reader_forgave
 def test_a_byte_map_expat_converts_keeps_its_chunked_literals() -> None:
     """J103-AY: the documents M3's first routing moved on both sides at once (252 of A4's calls):
     expat converts a byte map itself, so an `&` 1,024 bytes into a literal is refused as before."""
-    from bantamkit._generated._ts2py_adapters import DocXmlParseError, doc_parse_xml
+    from bantamkit._generated._crabpot_adapters import DocXmlParseError, doc_parse_xml
 
     for body in _CHUNK_KOI8:
         with pytest.raises(DocXmlParseError) as caught:
             doc_parse_xml(body)
         assert str(caught.value).startswith('undefined entity &d;"'), str(caught.value)
+
+
+# ------------------------------------------------ the compiled helpers that were seams (#316 PT20)
+
+_READER = REPO / "runtime-ts" / "dist" / "docread.js"
+
+_NODE_HELPERS = r"""
+import * as r from %s;
+import * as s from %s;
+const cases = JSON.parse(await new Promise((ok) => {
+  let t = ''; process.stdin.on('data', (c) => (t += c)); process.stdin.on('end', () => ok(t));
+}));
+const out = cases.map(([name, args]) => {
+  if (name === 'htmlHead') return r.htmlHead(args[0]);
+  if (name === 'binaryControl') return r.binaryControl(args[0]);
+  if (name === 'pyInt') { const n = s.pyInt(args[0]); return n === null ? null : String(n); }
+  return r.decodeBody(args[0] === null ? null : Buffer.from(args[0], 'base64'), args[1]);
+});
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def _head_cases() -> list[str]:
+    names = [
+        "!doctype html", "!DOCTYPE\t\u3000HtMl", "!doctype\x1chtml", "!doctypehtml", "!doctype x",
+        "html", "HEAD", "Body", "htm", "div", "",
+    ]  # fmt: skip
+    after = ["", ">", " ", "_", "a", "1", "-", "é", "\u00b2", "\u0300", "\U00020000", "\U0001f600"]
+    cases = [f"x<{name}{tail}" for name in names for tail in after]
+    wide = "\U0001f600"
+    cases += [
+        "<a><htmlx><p><body>", "<" + wide + "<" * 1100 + "<html>", wide * 2042 + "<html>",
+        wide * 2043 + "<html>", "a" * 2043 + "<html>", "a" * 2044 + "<head>", "<<html",
+    ]  # fmt: skip
+    return cases
+
+
+def test_the_compiled_helpers_answer_as_node_does():
+    from bantamkit._generated import _crabpot_adapters as adapters
+    from bantamkit._generated import docread as generated
+
+    heads = _head_cases()
+    texts = ["", "ab", "a\x00b", "\t\n\x0b\x0c\r\x1b", "é\U0001f600\x1f", "x\x0e"]
+    bodies = [
+        (b"caf\xc3\xa9", "utf-8"), (b"\xe9", "latin-1"), (b"\xff", None), (b"a", "nonsense"),
+        (b"abc-def", "punycode"), (None, "utf-8"), (b"\x80", ""),
+    ]  # fmt: skip
+    ints = [
+        "", "7", " +1_000 ", "-\u0661\u0662", "1__0", "_1", "1_", "+-1", "\u00b2", "\u3000 9\x85",
+        "\x1c1", "\U0001d7ce\U0001d7d9", "9" * 30, " " * 50000 + "x" + " " * 50000,
+    ]  # fmt: skip
+    cases = [["htmlHead", [h]] for h in heads] + [["binaryControl", [t]] for t in texts]
+    cases += [
+        ["decodeBody", [None if b is None else base64.b64encode(b).decode(), c]] for b, c in bodies
+    ]
+    cases += [["pyInt", [t]] for t in ints]
+    helpers = _NODE_HELPERS % (json.dumps(_READER.as_uri()), json.dumps(DIST.as_uri()))
+    node = subprocess.run(
+        [NODE, "--input-type=module", "-e", helpers],
+        input=json.dumps(cases), capture_output=True, encoding="utf-8", check=True,
+    )
+    python = [generated.html_head(h) for h in heads]
+    python += [None if (c := generated.binary_control(t)) is None else list(c) for t in texts]
+    python += [generated.decode_body(b, c) for b, c in bodies]
+    python += [None if (n := adapters.doc_py_int(t)) is None else str(n) for t in ints]
+    assert json.loads(node.stdout) == python
+    # The rule itself, not only agreement: a word character after a tag name is no HTML head.
+    assert generated.html_head("<html>") and not generated.html_head("<htmlé")
+    assert generated.html_head("<!doctype  htmlx") and not generated.html_head("<!doctypehtml")
+
+
+def test_the_xml_name_classes_are_unicode_15s_over_every_code_point():
+    """`XML_NAME` (`docseams.ts`) is built from `unicodetables.ts`: a name starts with `[:A-Za-z_]`
+    or `L*` / `Nl`, and goes on with those, `[-.0-9]`, U+00B7, `Mn`, `Mc`, `Nd` or `Pc`."""
+    script = r"""
+    const { parseXml } = await import(process.argv[1]);
+    const name = (s) => {
+      try { return parseXml(Buffer.from(`<${s}/>`, 'utf8')).tag === s; } catch { return false; }
+    };
+    let start = ''; let rest = '';
+    for (let cp = 128; cp < 0x110000; cp += 1) {
+      if (cp >= 0xd800 && cp < 0xe000) continue;
+      const ch = String.fromCodePoint(cp);
+      start += name(ch) ? '1' : '0';
+      rest += name('a' + ch) ? '1' : '0';
+    }
+    process.stdout.write(JSON.stringify([start, rest]));
+    """
+    command = [NODE, "--input-type=module", "-e", script, DIST.as_uri()]
+    done = subprocess.run(command, capture_output=True, encoding="utf-8", check=True)
+    start, rest = json.loads(done.stdout)
+    if unicodedata.unidata_version != "15.0.0":
+        pytest.skip("CPython 3.12's categories are the reference")
+    scalars = [cp for cp in range(128, 0x110000) if not 0xD800 <= cp < 0xE000]
+    categories = [unicodedata.category(chr(cp)) for cp in scalars]
+    first = "".join("1" if c[0] == "L" or c == "Nl" else "0" for c in categories)
+    then = "".join(
+        "1" if c[0] == "L" or c in ("Nl", "Mn", "Mc", "Nd", "Pc") or cp == 0xB7 else "0"
+        for cp, c in zip(scalars, categories, strict=True)
+    )
+    assert len(start) == len(first)
+    for got, want in ((start, first), (rest, then)):
+        assert [hex(scalars[i]) for i in range(len(want)) if got[i] != want[i]][:20] == []
+
+
+def test_the_tag_lists_are_the_compiled_modules(monkeypatch):
+    """Which tag ends a row, starts a field or hides its text is written once (`docread.ts`)."""
+    from bantamkit import docread
+
+    markup = "<p>a</p><q>b</q><x-cell>c<x-off>d</x-off>"
+    assert docread.html_rows(markup) == ("a", "b c d")
+    tags = {"block": ["q"], "field": ["x-cell"], "silent": ["x-off"]}
+    monkeypatch.setattr(docread._g, "_HTML_TAGS", tags)
+    assert docread.html_rows(markup) == ("a", "b", "c")
+
+
+@pytest.mark.parametrize("key", [None, 1.0, b"a"])
+def test_a_part_is_asked_for_by_a_name_or_a_number(key):
+    with pytest.raises(TypeError, match="^expected a str or an int, got "):
+        _hand_built()[0].part(key)
+
+
+def test_page_takes_whole_numbers_and_says_so():
+    from bantamkit import docread
+
+    doc = docread.Document("text", (docread.Part("a", 0, ("abc", "d", "e")),))
+    assert docread.page(doc, 0, True, True) == docread.page(doc, 0, 1, 1)
+    assert type(docread.page(doc, 0, True, 1).offset) is int
+    assert docread.page(doc, 0, 0, 10**25).rows == ("abc", "d", "e")
+    assert docread.page(doc, 0, 10**25).rows == ()
+    for wrong in ((0.0, 1), (0, "1"), (None, 1), (0, 1, 2.5)):
+        with pytest.raises(TypeError, match="^expected an int, got "):
+            docread.page(doc, 0, *wrong)
+
+
+def test_a_part_is_found_by_its_place_when_another_holds_the_same():
+    from bantamkit import docread
+
+    twins = docread.Document("xlsx", tuple(docread.Part("S", 0, ("x",)) for _ in range(2)))
+    assert twins.part(1) is twins.parts[1]
+    assert twins.part("S") is twins.parts[0]
+
+
+@pytest.mark.parametrize("tag", ["script", "style", "template", "noscript"])
+def test_the_text_of_silent_markup_is_not_the_documents(tag):
+    from bantamkit import docread
+
+    assert docread.html_rows(f"<p>a<{tag}>b</{tag}>c</p>") == ("a c",)

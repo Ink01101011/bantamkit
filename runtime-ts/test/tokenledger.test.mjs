@@ -58,6 +58,12 @@ const SERVED_ORDER = [
   'shiftwork_plan',
   'memory_queries',
   'shiftwork_draft',
+  'workflow_draft',
+  'workflow_plan',
+  'workflow_next',
+  'workflow_complete',
+  'workflow_status',
+  'workflow_change',
 ];
 
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-tokenledger-')));

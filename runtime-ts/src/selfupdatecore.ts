@@ -1,44 +1,32 @@
 /**
- * `--update`'s decision once the index has answered (#316 G9, J97-5): parse the answer, record
- * it, compare, refuse a shape this flag will not touch, run the installer through a seam, read
- * the install back, and say what happened — every sentence byte for byte. Compiled by ts2py to
- * `runtime-py/src/bantamkit/_generated/selfupdatecore.py`, under the hand-written shim
- * `bantamkit/selfupdate.py`.
+ * `--update`, written once for both runtimes (#316 J105-PT26): the order of its checks, every
+ * sentence, the record it leaves and the exit code. Compiled to Python
+ * (`runtime-py/src/bantamkit/_generated/selfupdatecore.py`); `selfupdate.ts` and
+ * `bantamkit/selfupdate.py` are the two edges that call it.
  *
- * WHAT IS NOT HERE, AND WHY. The async shell stays hand-written on each side (owner ruling
- * 2026-12-02: async shells are not compiled): `update` asks the index (`fetchIndex` /
- * `fetch_index`, the only network step) and maps its failures to `TIMED_OUT` / `UNREACHABLE`,
- * then hands the body here; `runUpdate` / `mcpserver._run_update` own the install shape, the
- * streams and the exit code. The installer spawn, the installed-version read and the upgrade
- * command are each runtime's own and reach this module only as `DecideSeams`. What each runtime
- * answers from its own library (the parse, the JSON path, the route table, the record write,
- * `shlex.join`, `str.strip`, `str.format`) is `selfupdateseams.ts`, not compiled: an adapter
- * row each whose Python half is the hand-written code.
+ * WHAT A RUNTIME FORCES IS AN ARGUMENT (`UpdateHost`, `RunHost`), never a branch here: the command
+ * its package manager is asked with and updates with, the place of the version in that manager's
+ * answer, the name it is published under, its route sentences, how its failures look, and where
+ * the record is. Only the JSON parser is a seam (`selfupdateseams.parseIndexText`).
  *
- * The sentences were copied out of `runtime-py/src/bantamkit/selfupdate.py`, which is where they
- * are DEFINED, and they deliberately say `bantamkit-mcp` and never a package name: the PyPI
- * distribution is `bantamkit`, the npm package is `bantamkit-mcp`, and only the COMMAND the
- * operator typed is the same word on both sides. Changing one is a change to both runtimes and
- * to the conformance suite, never to this file alone. `selfupdate.ts` re-exports every name
- * here, so its surface, and every test importing from `dist/selfupdate.js`, is unchanged.
+ * The sentences deliberately say `bantamkit-mcp` and never a package name: the PyPI distribution is
+ * `bantamkit`, the npm package is `bantamkit-mcp`, and only the COMMAND the operator typed is the
+ * same word on both sides.
  */
+import { randomBytes } from 'node:crypto';
+import { dirname, join } from 'node:path';
+
 import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
+import { closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from './osfs.js';
+import { parseIndexText } from './selfupdateseams.js';
+import { shlexJoin } from './shellwords.js';
+import { exclusive } from './storage/lock.js';
+import { KEY, loadRecord, SOURCE_ABSENT } from './updatecheck.js';
+import { parseRecordText } from './updateseams.js';
 import { compareVersions } from './versioncmp.js';
-import {
-  article,
-  exitedNonZero,
-  fill,
-  indexVersion,
-  joinLines,
-  originShape,
-  parseIndexText,
-  printedOrNull,
-  recordUpdate,
-  refusal,
-  renderCommand,
-  routeTemplate,
-  routeText,
-} from './selfupdateseams.js';
+import { fill, trimText } from './versionseams.js';
+
+export { fill };
 
 /**
  * The command the operator typed, on BOTH runtimes. Not the package name — see the module
@@ -179,121 +167,167 @@ export interface Origin {
 }
 
 /**
- * What `updateDecide` asks of the runtime it runs in, once the index has answered: the upgrade
- * command for a version (`upgradeCommand` on the tree `--update` is about, `upgrade_command`
- * on this interpreter), the installer (CAPTURED, never run, in every test), and what the install
- * reports after the installer exited 0. Handed in by each side's async shell.
+ * A refusal carrying the sentence the operator should read. Never a stack trace.
+ *
+ * The same contract `hostinstall.InstallError` has, and for the same reason: `--update` can
+ * fail for reasons that are all somebody else's to fix, and a stack trace names none.
  */
-export interface DecideSeams {
-  readonly command: (latest: string) => string[];
+export class UpdateRefused extends Error {}
+
+/** The name this runtime's package is published under, and what the record calls that name. */
+export interface Published {
+  /** `package` on npm, `distribution` on PyPI: the record's field, and the routes' placeholder. */
+  readonly field: string;
+  /** `bantamkit-mcp` on npm, `bantamkit` on PyPI. */
+  readonly name: string;
+}
+
+/** Why the index gave no answer. */
+export interface IndexFailure {
+  /** The deadline passed. The two failures send the operator to look at different things. */
+  readonly timedOut: boolean;
+  readonly reason: string;
+}
+
+/** What `update` asks of the runtime it runs in. Each edge builds one. */
+export interface UpdateHost {
+  readonly published: Published;
+  /** Where the version sits in the index's answer: `['version']`, or pip's report's path. */
+  readonly versionPath: readonly (string | number)[];
+  /** Per shape, how an install of that shape is updated instead (`routeFor`). */
+  readonly routes: Readonly<Record<string, string>>;
+  readonly indexCommand: () => string[];
+  /** The one step that reaches the network. */
+  readonly ask: (command: string[], timeout: number) => Promise<string>;
+  /** What `ask` threw, read as a failure of the index; `null` for anything else, thrown on. */
+  readonly failure: (error: unknown) => IndexFailure | null;
+  readonly upgradeCommand: (latest: string) => string[];
+  /** Captured, never run, in every test. */
   readonly installer: (command: string[]) => [number, string];
+  /** What the install reports after the installer exited 0. */
   readonly installedVersion: () => string | null;
+  readonly recordPath: () => string;
 }
 
 /**
- * The version string out of the index's answer, or a named refusal. Pure — no network here.
- *
- * SPLIT FROM THE FETCH SO THE GARBAGE CASE IS TESTED THROUGH THE REAL PARSER, exactly as the
- * reference splits it: a test that stubbed a parsed version would prove nothing about what
- * happens when a captive-portal login page comes back with a 200, which is the realistic shape
- * of "the index answered and it was not the index".
- *
- * THE JSON PATH IS THE DIVERGENCE (`indexVersion`): `npm view --json` carries it at the top
- * level, pip's report at `install[0].metadata.version`. Both refusals below are the same two
- * sentences.
+ * `a` or `an` for the word that follows, by its first letter. A letter test and not a table,
+ * because `INSTALL_SHAPES` can grow a word this file has never seen.
  */
-export function latestFromIndexPayload(text: string): string {
-  // U7 / D16 (#316 J103-A3): an answer nested deeper than `PARSE_JSON_DEPTH` (512) levels is not
-  // JSON this reads, on both runtimes and both Python builds, decided before either parser
-  // recurses. Before, the pure build read to CPython's budget, the compiled build 2-3 levels less
-  // (D16), 3.11 about 990, and Node's `JSON.parse` any depth.
-  const [parsed, payload] = parseIndexTextAt(text);
-  if (!parsed) {
-    throw refusal(fill(NOT_A_VERSION, { program: PROGRAM, why: NOT_JSON }));
-  }
-  const version = indexVersion(payload);
-  if (version === '') {
-    throw refusal(fill(NOT_A_VERSION, { program: PROGRAM, why: NO_VERSION_FIELD }));
-  }
+export function article(word: string): string {
+  return /^[aeiou]/i.test(word) ? 'an' : 'a';
+}
+
+/** The timeout as the sentence names it: `10`, never `10.0`, because a person reads it. */
+export function seconds(timeout: number): string {
+  return String(timeout);
+}
+
+/**
+ * The version string out of the index's answer, or a named refusal. Pure: no network here, so the
+ * garbage case is tested through the real parser. A captive portal's login page answered with a
+ * 200 is the realistic shape of "the index answered and it was not the index".
+ *
+ * An answer nested deeper than `PARSE_JSON_DEPTH` levels is not JSON this reads, decided before
+ * either parser recurses.
+ */
+export function latestAt(text: string, path: readonly (string | number)[]): string {
+  const [parsed, payload] = nestedDeeperThan(text, PARSE_JSON_DEPTH) ? [false, null] : parseIndexText(text);
+  if (!parsed) throw notAVersion(NOT_JSON);
+  const version = versionAt(payload, path);
+  if (version === '') throw notAVersion(NO_VERSION_FIELD);
   return version;
 }
 
-/** `parseIndexText`, or `[false, null]` for an answer nested past `PARSE_JSON_DEPTH`, unread. */
-function parseIndexTextAt(text: string): [boolean, unknown] {
-  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) return [false, null];
-  return parseIndexText(text);
+function notAVersion(why: string): UpdateRefused {
+  return new UpdateRefused(fill(NOT_A_VERSION, { program: PROGRAM, why }));
+}
+
+/** The string at `path`, trimmed, or `''` when any step of it is missing or of another shape. */
+function versionAt(payload: unknown, path: readonly (string | number)[]): string {
+  let at: unknown = payload;
+  for (const step of path) {
+    if (typeof step === 'number') {
+      if (!Array.isArray(at)) return '';
+      at = at[step];
+    } else {
+      if (typeof at !== 'object' || at === null || Array.isArray(at) || !Object.hasOwn(at, step)) return '';
+      at = (at as Record<string, unknown>)[step];
+    }
+  }
+  return typeof at === 'string' ? trimText(at) : '';
+}
+
+/** The route sentence for a shape this flag will not touch. */
+function routeFor(shape: string, source: string, installed: string, latest: string, host: UpdateHost): string {
+  // An unknown shape word is a fact about THIS code being behind `INSTALL_SHAPES`, not about the
+  // operator's machine, and inventing a route for it would be a guess.
+  const route = Object.hasOwn(host.routes, shape) ? host.routes[shape]! : NO_RECORDED_ROUTE;
+  return fill(route, {
+    source,
+    [host.published.field]: host.published.name,
+    command: shlexJoin(host.upgradeCommand(latest)),
+    installed,
+    latest,
+    article: article(shape),
+    shape,
+  });
 }
 
 /**
- * `compareVersions(installed, latest)`, the order the report is decided by. Its own name (J97-5)
- * so the Python shim can hand a rebound comparator to this call as the hand-written `update`
- * asked it (`order == 0`, then `order > 0`, by Python's rules).
- */
-function versionOrder(installed: string, latest: string): number {
-  return compareVersions(installed, latest);
-}
-
-/**
- * Whether the version the install reports is NOT the one this flag compared — by the same
- * comparator, so `0.30` and `0.30.0` are one release. Its own name for the reason above
- * (`compare_versions(found, latest) != 0` there).
- */
-function notLanded(found: string, latest: string): boolean {
-  return compareVersions(found, latest) !== 0;
-}
-
-/**
- * Everything `--update` decides after the index body is in hand: ask the index's answer for a
- * version, record it, compare, and act — or refuse, by name.
+ * The whole flag: ask the index, record its answer, compare, and act, or refuse by name.
  *
- * THE INDEX IS ASKED BEFORE THE SHAPE IS JUDGED, and that order is the reference's and is
- * deliberate. The user asked the flag to go and check the latest version; an operator on a
- * checkout five releases behind is owed that number even though this flag will not be the thing
- * that installs it. The shape decides the ACTION, never whether the question is asked.
+ * THE INDEX IS ASKED BEFORE THE SHAPE IS JUDGED, deliberately. An operator on a checkout five
+ * releases behind is owed that number even though this flag will not be the thing that installs
+ * it. The shape decides the ACTION, never whether the question is asked.
  */
-export function updateDecide(installed: string, origin: Origin, body: string, seams: DecideSeams): string {
-  const latest = latestFromIndexPayload(body);
-  const commandFor = seams.command;
-  const installer = seams.installer;
-  const installedVersion = seams.installedVersion;
+export async function updateWalk(
+  installed: string,
+  origin: Origin,
+  timeout: number,
+  host: UpdateHost,
+): Promise<string> {
+  let body: string;
+  try {
+    body = await host.ask(host.indexCommand(), timeout);
+  } catch (e) {
+    const failed = host.failure(e);
+    if (failed === null) throw e;
+    if (failed.timedOut) throw new UpdateRefused(fill(TIMED_OUT, { timeout: seconds(timeout) }));
+    throw new UpdateRefused(fill(UNREACHABLE, { reason: failed.reason }));
+  }
+  const latest = latestAt(body, host.versionPath);
 
-  // THE RECORD IS WRITTEN HERE AND NOT IN ONE OF THE ARMS BELOW, because what it records is
-  // "the index said X on this date" — which is true the moment the fetch returned, whatever
-  // this flag then decides to do about it. An operator whose shape has no route gets the
-  // refusal AND a `bantamkit_status` that now knows the number; one who is already current
-  // gets a line that says so with a date. The return value is deliberately dropped: a record
-  // that could not be written is not a reason to fail an update that worked.
-  recordUpdate(latest);
+  // THE RECORD IS WRITTEN HERE AND NOT IN ONE OF THE ARMS BELOW: what it records is "the index
+  // said X on this date", which is true whatever this flag then decides. The answer is dropped: a
+  // record that could not be written is not a reason to fail an update that worked.
+  writeRecord(latest, host.published, host.recordPath());
 
   const header = fill(COMPARISON, { program: PROGRAM, installed, latest });
-  const order = versionOrder(installed, latest);
+  const order = compareVersions(installed, latest);
   if (order === 0) return `${header}\n${UP_TO_DATE}`;
   if (order > 0) return `${header}\n${AHEAD}`;
 
-  const shape = originShape(origin);
+  const { shape, source } = origin;
   if (shape !== 'registry') {
-    // An unknown shape word is a fact about THIS code being behind `INSTALL_SHAPES`, not about
-    // the operator's machine, and inventing a route for it would be the guess the whole
-    // install-shape surface refuses to make.
-    const route = routeTemplate(shape, NO_RECORDED_ROUTE);
-    throw refusal(
+    throw new UpdateRefused(
       fill(NO_ROUTE, {
         program: PROGRAM,
         installed,
         latest,
         article: article(shape),
         shape,
-        route: routeText(route, origin, installed, latest, () => renderCommand(commandFor(latest))),
+        route: routeFor(shape, source, installed, latest, host),
       }),
     );
   }
 
-  const command = commandFor(latest);
-  const rendered = renderCommand(command);
-  const [code, output] = installer(command);
-  const printed = printedOrNull(output) ?? NO_OUTPUT;
-  if (exitedNonZero(code)) {
-    throw refusal(
+  const command = host.upgradeCommand(latest);
+  const rendered = shlexJoin(command);
+  const [code, output] = host.installer(command);
+  const words = trimText(output);
+  const printed = words === '' ? NO_OUTPUT : words;
+  if (code !== 0) {
+    throw new UpdateRefused(
       fill(COMMAND_FAILED, {
         code,
         command: rendered,
@@ -305,14 +339,12 @@ export function updateDecide(installed: string, origin: Origin, body: string, se
     );
   }
   // THE SUCCESS LINE IS READ OFF THE DISK, NOT OFF THE INDEX (J65-19, #128). An installer that
-  // exited 0 has said nothing about which version it left behind: npm resolves its own spec,
-  // against its own registry, and `npm install` in a tree that already satisfies the range is
-  // a no-op that exits 0. So the install is read back and compared with the version this flag
-  // compared, by the same comparator — `0.30` and `0.30.0` are one release — and a mismatch, or
+  // exited 0 has said nothing about which version it left behind. So the install is read back and
+  // compared by the same comparator (`0.30` and `0.30.0` are one release), and a mismatch, or
   // nothing readable at all, is a refusal carrying the installer's words.
-  const found = installedVersion();
-  if (found === null || notLanded(found, latest)) {
-    throw refusal(
+  const found = host.installedVersion();
+  if (found === null || compareVersions(found, latest) !== 0) {
+    throw new UpdateRefused(
       fill(NOT_INSTALLED, {
         latest,
         command: rendered,
@@ -323,12 +355,167 @@ export function updateDecide(installed: string, origin: Origin, body: string, se
       }),
     );
   }
-  return joinLines([
+  return [
     header,
     fill(UPDATING, { command: rendered }),
     PRINTED,
     printed,
     fill(UPDATED, { program: PROGRAM, installed, latest }),
     fill(RESTART, { program: PROGRAM, installed }),
-  ]);
+  ].join('\n');
+}
+
+// --- the record -----------------------------------------------------------------------
+
+/** `YYYY-MM-DDTHH:MM:SSZ`: the one shape of a `checked_at` stamp, whichever runtime wrote it. */
+function stamp(): string {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+/**
+ * Put the version this flag just fetched into the record `bantamkit_status` reads.
+ *
+ * NO SECOND NETWORK CALL AND NO NEW FAILURE MODE: `updateWalk` already holds `latest`.
+ * `updatecheck.ts` is the READER and never writes; the split is gated on both sides.
+ *
+ * IT CREATES NO DIRECTORY. `<homedir>/.bantamkit` is made by an install, and `--update` does not
+ * get to decide where this toolbox's home lives.
+ *
+ * THE OTHER RUNTIME'S ENTRY IS LEFT EXACTLY AS FOUND: npm and PyPI can disagree at one version
+ * number. A record whose TEXT is no record is replaced; there is nothing in it to preserve. One whose
+ * bytes cannot be read (`EIO`, `EACCES`) may hold the other registry's answer, so it is left alone.
+ *
+ * READ TO RENAME IS ONE STEP against another writer that takes the same lock (`<path>.lock`). The
+ * wait is at most two seconds, after which the write goes ahead; no session waits for this writer.
+ *
+ * THIS WRITER STAMPS ITS OWN ENTRY AND NEVER THE RECORD'S `checked_at` (J62-13), which means "a
+ * writer refreshed the whole record" and dates every entry without a stamp of its own. `--update`
+ * holds one registry's answer. `tools/hooks/update-probe.mjs` asks both and is the only writer of
+ * that field; a record without it is due for the probe, which then fills the other half.
+ *
+ * A temp file in the SAME directory and a rename, so no reader sees half a record; 0600 less the
+ * umask. RETURNS whether it wrote, and a write that fails does not throw: the install was updated
+ * either way, and the worst case is a status line that still says `never checked`.
+ */
+export function writeRecord(latest: string, published: Published, path: string, now?: string): boolean {
+  const directory = dirname(path);
+  try {
+    if (!statSync(directory).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  return exclusive(path, () => putEntry(latest, published, path, now));
+}
+
+function putEntry(latest: string, published: Published, path: string, now: string | undefined): boolean {
+  const payload = heldRecord(path);
+  if (payload === null) return false;
+  payload[KEY] = { [published.field]: published.name, latest, checked_at: now ?? stamp() };
+  const temporary = join(dirname(path), `.update-check-${process.pid}-${randomBytes(4).toString('hex')}.json`);
+  let landed = false;
+  try {
+    writePrivate(temporary, `${JSON.stringify(payload, null, 2)}\n`);
+    renameSync(temporary, path);
+    landed = true;
+  } catch {
+    return false;
+  } finally {
+    // `finally`, not only `catch`: an interrupt on Python removes the temp file too
+    if (!landed) discard(temporary);
+  }
+  return true;
+}
+
+/** The record to add an entry to: `{}` when there is none, null when its bytes cannot be read. */
+function heldRecord(path: string): Record<string, unknown> | null {
+  const { source, record } = loadRecord(path);
+  if (record !== null) return { ...record };
+  if (source === SOURCE_ABSENT) return {};
+  let text: string;
+  try {
+    text = readFileSync(path).toString('utf8');
+  } catch {
+    return null;
+  }
+  // The bytes can be read: either the text is no record, or only the loader's own read failed.
+  const [parsed, payload] = nestedDeeperThan(text, PARSE_JSON_DEPTH) ? [false, null] : parseRecordText(text);
+  const holds = parsed && typeof payload === 'object' && payload !== null && !Array.isArray(payload);
+  return holds ? { ...(payload as Record<string, unknown>) } : {};
+}
+
+/** `text` to the new file `path`, readable by its owner alone. */
+function writePrivate(path: string, text: string): void {
+  const fd = openSync(path, 'wx', 0o600);
+  try {
+    writeFileSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function discard(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    /* it was never made, or is already gone */
+  }
+}
+
+// --- the flag on the command line -------------------------------------------------------
+
+/** What `runUpdateWalk` asks of the runtime it runs in. */
+export interface RunHost {
+  /**
+   * Which install is running; `source` is `null` for a shape that records no origin. A string is
+   * why the shape could not be derived.
+   */
+  readonly install: () => { readonly shape: string; readonly source: string | null } | string;
+  /** The running package's own tree: the source of a shape that records none. */
+  readonly packageRoot: () => string;
+  /** The install `--update` patches from an `npx` cache instead of the cache; `null` for none. */
+  readonly kept: () => { readonly version: string; readonly source: string } | null;
+  /** `updateWalk` with this runtime's `UpdateHost`, for the kept install once `kept` answered one. */
+  readonly updateInstall: (installed: string, origin: Origin) => Promise<string>;
+  /** `updatesignal.olderHooks` for this user: a line after the report, `null` for none. */
+  readonly olderHooks: () => string | null;
+}
+
+/**
+ * `--update` on the command line: which install, which stream, which exit code.
+ *
+ * STDOUT + EXIT 0 IS ONLY FOR AN ANSWER THAT IS ALREADY TRUE: up to date, the index behind, or an
+ * update that ran. Everything else is `error: <sentence>` on stderr and exit 1, the shapes this
+ * flag will not touch included: a command that exits 0 having changed nothing is the J46-4 defect.
+ * Exit 1 and not 2, which argparse owns for a usage error.
+ */
+export async function runUpdateWalk(
+  out: (text: string) => void,
+  err: (text: string) => void,
+  installed: string,
+  host: RunHost,
+): Promise<number> {
+  const install = host.install();
+  if (typeof install === 'string') {
+    err(`error: ${fill(SHAPE_UNKNOWN, { reason: install })}\n`);
+    return 1;
+  }
+  let origin: Origin = { shape: install.shape, source: install.source ?? host.packageRoot() };
+  // J51-5: an `npx` cache WITH a kept install updates the kept install: its version is the one
+  // compared and printed. Decided here and not in `updateWalk`, which stays a function of its
+  // arguments and never of what the machine running it happens to hold.
+  const kept = origin.shape === 'ephemeral' ? host.kept() : null;
+  const current = kept === null ? installed : kept.version;
+  if (kept !== null) origin = { shape: 'registry', source: kept.source };
+  let report: string;
+  try {
+    report = await host.updateInstall(current, origin);
+  } catch (e) {
+    if (!(e instanceof UpdateRefused)) throw e;
+    err(`error: ${e.message}\n`);
+    return 1;
+  }
+  out(`${report}\n`);
+  const hooks = host.olderHooks();
+  if (hooks !== null) out(`${hooks}\n`);
+  return 0;
 }

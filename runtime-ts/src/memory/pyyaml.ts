@@ -543,7 +543,7 @@ class Emitter {
  */
 export function safeDumpMapping(entries: ReadonlyArray<readonly [string, YamlValue]>): string {
   const e = new Emitter();
-  const seen: object[] = [];
+  const seen = new Set<object>();
   e.increaseIndent(false, false); // expect_block_mapping: indent None -> 0
   for (const [key, value] of entries) {
     emitMappingEntry(e, key, value, key, seen);
@@ -565,7 +565,7 @@ function isSimpleKey(key: string): boolean {
 }
 
 /** `expect_block_mapping_key` and the value state after it, for one entry. */
-function emitMappingEntry(e: Emitter, key: string, value: YamlValue, path: string, seen: object[]): void {
+function emitMappingEntry(e: Emitter, key: string, value: YamlValue, path: string, seen: Set<object>): void {
   e.writeIndent();
   if (isSimpleKey(key)) {
     e.writeScalar(key, STR_TAG, true);
@@ -582,13 +582,13 @@ function emitMappingEntry(e: Emitter, key: string, value: YamlValue, path: strin
 }
 
 /** `represent_data`'s alias check: a list or mapping seen before is an alias PyYAML would write. */
-function claim(value: object, path: string, seen: object[]): void {
-  if (seen.some((s) => s === value)) {
+function claim(value: object, path: string, seen: Set<object>): void {
+  if (seen.has(value)) {
     throw new YamlEmitError(
       `cannot emit ${path}: the same collection appears twice in one document, which PyYAML writes as an anchor and an alias`,
     );
   }
-  seen.push(value);
+  seen.add(value);
 }
 
 /** An array index in JS's own-key order (`0` .. `2**32 - 2`), which `Object.entries` lists first. */
@@ -597,7 +597,7 @@ export function isArrayIndexKey(key: string): boolean {
 }
 
 /** `expect_node` for one value, `mappingContext` true when it is a mapping value. */
-function emitNode(e: Emitter, value: YamlValue, mappingContext: boolean, path: string, seen: object[]): void {
+function emitNode(e: Emitter, value: YamlValue, mappingContext: boolean, path: string, seen: Set<object>): void {
   if (value === null) {
     // `represent_none` emits the scalar `null` under the null tag, which resolves back
     // to null and is therefore written plain.

@@ -280,6 +280,18 @@ def log_rows(home: Path) -> list[dict]:
 NOW = "2026-10-27T00:00:00.000Z"
 
 
+def test_the_endpoint_drafter_is_the_compiled_one() -> None:
+    assert sd.EndpointDrafter.ask is sd._g.EndpointDrafter.ask
+    ep = Endpoint()
+    drafter = ep.drafter()
+    assert (drafter.url, drafter.model, drafter.label) == ("http://stub", "m1", "endpoint m1")
+    assert drafter.ask("s", "u") == drafter.ask("s", "u") == GOOD
+    with pytest.raises(sd.Unreachable, match="^the endpoint gave no text$"):
+        Endpoint(answer=None).drafter().ask("s", "u")
+    with pytest.raises(sd.Unreachable, match="^no endpoint is configured$"):
+        sd.EndpointDrafter("", "m1").ask("s", "u")
+
+
 def test_sampling_answers_and_the_endpoint_is_never_hit(home: Path) -> None:
     send, calls = sampling()
     ep = Endpoint()
@@ -289,6 +301,14 @@ def test_sampling_answers_and_the_endpoint_is_never_hit(home: Path) -> None:
     assert (out.drafter, out.ok, out.unreachable) == ("sampling", True, [])
     assert out.text == GOOD.strip()
     assert len(calls) == 1 and ep.bodies == []
+
+
+def test_a_sampler_with_a_default_parameter_keeps_its_default(home: Path) -> None:
+    def send(system: str, user: str, answer: str = GOOD) -> str:
+        return answer
+
+    out = sd.draft(RECORD, [sd.SamplingDrafter(send)], home, None, NOW)
+    assert (out.drafter, out.ok, out.unreachable) == ("sampling", True, [])
 
 
 def test_sampling_errors_and_the_endpoint_drafts(home: Path) -> None:
@@ -417,7 +437,7 @@ def test_prompt_bytes_literal() -> None:
     assert sd.prompt_sha256(empty) == PROMPT_SHA_EMPTY
 
 
-PROMPT_SHA_EMPTY = "419d0266e51ae598d30536559562cd4843bd3293a71358323f8a1ebb4b52467f"
+PROMPT_SHA_EMPTY = "e2a57ec160c57f377bb4bf6f7e5faaeb4e40e3b2457218809e65a7a20062ba03"
 
 
 def test_the_bundle_and_unfence_answer_as_before_on_the_j94_7p_edges() -> None:

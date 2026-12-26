@@ -151,7 +151,7 @@ test('the real checkpoint schema refuses a real defect with the real sentence', 
   // `fileURLToPath` is the conversion that exists for exactly this.
   const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
   const doc = JSON.parse(
-    readFileSync(join(repoRoot, 'tools', 'shiftwork', 'example-codefix-checkpoint.json'), 'utf8'),
+    readFileSync(join(repoRoot, 'tools', 'conformance', 'fixtures', 'shiftwork-examples', 'example-codefix-checkpoint.json'), 'utf8'),
   );
   assert.equal(contract.schemaError(JSON.stringify(doc), js(schema)), null);
   doc.plan.units[0].status = 'finished';
@@ -641,4 +641,28 @@ test('an answer nested past 512 is refused in one sentence by extractJson and sc
   const ok = '['.repeat(512) + ']'.repeat(512);
   assert.notEqual(contract.extractJson(ok), undefined);
   assert.equal(contract.schemaError(ok, js({ type: 'array' })), null);
+});
+
+test('int() of a string takes the blanks CPython takes, and no other character', async () => {
+  const { pyInt } = await import('../dist/contractseams.js');
+  const blanks = [
+    0x9, 0xa, 0xb, 0xc, 0xd, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
+    0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+  ];
+  const taken = [];
+  for (let cp = 0; cp <= 0xffff; cp += 1) {
+    const ch = String.fromCharCode(cp);
+    let around = 0;
+    for (const text of [`1${ch}`, `${ch}1`, `\uff11${ch}`]) {
+      try {
+        around += pyInt(text) === 1 && !/[0\uff10+]/.test(ch) ? 1 : 0;
+      } catch (error) {
+        assert.equal(error.name, 'ValueError');
+      }
+    }
+    if (around === 3) taken.push(cp);
+  }
+  assert.deepEqual(taken, blanks);
+  assert.throws(() => pyInt('1\x1c'), { message: "invalid literal for int() with base 10: '1\\x1c'" });
+  assert.throws(() => pyInt('\x1f\uff11'), { name: 'ValueError' });
 });

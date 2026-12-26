@@ -53,7 +53,7 @@
  * Also registered, in `store.ts` rather than here: the `ValueError` arms `_facts` catches
  * and this port reaches by a different route. Owner: whichever unit consolidates `pyfs`.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
@@ -62,16 +62,17 @@ import {
   mkdirSync,
   openSync,
   opendirSync,
+  osBytes,
+  osReadlink,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
   writeSync,
-} from 'node:fs';
+} from '../osfs.js';
 import { constants as osConstants, homedir, userInfo } from 'node:os';
 
 import { cmpCodepoint, pyRepr } from '../pysem.js';
@@ -342,7 +343,7 @@ export class PyOSError extends Error {
     // apostrophes. WAS the latter, and N8 measured the difference: a path holding a `'`, a
     // newline or a tab produced a sentence CPython does not print — `pyRepr` switches to
     // double quotes for the first and escapes the other two. That sentence is quoted
-    // verbatim into what `component.Memory` and shiftwork's clock-out put before a model.
+    // verbatim into what `component.Memory` and a job file's writer put before a model.
     const where =
       filename === null
         ? ''
@@ -366,7 +367,7 @@ export class PyOSError extends Error {
 
 /**
  * `str(e)` of the CPython `OSError` that `e` ports: `OSError.__str__`, which the constructor above
- * builds as the message (#316 G3 U2, J89-4b). A function and not `e.message` so that ts2py can
+ * builds as the message (#316 G3 U2, J89-4b). A function and not `e.message` so that crabpot can
  * hand the compiled store CPython's own text: in Python every `PyOSError` IS CPython's `OSError`,
  * whose `message` a compiled read cannot ask for (Node's fs errors spell it differently).
  */
@@ -387,7 +388,7 @@ export function pyOSErrorStrerror(e: PyOSError): string {
  * at -4096, so `ENOENT` arrives as **-4058** and `EISDIR` as **-4068** where CPython prints
  * `[Errno 2]` and `[Errno 21]`. MEASURED on windows-latest, run 32644269451: five test
  * nodes reported `[Errno 4058] No such file or directory` for a sentence the reference
- * renders `[Errno 2] ...`, and that sentence is quoted verbatim into what shiftwork's
+ * renders `[Errno 2] ...`, and that sentence is quoted verbatim into what a job tool's
  * clock-out and `component.Memory` put in front of a model.
  *
  * `os.constants.errno` is the platform's own `errno.h` table — 2/21/13 on Windows exactly
@@ -619,7 +620,7 @@ function notFoundWinerror(
  *
  * One entry, and it is measured: opening a directory for writing is `EISDIR` to libuv and
  * `EACCES` to the Windows CRT, so CPython prints `[Errno 13] Permission denied` for the
- * `.tmp` that shiftwork's clock-out could not write. Everything else the CRT can raise here
+ * `.tmp` that a job file's writer could not write. Everything else the CRT can raise here
  * — ENOENT, EACCES, EEXIST, EINVAL — already agrees with libuv in both number and wording.
  */
 export function crtCode(code: string, path: string | null = null): string {
@@ -832,38 +833,23 @@ export function pyReadText(path: string): string {
 }
 
 /**
- * `io.TextIOWrapper`'s outgoing newline translation, which is `newline=None`'s whole effect.
- *
- * THIS REVERSES N2's RULING, and the reason it was reversed is worth more than the ruling
- * was. N2 wrote LF on every platform, arguing that CRLF "already disagrees with the store's
- * own arithmetic" and that reproducing it "would make the same Fact emit different bytes on
- * two machines". Both halves describe the REFERENCE, not a defect being avoided: CPython's
- * `_check_index_budget` counts the LF string it just built while `write_text` puts CRLF on
- * the disk, and CPython already emits different bytes for the same Fact on Windows and on
- * macOS. A port that "fixes" that is not byte-compatible with the thing it stands beside —
- * and byte-compatibility is the product, because the Python server and this one read and
- * write the SAME store on the SAME machine. MEASURED, run 32646521489: 83 conformance cases
- * differed by exactly this, one byte per line, in files both runtimes had just written.
- *
- * The arithmetic does not move. Python counts the in-memory LF text and so does this port;
- * only the bytes leaving through `write` are translated, which is where CPython does it too.
- *
- * The translation is unconditional on `\n`, INCLUDING the `\n` of a `\r\n`: CPython emits
- * `\r\r\n` for a string that already held a CRLF, and so does this.
+ * `text` with every `\n` as `\r\n`: what a text-mode write does on Windows. No writer here uses it
+ * (J105-PT76); the codec suite holds it beside CPython's translation.
  */
 export function toCrlf(text: string): string {
   return text.replace(/\n/g, '\r\n');
 }
 
-/** The same translation, gated the way CPython gates it: `#ifdef MS_WINDOWS`. */
+/**
+ * The text a writer puts on disk: the text itself. ONE LINE ENDING, LF, ON EVERY PLATFORM (owner
+ * ruling Q2, 2026-12-12, J104-10), on both runtimes; every reader still accepts CRLF
+ * (`pyReadText`). Before, both wrote CRLF on Windows.
+ */
 export function pyNewlineOut(text: string): string {
-  return process.platform === 'win32' ? toCrlf(text) : text;
+  return text;
 }
 
-/** `os.linesep` as one string — the line terminator a text-mode write actually emits. */
-export const PY_LINESEP: string = process.platform === 'win32' ? '\r\n' : '\n';
-
-/** `Path.write_text(text, encoding="utf-8")`, newline translation included. */
+/** `Path.write_text(text, encoding="utf-8", newline="\n")`. */
 export function pyWriteText(path: string, text: string): void {
   try {
     writeFileSync(path, pyNewlineOut(text), 'utf8');
@@ -873,71 +859,9 @@ export function pyWriteText(path: string, text: string): void {
 }
 
 /**
- * `text` written to `path` THROUGH A PER-WRITER TEMP and `os.replace` (#316 G3, J89-1F): the
- * fact write's shape (job65/#161), now also `index.md`'s and the budget rollback's, which were
- * rewritten IN PLACE on both sides, so a write cut short (ENOSPC, EFBIG) left a truncated
- * `index.md`. `<path>.<pid>.<8 hex>.tmp` is created with `wx` (O_EXCL), every byte is written
- * by a loop (`write(2)` may write fewer than asked: G2's `writeAll`), the temp is renamed onto
- * `path`, and on any failure it is unlinked before the error goes on up, so `path` is either
- * the old bytes or the new ones, never a prefix.
- *
- * The error is CPython's for the same three steps of `open(tmp, "x")`, `write`, `close` and
- * `os.replace`: the open names the temp, a failed write or close names NO file
- * (`[Errno 27] File too large`, as the buffered writer raises it), the replace names both.
- */
-export function pyWriteTextAtomic(path: string, text: string): void {
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const data = Buffer.from(pyNewlineOut(text), 'utf8');
-  try {
-    let fd: number;
-    try {
-      fd = openSync(tmp, 'wx');
-    } catch (e) {
-      throw asPyOSError(e, tmp, undefined, 'crt');
-    }
-    try {
-      let done = 0;
-      while (done < data.length) {
-        const n = writeSync(fd, data, done, data.length - done);
-        // write(2) answers 0 only for an empty buffer; never spin on one that answers 0 anyway
-        if (n <= 0) throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', errno: -osConstants.errno.EIO });
-        done += n;
-      }
-    } catch (e) {
-      try {
-        closeSync(fd);
-      } catch {
-        // the write's error is the one CPython raises
-      }
-      throw asPyOSError(stripPath(e), undefined, undefined, 'crt');
-    }
-    try {
-      closeSync(fd);
-    } catch (e) {
-      throw asPyOSError(stripPath(e), undefined, undefined, 'crt');
-    }
-    pyReplace(tmp, path);
-  } catch (e) {
-    try {
-      pyUnlink(tmp);
-    } catch (cleanup) {
-      if (!(cleanup instanceof PyOSError)) throw cleanup;
-    }
-    throw e;
-  }
-}
-
-/** A Node fs error without its `path`: CPython's `write` and `close` raise with no filename. */
-function stripPath(e: unknown): unknown {
-  if (e === null || typeof e !== 'object') return e;
-  const { code, errno, message } = e as NodeFsError;
-  return Object.assign(new Error(message), { code, errno });
-}
-
-/**
  * `path.open("a", encoding="utf-8").write(text)` — the accounting log's append.
  *
- * Same newline translation as `pyWriteText`, for the same reason. One `appendFileSync` is
+ * The same line ending as `pyWriteText`. One `appendFileSync` is
  * one `open(O_APPEND)/write/close`, which is what CPython's `with` block does, so a line is
  * never interleaved with another process's.
  */
@@ -950,9 +874,8 @@ export function pyAppendText(path: string, text: string): void {
 }
 
 /**
- * `Path(path).open("x", encoding="utf-8").write(text)` — O_EXCL, newline translation included:
- * the checkpoint temp of `shiftwork.clock_out` (moved here from `shiftwork.ts` by J93-4, #316 G5,
- * so the generated module reaches it through an adapter).
+ * `Path(path).open("x", encoding="utf-8", newline="\n").write(text)` — O_EXCL:
+ * a job file's temp (the generated module reaches it through an adapter).
  */
 export function pyWriteTextExclusive(path: string, text: string): void {
   try {
@@ -964,7 +887,7 @@ export function pyWriteTextExclusive(path: string, text: string): void {
 
 /**
  * `Path(path).open("xb").write(text.encode("utf-8"))` — O_EXCL, no newline translation: a drafted
- * brief's or checkpoint's temp in `shiftwork.draft` (J93-4, moved from `shiftwork.ts`).
+ * brief's or job file's temp.
  */
 export function pyWriteBytesExclusive(path: string, text: string): void {
   try {
@@ -1033,7 +956,7 @@ export function pyFsyncDir(dir: string): boolean {
 
 /**
  * `Path(path).read_bytes() == text.encode("utf-8")`: does the file hold exactly these bytes? A read
- * the OS refuses is the `PyOSError` CPython's raises (J93-4, `shiftwork.draft`'s existing-brief test).
+ * the OS refuses is the `PyOSError` CPython's raises.
  */
 export function pyReadBytesEqual(path: string, text: string): boolean {
   let data: Buffer;
@@ -1043,14 +966,6 @@ export function pyReadBytesEqual(path: string, text: string): boolean {
     throw asPyOSError(e, path, undefined, 'crt');
   }
   return data.equals(Buffer.from(text, 'utf8'));
-}
-
-/**
- * `str(OSError(e.errno, e.strerror, path))`: the error's sentence with `path` in the filename slot,
- * as `shiftwork.py`'s `_at` builds it (J93-4: moved from `shiftwork.ts`'s `atCheckpoint`).
- */
-export function pyOSErrorAt(e: PyOSError, path: string): string {
-  return new PyOSError(e.errno, e.code, e.strerror, path, null, e.winerror).message;
 }
 
 // ------------------------------------------------------------------------- path probes
@@ -1244,10 +1159,10 @@ export function sortedPathNames(names: readonly string[]): string[] {
  *     sorted(["assets/a/b", "assets/a-b"])             -> ['assets/a-b', 'assets/a/b']
  *
  * N3 measured that this does not bite `_fact_paths`, whose paths are all siblings of one
- * directory. It DOES bite `mcpserver._tree_digest`, which walks a nested tree and folds the
- * order straight into `assets_digest` — a digest computed in string order over the shipped
- * pack is a different digest, silently, and `build_identity` exists precisely to be
- * trustworthy about that. A shorter tuple sorts first when it is a prefix of the longer one,
+ * directory. It DOES bite the asset digest (`identitycore.ts`), which walks a nested tree and
+ * folds the order straight into `assets_digest` — a digest computed in string order over the
+ * shipped pack is a different digest, silently. A shorter tuple sorts first when it is a prefix
+ * of the longer one,
  * which is `[] < ['b']` and needs no special case.
  */
 export function sortedPathParts(paths: readonly (readonly string[])[]): string[][] {
@@ -1681,22 +1596,6 @@ export function pyResolve(path: string): string {
 }
 
 /**
- * `shiftwork.py`'s `_real_target` (#137): `Path(path).resolve()`, or `path` as given when that
- * raises (`except (OSError, RuntimeError)`: a symlink loop, or a path the OS will not resolve).
- * Moved here from `shiftwork.ts` by J93-4 (#316 G5), so the generated module reaches it through an
- * adapter: a compiled `catch` cannot hold CPython's `RuntimeError`.
- */
-export function pyResolveTarget(path: string): string {
-  try {
-    return pyResolve(path);
-  } catch (e) {
-    // `except (OSError, RuntimeError)`: the NUL's `ValueError` is neither (J103-A2).
-    if (e instanceof PyEmbeddedNulError) throw e;
-    return path;
-  }
-}
-
-/**
  * `os.path.realpath(path)` with `strict=False` (#316 G3, J89-1F): symlinks resolved as far as
  * the path exists, the rest kept, a DANGLING symlink followed to its target text, `..` applied
  * after the link before it, and no raise for a loop (that is `pyResolve`'s `Path.resolve`
@@ -1710,8 +1609,9 @@ export function pyResolveTarget(path: string): string {
  * text (`storeId` of one store gave two usage ledgers); and macOS's `realpath(3)` answers a
  * case-folded name in the filesystem's spelling, where CPython keeps the caller's. The
  * emulation is written once, here, so it can be the `realpathSync.native` adapter's contract
- * when these modules are generated. A path string reaches the OS as Node's fs hands it over
- * (a lone surrogate as U+FFFD), which is the G2 target-specific path policy (docs/porting.md).
+ * when these modules are generated. A path string reaches the OS as `osfs.ts` hands it over
+ * (J103-K2: a POSIX surrogateescape code point as its byte, any other lone surrogate as U+FFFD),
+ * the G2 path policy, the same bytes on both runtimes (docs/porting.md).
  */
 export function pyRealpath(path: string): string {
   if (process.platform === 'win32') {
@@ -1723,6 +1623,16 @@ export function pyRealpath(path: string): string {
     }
   }
   return posixAbspath(joinRealpath('', path, new Map<string, string | null>())[0]);
+}
+
+/**
+ * sha256, in hex, of `os.fsencode(path)` under the G2 path policy (J103-K2): of the bytes the OS
+ * receives for `path` from either runtime. UTF-8; on POSIX a surrogateescape code point (a lone
+ * U+DC80..U+DCFF) is the byte 0x80..0xFF it stands for; any other lone surrogate is U+FFFD (on
+ * Windows every one). `usage.storeId` keys a store's ledger on it.
+ */
+export function pyPathSha256(path: string): string {
+  return createHash('sha256').update(osBytes(path)).digest('hex');
 }
 
 /** `posixpath._joinrealpath`, ported statement for statement including the `seen` protocol. */
@@ -1776,7 +1686,7 @@ function joinRealpath(
       return [posixJoin(newpath, remaining), false]; // a loop; non-strict leaves it alone
     }
     seen.set(newpath, null);
-    const [resolved, ok] = joinRealpath(current, readlinkSync(newpath), seen, nulRaises);
+    const [resolved, ok] = joinRealpath(current, osReadlink(newpath), seen, nulRaises);
     if (!ok) return [posixJoin(resolved, remaining), false];
     current = resolved;
     seen.set(newpath, current);
@@ -1865,7 +1775,7 @@ function readlinkDeep(start: string): string {
     seen.add(normcase(path));
     let target: string;
     try {
-      target = readlinkSync(path);
+      target = osReadlink(path);
     } catch {
       break; // not a link, or unreadable: what we have is the answer
     }
@@ -2007,10 +1917,7 @@ export function pyStatIsDir(path: string): boolean {
  * spelled it `\p{C}|\p{Z}`; the two were compared on all 1,114,112 codepoints and answered
  * byte-identically before they were merged.
  *
- * The one place it can drift is a codepoint whose category changed between CPython 3.12's
- * Unicode 15.0 and the ICU this Node was built against: a newly assigned character is `Cn`
- * (not printable, escaped) for Python and assigned (printable, raw) here. A pin path made of
- * brand-new codepoints is the only input that reaches it.
+ * What is printable is Unicode 15.0's answer, CPython 3.12's, on every Node (`pyRepr`).
  */
 export { pyRepr };
 
@@ -2086,7 +1993,7 @@ function suffixDot(name: string): number {
 }
 
 /**
- * `PurePath.suffix` as a value, which `shiftwork.clock_out` needs on its own:
+ * `PurePath.suffix` as a value, which a job file's writer needs on its own:
  * `path.with_suffix(path.suffix + ".tmp")` turns `cp.json` into `cp.json.tmp` and a
  * suffix-less `cp` into `cp.tmp`, and the two arms are only distinguishable by reading the
  * suffix first.

@@ -1,7 +1,7 @@
 """`memory_recall({file})` (#200, E1-C): the facts linked to a tracked file, and its last touch.
 
 Generated since #316 G7 (J95-5): the body is `bantamkit._generated.recallfile`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/recallfile.ts`, whose header holds the rules; the
+crabpot from `runtime-ts/src/touch/recallfile.ts`, whose header holds the rules; the
 generated memory component calls its `file_links` directly. This module is the Python surface
 the hand-written callers (mcpserver, the tests, the conformance reference) import: the sentences
 as Python strings, `last_touch` answering a tuple, `history_line` over a `Repo`.
@@ -30,6 +30,21 @@ from bantamkit._generated import recallfile as _generated
 
 from .refs import FileSet
 from .repo import Repo, _plain
+
+__all__ = [
+    "AMBIGUOUS_SHOWN",
+    "FILE_AMBIGUOUS",
+    "FILE_NOT_IN_REPO",
+    "FILE_NO_FACTS",
+    "FILE_UNKNOWN",
+    "QUERY_IGNORED",
+    "RECALL_NEEDS_QUERY_OR_FILE",
+    "ambiguous",
+    "history_line",
+    "last_touch",
+    "linked_names",
+    "normalize_file",
+]
 
 RECALL_NEEDS_QUERY_OR_FILE: str = _generated.RECALL_NEEDS_QUERY_OR_FILE
 FILE_NOT_IN_REPO: str = _generated.FILE_NOT_IN_REPO

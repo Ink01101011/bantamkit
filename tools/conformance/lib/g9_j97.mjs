@@ -28,6 +28,7 @@
  * `BANTAMKIT_J97_RECORD=1` writes the observations as the pins file instead of comparing (and
  * refuses to write if an agree spec differs or an unruled spec agrees).
  */
+import { eitherForm } from './recorded.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -153,17 +154,17 @@ function masker(ctx, home) {
   // The ruled launcher (docs/porting.md: each runtime records its own interpreter / entry).
   // Both spellings of the Python launcher: the venv's own interpreter, which `this_command` names
   // since J97-L, and the base one it resolved to before (the masks keep the pins the same across).
-  PY_EXE ??= spawnSync(ctx.python, ['-c', 'import os,sys;print(os.path.abspath(sys.executable));print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim().split('\n');
+  PY_EXE ??= spawnSync(ctx.python, ['-c', 'import os,sys;print(os.path.abspath(sys.executable));print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim().split(/\r?\n/);
   const [pyExe, pyReal] = PY_EXE;
   const cliJs = join(ctx.runtimeTs, 'dist', 'cli.js');
   const pairs = [
-    [join(home, CONFIG_ROOT), '<H>/<CONFIG>'], [home, '<H>'], [`${pyExe} -m bantamkit.mcpserver`, '<CMD>'], [`${pyReal} -m bantamkit.mcpserver`, '<CMD>'], [`${process.execPath} ${cliJs}`, '<CMD>'],
+    [join(home, CONFIG_ROOT), '<H>/<CONFIG>'], [home, '<H>'], [`${pyExe} -P -m bantamkit.mcpserver`, '<CMD>'], [`${pyReal} -P -m bantamkit.mcpserver`, '<CMD>'], [`${process.execPath} ${cliJs}`, '<CMD>'],
     [JSON.stringify(pyExe).slice(1, -1), '<EXE>'], [JSON.stringify(pyReal).slice(1, -1), '<EXE>'], [JSON.stringify(process.execPath).slice(1, -1), '<EXE>'],
-    ['["-m", "bantamkit.mcpserver"]', '<ARGS>'], [`[${JSON.stringify(cliJs)}]`, '<ARGS>'], ['[<EXE>] [-m] [bantamkit.mcpserver]', '[<EXE>] <ARGS>'], [`[<EXE>] [${cliJs}]`, '[<EXE>] <ARGS>'],
+    ['["-P", "-m", "bantamkit.mcpserver"]', '<ARGS>'], [`[${JSON.stringify(cliJs)}]`, '<ARGS>'], ['[<EXE>] [-P] [-m] [bantamkit.mcpserver]', '[<EXE>] <ARGS>'], [`[<EXE>] [${cliJs}]`, '[<EXE>] <ARGS>'],
     [pyExe, '<EXE>'], [pyReal, '<EXE>'], [process.execPath, '<EXE>'],
   ];
   return (s) => {
-    let t = s;
+    let t = eitherForm(s);
     for (const [a, b] of pairs) t = t.split(a).join(b);
     return maskEntry(t.replace(/\d{4}-\d{2}-\d{2}/g, '<DATE>'));
   };
@@ -418,12 +419,12 @@ function classifyCommand(ctx, side, answer) {
   const [command, args] = side === 'py' ? answer.ok : [answer.ok.command, answer.ok.args];
   const [pyExe, pyReal] = PY_EXE;
   const own = side === 'py' ? pyExe : process.execPath;
-  const entry = side === 'py' ? JSON.stringify(['-m', 'bantamkit.mcpserver']) : JSON.stringify([join(ctx.runtimeTs, 'dist', 'cli.js')]);
+  const entry = side === 'py' ? '["-P", "-m", "bantamkit.mcpserver"]' : JSON.stringify([join(ctx.runtimeTs, 'dist', 'cli.js')]);
   const which = command === own ? 'the interpreter it runs under' : side === 'py' && command === pyReal ? 'the base interpreter' : `another: ${command}`;
-  return { ok: [which, JSON.stringify(args) === entry ? 'its own entry' : `other args: ${JSON.stringify(args)}`] };
+  return { ok: [which, eitherForm(JSON.stringify(args).split('","').join('", "')) === entry ? 'its own entry' : `other args: ${JSON.stringify(args)}`] };
 }
 async function observeInstallDirect(ctx, specs, root) {
-  PY_EXE ??= spawnSync(ctx.python, ['-c', 'import os,sys;print(os.path.abspath(sys.executable));print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim().split('\n');
+  PY_EXE ??= spawnSync(ctx.python, ['-c', 'import os,sys;print(os.path.abspath(sys.executable));print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim().split(/\r?\n/);
   const homes = { py: join(root, 'direct', 'py'), node: join(root, 'direct', 'node') };
   for (const h of Object.values(homes)) mkdirSync(h, { recursive: true });
   const answer = ctx.runPython(REF, { calls: specs.map((s) => ({ fn: s.fn, args: s.args })) }, { HOME: homes.py, USERPROFILE: homes.py });

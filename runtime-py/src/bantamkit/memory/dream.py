@@ -1,12 +1,12 @@
 """Bounded consolidation ACROSS the memory layers. Not a within-store deduper.
 
 **Generated, not hand-written (#316 G3 U3, J89-5c).** Every rule is `bantamkit/_generated/dream.py`,
-compiled from `runtime-ts/src/memory/dream.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/memory/dream.ts` by crabpot (`docs/porting.md`, *Generated
 modules*; do not edit it, regenerate it), so the two runtimes run one source and
 `tools/conformance/suites/dream.mjs` compares them. The CPython patterns the pass matches with
 (`_RELATIVE`, `_UNRESOLVED`, `_STAMPED`, `_BULLET`, `_SLOT`, `\\s+`) and `int()` of a count are this
 module's own, unchanged, reached through the `dreamre.ts` adapters
-(`tools/ts2py-bantamkit/adapters.py`).
+(`tools/crabpot-bantamkit/adapters.py`).
 
 This module is the SHIM: the Python surface the hand-written pass had, converted at every crossing.
 The result shapes stay frozen dataclasses of Python values (a name as `yaml.safe_load` built it);
@@ -32,8 +32,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+from crabpot_runtime import _js_get, _JsError, _JsTypeError
+
 from bantamkit._generated import dream as _g
-from bantamkit._generated._ts2py_runtime import _js_get, _JsError, _JsTypeError
 
 from .factcodec import held_values, native_value
 from .store import MemoryStore

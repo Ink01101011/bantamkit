@@ -13,7 +13,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
@@ -23,7 +23,7 @@ const CMD = '/opt/bantamkit/bin/bantamkit-mcp';
 
 /** Run `body` with HOME pointed at a fresh scratch directory, then put the world back. */
 async function withHome(body) {
-  const root = mkdtempSync(join(tmpdir(), 'bk-hostinstall-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-hostinstall-')));
   const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.HOME = root;
   process.env.USERPROFILE = root;
@@ -466,7 +466,7 @@ test('the claude arm hands `claude mcp add` the same absolute pair', { skip: pro
 });
 
 test('--install on the real CLI records the absolute node and this tree’s cli.js, never npx', () => {
-  const root = mkdtempSync(join(tmpdir(), 'bk-hostinstall-cli-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-hostinstall-cli-')));
   try {
     const r = spawnSync(process.execPath, [OWN_CLI, '--install', 'cursor'], {
       input: '',
@@ -1020,7 +1020,7 @@ test('a command that is not a string or args that are not a list are one TypeErr
 });
 
 test('a claude on PATH that cannot be run is not on PATH (D10)', { skip: process.platform === 'win32' }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bk-noexec-'));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-noexec-')));
   const previous = process.env.PATH;
   try {
     writeFileSync(join(dir, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o644 });

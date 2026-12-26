@@ -5,6 +5,7 @@
  * `run_hook` in `bantamkit/hookadapter.py`. NOT COMPILED: it awaits.
  */
 import { dispatchHook, hookInput, newRun } from './hookadapter.js';
+import { NODE_PLATFORM } from './hookio.js';
 
 /**
  * Read the whole of stdin. One JSON object is the entire input contract.
@@ -31,7 +32,7 @@ async function readStdin(): Promise<string> {
  * stderr is rendered by the host as an error on the user's screen.
  */
 export async function runHook(): Promise<void> {
-  const run = newRun();
+  const run = newRun({ platform: NODE_PLATFORM });
   const raw = await readStdin();
   const input = hookInput(run, raw);
   if (input === null) return;

@@ -1,0 +1,28 @@
+# What a release may weigh and what it may depend on (#317): read by check-artifact.py and
+# check-advisories.py. The one place for these numbers.
+#
+# The sizes are bytes, 2% above what was measured when each was last set. A release that needs
+# more raises the number here, in the commit that adds the weight, and says why.
+
+[size.npm] # bantamkit-mcp-<version>.tgz
+packed = 743525
+unpacked = 2792490
+
+[size.sdist] # bantamkit-<version>.tar.gz
+packed = 1682764
+unpacked = 7277141
+
+[size.wheel] # the pure bantamkit-<version>-py3-none-any.whl
+packed = 2059810
+unpacked = 7276086
+
+# The compiled platform wheels have no limit yet: the first `publish.sh --dry-run` of this set
+# prints their sizes. Then add [size.platform-wheel] here with the largest of them plus 2%.
+
+[dependencies] # what an install pulls in directly; a new name is a decision, not a side effect
+npm = ["@modelcontextprotocol/sdk", "ex-workflow"]
+pypi = ["crabpot-runtime", "httpx", "jsonschema", "pyyaml"]
+pypi-mcp = ["mcp"]
+
+[advisories] # ids (GHSA-..., PYSEC-..., CVE-...) a release ships with, each with its reason
+accepted = []

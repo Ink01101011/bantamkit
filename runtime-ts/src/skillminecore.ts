@@ -30,14 +30,15 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { dumpJsonJs } from './pyjson.js';
-import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyStrip } from './pysem.js';
+import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyStrip, pyStripChars } from './pysem.js';
 import { wellFormed } from './memory/factfile.js';
 import { frame } from './replynative.js';
 import { tokenizeLabel } from './skilllabel.js';
 import { exclusive } from './storage/lock.js';
 import { HOST_CLAUDE_CODE, jsonlFiles } from './skillhost.js';
 import { parseTs } from './memory/usage.js';
-import { activeDrafter } from './skilldraftcore.js';
+import { activeDrafter, defaultChain, draft, endpointConfig } from './skilldraftcore.js';
+import { elapsedClock, errorName } from './skillmineseams.js';
 import { readState, updateState } from './skillfile.js';
 import { selectAdapter } from './skillhost.js';
 import {
@@ -50,6 +51,7 @@ import {
   draftEntry,
   draftText,
   firstTs,
+  improveStep,
   judgeStep,
   liveAuto,
   probationStep,
@@ -57,10 +59,13 @@ import {
   triggersStep,
 } from './skillinstallcore.js';
 import { TRIGGERS_TOP } from './memory/skills.js';
+import { readRegular } from './regularfile.js';
 import { PROMOTE_DAYS, promoteStep } from './skillpromote.js';
-import { LogSegment } from './storage/logsegment.js';
+import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { auditEnabled, parseNow } from './storage/retention.js';
+import { PRIVATE, replaceFile } from './storage/tempfile.js';
 import { isAgentId, TouchLog } from './touch/log.js';
+import { ARCHIVE_MAX_BYTES, JOB_MAX_BYTES, JOBS_DIR, jobFileId, jobView, WORKFLOW_DIR, type JobRun, type JobView } from './workflowread.js';
 import { findRepo, relPath, type Repo } from './touch/repo.js';
 
 export const SOURCE_SHIFTWORK = 'shiftwork';
@@ -96,7 +101,7 @@ const OK: ReadonlyMap<string, boolean | null> = new Map([
   ['in_progress', null],
 ]);
 const UNCOMMITTED = 'uncommitted';
-/** J94-8: keys read through a binding: ts2py takes `p.repo`, `t.test`, `m.index`, `e['at']`,
+/** J94-8: keys read through a binding: crabpot takes `p.repo`, `t.test`, `m.index`, `e['at']`,
  * `s['events']` and `c.entries` for the JS method of that name (J86-R, J94-5's `labelOf`); the
  * same own-property read. */
 const REPO = 'repo';
@@ -107,7 +112,7 @@ const EVENTS = 'events';
 const ENTRIES = 'entries';
 
 /**
- * J94-8: `/^checkpoint(?:-([\s\S]+))?\.json$/` without the `[\s\S]` ts2py refuses: `[matched,
+ * J94-8: `/^checkpoint(?:-([\s\S]+))?\.json$/` without the `[\s\S]` crabpot refuses: `[matched,
  * group 1]`. `checkpoint.json` matches with no group; `checkpoint-<x>.json` with `<x>` of one unit
  * or more (any units, `.json` among them: the group is greedy and only the last five are `.json`).
  */
@@ -124,7 +129,7 @@ function bundleCheckpoint(rel: string): string | null {
 }
 const ARCHIVE_SUFFIX = '.json.gz';
 const PATH_SPLIT = /[ \t\n\r\x0c\x0b`'"()\[\]{}<>,;|*]+/;
-const NEVER_NAMED = new Set(['.git', '.shiftwork']);
+const NEVER_NAMED = new Set(['.git', '.shiftwork', '.workflow']);
 const STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 export interface Piece {
@@ -196,7 +201,7 @@ function decode(data: Uint8Array): string | null {
 
 function readText(p: string): string | null {
   try {
-    return decode(fs.readFileSync(p));
+    return decode(readRegular(p));
   } catch {
     return null;
   }
@@ -385,7 +390,8 @@ function listdir(d: string): string[] {
 function readBundle(p: string): Map<string, unknown> | null {
   let data: Buffer;
   try {
-    data = zlib.gunzipSync(fs.readFileSync(p));
+    if (!isFile(p) || sizeOf(p) > ARCHIVE_MAX_BYTES) return null;
+    data = zlib.gunzipSync(fs.readFileSync(p), { maxOutputLength: ARCHIVE_MAX_BYTES });
   } catch {
     return null;
   }
@@ -400,11 +406,90 @@ function readBundle(p: string): Map<string, unknown> | null {
   return isObj(bundle) ? new Map(Object.entries(bundle)) : null;
 }
 
+/** What a unit's last verdict says about success; a dropped unit says nothing. */
+function workflowOk(status: string, verdict: string): boolean | null {
+  if (status === 'dropped') return null;
+  if (verdict === 'done') return true;
+  if (verdict === 'blocked' || verdict === 'rework' || verdict === 'escalate') return false;
+  return verdict === 'needs-review' && status === 'done' ? true : null;
+}
+
+/** The pieces of one workflow job: one per unit that ended a run, or that of the unit `only`. */
+function workflowPieces(view: JobView, bundle: Map<string, unknown>, rootReal: string, repo: string, only: string | null = null): Piece[] {
+  const runs = new Map<string, JobRun>(view.runs.map((r) => [r.unit, r]));
+  const pieces: Piece[] = [];
+  for (const unit of view.items) {
+    const run = runs.get(unit.id);
+    if (run === undefined || unit.title === '' || (only !== null && unit.id !== only)) continue;
+    const brief = briefText(unit.briefPath, bundle, rootReal);
+    const agent = run.agentId;
+    pieces.push({
+      id: `${view.id}/${unit.id}`,
+      source: SOURCE_SHIFTWORK,
+      ts: run.ts,
+      repo,
+      prompt: brief === null ? unit.title : `${unit.title}\n${brief}`,
+      tools: [],
+      paths: brief === null ? new Set() : namedPaths(brief, rootReal),
+      ok: workflowOk(unit.status, run.verdict),
+      signals: {},
+      failure: run.verdict === 'done' ? null : `${run.verdict}${run.notes ? `\n${run.notes}` : ''}`,
+      agentId: agent !== null && isAgentId(agent) ? agent : null,
+    });
+  }
+  return pieces;
+}
+
+function viewOf(text: string): JobView | null {
+  try {
+    return jobView(loadJson(text));
+  } catch {
+    return null;
+  }
+}
+
+function sizeOf(p: string): number {
+  try {
+    return fs.statSync(p).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** The workflow jobs under `<root>/.workflow/`, live and archived; a live job wins over its archive. */
+function workflowJobs(rootReal: string, repo: string): Piece[] {
+  const byJob = new Map<string, Piece[]>();
+  const jobs = path.join(rootReal, WORKFLOW_DIR, JOBS_DIR);
+  for (const name of listdir(jobs)) {
+    const file = path.join(jobs, name);
+    if (jobFileId(name) === null || !isFile(file) || sizeOf(file) > JOB_MAX_BYTES) continue;
+    const text = readText(file);
+    const view = text === null ? null : viewOf(text);
+    if (view !== null && !byJob.has(view.id)) byJob.set(view.id, workflowPieces(view, new Map(), rootReal, repo));
+  }
+  const archive = path.join(rootReal, WORKFLOW_DIR, 'archive');
+  for (const name of listdir(archive)) {
+    if (!name.endsWith(ARCHIVE_SUFFIX) || !isFile(path.join(archive, name))) continue;
+    const bundle = readBundle(path.join(archive, name));
+    if (bundle === null) continue;
+    const id = name.slice(0, -ARCHIVE_SUFFIX.length);
+    const text = bundle.get(`${WORKFLOW_DIR}/${JOBS_DIR}/${id}.json`);
+    const view = typeof text === 'string' ? viewOf(text) : null;
+    if (view !== null && !byJob.has(view.id)) byJob.set(view.id, workflowPieces(view, bundle, rootReal, repo));
+  }
+  const pieces: Piece[] = [];
+  for (const job of byJob.values()) for (const piece of job) pieces.push(piece);
+  return pieces;
+}
+
 /**
- * Every shiftwork piece of work under `<root>/.shiftwork/`, live and archived (R1).
+ * Every piece of work of a unit under `<root>`, live and archived (R1): shiftwork's in
+ * `.shiftwork/` and the workflow jobs' in `.workflow/`.
  *
  * Sorted by `(ts, id)` in code-point order. A live job wins over an archive of the same job
- * name; an unreadable checkpoint, ledger or archive yields nothing and never throws.
+ * name; an unreadable checkpoint, ledger or archive yields nothing and never throws. A job
+ * converted from a checkpoint has the checkpoint's runs under the same ids: the later run of an
+ * id counts, and of two at one time the checkpoint's.
  */
 export function shiftworkPieces(root: string): Piece[] {
   const rootReal = realpathOrNull(path.resolve(root));
@@ -434,8 +519,13 @@ export function shiftworkPieces(root: string): Piece[] {
       if (got !== null && !byJob.has(got[0])) byJob.set(got[0], got[1]);
     }
   }
-  const pieces: Piece[] = [];
-  for (const job of byJob.values()) for (const piece of job) pieces.push(piece);
+  const byId = new Map<string, Piece>();
+  for (const job of byJob.values()) for (const piece of job) byId.set(piece.id, piece);
+  for (const piece of workflowJobs(rootReal, repo)) {
+    const old = byId.get(piece.id);
+    if (old === undefined || cmpCodepoint(piece.ts, old.ts) > 0) byId.set(piece.id, piece);
+  }
+  const pieces = [...byId.values()];
   pieces.sort((a, b) => cmpCodepoint(a.ts, b.ts) || cmpCodepoint(a.id, b.id));
   return pieces;
 }
@@ -802,7 +892,7 @@ function nonNegInt(v: unknown): number | null {
   return v === 0 ? 0 : v; // -0 (from `-0.0`) is written `0`, as Python's int(-0.0) is
 }
 
-/** J94-8: `{ [SOURCE_SHIFTWORK]: 0, [SOURCE_SESSION]: 0 }` (ts2py compiles no computed key). */
+/** J94-8: `{ [SOURCE_SHIFTWORK]: 0, [SOURCE_SESSION]: 0 }` (crabpot compiles no computed key). */
 function zeroCounts(): Record<string, number> {
   const out: Record<string, number> = {};
   out[SOURCE_SHIFTWORK] = 0;
@@ -859,7 +949,8 @@ export function proposals(clusters: Iterable<Cluster>, previous: unknown, now: s
     }
     const rec: PRec = {
       auto_bar: c.autoBar,
-      auto_eligible: c.successes >= c.autoBar,
+      // the title and the brief of a unit are text of a repository: a person says yes to those
+      auto_eligible: c.source === SOURCE_SESSION && c.successes >= c.autoBar,
       bar: c.bar,
       eligible,
       evidence: c.members.map(pieceDict),
@@ -950,20 +1041,7 @@ export function writeProposals(home: string, doc: ProposalsDoc): string {
   const file = proposalsPath(home);
   const data = proposalsBytes(doc);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  exclusive(file, () => {
-    const tmp = `${file}.${process.pid}.tmp`;
-    try {
-      fs.writeFileSync(tmp, data);
-      fs.renameSync(tmp, file);
-    } catch (e) {
-      try {
-        fs.unlinkSync(tmp);
-      } catch {
-        /* nothing was written */
-      }
-      throw e;
-    }
-  });
+  exclusive(file, () => replaceFile(file, data, PRIVATE));
   return file;
 }
 
@@ -1027,7 +1105,7 @@ const TESTS =
   /(?<![A-Za-z0-9_])(?:pytest|npm[ \t]+test|npm[ \t]+run[ \t]+test|node[ \t]+--test|go[ \t]+test|cargo[ \t]+test|jest|vitest)(?![A-Za-z0-9_])|run\.mjs/;
 /**
  * J94-8: `text.replace(/<(tag|...)>[\s\S]*?(?:<\/\1>|$)/g, '')` over `CUT_TAGS`, without the
- * `[\s\S]` and the run-time pattern ts2py refuses: from the left, the first `<tag>` of any cut
+ * `[\s\S]` and the run-time pattern crabpot refuses: from the left, the first `<tag>` of any cut
  * tag (no tag's `<tag>` is a prefix of another's) is cut through the first `</tag>` after it, or to
  * the end when none follows; the search goes on after the cut.
  */
@@ -1132,7 +1210,7 @@ const VALUE_FLAGS = new Set(['F', 'C', 'c', 't']);
 
 /**
  * J94-8: the sticky `/"?\$\(cat[ \t]*<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n/y` at
- * `i`, without the backreference ts2py refuses: `[the match's length, group 2]` or null.
+ * `i`, without the backreference crabpot refuses: `[the match's length, group 2]` or null.
  * J94-8P: J94-8 read it left to right one character at a time; it is now `HEREDOC` (the three
  * quotings of the tag as three alternatives, no backreference) anchored on `s.slice(i)`. Each
  * optional piece is followed by something it cannot start with (a `"` by `$`, a `-` by a blank or
@@ -1194,7 +1272,7 @@ function messageAt(s: string, i: number): string | null {
   if (m !== null) {
     const lines: string[] = [];
     for (const line of s.slice(i + m[0]).split('\n')) {
-      if (line.replace(/^[ \t]+|[ \t]+$/g, '') === m[1]) break;
+      if (pyStripChars(line, ' \t') === m[1]) break;
       lines.push(line);
     }
     return lines.join('\n');
@@ -1518,20 +1596,7 @@ export class MinerCache {
     const file = this.path;
     const data = proposalsBytes(this.doc());
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    exclusive(file, () => {
-      const tmp = `${file}.${process.pid}.tmp`;
-      try {
-        fs.writeFileSync(tmp, data);
-        fs.renameSync(tmp, file);
-      } catch (e) {
-        try {
-          fs.unlinkSync(tmp);
-        } catch {
-          /* nothing was written */
-        }
-        throw e;
-      }
-    });
+    exclusive(file, () => replaceFile(file, data, PRIVATE));
     return file;
   }
 }
@@ -1681,7 +1746,64 @@ export function sessionTops(cache: MinerCache, nowMs: number): string[] {
   return sortCp(tops);
 }
 
-/** Both sources: shiftwork pieces of the root and the window's repo tops (first root wins an id), then sessions. */
+// ------------------------------------------------------------- the work this machine did
+
+/**
+ * A job file, its briefs and its archive are files of a repository, so they may be somebody else's
+ * and say nothing about who did the work. What was done here is written down here: a line for each
+ * run that `workflow_complete` recorded on this machine, `~/.bantamkit/skill-work.jsonl`, with two
+ * hashes and no text. A unit whose id, time, title, brief and outcome give neither hash is not counted.
+ */
+export const WORK_LOG = 'skill-work.jsonl';
+
+const workLog = (home: string): LogSegment => new LogSegment(path.join(home, '.bantamkit', WORK_LOG));
+
+/** The hash of a piece as it is, and of the piece without its brief: a brief may change or go later. */
+export function workMarks(piece: Piece): [string, string] {
+  const mark = (prompt: string): string =>
+    createHash('sha256')
+      .update(JSON.stringify([piece.id, piece.ts, prompt, piece.failure]), 'utf8')
+      .digest('hex');
+  return [mark(piece.prompt), mark(titleOf(piece))];
+}
+
+const titleOf = (piece: Piece): string => piece.prompt.split('\n')[0]!;
+
+/** Writes down that the last run of `unit`, in the job file `file`, ended on this machine. */
+export function noteWork(home: string, file: string, unit: string, now: string): boolean {
+  if (!auditEnabled() || !isFile(file) || sizeOf(file) > JOB_MAX_BYTES) return false;
+  const text = readText(file);
+  const view = text === null ? null : viewOf(text);
+  const rootReal = realpathOrNull(path.dirname(path.dirname(path.dirname(file))));
+  if (view === null || rootReal === null) return false;
+  const log = workLog(home);
+  for (const piece of workflowPieces(view, new Map(), rootReal, '', unit)) {
+    const [work, title] = workMarks(piece);
+    if (!log.append({ ts: now, work, title })) return false;
+    if (log.size > ROTATE_BYTES) log.rotate(ROTATE_BYTES);
+    return true;
+  }
+  return false;
+}
+
+/** The hashes of the work done on this machine. */
+export function workDone(home: string): Set<string> {
+  const done = new Set<string>();
+  for (const row of workLog(home).read()) {
+    if (typeof row['work'] === 'string') done.add(row['work']);
+    if (typeof row['title'] === 'string') done.add(row['title']);
+  }
+  return done;
+}
+
+/** `piece` when it was done on this machine: without its brief when that is another one now; else null. */
+export function ownWork(piece: Piece, done: ReadonlySet<string>): Piece | null {
+  const [work, title] = workMarks(piece);
+  if (done.has(work)) return piece;
+  return done.has(title) ? { ...piece, prompt: titleOf(piece), paths: new Set<string>() } : null;
+}
+
+/** Both sources: the work done on this machine in the root and the window's repo tops (first root wins an id), then sessions. */
 export function minerPieces(home: string, root: string, adapter: { host: string }, nowMs: number, cache: MinerCache): Piece[] {
   const sessions = sessionPieces(home, adapter, nowMs, cache);
   const roots: string[] = [];
@@ -1691,9 +1813,11 @@ export function minerPieces(home: string, root: string, adapter: { host: string 
   }
   const seen = new Set<string>();
   const work: Piece[] = [];
-  for (const r of roots) {
-    for (const p of shiftworkPieces(r)) {
-      if (!seen.has(p.id)) {
+  const done = workDone(home);
+  for (const r of done.size > 0 ? roots : []) {
+    for (const found of shiftworkPieces(r)) {
+      const p = ownWork(found, done);
+      if (p !== null && !seen.has(p.id)) {
         seen.add(p.id);
         work.push(p);
       }
@@ -1874,4 +1998,89 @@ export function statusLine(home: string, sampling = false): string {
   }
   const ms = nonNegInt(miner['ms']);
   return `skills: ${p}mined ${ts} in ${ms === null ? '?' : ms} ms; ${pending} pending, ${live} of ${AUTO_LIVE_MAX} auto-installed live, ${promoted} promoted${tail}`;
+}
+
+/** The miner's once-a-day run in the Retention child; the reference's `daily` states every rule. */
+export async function daily(home: string, cwd: string | null, now: string): Promise<void> {
+  if (!auditEnabled()) return;
+  try {
+    await dailyRun(home, cwd, now);
+  } catch {
+    /* the next day's run tries again; no hook or tool fails */
+  }
+}
+
+/** `daily` without its gate and its catch. `clock` is for the Python tests (`skillmine._daily`):
+ * a clock in nanoseconds; Node's `elapsedClock` reads its own. */
+export async function dailyRun(home: string, cwd: string | null, now: string, clock?: unknown): Promise<void> {
+  const elapsed = elapsedClock(clock);
+  let previous: ProposalsDoc | null;
+  try {
+    previous = readProposals(home);
+  } catch (e) {
+    if (e instanceof ProposalsError) return;
+    throw e;
+  }
+  let doc: ProposalsDoc;
+  let nowMs: number;
+  let pieces: Piece[];
+  try {
+    nowMs = parseNow(now);
+    const repo = cwd ? findRepo(cwd) : null;
+    const root = repo !== null ? repo.top : (cwd ?? '');
+    const cache = MinerCache.forHome(home).load();
+    pieces = minerPieces(home, root, selectAdapter(home), nowMs, cache);
+    doc = mine(pieces, previous, now, 0);
+    cache.save();
+  } catch (e) {
+    writeProposals(home, failedDoc(previous, now, elapsed(), errorName(e)));
+    return;
+  }
+  (doc['miner'] as Rec)['ms'] = elapsed();
+  writeProposals(home, doc);
+  const written = proposalsBytes(doc);
+  if (endpointConfig() !== null && autoEnabled()) {
+    const rec = draftCandidate(doc);
+    if (rec !== null) {
+      const out = await draft(rec, defaultChain(null, false), home, cwd, now);
+      if (out.ok) rec['draft'] = draftEntry(out.drafter, out.text, now);
+    }
+  }
+  const state = readState(home) as Rec;
+  const events = autoStep(doc, state, home, now);
+  if (!proposalsBytes(doc).equals(written)) writeProposals(home, doc);
+  // #301: trigger phrases for skills installed before the miner had them. On its own like
+  // the steps below; it replaces `state` with the state it wrote, so probation reads the
+  // new hash and never takes a backfilled skill for a hand-edited one.
+  try {
+    events.push(...triggersStep(state, doc, home, now));
+  } catch {
+    /* the next day's run tries again */
+  }
+  events.push(...probationStep(state, skillUses(home, state), home, now));
+  // Task 10a: count, promote, judge; each on its own (see the reference).
+  let sources: Rec = {};
+  try {
+    sources = improveSources(home, pieces, state);
+    statsStep(state, sources, home, now);
+  } catch {
+    /* the next day's run counts again */
+  }
+  try {
+    events.push(...promoteStep(state, promoteUses(home, state, nowMs), home, cwd, now, null));
+  } catch {
+    /* the next day's run tries again */
+  }
+  // Task 10b: the improvement signals, before the judge (see the reference).
+  try {
+    events.push(...(await improveStep(state, sources, doc, home, cwd, now, defaultChain(null, false))));
+  } catch {
+    /* the next day's run tries again */
+  }
+  try {
+    events.push(...judgeStep(state, home, now));
+  } catch {
+    /* the next day's run tries again */
+  }
+  recordEvents(home, events, now);
 }

@@ -1,5 +1,7 @@
 # Tuning grouped Shiftwork review for cost without losing quality (#310 follow-on)
 
+> 2026-12-25: `live_run.py` left the tree with Shiftwork, whose repair and review hints it measured. The last version is in the history: `git log -- tools/eval/grouped_review/live_run.py`.
+
 Status: design, frozen before any tuning run (2026-11-13). Issue:
 [#310](https://github.com/Ink01101011/bantamkit/issues/310). It builds on the live
 core-mode evaluation
