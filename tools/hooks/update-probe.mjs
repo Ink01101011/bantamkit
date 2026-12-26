@@ -218,8 +218,11 @@ function askPip() {
   return new Promise((resolve) => {
     let out = '';
     let child;
+    // An empty or a relative entry would name a place in the session's folder.
+    const kept = (process.env.PYTHONPATH ?? '').split(path.delimiter).filter((p) => path.isAbsolute(p));
     try {
       child = spawn(python, ['-P', '-c', code, String(TIMEOUT_MS / 1000)], {
+        env: { ...process.env, PYTHONPATH: kept.join(path.delimiter) },
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: TIMEOUT_MS + PYTHON_GRACE_MS,
         windowsHide: true,

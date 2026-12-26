@@ -135,10 +135,17 @@ before anything is written; see `install.md`, *Connect to a host*.) The command 
 interpreter and entry point of the install
 that should run, by absolute path, so it differs per runtime and is meant to:
 `<absolute node> <absolute dist/cli.js> --hook` on the port,
-`<absolute python> -P -m bantamkit.mcpserver --hook` on the reference. That is a ruled divergence
+`<absolute python> -E -P -m bantamkit.mcpserver --hook` on the reference. That is a ruled divergence
 with a case: `docs/porting.md`, *`--install`'s recorded command*, and
 `install-hooks: the recorded command — each runtime registers ITSELF, by absolute path` in
 `tools/conformance/suites/hooks.mjs`.
+
+On the reference (0.40.2) the options say where modules come from: `-P` leaves out the folder the
+host starts the hook in, `-E` leaves out `PYTHONPATH`. The installer tries that command first. Where
+this Python finds bantamkit only through its environment, it records the `bantamkit-mcp` script, or
+`<absolute python> -P -m bantamkit.mcpserver`, and a `note   :` line of the report says so; keep only
+absolute paths in `PYTHONPATH` then. The Python processes a hook starts get `PYTHONPATH` with its
+absolute entries only.
 
 ### `--remove-hooks` asks too (2026-09-20, job62 / J62-19, J62-20, J62-21)
 
@@ -268,7 +275,7 @@ unchanged at 9031 bytes throughout:
 `python -m bantamkit.mcpserver --remove-hooks --yes` gave the **same refusal** over that same
 file, so this was never "the two runtimes disagree": both runtimes shared one blind spot in one
 file they both write. The reference could not reach the *duplication* half — `this_command()`
-returns a `bantamkit-mcp*` console script or `<python> -P -m bantamkit.mcpserver`, so its own
+returns `<python> -E -P -m bantamkit.mcpserver`, so its own
 command names the product wherever it is installed — but it could not remove what the port had
 written, into the settings file the two share. It reaches an npm install under another name, a
 Docker image that copies `dist/` to `/app/dist/`, and any vendored build.

@@ -622,9 +622,9 @@ def test_the_source_writes_nothing_and_reaches_no_network():
     network = {"urllib", "urllib.request", "urllib.error", "http", "http.client", "socket",
                "ssl", "requests", "httpx", "subprocess"}
     assert not (imported & network), imported & network
-    # `sys` since job66/#171: `update_command()` reads `sys.executable`. Not a network module.
-    assert imported == {"__future__", "json", "re", "sys", "dataclasses", "pathlib", "typing",
-                        "bantamkit.selfupdate"}
+    # `bantamkit._launch`: `update_command()` names this Python. Not a network module.
+    assert imported == {"__future__", "json", "re", "dataclasses", "pathlib", "typing",
+                        "bantamkit._launch", "bantamkit.selfupdate"}
 
     called: set[str] = set()
     for node in ast.walk(tree):

@@ -1526,7 +1526,7 @@ function updateRegistryCases(spec, py, node) {
 
 /**
  * The `  command: ` line with the three machine facts in it named: this node, this python as
- * `Path(sys.executable).resolve()` spells it, and the side's HOME. Everything else is the record.
+ * `sys.executable` spells it, and the side's HOME. Everything else is the record.
  */
 function maskedCommandLine(buf, home, python) {
   const line = dec(buf).split('\n').find((l) => l.startsWith('  command: ')) ?? '';
@@ -1570,7 +1570,7 @@ function undeterminedInstallCases(spec, py, node, python, origin) {
       name: `${spec.label}/PINNED PER SIDE: what each process printed, against this file`,
       kind: 'json',
       expected: {
-        python: { exit: 0, stderr: '', command: '  command: <PYTHON> -P -m bantamkit.mcpserver' },
+        python: { exit: 0, stderr: '', command: '  command: <PYTHON> -E -P -m bantamkit.mcpserver' },
         node: { exit: 1, stdout: '', sentence: true, namesTheOrigin: true, oneLine: true },
       },
       actual: {
@@ -2105,10 +2105,10 @@ export async function run(ctx) {
 
   const vendoring = vendorThePack();
 
-  // How the reference spells its own interpreter in `  command: `: `Path(sys.executable).resolve()`,
-  // and `cli_ref.py` launches the child with the harness's python. Resolved here so a literal
-  // can name `<PYTHON>` without pinning this laptop's interpreter path into the file.
-  const pythonResolved = realpathSync(ctx.python);
+  // How the reference spells its own interpreter in `  command: `: `sys.executable`, and
+  // `cli_ref.py` launches the child with the harness's python. Named here so a literal can say
+  // `<PYTHON>` without pinning this laptop's interpreter path into the file.
+  const pythonNamed = String(ctx.python);
 
   const specs = matrix(ctx.scratch);
 
@@ -2159,12 +2159,12 @@ export async function run(ctx) {
           name: 'install-cursor/PINNED PER SIDE: each runtime records itself by absolute path, against this file',
           kind: 'json',
           expected: {
-            python: '  command: <PYTHON> -P -m bantamkit.mcpserver',
+            python: '  command: <PYTHON> -E -P -m bantamkit.mcpserver',
             node: `  command: <NODE> ${CLI}`,
           },
           actual: {
-            python: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved),
-            node: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved),
+            python: maskedCommandLine(py.stdout, spec.homes.py, pythonNamed),
+            node: maskedCommandLine(node.stdout, spec.homes.node, pythonNamed),
           },
         });
       }
@@ -2198,12 +2198,12 @@ export async function run(ctx) {
         name: `${spec.label}/PINNED PER SIDE: the port records the KEPT install, the reference itself, against this file`,
         kind: 'json',
         expected: {
-          python: '  command: <PYTHON> -P -m bantamkit.mcpserver',
+          python: '  command: <PYTHON> -E -P -m bantamkit.mcpserver',
           node: `  command: <NODE> ${join('<HOME>', '.bantamkit', 'mcp', 'node_modules', 'bantamkit-mcp', 'dist', 'cli.js')}`,
         },
         actual: {
-          python: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved),
-          node: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved),
+          python: maskedCommandLine(py.stdout, spec.homes.py, pythonNamed),
+          node: maskedCommandLine(node.stdout, spec.homes.node, pythonNamed),
         },
       });
       // npm did not run: the kept `cli.js` still carries the harness's marker on both sides, and
@@ -2262,7 +2262,7 @@ export async function run(ctx) {
         ),
       });
     } else if (spec.shape === 'install-undetermined') {
-      cases.push(...undeterminedInstallCases(spec, py, node, pythonResolved, spec.origin));
+      cases.push(...undeterminedInstallCases(spec, py, node, pythonNamed, spec.origin));
     } else if (spec.shape === 'update-registry') {
       cases.push(...updateRegistryCases(spec, py, node));
     } else cases.push(...streamCases(spec.label, py, node));

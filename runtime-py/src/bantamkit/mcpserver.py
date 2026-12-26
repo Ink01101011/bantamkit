@@ -2908,9 +2908,9 @@ def _run_install(args: argparse.Namespace) -> None:
     A refusal goes to stderr and exits 1. It is not an exception the operator has to read a
     traceback for: every `InstallError` carries the sentence that says what to do next.
     """
-    command, extra = hostinstall.this_command()
+    command, extra, note = hostinstall.command_to_record()
     try:
-        report = hostinstall.install(args.install, command, extra, force=args.force)
+        report = hostinstall.install(args.install, command, extra, force=args.force) + note
     except hostinstall.InstallError as exc:
         sys.stderr.buffer.write(f"error: {exc}\n".encode())
         sys.stderr.buffer.flush()

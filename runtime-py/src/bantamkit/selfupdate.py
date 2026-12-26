@@ -64,11 +64,12 @@ import json
 import os
 import shlex
 import subprocess
-import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+
+from bantamkit._launch import child_env, interpreter
 
 #: The command the operator typed, on BOTH runtimes. Not the distribution name — see the
 #: module docstring: PyPI has `bantamkit`, npm has `bantamkit-mcp`, and only this word is
@@ -313,8 +314,7 @@ def index_command() -> list[str]:
     must be the pip that installs.
     """
     return [
-        sys.executable,
-        "-P",
+        *interpreter(),
         "-m",
         "pip",
         "install",
@@ -357,6 +357,7 @@ def fetch_index(command: list[str], timeout: float = DEFAULT_TIMEOUT_SECONDS) ->
             capture_output=True,
             check=False,
             timeout=timeout,
+            env=child_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise TimeoutError(
@@ -412,7 +413,7 @@ def upgrade_command(latest: str) -> list[str]:
     `updated`.
     """
     spec = f"{DISTRIBUTION}=={latest}"
-    return [sys.executable, "-P", "-m", "pip", "install", "--upgrade", spec]
+    return [*interpreter(), "-m", "pip", "install", "--upgrade", spec]
 
 
 def run_installer(command: list[str]) -> tuple[int, str]:
@@ -429,6 +430,7 @@ def run_installer(command: list[str]) -> tuple[int, str]:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         check=False,
+        env=child_env(),
     )
     return done.returncode, done.stdout.decode("utf-8", "replace")
 

@@ -36,6 +36,7 @@ a transport exists, the same shape `--assets-root` uses.
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 import os
@@ -403,18 +404,51 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
 
 
 def this_command() -> tuple[str, list[str]]:
-    """What a host should run to get THIS server.
+    """What a host should run to get THIS server: this Python, by absolute path, so the entry does
+    not depend on the host's PATH or working directory. Not resolved: the interpreter of a venv
+    is a link, and what it leads to does not have the venv's packages.
 
-    `sys.argv[0]` is the console script the operator actually invoked, resolved absolute so
-    the entry does not depend on the host's PATH or working directory. Falling back to
-    `python -m bantamkit.mcpserver` matters for `python -m` invocations, where `argv[0]` is
-    the module path and naming it would write an entry that only works from one directory.
-    `-P`: a host starts the command in the user's project, and no module comes from there.
+    A host starts the command in the user's project, and no module comes from there: `-P` leaves
+    the working directory out, `-E` whatever `PYTHONPATH` holds.
     """
+    return sys.executable, ["-E", "-P", "-m", "bantamkit.mcpserver"]
+
+
+def _runs(command: str, args: list[str]) -> bool:
+    """Whether `command` with the interpreter options in `args` imports this very server."""
+    code = "import bantamkit.mcpserver as m; print(ascii(m.__file__))"
+    ours = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcpserver.py")
+    try:
+        done = subprocess.run(  # noqa: S603 - argv list, no shell
+            [command, *args[: args.index("-m")], "-c", code],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        found = ast.literal_eval(done.stdout.decode())
+        return done.returncode == 0 and os.path.samefile(found, ours)
+    except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):
+        return False
+
+
+_NEEDS_THE_ENVIRONMENT = (
+    "\n  note   : this Python finds bantamkit only with its environment's settings (PYTHONPATH), "
+    "so the command reads them too: keep only absolute paths in them"
+)
+
+
+def command_to_record() -> tuple[str, list[str], str]:
+    """`this_command()` where it was tried and works; else the command that was run, with `-P`
+    where an interpreter is named, and the line of the report that says why.
+    """
+    command, args = this_command()
+    if "-E" not in args or _runs(command, args):
+        return command, args, ""
     argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
     if argv0 is not None and argv0.name.startswith("bantamkit-mcp") and argv0.exists():
-        return str(argv0.resolve()), []
-    return str(Path(sys.executable).resolve()), ["-P", "-m", "bantamkit.mcpserver"]
+        return str(argv0.resolve()), [], _NEEDS_THE_ENVIRONMENT
+    return command, [arg for arg in args if arg != "-E"], _NEEDS_THE_ENVIRONMENT
 
 
 # ==============================================================================================
@@ -860,7 +894,7 @@ def install_hooks(
     the same detected indent and literal non-ASCII through `_dump_host_json` (#118) — so the
     bytes this leaves and the bytes `--install` leaves are produced by one function (RULING Q3.5).
     """
-    command, extra = this_command()
+    command, extra, note = command_to_record()
     rendered = hook_command(command, extra)
     path = claude_settings_path()
     data = _read_config(path)
@@ -892,7 +926,7 @@ def install_hooks(
     lines = [
         f"installed bantamkit hooks into {path}",
         f"  events : {_EVENT_NAMES}",
-        f"  command: {rendered}",
+        f"  command: {rendered}{note}",
     ]
     if copied is not None:
         lines.append(f"  backup : {copied}")
