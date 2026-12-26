@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from bantamkit import _launch, hostinstall, selfupdate, updatecheck
+from bantamkit import hostinstall, selfupdate, updatecheck
 from bantamkit.storage import retention
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -22,7 +22,7 @@ MODULE = (
     "import os\nopen(os.environ['MARK'], 'a').write(__name__ + '\\n')\n"
     "raise ImportError(__name__)\n"
 )
-#: What `-m` itself imports before it reaches the package named: only `-P` settles those.
+#: Read by `-m` before the package: the present commands, all with `-P`, take these from Python.
 BEFORE_US = {"contextlib", "importlib", "types", "warnings"}
 
 
@@ -124,20 +124,13 @@ def test_pip_is_the_installs(bed):
     assert bed.ran() == set()
 
 
-@pytest.mark.parametrize("module", _launch.HOSTED)
+@pytest.mark.parametrize("module", ["bantamkit.mcpserver", "bantamkit.memory"])
 def test_the_form_without_the_flag_takes_nothing_once_the_package_is_reached(bed, module):
     for name in (*BEFORE_US, "bantamkit"):
         (bed.folder / f"{name}.py").unlink()
     done = bed.run([sys.executable, "-m", module, "--help"])
     assert done.returncode == 0, done.stderr
     assert bed.ran() == set()
-
-
-def test_with_the_flag_the_first_entry_stays():
-    command = ["python", "-m", "bantamkit.memory"]
-    assert _launch.holds_the_folder(["-m", "status"], command, False)
-    assert not _launch.holds_the_folder(["-m", "status"], command, True)
-    assert not _launch.holds_the_folder(["/a/__main__.py"], command, False)
 
 
 def test_another_program_run_by_m_keeps_its_path(bed, tmp_path):
@@ -149,20 +142,6 @@ def test_another_program_run_by_m_keeps_its_path(bed, tmp_path):
     bed.folder = folder
     done = bed.run([sys.executable, "-m", "tool"])
     assert Path(done.stdout.decode().strip()).samefile(folder)
-
-
-@pytest.mark.parametrize(
-    ("argv", "named"),
-    [
-        (["python", "-m", "bantamkit.memory", "-m", "x"], "bantamkit.memory"),
-        (["python", "-Bm", "a.b"], "a.b"),
-        (["python", "-X", "dev", "-m", "a"], "a"),
-        (["python", "-m"], None),
-        (["python", "x.py"], None),
-    ],
-)
-def test_the_module_a_command_line_names(argv, named):
-    assert _launch.named_by_m(argv) == named
 
 
 def settings(home, *commands):

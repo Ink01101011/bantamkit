@@ -225,8 +225,6 @@ def _folders_own(folder: str, env: dict[str, str]) -> list[tuple[str, str]] | No
 
 def git_start(folder: str) -> tuple[list[str], dict[str, str]] | None:
     """`(args, env)` to start a `git` in `folder`; None: do not start it."""
-    if "\0" in folder:
-        return None
     env = _base_env(folder)
     if _plain_config(folder):
         return _FIXED, env

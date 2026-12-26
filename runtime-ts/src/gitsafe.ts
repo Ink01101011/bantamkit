@@ -208,7 +208,6 @@ export interface GitStart {
 
 /** How to start a `git` in `folder`; null: do not start it. */
 export function gitStart(folder: string): GitStart | null {
-  if (folder.includes('\0')) return null;
   const env = baseEnv(folder);
   if (plainConfig(folder)) return { args: FIXED, env };
   const own = foldersOwn(folder, env);

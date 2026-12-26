@@ -172,7 +172,7 @@ test('a second archived copy gets a name of its own, and restore takes the lates
   small.compact(0);
   assert.equal(readFileSync(join(root, 'archive', 'one.3.md'), 'utf8'), first.replace('one body', 'third body'));
   assert.equal(readFileSync(join(root, 'archive', 'one.md'), 'utf8'), first);
-  assert.equal(s.archived().filter((n) => n === 'one').length, 1);
+  assert.deepEqual(s.archived(), [...new Set(readdirSync(join(root, 'archive')).map((n) => n.split('.')[0]))].sort());
   s.restore('one');
   assert.match(readFileSync(fact, 'utf8'), /third body/);
   assert.deepEqual(readdirSync(join(root, 'archive')).filter((n) => n.startsWith('one')).sort(), ['one.2.md', 'one.md']);

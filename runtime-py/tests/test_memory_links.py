@@ -214,7 +214,7 @@ def test_a_second_archived_copy_gets_a_name_of_its_own_and_restore_takes_the_lat
     assert (archive / "one.3.md").read_text(encoding="utf-8") == first.replace("one body", "third")
     assert (archive / "one.md").read_text(encoding="utf-8") == first
     store = _store(root)
-    assert store.archived().count("one") == 1
+    assert store.archived() == sorted({n.split(".")[0] for n in _names(archive)})
     store.restore("one")
     assert "third" in fact.read_text(encoding="utf-8")
     assert [n for n in _names(archive) if n.startswith("one")] == ["one.2.md", "one.md"]

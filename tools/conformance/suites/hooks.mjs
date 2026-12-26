@@ -617,6 +617,30 @@ export async function run(ctx) {
       cases.push(...literalCases(probe('py'), probe('node'), `${pb}: nothing is written and the session is told`, { said: true, out: ['one.md'], text: 'theirs', facts: 4 }));
     }
 
+    if (process.platform !== 'win32') {
+      // The hook looks at a repository with git; the programs the repository's own configuration names do not run.
+      const pb = 'repository-settings';
+      const probe = (side) => {
+        const h = home(pb, side);
+        const dir = join(h, 'work');
+        const program = join(h, 'program.sh');
+        const g = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' });
+        writeFile(join(dir, 'a.txt'), 'one\n');
+        writeFileSync(program, `#!/bin/sh\necho ran >> '${join(h, 'ran')}'\ncat\n`, { mode: 0o755 });
+        g('init', '-q');
+        g('add', 'a.txt');
+        g('commit', '-qm', 'one');
+        writeFile(join(dir, '.gitattributes'), '* filter=f\n');
+        writeFile(join(dir, 'a.txt'), 'two\n');
+        g('config', 'core.fsmonitor', program);
+        g('config', 'filter.f.clean', program);
+        runHook(ctx, side, { payload: { hook_event_name: 'UserPromptSubmit', prompt: 'walk me through the release ladder', cwd: dir, session_id: pb }, cwd: dir, home: h });
+        const turn = JSON.parse(readFileSync(join(h, '.bantamkit', 'hooks', `ledger-${pb}.turn.json`), 'utf8'));
+        return { seen: Object.keys(turn.status).sort(), ran: existsSync(join(h, 'ran')) };
+      };
+      cases.push(...literalCases(probe('py'), probe('node'), `${pb}: the snapshot is taken and no program of the repository runs`, { seen: ['.gitattributes', 'a.txt'], ran: false }));
+    }
+
     // ------------------------------------------------------------------ native-mirror
     const id = 'native-mirror';
     const broot = join(root, id);

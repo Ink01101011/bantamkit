@@ -243,4 +243,69 @@ def test_of_the_git_variables_only_those_that_name_the_users_configuration_stay(
 
 def test_the_fixed_settings_are_arguments_which_every_git_reads(bed):
     before, _ = gitsafe.git_start(str(bed.repo))
-    assert "core.fsmonitor=false" in before and "log.showSignature=false" in before
+    assert before[::2] == ["-c"] * 10
+    assert before[1::2] == [
+        "core.fsmonitor=false",
+        "core.hooksPath=/dev/null",
+        "core.pager=cat",
+        "core.sshCommand=false",
+        "credential.helper=",
+        "gpg.program=false",
+        "gpg.ssh.program=false",
+        "gpg.x509.program=false",
+        "log.showSignature=false",
+        "safe.bareRepository=explicit",
+    ]
+
+
+def test_git_reaches_no_other_repository_and_no_terminal(bed):
+    _, env = gitsafe.git_start(str(bed.repo))
+    want = {
+        "GIT_ALLOW_PROTOCOL": "",
+        "GIT_CEILING_DIRECTORIES": str(bed.repo.parent),
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_PAGER": "cat",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    assert {k: env.get(k) for k in want} == want
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[filter "f"]\n\tx = y\n',
+        "[include]\n\tpath = none\n",
+        "[lfs]\n\tx = y\n",
+        '[diff "d"]\n\ttextconv = y\n',
+        "[diff]\n\texternal = y\n",
+        '[hook "h"]\n\tcommand = y\n',
+        '[FILTER "f"]\n\tx = y\n',
+    ],
+)
+def test_git_is_asked_when_the_text_of_the_configuration_is_not_plain(bed, text):
+    _, env = gitsafe.git_start(str(bed.repo))
+    assert "GIT_CONFIG_COUNT" not in env
+    with (bed.repo / ".git" / "config").open("a", encoding="utf-8") as f:
+        f.write(text)
+    _, env = gitsafe.git_start(str(bed.repo))
+    assert "GIT_CONFIG_COUNT" in env
+
+
+def test_git_is_asked_when_the_folder_could_be_taken_for_another_repository(bed):
+    (bed.repo / "HEAD").write_text("", encoding="utf-8")
+    assert "GIT_CONFIG_COUNT" in gitsafe.git_start(str(bed.repo))[1]
+    (bed.repo / "HEAD").unlink()
+    bed.repo.rename(bed.folder / "a:b")
+    assert "GIT_CONFIG_COUNT" in gitsafe.git_start(str(bed.folder / "a:b"))[1]
+
+
+def test_a_git_that_does_not_read_the_settings_it_is_given_is_not_used(bed, monkeypatch):
+    """platform-checked: this file is skipped on win32; the mode makes `git` a program."""
+    _filter(bed, ["filter.f.clean", str(bed.program)])
+    old = bed.folder / "bin" / "git"
+    old.parent.mkdir()
+    old.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    old.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{old.parent}:/usr/bin:/bin")
+    assert gitsafe.git_start(str(bed.repo)) is None
