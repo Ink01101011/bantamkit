@@ -70,7 +70,7 @@ import { W_CONTEXT } from './memory/retrieval.js';
 import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
-import { findRepo, git, gitOnPath, lsFiles, relPath } from './touch/repo.js';
+import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
 import { SUMMARY_COMMIT_GRACE_S, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import {
   decide as decideUpdate,
@@ -1366,7 +1366,7 @@ function touchSummary(run: HookRun, input: HookInput): string {
     }
     const until = shiftTs(last, SUMMARY_COMMIT_GRACE_S);
     const out = git(repo, ['log', '--format=%s', `--since=${first}`, `--until=${until}`, 'HEAD']);
-    const status = git(repo, ['status', '--porcelain=v1', '-z', '-uall']) ?? '';
+    const status = workStatus(repo) ?? '';
     const commits = (out ?? '').split('\n').filter((s) => s);
     return lastSessionLine(mine, utcNow(), display, commits, uncommittedCount(status));
   } catch {

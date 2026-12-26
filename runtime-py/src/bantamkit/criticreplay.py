@@ -79,6 +79,7 @@ from bantamkit.assets import assets_root
 from bantamkit.client import BantamError, Message, ModelClient, OpenAICompatible
 from bantamkit.critique import Rubric
 from bantamkit.evalrun import TrackingClient
+from bantamkit.gitsafe import git_start
 from bantamkit.structured import structured
 
 __all__ = [
@@ -1279,13 +1280,18 @@ def _derive_rubric(spec: str) -> tuple[Rubric, str]:
 
 
 def _git_show(ref: str, path: str) -> str:
+    start = git_start(os.getcwd())
+    if start is None:
+        raise PerturbationError(f"cannot read git:{ref}:{path}: git gave no configuration here")
+    before, env = start
     try:
         return subprocess.run(
-            ["git", "show", f"{ref}:{path}"],
+            ["git", *before, "show", f"{ref}:{path}"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             check=True,
+            env=env,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as e:
         raise PerturbationError(f"cannot read git:{ref}:{path}: {e}") from e

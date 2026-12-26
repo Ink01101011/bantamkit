@@ -5,8 +5,8 @@
  * `findRepo` walks up from a directory for `.git`: a directory, or a file `gitdir: <path>` (a
  * linked worktree or a submodule). `relPath` makes a path repo-relative with `/` separators on
  * every OS, or `null` outside the toplevel. `git` is the one way this package runs git: argv,
- * no shell, `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`, no terminal prompt, `core.quotepath=off`, a
- * `GIT_TIMEOUT_MS` bound, and `null` for every failure. `gitOnPath` answers whether a `git` on
+ * no shell, the arguments and the environment `gitStart` makes for the folder (`gitsafe.ts`),
+ * `core.quotepath=off`, a `GIT_TIMEOUT_MS` bound, and `null` for every failure. `gitOnPath` answers whether a `git` on
  * PATH can actually run: a stat walk finds it, then `git --version` runs it once and the answer
  * is kept on disk for `GIT_PROBE_TTL_S` (the PostToolUse arm's 2 ms budget cannot pay a spawn
  * per call), so "no git" records nothing (spec, Error handling). `repoId` hashes the toplevel
@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { gitStart } from '../gitsafe.js';
 import { pyStrip } from '../pysem.js';
 import { writeOver } from '../storage/logsegment.js';
 
@@ -236,10 +237,12 @@ export function relPath(repo: Repo, p: string): string | null {
 }
 
 export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
+  const start = gitStart(repo.top);
+  if (start === null) return null;
   try {
-    const r = spawnSync('git', ['-c', 'core.quotepath=off', ...args], {
+    const r = spawnSync('git', [...start.args, '-c', 'core.quotepath=off', ...args], {
       cwd: repo.top,
-      env: { ...process.env, ...GIT_ENV },
+      env: start.env,
       timeout: timeoutMs,
       windowsHide: true,
       encoding: 'buffer',
@@ -254,6 +257,15 @@ export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_
 
 // ------------------------------------------------------- T200-2: files, renames, head print
 
+/**
+ * `git status` of the work tree, NUL-separated; `null` when git fails. A submodule is listed when
+ * its commit moved, not for a changed file in it: for that git starts itself in the submodule,
+ * under the submodule's own configuration.
+ */
+export function workStatus(repo: Repo): string | null {
+  return git(repo, ['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=dirty']);
+}
+
 /** The tracked files, repo-relative (`git ls-files -z`); `null` when git fails. */
 export function lsFiles(repo: Repo): string[] | null {
   const out = git(repo, ['ls-files', '-z']);
@@ -265,9 +277,11 @@ export function lsFiles(repo: Repo): string[] | null {
  * are left as hops for `resolveRef`. The `i + 2 < f.length` guard is strict on purpose: a cut
  * last record (git killed by the timeout) is skipped, never read past the end. `null` when git
  * fails, which includes a repo with no commit yet. A `Map`, so a path named `__proto__` is a key.
+ * A clone that left file contents out cannot compare them: it answers the renames of equal files.
  */
 export function renames(repo: Repo): Map<string, string> | null {
-  const out = git(repo, ['log', '--format=', '--name-status', '-M', '-z', '--diff-filter=R', 'HEAD']);
+  const ask = (how: string): string | null => git(repo, ['log', '--format=', '--name-status', how, '-z', '--diff-filter=R', 'HEAD']);
+  const out = ask('-M') ?? ask('-M100%');
   if (out === null) return null;
   const f = out.split('\0').filter((x) => x !== '');
   const map = new Map<string, string>();

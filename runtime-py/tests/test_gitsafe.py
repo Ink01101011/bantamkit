@@ -1,0 +1,246 @@
+"""How a git starts in a folder this package did not make (`bantamkit/gitsafe.py`), over real
+repositories. `runtime-ts/test/gitsafe.test.mjs` mirrors these.
+"""
+
+import os
+import subprocess
+import sys
+
+import pytest
+
+from bantamkit import criticreplay, gitsafe
+from bantamkit.touch import repo as touch
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a marker program is a sh script")
+
+PLAIN = (["b.txt", "c.txt"], {"a.txt": "c.txt"}, "", "two\n")
+
+
+def g(folder, *args):
+    who = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    done = subprocess.run(["git", *who, "-C", str(folder), *args], check=True, capture_output=True)
+    return done.stdout.decode("utf-8")
+
+
+@pytest.fixture
+def bed(tmp_path):
+    """A repository of two commits, the second a rename with a changed line, and a program that
+    leaves a mark."""
+
+    class Bed:
+        folder = tmp_path
+        repo = tmp_path / "repo"
+        mark = tmp_path / "ran"
+        program = tmp_path / "program"
+
+        def attributes(self, text):
+            (self.repo / ".git" / "info" / "attributes").write_text(text, encoding="utf-8")
+
+    b = Bed()
+    b.repo.mkdir()
+    g(b.repo, "init", "-q")
+    lines = "".join(f"{i}\n" for i in range(60))
+    (b.repo / "a.txt").write_text(lines, encoding="utf-8")
+    (b.repo / "b.txt").write_text("x\n", encoding="utf-8")
+    g(b.repo, "add", ".")
+    g(b.repo, "commit", "-qm", "one")
+    g(b.repo, "mv", "a.txt", "c.txt")
+    (b.repo / "c.txt").write_text(lines + "60\n", encoding="utf-8")
+    g(b.repo, "commit", "-qam", "two")
+    b.program.write_text(f"#!/bin/sh\necho x >> '{b.mark}'\ncat\n", encoding="utf-8")
+    b.program.chmod(0o755)
+    return b
+
+
+def ask(folder):
+    """Every question the hooks put to git, the files' times moved so that contents are read."""
+    for name in ("b.txt", "c.txt"):
+        if (folder / name).exists():
+            os.utime(folder / name, (1, 1))
+    repo = touch.find_repo(str(folder))
+    last = touch.git(repo, ["log", "-1", "--format=%s"])
+    return touch.ls_files(repo), touch.renames(repo), touch.work_status(repo), last
+
+
+def _included(b):
+    b.attributes("* filter=f\n")
+    text = f'[filter "f"]\n\tclean = {b.program}\n[core]\n\tfsmonitor = {b.program}\n'
+    (b.repo / ".git" / "more").write_text(text, encoding="utf-8")
+    g(b.repo, "config", "include.path", "more")
+
+
+def _filter(b, *config):
+    b.attributes("* filter=f\n")
+    for args in config:
+        g(b.repo, "config", *args)
+
+
+def _signed(b):
+    tree = g(b.repo, "rev-parse", "HEAD^{tree}").strip()
+    parent = g(b.repo, "rev-parse", "HEAD~1").strip()
+    who = "t <t@t> 1700000000 +0000"
+    text = (
+        f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n"
+        "gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\ntwo\n"
+    )
+    (b.repo / ".git" / "signed").write_text(text, encoding="utf-8")
+    commit = g(b.repo, "hash-object", "-t", "commit", "-w", ".git/signed").strip()
+    g(b.repo, "reset", "-q", "--hard", commit)
+    g(b.repo, "config", "log.showSignature", "true")
+    g(b.repo, "config", "gpg.program", str(b.program))
+
+
+SETTINGS = {
+    "fsmonitor": lambda b: g(b.repo, "config", "core.fsmonitor", str(b.program)),
+    "clean": lambda b: _filter(
+        b, ["filter.f.clean", str(b.program)], ["filter.f.required", "true"]
+    ),
+    "process": lambda b: _filter(b, ["filter.f.process", str(b.program)]),
+    "included": _included,
+    "work tree": lambda b: _filter(
+        b,
+        ["extensions.worktreeConfig", "true"],
+        ["--worktree", "filter.f.clean", str(b.program)],
+    ),
+    "signature": _signed,
+}
+
+
+@pytest.mark.parametrize("name", SETTINGS)
+def test_a_setting_of_a_repository_starts_nothing_and_changes_no_answer(bed, name):
+    SETTINGS[name](bed)
+    assert ask(bed.repo) == PLAIN
+    assert not bed.mark.exists()
+
+
+def test_a_diff_is_made_by_git_whatever_the_repository_names_for_it(bed, monkeypatch):
+    bed.attributes("* diff=d\n")
+    g(bed.repo, "config", "diff.d.textconv", str(bed.program))
+    monkeypatch.chdir(bed.repo)
+    assert criticreplay._git_show("HEAD", "b.txt") == "x\n"
+    before, env = gitsafe.git_start(str(bed.repo))
+    show = subprocess.run(["git", *before, "show", "HEAD"], env=env, capture_output=True)
+    assert b"\n+60\n" in show.stdout
+    g(bed.repo, "config", "diff.external", str(bed.program))
+    g(bed.repo, "config", "diff.d.command", str(bed.program))
+    before, env = gitsafe.git_start(str(bed.repo))
+    subprocess.run(["git", *before, "diff", "HEAD~1"], env=env, capture_output=True)
+    assert not bed.mark.exists()
+
+
+def _submodule(b):
+    inner = b.folder / "inner"
+    g(b.folder, "clone", "-q", str(b.repo), str(inner))
+    g(b.repo, "-c", "protocol.file.allow=always", "submodule", "-q", "add", str(inner), "s")
+    g(b.repo, "commit", "-qm", "sub")
+    return b.repo / "s"
+
+
+def _worktree(b):
+    g(b.repo, "worktree", "add", "-q", "-b", "w", str(b.folder / "tree"))
+    return b.folder / "tree"
+
+
+@pytest.mark.parametrize("made", [_submodule, _worktree])
+def test_a_folder_whose_configuration_is_elsewhere_starts_nothing(bed, made):
+    folder = made(bed)
+    (bed.folder / "attributes").write_text("* filter=f\n", encoding="utf-8")
+    g(folder, "config", "core.attributesFile", str(bed.folder / "attributes"))
+    g(folder, "config", "core.fsmonitor", str(bed.program))
+    g(folder, "config", "filter.f.clean", str(bed.program))
+    assert ask(folder) == PLAIN
+    assert not bed.mark.exists()
+
+
+def test_a_hook_of_a_repository_does_not_start(bed):
+    """platform-checked: this file is skipped on win32; the mode makes the hook a program."""
+    hooks = bed.repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "reference-transaction").write_bytes(bed.program.read_bytes())
+    (hooks / "reference-transaction").chmod(0o755)
+    g(bed.repo, "config", "hook.h.event", "reference-transaction")
+    g(bed.repo, "config", "hook.h.command", str(bed.program))
+    before, env = gitsafe.git_start(str(bed.repo))
+    update = ["git", *before, "update-ref", "refs/heads/other", "HEAD~1"]
+    assert subprocess.run(update, cwd=bed.repo, env=env, capture_output=True).returncode == 0
+    assert not bed.mark.exists()
+
+
+def test_a_submodule_is_listed_by_its_commit(bed):
+    _submodule(bed)
+    g(bed.repo / "s", "config", "core.fsmonitor", str(bed.program))
+    g(bed.repo, "config", "submodule.s.ignore", "none")
+    (bed.repo / "s" / "b.txt").write_text("changed\n", encoding="utf-8")
+    repo = touch.find_repo(str(bed.repo))
+    assert touch.work_status(repo) == ""
+    assert not bed.mark.exists()
+    g(bed.repo / "s", "commit", "-qam", "three")
+    assert touch.work_status(repo) == " M s\0"
+
+
+def test_a_clone_without_file_contents_answers_the_renames_of_equal_files(bed):
+    g(bed.repo, "mv", "b.txt", "d.txt")
+    g(bed.repo, "commit", "-qm", "three")
+    g(bed.repo, "config", "uploadpack.allowFilter", "true")
+    how = ["-q", "--filter=blob:none", "--no-checkout"]
+    g(bed.folder, "clone", *how, f"file://{bed.repo}", "part")
+    part = bed.folder / "part"
+    g(part, "config", "remote.origin.uploadpack", str(bed.program))
+    assert touch.renames(touch.find_repo(str(part))) == {"b.txt": "d.txt"}
+    assert not bed.mark.exists()
+
+
+def test_a_filter_of_the_users_own_keeps_working(bed, monkeypatch):
+    own = bed.folder / "global"
+    text = f'[filter "lfs"]\n\tclean = {bed.program}\n\trequired = true\n'
+    own.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
+    bed.attributes("* filter=lfs\n")
+    g(bed.repo, "config", "lfs.repositoryformatversion", "0")
+    assert ask(bed.repo) == PLAIN
+    assert bed.mark.exists()
+    bed.mark.unlink()
+    g(bed.repo, "config", "lfs.extension.e.clean", "other")
+    assert ask(bed.repo) == PLAIN
+    assert not bed.mark.exists()
+
+
+def test_the_users_values_stand_where_the_folder_has_others(bed, monkeypatch):
+    own = bed.folder / "global"
+    own.write_text('[filter "f"]\n\tclean = cat\n', encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
+    _filter(bed, ["filter.f.clean", str(bed.program)])
+    before, env = gitsafe.git_start(str(bed.repo))
+    show = ["git", *before, "config", "--get", "filter.f.clean"]
+    assert subprocess.run(show, cwd=bed.repo, env=env, capture_output=True).stdout == b"cat\n"
+
+
+def test_git_answers_for_the_git_folder_beside_it_or_not_at_all(bed):
+    _filter(bed, ["core.fsmonitor", str(bed.program)], ["filter.f.clean", str(bed.program)])
+    inside = bed.repo / "in"
+    (inside / ".git").mkdir(parents=True)
+    (inside / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+    assert ask(inside) == (None, None, None, None)
+    assert not bed.mark.exists()
+
+
+def test_a_filter_name_outside_printable_ascii_gets_no_answer(bed):
+    with (bed.repo / ".git" / "config").open("ab") as f:
+        f.write(b'[filter "\xff"]\n\tclean = ' + str(bed.program).encode() + b"\n")
+    assert gitsafe.git_start(str(bed.repo)) is None
+    assert touch.work_status(touch.find_repo(str(bed.repo))) is None
+
+
+def test_of_the_git_variables_only_those_that_name_the_users_configuration_stay(bed, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", "/x")
+    monkeypatch.setenv("GIT_SSH_COMMAND", "x")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(bed.folder / "none"))
+    _, env = gitsafe.git_start(str(bed.repo))
+    assert "GIT_DIR" not in env and "GIT_SSH_COMMAND" not in env
+    assert env["GIT_CONFIG_GLOBAL"] == str(bed.folder / "none")
+    assert gitsafe.git_start("a\0b") is None
+
+
+def test_the_fixed_settings_are_arguments_which_every_git_reads(bed):
+    before, _ = gitsafe.git_start(str(bed.repo))
+    assert "core.fsmonitor=false" in before and "log.showSignature=false" in before

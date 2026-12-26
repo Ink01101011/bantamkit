@@ -91,7 +91,7 @@ from .touch.context import TOUCH_WINDOW, TouchContext, context_weights, via_enab
 from .touch.graph import TouchGraph
 from .touch.log import TOUCH_OPS, TouchLog, agent_of, current_seq, next_seq, use_names
 from .touch.refs import FileSet, shortest_suffix
-from .touch.repo import find_repo, git, git_on_path, ls_files, relpath
+from .touch.repo import find_repo, git, git_on_path, ls_files, relpath, work_status
 from .touch.summary import (
     SUMMARY_COMMIT_GRACE_S,
     compact_line,
@@ -1276,7 +1276,7 @@ def _touch_summary(run: HookRun, payload: dict[str, Any]) -> str:
         until = shift_ts(max(stamps), SUMMARY_COMMIT_GRACE_S)
         since = f"--since={min(stamps)}"
         out = git(repo, ["log", "--format=%s", since, f"--until={until}", "HEAD"])
-        status = git(repo, ["status", "--porcelain=v1", "-z", "-uall"]) or ""
+        status = work_status(repo) or ""
         commits = [s for s in (out or "").split("\n") if s]
         return last_session_line(mine, utc_now(), display, commits, uncommitted_count(status))
     except Exception:  # noqa: BLE001 - the summary is an enhancement; no line is its failure

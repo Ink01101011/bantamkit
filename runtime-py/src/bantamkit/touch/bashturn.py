@@ -19,13 +19,13 @@ import os
 import re
 from typing import Any
 
-from .repo import Repo, git
+from .repo import Repo, work_status
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")  # the ledger file-name rule, `hookadapter._LEDGER_UNSAFE`
 
 
 def snapshot(repo: Repo) -> dict[str, list[Any]] | None:
-    out = git(repo, ["status", "--porcelain=v1", "-z", "-uall"])
+    out = work_status(repo)
     if out is None:
         return None
     fields = out.split("\0")

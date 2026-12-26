@@ -91,6 +91,13 @@ Every `git` call: an argv list and no shell; `GIT_OPTIONAL_LOCKS=0` (so `git sta
 `-c core.quotepath=off`, `-z` where git offers it, a 2,000 ms timeout, and "no answer" on any
 failure.
 
+**A repository's own configuration starts no program** (0.40.2, `gitsafe`, both runtimes). Every
+`git` starts with file watching, hooks, signature programs, the pager, ssh and credential helpers
+off, and a filter, diff, hook or LFS command that the repository's configuration names is replaced
+by the one your own configuration has, or by none. Where that cannot be made sure (a filter name
+that is not printable, a folder git does not call its own), there is no answer. A submodule is
+listed by its commit: changes inside its work tree are not looked at.
+
 ## References: strong edges
 
 The hot index (#204) fills its reserved `refs` slot, so the graph never parses a fact file. The
