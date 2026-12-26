@@ -297,7 +297,13 @@ const DIGIT = new Map<string, number>(Array.from(DIGITS, (char, value) => [char,
 /** Write into `map` what `packed` (the generator) says it has beside its base, already in it. */
 function unpack(map: Map<number, string>, data: string): void {
   const used = new Uint8Array(0x30000);
-  for (const text of map.values()) used[text.codePointAt(0) as number] = 1;
+  /** How many of each 64 code points are unused: `step` passes a whole block at once. */
+  const free = new Uint8Array(0x30000 >> 6).fill(64);
+  const use = (point: number): void => {
+    if (used[point] === 0) free[point >> 6] = (free[point >> 6] as number) - 1;
+    used[point] = 1;
+  };
+  for (const text of map.values()) use(text.codePointAt(0) as number);
   const previous = [0x4dff, 0, 0x1ffff];
   let plane = 0;
   let at = 0;
@@ -319,7 +325,7 @@ function unpack(map: Map<number, string>, data: string): void {
     return digit;
   };
   const put = (point: number): void => {
-    used[point] = 1;
+    use(point);
     previous[point >> 16] = point;
     map.set(key, String.fromCodePoint(point));
     key += 1;
@@ -330,6 +336,12 @@ function unpack(map: Map<number, string>, data: string): void {
     let point = (previous[plane] as number) + (way === 1 ? 0 : 1);
     for (let left = (steps >> 1) + 1; left > 0; ) {
       point += way;
+      // at the edge of a block that ends before the wanted one
+      const edge = way === 1 ? 0 : 63;
+      while ((point & 63) === edge && (free[point >> 6] as number) < left) {
+        left -= free[point >> 6] as number;
+        point += 64 * way;
+      }
       if (used[point] === 0) left -= 1;
     }
     put(point);

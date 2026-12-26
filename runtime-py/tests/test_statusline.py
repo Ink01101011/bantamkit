@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import stat
 import subprocess
 import sys
@@ -634,3 +635,27 @@ def test_a_line_that_fits_is_never_touched_and_one_over_is_cut_by_one():
     assert at == f"{DEGRADED}{SEP}1 event{SEP}1 problem{SEP}{'t' * 27} raised"
     assert over == f"{DEGRADED}{SEP}1 event{SEP}1 problem{SEP}{'t' * 26}\u2026 raised"
     assert _columns(at) == _columns(over) == 80
+
+
+def test_probe_reads_the_log_as_summarise_reads_every_pair_of_it(tmp_path: Path) -> None:
+    lines = [
+        b'{"tool":"memory_save","outcome":"saved"}',
+        b'{"tool":"memory_recall","outcome":"error"}',
+        b'{"tool":"memory_recall","outcome":"hit"}',
+        b'{"tool":"memory_save","outcome":"nope"}',
+        b'{"tool":"memory_recall","outcome":"hit","d":"\xff"}',
+        b"junk",
+        b"[]",
+        b"null",
+        b"",
+        b"\r",
+    ]
+    rng = random.Random(3)
+    path = tmp_path / "events.jsonl"
+    for round_ in range(200):
+        size = [0, 1, 4, WINDOW, 3 * WINDOW][round_ % 5]
+        data = b"\n".join(rng.choice(lines) for _ in range(size)) + rng.choice(
+            [b"", b"\n", b"\n\n"]
+        )
+        path.write_bytes(data)
+        assert probe(_env(path)) == summarise(parse(data))

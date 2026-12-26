@@ -119,3 +119,18 @@ test('the tiff predictor: whole rows of 8-bit samples', () => {
   assert.deepEqual(list(tiffPredictor(bytes(1, 2, 1, 1), 2, 8, 2)), [1, 2, 2, 3]);
   assert.deepEqual(list(tiffPredictor(bytes(1, 1, 1), 1, 4, 3)), [1, 1, 1]);
 });
+
+test('lzw: a clear in the middle, at each width, and data with no end code', () => {
+  const codes = Array.from({ length: 4000 }, (_, k) => (k * 11) % 256);
+  for (const early of [1, 0]) {
+    for (const length of [1, 2, 253, 254, 255, 766, 767, 1790, 1791]) {
+      const part = codes.slice(0, length);
+      const packed = encode(part, early);
+      assert.deepEqual(list(lzw(packed, early)).slice(0, length), part, `${length} codes, early ${early}`);
+    }
+  }
+});
+test('runlength: short pieces one after another, and a piece that is cut', () => {
+  assert.equal(text(runlength(bytes(0, 65, 255, 66, 1, 67, 68, 254, 69, 128, 1, 1))), 'ABBCDEEE');
+  assert.equal(text(runlength(bytes(4, 65, 66))), 'AB');
+});

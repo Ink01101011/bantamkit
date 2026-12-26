@@ -806,6 +806,57 @@ function makeCluster(
   };
 }
 
+/** Note leader `c` under each token of its own. */
+function holdAll(into: Map<string, number[]>, tokens: ReadonlySet<string>, c: number): void {
+  for (const t of tokens) {
+    const held = into.get(t);
+    if (held === undefined) into.set(t, [c]);
+    else held.push(c);
+  }
+}
+
+/** How many of `tokens` each leader holds, by leader; one that holds none is left out. */
+function sharedBy(tokens: ReadonlySet<string>, holders: ReadonlyMap<string, number[]>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const t of tokens) {
+    for (const c of holders.get(t) ?? []) out.set(c, (out.get(c) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
+ * The leaders `s` can meet `SIM_MIN` with, in no order: `similarity` says which of them it does.
+ * `held` is how many keywords each leader has.
+ *
+ * With J the shared part of the keywords, paths and n-grams, the similarity is
+ * (2 J(keywords) + J(paths) + J(ngrams)) / 4 and has to be 1/2 at least; J(ngrams) is 1 at most, so
+ * 2 J(keywords) + J(paths) >= 1. Where neither piece has a path the divisor is 3 at most, and
+ * 4 J(keywords) >= 1. So a leader that shares no path needs half of the keywords, a quarter when `s`
+ * has no path, and one that shares neither a path nor a keyword is never near.
+ */
+function nearLeaders(
+  leaders: readonly Signature[],
+  held: readonly number[],
+  s: Signature,
+  byWord: ReadonlyMap<string, number[]>,
+  byPath: ReadonlyMap<string, number[]>,
+): number[] {
+  const words = s.keywords.size;
+  const paths = s.paths.size;
+  const sharedWords = sharedBy(s.keywords, byWord);
+  const near: number[] = [];
+  // k / (words + held - k) >= 1/2, or 1/4
+  const times = paths === 0 ? 5 : 3;
+  for (const [c, k] of sharedWords) if (times * k >= words + held[c]!) near.push(c);
+  for (const [c, p] of sharedBy(s.paths, byPath)) {
+    const k = sharedWords.get(c) ?? 0;
+    const both = words + held[c]!;
+    const pathUnion = paths + leaders[c]!.paths.size - p;
+    if (3 * k < both && 2 * k * pathUnion + p * (both - k) >= (both - k) * pathUnion) near.push(c);
+  }
+  return near;
+}
+
 /**
  * Leader clustering, per source (shiftwork, then session), pieces in `(ts, id)` order: a piece
  * joins the cluster whose LEADER is the most similar among those that meet `SIM_MIN` (a tie
@@ -824,18 +875,26 @@ export function cluster(pieces: Iterable<Piece>): Cluster[] {
     const sigs = group.map((p) => signature(p, df, n));
     const leaders: Signature[] = [];
     const groups: number[][] = [];
+    const held: number[] = [];
+    const byWord = new Map<string, number[]>();
+    const byPath = new Map<string, number[]>();
     for (let i = 0; i < sigs.length; i++) {
       const s = sigs[i]!;
       let best = -1;
       let bestSim: [number, number] = [0, 1];
-      for (let c = 0; c < leaders.length; c++) {
+      for (const c of nearLeaders(leaders, held, s, byWord, byPath)) {
         const sim = similarity(leaders[c]!, s);
-        if (meets(sim) && (best < 0 || sim[0] * bestSim[1] > bestSim[0] * sim[1])) {
+        if (!meets(sim)) continue;
+        const ahead = sim[0] * bestSim[1] - bestSim[0] * sim[1];
+        if (best < 0 || ahead > 0 || (ahead === 0 && c < best)) {
           best = c;
           bestSim = sim;
         }
       }
       if (best < 0) {
+        holdAll(byWord, s.keywords, leaders.length);
+        holdAll(byPath, s.paths, leaders.length);
+        held.push(s.keywords.size);
         leaders.push(s);
         groups.push([i]);
       } else {

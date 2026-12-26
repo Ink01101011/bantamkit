@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import random
 from collections import Counter
 from pathlib import Path
 
@@ -363,6 +364,7 @@ def _wp(
     repo: str = REPO_A,
     tools: tuple[str, ...] = (),
     failure: str | None = None,
+    paths: frozenset[str] = frozenset(),
 ) -> Piece:
     return Piece(
         id=pid,
@@ -373,6 +375,7 @@ def _wp(
         tools=tools,
         ok=ok,
         failure=failure,
+        paths=paths,
     )
 
 
@@ -571,6 +574,44 @@ def test_steps_are_ngrams_in_half_the_successes_in_order() -> None:
     ] + [_wp(f"z/{i}", f"filler{i}", source="session") for i in range(6)]
     c = [c for c in skillmine.cluster(pieces) if len(c.members) == 5][0]
     assert c.steps == ("Read>Edit", "Read>Edit>Bash", "Edit>Bash")
+
+
+def _every_leader(pieces: list[Piece]) -> list[list[str]]:
+    """The rule word for word: every leader is compared, the most alike of those at the bar wins,
+    the older on a tie."""
+    groups: list[list[Piece]] = []
+    df, n = skillmine.doc_freq(pieces)
+    for p in pieces:
+        best, most = None, 0.0
+        for g in groups:
+            num, den = skillmine.similarity(*(skillmine.signature(x, df, n) for x in (g[0], p)))
+            if 2 * num >= den and num / den > most:
+                best, most = g, num / den
+        if best is None:
+            groups.append([p])
+        else:
+            best.append(p)
+    return sorted([m.id for m in g] for g in groups)
+
+
+def test_a_piece_joins_the_leader_that_a_look_at_every_leader_finds() -> None:
+    rng = random.Random(5)
+    joined = 0
+    for _ in range(60):
+        pieces = [
+            _wp(
+                f"{i:02}",
+                " ".join(f"word{rng.randrange(9)}" for _ in range(rng.randrange(6))),
+                paths=frozenset(
+                    f"src/p{rng.randrange(9)}" for _ in range(rng.choice([0, 0, 1, 2]))
+                ),
+            )
+            for i in range(30)
+        ]
+        got = sorted([m.id for m in c.members] for c in skillmine.cluster(pieces))
+        assert got == _every_leader(pieces)
+        joined += 30 - len(got)
+    assert joined > 100
 
 
 def test_leader_ties_go_to_the_older_cluster() -> None:
@@ -1109,7 +1150,14 @@ def test_tokenize_label_drops_function_words_digits_and_single_letters() -> None
     # keywords, and the [skill] layer matched prompts on them.
     text = "If the tools are deferred, load ONE ToolSearch call for 2026 job73 C v2 x86"
     assert skillmine.tokenize_label(text) == [
-        "tools", "deferred", "load", "toolsearch", "call", "job73", "v2", "x86",
+        "tools",
+        "deferred",
+        "load",
+        "toolsearch",
+        "call",
+        "job73",
+        "v2",
+        "x86",
     ]
 
 

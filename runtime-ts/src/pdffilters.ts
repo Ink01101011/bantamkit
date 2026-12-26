@@ -201,7 +201,10 @@ export function asciihex(data: Uint8Array): Uint8Array {
 }
 
 export function runlength(data: Uint8Array): Uint8Array {
-  const text = latin1(data);
+  return Buffer.from(runsOf(latin1(data), PDF_LIMITS.stream), 'latin1');
+}
+
+function runsOf(text: string, most: number): string {
   const out: string[] = [];
   let given = 0;
   let at = 0;
@@ -217,9 +220,9 @@ export function runlength(data: Uint8Array): Uint8Array {
       given += 257 - length;
       at += 2;
     }
-    if (given > PDF_LIMITS.stream) throw tooLong();
+    if (given > most) throw tooLong();
   }
-  return Buffer.from(out.join(''), 'latin1');
+  return out.join('');
 }
 
 // ---------------------------------------------------------------------------------------- lzw
@@ -251,13 +254,18 @@ export function lzw(data: Uint8Array, early: number): Uint8Array {
   let at = 0;
   // Codes of one width are cut in one go: as many as fit before the table makes them wider.
   while (at + bits <= digits.length) {
-    const room = bits < 12 ? Math.max(1, (1 << bits) - early - table.length + 1) : 1024;
+    // The first code after a clear adds nothing to the table.
+    const free = (1 << bits) - early - table.length + (previous === '' ? 1 : 0);
+    const room = bits < 12 ? Math.max(1, free) : 1024;
     const codes: string[] = digits.slice(at, at + room * bits).match(CODE_PATTERNS[bits - 9]!)!;
     let read = 0;
     for (const digit of codes) {
       read += 1;
       const code = CODES.get(digit)!;
-      if (code === 256) {
+      const known: string | undefined = table[code];
+      if (known === '') {
+        // the two codes with no bytes: 257 ends the data, 256 clears the table
+        if (code === 257) return Buffer.from(out.join(''), 'latin1');
         at += read * bits;
         read = 0;
         table = BYTES.slice();
@@ -265,27 +273,17 @@ export function lzw(data: Uint8Array, early: number): Uint8Array {
         previous = '';
         break;
       }
-      if (code === 257) return Buffer.from(out.join(''), 'latin1');
-      let entry = table[code];
-      if (previous === '') {
-        if (entry === undefined) {
-          throw new PdfLexError('an LZWDecode stream starts with an undefined code');
-        }
-      } else {
-        if (entry === undefined) entry = previous + previous.charAt(0);
-        table.push(previous + entry.charAt(0));
-      }
+      let entry: string;
+      if (known !== undefined) entry = known;
+      else if (previous !== '') entry = previous + previous.charAt(0);
+      else throw new PdfLexError('an LZWDecode stream starts with an undefined code');
+      if (previous !== '') table.push(previous + entry.charAt(0));
       out.push(entry);
       given += entry.length;
       previous = entry;
-      if (bits < 12 && table.length + early >= 1 << bits) {
-        at += read * bits;
-        read = 0;
-        bits += 1;
-        break;
-      }
     }
     at += read * bits;
+    if (read > 0 && bits < 12 && table.length + early >= 1 << bits) bits += 1;
     if (given > PDF_LIMITS.stream) throw tooLong();
   }
   return Buffer.from(out.join(''), 'latin1');

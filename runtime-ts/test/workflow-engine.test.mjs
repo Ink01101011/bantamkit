@@ -311,3 +311,15 @@ test('"the job has ended" and "stopped" are each asked in one place', () => {
   assert.deepEqual(asking(/\.endedAt !== undefined/), ['engine.ts']);
   assert.deepEqual(asking(/\.item === undefined\)|stoppedBy\./), ['engine.ts']);
 });
+
+test('a text that passed once is read again as its own object, and hides no fault of another', () => {
+  const good = serialize(open([{ id: 'A', title: 'a' }, { id: 'B', title: 'b', depends_on: ['A'] }]));
+  const first = parseState(good, PATH);
+  const second = parseState(good, PATH);
+  assert.deepEqual(second, first);
+  assert.notEqual(second, first);
+  second.items = {};
+  assert.deepEqual(parseState(good, PATH), first);
+  assert.match(refused(good.replace('"version":1', '"version":2')), /version expected 1/);
+  assert.deepEqual(parseState(good, PATH), first);
+});

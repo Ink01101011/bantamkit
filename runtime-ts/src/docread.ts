@@ -1266,15 +1266,20 @@ function columnNames(column: number): string[] {
 }
 
 /**
- * A row's fields as one line, each cleaned (`clean`). The line is searched, not each field: a field
- * holds a tab exactly where the line has more of them than the join put there.
+ * A row's fields as one line, with no tab of a field's own; `unbroken` takes the line breaks. The
+ * line is searched, not each field: a field holds a tab exactly where the line has more of them
+ * than the join put there.
  */
 function rowLine(fields: readonly string[]): string {
-  let line = fields.join('\t');
-  if (line.split('\t').length > fields.length) return fields.map((field) => clean(field)).join('\t');
-  if (line.includes('\n')) line = line.replaceAll('\n', ' ');
-  if (line.includes('\r')) line = line.replaceAll('\r', ' ');
-  return line;
+  const line = fields.join('\t');
+  return line.split('\t').length > fields.length ? fields.map((field) => clean(field)).join('\t') : line;
+}
+
+/** The rows with each line break in them a space; all of them are searched at once. */
+function unbroken(rows: string[]): string[] {
+  const text = rows.join('');
+  if (!text.includes('\n') && !text.includes('\r')) return rows;
+  return rows.map((row) => row.replaceAll('\n', ' ').replaceAll('\r', ' '));
 }
 
 const ROW_NUMBER = /^[0-9]+$/;
@@ -1419,7 +1424,7 @@ export function sheetTally(
   budget.remaining = remaining;
   budget.total += total;
   budget.dropped += dropped;
-  return { rows, blank, dated, unplaced, duplicated };
+  return { rows: unbroken(rows), blank, dated, unplaced, duplicated };
 }
 
 function sharedStrings(zf: ZipReader, path: string, budget: XmlBudget): string[] {
@@ -1847,8 +1852,9 @@ export function extractHtml(path: string, _opened: ZipReader | null = null): Doc
 }
 
 function plainRows(text: string): string[] {
-  return pySplitlines(text)
-    .map((raw) => pyStrip(clean(raw)))
+  // No line holds a line break any more: a tab is all that `clean` would find.
+  return pySplitlines(text.replaceAll('\t', ' '))
+    .map((raw) => pyStrip(raw))
     .filter((line) => line);
 }
 

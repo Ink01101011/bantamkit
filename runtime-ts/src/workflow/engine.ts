@@ -116,6 +116,9 @@ function damaged(path: string, problem: string): never {
   );
 }
 
+/** The last text that passed every check: a call reads the job once before the lock and once under it. */
+const PASSED = { text: '' };
+
 /** The text of a job file as a checked state; `null` stands for a file that is not there. */
 export function parseState(text: string | null, path: string): DriveWorkflow {
   if (text === null)
@@ -132,6 +135,7 @@ export function parseState(text: string | null, path: string): DriveWorkflow {
     return damaged(path, 'it is not JSON');
   }
   if (!isObject(value)) return damaged(path, 'it is not a JSON object');
+  if (text === PASSED.text) return value as unknown as DriveWorkflow;
   if (isCheckpoint(value))
     return fail(
       'invalid-input',
@@ -157,6 +161,7 @@ export function parseState(text: string | null, path: string): DriveWorkflow {
     if (error instanceof WorkflowError) return damaged(path, error.message);
     throw error;
   }
+  PASSED.text = text;
   return state;
 }
 

@@ -526,3 +526,27 @@ test('a line that fits is never touched and one over is cut by one (#189)', () =
   assert.equal(cols(at), 80);
   assert.equal(cols(over), 80);
 });
+
+test('probe reads the log as `summarise` reads every pair of it', () => {
+  const lines = [
+    '{"tool":"memory_save","outcome":"saved"}',
+    '{"tool":"memory_recall","outcome":"error"}',
+    '{"tool":"memory_recall","outcome":"hit"}',
+    '{"tool":"memory_save","outcome":"nope"}',
+    '{"tool":"memory_recall","outcome":"hit","d":"\xff"}',
+    'junk',
+    '[]',
+    'null',
+    '',
+    '\r',
+  ];
+  const path = join(fresh('from-the-end'), 'events.jsonl');
+  let seed = 3;
+  const below = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 200; round += 1) {
+    const text = Array.from({ length: [0, 1, 4, WINDOW, 3 * WINDOW][round % 5] }, () => lines[below(lines.length)]).join('\n');
+    const data = Buffer.from(text + ['', '\n', '\n\n'][below(3)], 'latin1');
+    writeFileSync(path, data);
+    assert.deepEqual(probe(env(path)), summarise(parse(data)));
+  }
+});

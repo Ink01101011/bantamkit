@@ -84,6 +84,8 @@ Speed:
   `httpx`, `jsonschema` or `yaml`; code that relied on that imports them itself.
 - **The workflow engine is loaded by the first workflow call**, not when the server starts. A broken
   install of it shows there.
+- The status line reads the event log from its end: 0.4 ms in Python, 0.05 ms in Node (0.40.2: 2.1 and 0.8).
+- The skill miner compares a piece only with the groups that can match it: twice as fast in Node.
 
 Memory and stores:
 

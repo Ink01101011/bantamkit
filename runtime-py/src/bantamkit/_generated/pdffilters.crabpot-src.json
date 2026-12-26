@@ -1,4 +1,4 @@
-{"crabpot_function_sources":1,"source_sha256":"1c03493f341a1c2b32c5602f4bef4bbbb27f5e32ea2075eaedc51fe847115288","functions":[
+{"crabpot_function_sources":1,"source_sha256":"075b3235c3d03b3b06133db144b362177a6d57d5c91000ce87f4ff66f1df93a3","functions":[
 {"qualname":"_latin1","line":128,"text":null,"name":"latin1","length":1},
 {"qualname":"_is_too_long","line":135,"text":null,"name":"isTooLong","length":1},
 {"qualname":"flate","line":139,"text":null,"name":"flate","length":1},
@@ -9,9 +9,10 @@
 {"qualname":"ascii85","line":263,"text":null,"name":"ascii85","length":1},
 {"qualname":"asciihex","line":308,"text":null,"name":"asciihex","length":1},
 {"qualname":"runlength","line":315,"text":null,"name":"runlength","length":1},
-{"qualname":"_fill_codes","line":363,"text":null,"name":"fillCodes","length":0},
-{"qualname":"lzw","line":429,"text":null,"name":"lzw","length":2},
-{"qualname":"_png_rows","line":483,"text":null,"name":"pngRows","length":4},
-{"qualname":"png_predictor","line":690,"text":null,"name":"pngPredictor","length":4},
-{"qualname":"tiff_predictor","line":775,"text":null,"name":"tiffPredictor","length":4}
+{"qualname":"_runs_of","line":345,"text":null,"name":"runsOf","length":2},
+{"qualname":"_fill_codes","line":394,"text":null,"name":"fillCodes","length":0},
+{"qualname":"lzw","line":460,"text":null,"name":"lzw","length":2},
+{"qualname":"_png_rows","line":514,"text":null,"name":"pngRows","length":4},
+{"qualname":"png_predictor","line":721,"text":null,"name":"pngPredictor","length":4},
+{"qualname":"tiff_predictor","line":806,"text":null,"name":"tiffPredictor","length":4}
 ]}

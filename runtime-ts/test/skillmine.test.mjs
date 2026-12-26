@@ -330,7 +330,7 @@ const wp = (id, prompt, ok = true, o = {}) => ({
   repo: o.repo ?? REPO_A,
   prompt,
   tools: o.tools ?? [],
-  paths: new Set(),
+  paths: new Set(o.paths),
   ok,
   signals: {},
   failure: o.failure ?? null,
@@ -515,6 +515,40 @@ test('leader ties go to the older cluster', () => {
     got[0].members.map((m) => m.id),
     ['1', '3'],
   );
+});
+
+/** The rule word for word: every leader is compared, the most alike of those at the bar wins, the older on a tie. */
+const everyLeader = (pieces) => {
+  const groups = [];
+  const [df, n] = sm.docFreq(pieces);
+  const of = (p) => sm.signature(p, df, n);
+  for (const p of pieces) {
+    let best = null;
+    let most = 0;
+    for (const g of groups) {
+      const [num, den] = sm.similarity(of(g[0]), of(p));
+      if (2 * num >= den && num / den > most) [best, most] = [g, num / den];
+    }
+    if (best) best.push(p);
+    else groups.push([p]);
+  }
+  return groups.map((g) => g.map((m) => m.id)).sort();
+};
+
+test('a piece joins the leader that a look at every leader finds', () => {
+  let seed = 5;
+  const below = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const some = (n, from) => Array.from({ length: n }, () => `${from}${below(9)}`);
+  let joined = 0;
+  for (let round = 0; round < 60; round += 1) {
+    const pieces = Array.from({ length: 30 }, (_, i) =>
+      wp(String(i).padStart(2, '0'), some(below(6), 'word').join(' '), true, { paths: some([0, 0, 1, 2][below(4)], 'src/p') }),
+    );
+    const got = sm.cluster(pieces).map((c) => c.members.map((m) => m.id)).sort();
+    assert.deepEqual(got, everyLeader(pieces));
+    joined += 30 - got.length;
+  }
+  assert.ok(joined > 100, `${joined} joined`);
 });
 
 test('singletons are not written but a carried status is', () => {
