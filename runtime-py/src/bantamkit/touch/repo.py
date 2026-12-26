@@ -1,6 +1,6 @@
 """The git repository a hook or a recall runs in (#200). Finding it costs stats, never a subprocess.
 
-Generated since #316 G7 (J95-4): the body is `bantamkit._generated.repo`, compiled by `tools/ts2py`
+Generated since #316 G7 (J95-4): the body is `bantamkit._generated.repo`, compiled by crabpot
 from `runtime-ts/src/touch/repo.ts`, whose header holds the rules. This module is the Python
 surface its Python callers (skillmine, the `touch/recallfile` and `touch/bashturn` shims, the tests
 and tools; the generated hook dispatch calls the generated module directly since J95-7B) import:
@@ -35,6 +35,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from bantamkit._generated import repo as _generated
+
+__all__ = [
+    "GIT_MAX_BUFFER",
+    "GIT_PATHEXT_DEFAULT",
+    "GIT_PROBE_FILE",
+    "GIT_PROBE_TIMEOUT_TTL_S",
+    "GIT_PROBE_TTL_S",
+    "GIT_TIMEOUT_MS",
+    "Repo",
+    "find_repo",
+    "git",
+    "git_on_path",
+    "head_print",
+    "ls_files",
+    "relpath",
+    "renames",
+    "repo_id",
+]
 
 GIT_TIMEOUT_MS = int(_generated.GIT_TIMEOUT_MS)
 GIT_PATHEXT_DEFAULT: str = _generated.GIT_PATHEXT_DEFAULT

@@ -19,15 +19,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-// J90-3 (#316 G4): retention.ts is compiled by ts2py; its archive write (`retentionFs`) and the
+// J90-3 (#316 G4): retention.ts is compiled by crabpot; its archive write (`retentionFs`) and the
 // child's async half (`childMain`) moved to two modules it cannot hold, re-gathered here.
 import * as retentionCore from '../dist/storage/retention.js';
 import { retentionFs } from '../dist/storage/retentionfs.js';
 import { childAudit, childMain } from '../dist/storage/retentionmain.js';
 const retention = { ...retentionCore, retentionFs, childMain };
 import { ColdIndex } from '../dist/storage/index.js';
-import * as shiftwork from '../dist/shiftwork.js';
 import { toJs } from '../dist/pyjson.js';
+import { ARCHIVE_MAX_BYTES } from '../dist/workflowread.js';
 
 const NOW = '2026-10-16T00:00:00.000Z';
 const NOW_S = retention.parseNow(NOW) / 1000;
@@ -372,9 +372,8 @@ test('compact prunes names whose file is gone, and search finds archived lines',
   const base = bed(t);
   run(base);
   const cpPath = path.join(base, 'a/.shiftwork/checkpoint-open.json');
-  const hits = toJs(shiftwork.status(cpPath, 'release notes'));
-  assert.deepEqual(hits.search, [{ job: 'closed8', file: '.shiftwork/briefs-closed8/U1.md', line: 1 }]);
-  assert.equal('search' in toJs(shiftwork.status(cpPath)), false);
+  const hits = retention.searchArchived(cpPath, 'release notes', path.join(base, 'home'));
+  assert.deepEqual(hits, [{ job: 'closed8', file: '.shiftwork/briefs-closed8/U1.md', line: 1 }]);
   const cold = retention.shiftworkCold(path.join(base, 'home'), path.join(base, 'a'));
   assert.deepEqual([...cold.docs().keys()].sort(), ['checkpoint', 'clash', 'closed8']);
   cold.addDocs(new Map([['ghost', { ...cold.doc('closed8'), name: 'ghost', file: '.shiftwork/archive/ghost.json.gz' }]]));
@@ -382,6 +381,17 @@ test('compact prunes names whose file is gone, and search finds archived lines',
   assert.ok(report.compacted.includes(cold.name));
   assert.deepEqual([...cold.docs().keys()].sort(), ['checkpoint', 'clash', 'closed8']);
   assert.equal(cold.manifest().segments.length, 1);
+});
+
+test('an archive that holds more than the limit is not unpacked, and the others are found', (t) => {
+  const base = bed(t);
+  const root = path.join(base, 'job');
+  const archive = path.join(root, '.workflow', 'archive');
+  fs.mkdirSync(archive, { recursive: true });
+  const bundle = (n) => zlib.gzipSync(`{"f": "needle here"${' '.repeat(n)}}`);
+  fs.writeFileSync(path.join(archive, 'big.json.gz'), bundle(ARCHIVE_MAX_BYTES));
+  fs.writeFileSync(path.join(archive, 'small.json.gz'), bundle(10));
+  assert.deepEqual(retention.searchJobs(root, 'needle', path.join(base, 'home')), [{ job: 'small', file: 'f', line: 1 }]);
 });
 
 test('compact without keep is unchanged', () => {
@@ -484,6 +494,36 @@ test('an audit that throws anything costs neither the exit nor the sweep (J90-3F
   assert.ok(state.ran_at === NOW && 'report' in state && !('error' in state));
 });
 
+test('the child runs the audit, then the miner, and an audit that throws skips it', async (t) => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'retention-order-')));
+  const saved = [process.env.BANTAMKIT_RETENTION, process.env.BANTAMKIT_SKILL_AUDIT];
+  process.env.BANTAMKIT_RETENTION = 'off';
+  process.env.BANTAMKIT_SKILL_AUDIT = 'on';
+  t.after(() => {
+    const put = (k, v) => (v === undefined ? delete process.env[k] : (process.env[k] = v));
+    put('BANTAMKIT_RETENTION', saved[0]);
+    put('BANTAMKIT_SKILL_AUDIT', saved[1]);
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+  const ran = [];
+  const at = (name) => [path.join(base, name, 'home'), path.join(base, name, 'root'), NOW];
+  for (const [name, broken] of [['one', false], ['two', true]]) {
+    const [home, root] = at(name);
+    fs.mkdirSync(path.join(home, '.bantamkit'), { recursive: true });
+    fs.mkdirSync(root);
+    const audit = (...got) => {
+      ran.push(['audit', ...got]);
+      if (broken) throw new Error('audit broke');
+    };
+    const miner = async (...got) => {
+      ran.push(['miner', ...got]);
+      throw new Error('miner broke');
+    };
+    assert.equal(await retentionCore.childDay([root, home], NOW, audit, miner), 0);
+  }
+  assert.deepEqual(ran, [['audit', ...at('one')], ['miner', ...at('one')], ['audit', ...at('two')]]);
+});
+
 test('a run removes the stale temps a killed run left and nothing else (J90-3F)', (t) => {
   // a writer killed between a temp's write and its rename left `<file>.<pid>.tmp` forever (red on 2cca2564)
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'retention-tmp-')));
@@ -497,18 +537,36 @@ test('a run removes the stale temps a killed run left and nothing else (J90-3F)'
   t.after(() => (saved === undefined ? delete process.env.BANTAMKIT_RETENTION : (process.env.BANTAMKIT_RETENTION = saved)));
   const old = Date.now() / 1000 - 3600;
   for (const [d, name, stale] of [
-    [arch, 'a.json.gz.4242.tmp', true],
-    [arch, 'b.json.gz.4243.tmp', false],
-    [arch, 'notes.md.4242.tmp', true],
+    [arch, 'a.json.gz.2000004242.tmp', true],
+    [arch, 'b.json.gz.2000004243.tmp', false],
+    [arch, 'notes.md.2000004242.tmp', true],
     [arch, 'c.json.gz.tmp', true],
-    [path.join(home, '.bantamkit'), 'retention.json.77.tmp', true],
-    [path.join(home, '.bantamkit'), 'retention.json.78.tmp', false],
+    [path.join(home, '.bantamkit'), 'retention.json.2000000077.tmp', true],
+    [path.join(home, '.bantamkit'), 'retention.json.2000000078.tmp', false],
   ]) {
     fs.writeFileSync(path.join(d, name), 'partial');
     if (stale) fs.utimesSync(path.join(d, name), old, old);
   }
   const report = retention.runRetention(home, [root], NOW);
-  assert.deepEqual(report.deleted, [path.join(home, '.bantamkit', 'retention.json.77.tmp'), path.join(arch, 'a.json.gz.4242.tmp')]);
-  assert.deepEqual(fs.readdirSync(arch).sort(), ['b.json.gz.4243.tmp', 'c.json.gz.tmp', 'notes.md.4242.tmp']);
-  assert.deepEqual(fs.readdirSync(path.join(home, '.bantamkit')).sort(), ['retention.json.78.tmp']);
+  assert.deepEqual(report.deleted, [path.join(home, '.bantamkit', 'retention.json.2000000077.tmp'), path.join(arch, 'a.json.gz.2000004242.tmp')]);
+  assert.deepEqual(fs.readdirSync(arch).sort(), ['b.json.gz.2000004243.tmp', 'c.json.gz.tmp', 'notes.md.2000004242.tmp']);
+  assert.deepEqual(fs.readdirSync(path.join(home, '.bantamkit')).sort(), ['retention.json.2000000078.tmp']);
+});
+
+test('jobs go into no archive that is a link', (t) => {
+  const base = bed(t);
+  const out = path.join(base, 'out');
+  fs.mkdirSync(out);
+  const archive = path.join(base, 'a', '.shiftwork', 'archive');
+  fs.rmSync(archive, { recursive: true });
+  fs.symlinkSync(out, archive, 'junction');
+  const stale = path.join(out, '.x.json.gz.aaaaaaaaaaaa.tmp');
+  fs.writeFileSync(stale, '');
+  fs.utimesSync(stale, 1, 1);
+  const before = tree(base);
+  const report = run(base);
+  const after = tree(base);
+  for (const r of ARCHIVED_AWAY) assert.equal(after[r], before[r], r);
+  assert.deepEqual(fs.readdirSync(out), [path.basename(stale)]);
+  assert.ok(report.refused.some((x) => x.path === archive && x.reason === 'archive is a link'));
 });

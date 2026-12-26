@@ -1,7 +1,7 @@
 """Claude Code's auto-memory directory as a read-only recall layer, tagged `[native]` (#199).
 
 **Generated, not hand-written (#316 G3 U3, J89-5).** Every rule is `bantamkit/_generated/native.py`,
-compiled from `runtime-ts/src/memory/native.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/memory/native.ts` by crabpot (`docs/porting.md`, *Generated
 modules*). This module is the SHIM: `NativeStore` keeps the Python surface it had (a `Path` root,
 `Fact` / `Pool` dataclasses, `index()` answering the `HotIndex` shim, the Python-only
 `snapshot()`), converted at every crossing with the store shim's `_fact_out` / `_pool_out`. A file
@@ -45,8 +45,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsSet
+
 from bantamkit._generated import native as _g
-from bantamkit._generated._ts2py_runtime import _JsSet
 
 from .store import Fact, Pool, _bare_methods, _fact_out, _hot, _pool_out, _undefined
 

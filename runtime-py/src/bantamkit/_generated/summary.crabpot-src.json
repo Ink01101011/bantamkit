@@ -1,0 +1,16 @@
+{"crabpot_function_sources":1,"source_sha256":"84d960be804faed22851c8b0ac8598ea5c1ca251e5c04205afa8c58486d23ebc","functions":[
+{"qualname":"cap_bytes","line":122,"text":null,"name":"capBytes","length":2},
+{"qualname":"_is_continuation","line":138,"text":null,"name":"isContinuation","length":1},
+{"qualname":"age_text","line":144,"text":null,"name":"ageText","length":1},
+{"qualname":"shift_ts","line":158,"text":null,"name":"shiftTs","length":2},
+{"qualname":"_seq_of","line":168,"text":null,"name":"seqOf","length":1},
+{"qualname":"_touches","line":176,"text":null,"name":"touches","length":1},
+{"qualname":"_edited","line":182,"text":null,"name":"edited","length":1},
+{"qualname":"_edited.<locals>._js_fn0","line":184,"text":null,"name":"","length":2},
+{"qualname":"_files","line":208,"text":null,"name":"files","length":1},
+{"qualname":"_more","line":214,"text":null,"name":"more","length":1},
+{"qualname":"previous_session","line":238,"text":null,"name":"previousSession","length":2},
+{"qualname":"last_session_line","line":285,"text":null,"name":"lastSessionLine","length":5},
+{"qualname":"compact_line","line":320,"text":null,"name":"compactLine","length":3},
+{"qualname":"uncommitted_count","line":345,"text":null,"name":"uncommittedCount","length":1}
+]}

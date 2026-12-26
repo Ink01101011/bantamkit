@@ -4,7 +4,7 @@
  * THE PROPERTY: over the same trap fixture, the two runtimes delete, fold, rotate, archive and
  * refuse exactly the same files, leave byte-identical trees behind (archives compared AFTER
  * decompression: the compressed bytes differ between zlib builds, as `storage-log` rules), build
- * the same job cold index, answer `shiftwork_status(search)` the same, and honour the once-a-day
+ * the same job cold index, answer the archive search behind `workflow_status` the same, and honour the once-a-day
  * TTL and `BANTAMKIT_RETENTION=off` the same.
  *
  * `tree` hashes every file, a `.gz` one after decompression.
@@ -257,7 +257,7 @@ function treeOf(base) {
         if (r.startsWith('idx/') || n.endsWith('.lock')) continue;
         let data = readFileSync(p);
         if (n.endsWith('.gz')) {
-          // compared AFTER decompression: zlib builds differ (storage-log's ruling)
+          // compared AFTER decompression: zlib builds differ (R4-gzip, storage-log's ruling)
           try {
             data = gunzipSync(data);
           } catch {
@@ -292,7 +292,7 @@ function readOrNull(p) {
 }
 
 function runNode(mods, bed) {
-  const { retention, shiftwork, toJs } = mods;
+  const { retention } = mods;
   const saved = { r: process.env.BANTAMKIT_RETENTION, i: process.env.BANTAMKIT_INDEX_DIR };
   process.env.BANTAMKIT_INDEX_DIR = bed.index_dir;
   try {
@@ -330,7 +330,7 @@ function runNode(mods, bed) {
           break;
         }
         case 'search':
-          out.push(toJs(shiftwork.status(join(bed.base, o.rel), o.q)));
+          out.push(retention.searchArchived(join(bed.base, o.rel), o.q, bed.home));
           break;
         case 'child': {
           retention.childMain([bed.roots[0], bed.home], o.now);
@@ -403,8 +403,6 @@ export async function run(ctx) {
   const mods = {
     // J90-3: `childMain` lives in `retentionmain.js` (the async half retention.ts cannot hold, #316 G4).
     retention: { ...(await import(dist('storage/retention.js'))), ...(await import(dist('storage/retentionmain.js'))) },
-    shiftwork: await import(dist('shiftwork.js')),
-    toJs: (await import(dist('pyjson.js'))).toJs,
   };
   const beds = { py: [], node: [] };
   SCENARIOS.forEach((s, i) => {
@@ -494,7 +492,7 @@ export async function run(ctx) {
   const empty = { archived: [], compacted: [], deleted: [], folded: [], refused: [], rotated: [] };
   cases.push(...literal('LITERAL: opt-out answers an empty report', empty, P(2, optRun), N(2, optRun)));
   const search = at(0, (o) => o.op === 'search');
-  const hits = (v) => (v && typeof v === 'object' ? v.search : v);
+  const hits = (v) => v;
   cases.push(
     ...literal(
       'LITERAL: search finds every line holding all the words, archived jobs only',

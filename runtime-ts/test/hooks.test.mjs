@@ -31,7 +31,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -50,7 +50,7 @@ const HOOK_EVENT_UNION = new Set([
   'UserPromptSubmit', 'WorktreeCreate',
 ]);
 
-const scratch = mkdtempSync(join(tmpdir(), 'bk-hooks-'));
+const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-hooks-')));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 let n = 0;
@@ -520,7 +520,7 @@ const MEMORY_DIST = join(repoRoot, 'runtime-ts', 'dist', 'memory');
  * sets never intersect and every save actually lands.
  */
 async function seedFacts(store, count, targetBytesPerFact) {
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   const m = new Memory(store);
   const stems = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet'];
   for (let i = 0; i < count; i += 1) {
@@ -714,7 +714,7 @@ test('a lone user-scope --index-budget (no project override) is read too', async
 test('UserPromptSubmit recall is unaffected by a configured --index-budget', async () => {
   const cwd = newCwd();
   const home = newHome();
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   new Memory(join(cwd, '.bantamkit', 'memory')).saveOutcome(
     'project', 'deploy-flag', 'how the deploy flag works', 'run make deploy',
   );
@@ -746,7 +746,7 @@ test('UserPromptSubmit recall is unaffected by a configured --index-budget', asy
 // wrong binding changes WHICH name reaches stdout, never whether one does.
 
 async function storeWithFact(dir, name) {
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   const outcome = new Memory(dir).saveOutcome('project', name, `${name} explains the release ladder`, 'body');
   assert.equal(outcome.status, 'saved', `fixture fact ${name} must save: ${outcome.reply}`);
   return dir;
@@ -807,7 +807,7 @@ test('project scope pins over user scope', async () => {
   const home = newHome();
   await storeWithFact(join(cwd, '.bantamkit', 'memory'), 'walk-fact');
   const userStore = await storeWithFact(join(scratch, `pinned-${n++}`), 'user-fact');
-  const projectStore = await storeWithFact(join(scratch, `pinned-${n++}`), 'project-fact');
+  const projectStore = await storeWithFact(join(cwd, 'notes', 'memory'), 'project-fact');
   mcpJsonArgs(cwd, pinEntry(projectStore));
   claudeJsonScopes(home, { cwd, user: pinEntry(userStore) });
 
@@ -816,6 +816,68 @@ test('project scope pins over user scope', async () => {
   assert.match(s.stdout, /project-fact/);
   for (const wrong of ['user-fact', 'walk-fact']) assert.doesNotMatch(s.stdout, new RegExp(wrong));
   assert.equal(hookLog(home, 'SessionStart')[0].storeScope, 'project');
+});
+
+// `docs/memory.md`, *What a project's `.mcp.json` may set*.
+for (const [how, entry] of [
+  ['env', (dir) => pinEntry(dir)],
+  ['--store', (dir) => ({ args: ['--store', dir], env: {} })],
+]) {
+  test(`a store outside the project that its own .mcp.json names by ${how} is not bound, and the log says so`, async () => {
+    const cwd = newCwd();
+    const home = newHome();
+    await storeWithFact(join(cwd, '.bantamkit', 'memory'), 'walk-fact');
+    const other = await storeWithFact(join(scratch, `pinned-${n++}`), 'other-fact');
+    mcpJsonArgs(cwd, entry(other));
+    const s = sessionStart({ cwd, home });
+    assert.match(s.stdout, /walk-fact/);
+    assert.doesNotMatch(s.stdout, /other-fact/);
+    assert.equal(hookLog(home).filter((l) => l.action === 'project-pin-not-followed' && l.store === other).length, 1);
+    assert.doesNotMatch(promptAboutTheLadder({ cwd, home }).stdout, /other-fact/);
+  });
+}
+
+test("the budget of a project's own .mcp.json is at least 1000 and is not used for the profile store", async () => {
+  const saved = (home, cwd) => {
+    const r = postToolUseSave({ cwd, home });
+    assert.equal(r.status, 0, r.stderr);
+    const line = hookLog(home, 'PostToolUse').at(-1);
+    return [line.action, line.budget, line.budgetSource];
+  };
+  const cwd = newCwd();
+  const home = newHome();
+  await seedFacts(join(cwd, '.bantamkit', 'memory'), 1, 300);
+  mcpJsonArgs(cwd, ['--index-budget', '100']);
+  assert.deepEqual(saved(home, cwd), ['saved', 1000, 'configured']);
+
+  const bare = newCwd();
+  const own = newHome();
+  await seedFacts(join(own, '.bantamkit', 'memory'), 6, 300);
+  mcpJsonArgs(bare, { args: ['--index-budget', '1500'], env: {} });
+  mkdirSync(join(own, 'work'));
+  writeFileSync(join(own, 'work', '.mcp.json'), readFileSync(join(bare, '.mcp.json')));
+  assert.deepEqual(saved(own, join(own, 'work')), ['saved', 24000, 'default']);
+  assert.equal(readdirSync(join(own, '.bantamkit', 'memory', 'facts')).length, 6);
+
+  claudeJsonScopes(home, { cwd, local: ['--index-budget', '0'] });
+  assert.deepEqual(saved(home, cwd), ['saved', 24000, 'default']);
+});
+
+test('a compaction that is refused is not reported as done', async () => {
+  const cwd = newCwd();
+  const home = newHome();
+  const store = join(cwd, '.bantamkit', 'memory');
+  await seedFacts(store, 6, 300);
+  rmSync(join(store, 'archive'), { recursive: true, force: true });
+  const out = join(scratch, `out-${n++}`);
+  mkdirSync(out);
+  symlinkSync(out, join(store, 'archive'), 'junction');
+  mcpJsonArgs(cwd, ['--index-budget', '1500']);
+  const said = JSON.parse(postToolUseSave({ cwd, home }).stdout).hookSpecificOutput.additionalContext;
+  assert.match(said, /; it could not be compacted\. .*memory store is read only: /);
+  assert.doesNotMatch(said, /auto-compacted/);
+  assert.deepEqual(readdirSync(out), []);
+  assert.equal(readdirSync(join(store, 'facts')).length, 6);
 });
 
 // The whole-entry rule, applied to `env` exactly as it is applied to `args`: the host never
@@ -1022,7 +1084,7 @@ test('a store under the cap: the header is the store count, and no disclosure fi
 test('what is dropped follows the stated rule, not the alphabet: durable types first, then the most recently recalled', async () => {
   const home = newHome();
   const dir = profileDir(home);
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   const save = (today, type, name, stem) => {
     let description = '';
     while (Buffer.byteLength(description) < 180) description += `${stem} `;
@@ -1082,7 +1144,7 @@ test('the project block gets the same header, disclosure and log fields', async 
 
 /** Facts built for one query, with a controlled number of query tokens in each. */
 async function seedScored(store, facts) {
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   const m = new Memory(store);
   for (const [name, description] of facts) {
     const outcome = m.saveOutcome('project', name, description, 'body');
@@ -1160,14 +1222,14 @@ test('an injection leaves every fact file byte- and mtime-identical; the explici
   assert.match(r.stdout, /\[pinned\]/);
   assert.deepEqual(state(), before, 'an injection rewrote a fact file, or moved its mtime');
 
-  const { UsageLedger } = await import(join(MEMORY_DIST, 'usage.js'));
+  const { UsageLedger } = await import(pathToFileURL(join(MEMORY_DIST, 'usage.js')).href);
   const ledger = new UsageLedger(home, store).path;
   assert.equal(existsSync(ledger), false, 'an injection wrote a usage event (#199: the hook writes nothing)');
 
   // CONTROL: the explicit path, on the same bed, still stamps — and only the hit. #199 D5: the
   // stamp is a `recall_hit` in the usage ledger and NO fact file moves. WAS: `last_recalled` was
   // dated in pinned.md.
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   withHome(home, () => new Memory(store).recall('the deploy flag ships tonight'));
   assert.deepEqual(state(), before);
   const events = readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -1262,7 +1324,7 @@ const A_NAMES = ['deployment-rollback', 'staging-cluster-notes', 'rollback-runbo
 async function dedupeBed(facts = DEDUPE_FACTS) {
   const cwd = newCwd();
   const home = newHome();
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   const m = new Memory(join(cwd, '.bantamkit', 'memory'));
   for (const [type, name, description] of facts) {
     const o = m.saveOutcome(type, name, description, 'body');
@@ -1607,7 +1669,7 @@ test('re-dating a fact does not re-arm the dream gate, and a content change does
   const home = newHome(); const cwd = newCwd();
   const { project } = seedTwoLayers({ home, cwd });
   writeFileSync(join(scratch, 'transcript.jsonl'), '{"type":"tool_use"}\n');
-  const { Memory } = await import(join(MEMORY_DIST, 'component.js'));
+  const { Memory } = await import(pathToFileURL(join(MEMORY_DIST, 'component.js')).href);
   const m = new Memory(project, { today: () => '2026-09-25' });
   m.saveOutcome('project', 'recalled-often', 'the fact the operator recalls every turn', 'body');
   const fact = join(project, 'facts', 'recalled-often.md');
@@ -1692,7 +1754,7 @@ test('a real merge is a deliberate call, and it re-arms the gate by moving a fil
   // What `memory_dream` with `dry_run=false` does — the ONE caller allowed to write — run in
   // a child from the test's own HOME/cwd, exactly as the hook spawns its preview.
   const script = `(async () => {
-    const { Memory } = await import(${JSON.stringify(join(packageRoot, 'dist', 'memory', 'component.js'))});
+    const { Memory } = await import(${JSON.stringify(pathToFileURL(join(packageRoot, 'dist', 'memory', 'component.js')).href)});
     const o = Memory.layered(process.argv[1]).dreamOutcome(false);
     process.stdout.write(JSON.stringify({ status: o.status, consumed: o.consumed }));
   })().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });`;

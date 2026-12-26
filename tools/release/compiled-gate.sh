@@ -11,7 +11,8 @@
 # `.py` files (J90-RR). This script cannot do that, and fails if it did:
 #
 #   1. a scratch worktree of REV (default HEAD; uncommitted changes are NOT in it), with its own
-#      venv (`pip install -e "runtime-py[dev,mcp]"`) and its own Node build;
+#      venv (the pinned crabpot-runtime from the wheelhouse, stage-runtime.sh, then `pip install -e
+#      "runtime-py[dev,mcp]"`) and its own Node build;
 #   2. the compiled wheel: built from that worktree with BANTAMKIT_MYPYC=1 (runtime-py/
 #      hatch_build.py, an isolated build with mypy 2.4.1), or the one --wheel names;
 #   3. its extension modules unpacked into the WORKTREE's runtime-py/src at the paths the wheel
@@ -19,8 +20,10 @@
 #      `<hash>__mypyc.<suffix>` beside `bantamkit/`. The checkout under test IS the compiled tree,
 #      so every `sys.path.insert` in a reference points at extensions;
 #   4. before anything runs, a probe from an empty directory: `bantamkit` comes from the
-#      worktree, every module of the compile set imports from an extension file, and
-#      `build_identity` answers `mypyc (N compiled, 1 interpreted)`;
+#      worktree, every module of the compile set imports from an extension file, every class has
+#      the bases its `.py` names (mypyc drops one it cannot see, F-HP2-1), and `build_identity`
+#      answers `mypyc (N compiled, 1 interpreted)`; then `bantamkit-mcp --hook` answers real
+#      events, because a compiled module that imports may still raise when it runs (J105-S20);
 #   5. pytest (`runtime-py/tests`) and `--all`, in the worktree, with a load logger (a `.pth` file) in
 #      the worktree venv that appends, at the exit of EVERY Python process on that interpreter, where
 #      each loaded `bantamkit._generated` module came from;
@@ -82,10 +85,10 @@ if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; then
   echo "compiled-gate.sh: note: the checkout has uncommitted changes; the gate runs $SHA without them" >&2
 fi
 
-# Rust and caches are located BEFORE HOME moves.
+# Rust, the wheelhouse and caches are located BEFORE HOME moves.
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export PATH="$CARGO_HOME/bin:$PATH"
-[ -n "${TS2PY_CARGO:-}" ] || { [ -x "$CARGO_HOME/bin/cargo" ] && export TS2PY_CARGO="$CARGO_HOME/bin/cargo"; } || true
+export BANTAMKIT_WHEELHOUSE="${BANTAMKIT_WHEELHOUSE:-$HOME/.cache/bantamkit-offline/wheelhouse}"
 
 if [ -z "$WORK" ]; then WORK="$(mktemp -d "${TMPDIR:-/tmp}/bk-compiled-gate-XXXXXX")"; fi
 mkdir -p "$WORK"
@@ -115,11 +118,15 @@ git -C "$REPO" worktree add --detach "$WT" "$SHA" >"$LOGS/worktree.log" 2>&1 || 
 step "venv on $("$PY" -c 'import sys; print(sys.version.split()[0])') and the editable install"
 "$PY" -m venv "$WT/.venv"
 VPY="$WT/.venv/bin/python"
+PIN="$WT/tools/crabpot/crabpot-runtime.pin.txt"
+bash "$SCRIPT_DIR/stage-runtime.sh" "$VPY" "$WORK/runtime" "$PIN" || fail "no pinned crabpot-runtime"
+"$VPY" -m pip install -q --no-index --no-deps --find-links "$WORK/runtime" --require-hashes -r "$PIN" \
+  >"$LOGS/runtime.log" 2>&1 || fail "pip install of the pinned crabpot-runtime (see $LOGS/runtime.log)"
 "$VPY" -m pip install -q -e "$WT/runtime-py[dev,mcp]" >"$LOGS/venv.log" 2>&1 || fail "pip install -e (see $LOGS/venv.log)"
 
 if [ -z "$WHEEL" ]; then
   step "building the compiled wheel (BANTAMKIT_MYPYC=1)"
-  BANTAMKIT_MYPYC=1 "$VPY" -m pip wheel -q --no-deps -w "$WORK/dist" "$WT/runtime-py" >"$LOGS/wheel.log" 2>&1 \
+  BANTAMKIT_MYPYC=1 "$VPY" -m pip wheel -q --no-deps --find-links "$WORK/runtime" -w "$WORK/dist" "$WT/runtime-py" >"$LOGS/wheel.log" 2>&1 \
     || fail "the compiled wheel did not build (see $LOGS/wheel.log)"
   WHEEL="$(find "$WORK/dist" -name 'bantamkit-*.whl' | head -1)"
   [ -n "$WHEEL" ] || fail "no wheel in $WORK/dist"
@@ -135,7 +142,10 @@ step "Node build"
 
 step "probe: the modules under test load from extension files"
 (cd "$WORK/empty" && env BANTAMKIT_RETENTION=off BANTAMKIT_SKILL_AUDIT=off BANTAMKIT_SKILL_AUTO=off \
-  "$VPY" "$CHECK" probe "$WT/runtime-py/src") || fail "the probe found modules under test that are not extensions"
+  "$VPY" "$CHECK" probe "$WT/runtime-py/src") || fail "the probe found modules under test that are not extensions, or classes without their bases"
+
+step "hook: the compiled modules answer bantamkit-mcp --hook"
+(cd "$WORK/empty" && "$VPY" "$CHECK" hook) || fail "the compiled build does not run"
 
 # The load log: every Python process on the worktree venv's interpreter records, at exit, where
 # its `bantamkit._generated` modules came from. Written into the venv, so no environment variable

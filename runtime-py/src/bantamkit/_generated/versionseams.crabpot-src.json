@@ -1,0 +1,10 @@
+{"crabpot_function_sources":1,"source_sha256":"b6ea2f779fffd0e865550f89f115d379b9e5b87ba167906dabf4c86c6b0cc6a6","functions":[
+{"qualname":"version_key","line":54,"text":null,"name":"versionKey","length":1},
+{"qualname":"_by_code_point","line":76,"text":null,"name":"byCodePoint","length":2},
+{"qualname":"_compare_part","line":102,"text":null,"name":"comparePart","length":2},
+{"qualname":"compare_keys","line":128,"text":null,"name":"compareKeys","length":2},
+{"qualname":"_both_strip","line":141,"text":null,"name":"bothStrip","length":1},
+{"qualname":"trim_text","line":156,"text":null,"name":"trimText","length":1},
+{"qualname":"fill","line":168,"text":null,"name":"fill","length":2},
+{"qualname":"fill.<locals>._js_fn1","line":169,"text":null,"name":"","length":2}
+]}

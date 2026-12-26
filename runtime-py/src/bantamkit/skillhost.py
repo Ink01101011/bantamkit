@@ -1,7 +1,7 @@
 """Where the skill audit's host facts come from (#205, K3).
 
 **Generated, not hand-written (#316 G6, J94-5).** Every rule is `bantamkit/_generated/skillhost.py`,
-compiled from `runtime-ts/src/skillhost.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/skillhost.ts` by crabpot (`docs/porting.md`, *Generated
 modules*); the TypeScript is the documentation (the adapters, the two shapes of a call, the
 transcript searched as bytes and each candidate line decoded strictly, the walk that never
 descends a symlinked directory, `st_mtime_ns // 1_000_000`). Read-only: nothing here writes, and
@@ -29,8 +29,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsMap, _JsSet
+
+from bantamkit._generated import skillaudit as _audit
 from bantamkit._generated import skillhost as _g
-from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
+
+__all__ = [
+    "ClaudeCodeAdapter",
+    "DAY_MS",
+    "Gathered",
+    "HOST_CLAUDE_CODE",
+    "HOST_NONE",
+    "NullAdapter",
+    "PLUGIN_PATH_SEGMENTS",
+    "SKILLS_SEGMENT",
+    "SKILL_FILE",
+    "SKILL_TOOL",
+    "USAGE_DAYS",
+    "UsageScan",
+    "count_skill_usage",
+    "known_skills",
+    "select_adapter",
+]
 
 HOST_CLAUDE_CODE = _g.HOST_CLAUDE_CODE
 HOST_NONE = _g.HOST_NONE
@@ -40,8 +60,8 @@ SKILL_TOOL = _g.SKILL_TOOL
 SKILL_FILE = _g.SKILL_FILE
 #: `<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md`: the path shape `skillaudit` reads
 #: a plugin skill from, and so the shape its `id` (`<plugin>:<skill>`) comes from.
-PLUGIN_PATH_SEGMENTS = 6
-SKILLS_SEGMENT = "skills"
+PLUGIN_PATH_SEGMENTS = _audit.PLUGIN_PATH_SEGMENTS
+SKILLS_SEGMENT = _audit.SKILLS_SEGMENT
 
 
 def _int(n: Any) -> Any:

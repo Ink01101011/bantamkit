@@ -1,8 +1,8 @@
 """Locate and load the language-agnostic asset pack.
 
-J103-D3 (#316 G11): compiled from `runtime-ts/src/assets.ts` by tools/ts2py
+J103-D3 (#316 G11): compiled from `runtime-ts/src/assets.ts` by crabpot
 (`_generated/assets.py`); where the installed package keeps its pack is the seam
-`runtime-ts/src/assetsseams.ts`, whose Python half is in `_generated/_ts2py_adapters.py`. This
+`runtime-ts/src/assetsseams.ts`, whose Python half is in `_generated/_crabpot_adapters.py`. This
 module keeps the public names and their Python types: `assets_root()` is a `pathlib.Path` (a
 string on Node: JS has no path type, the string values are equal), a JSON asset is the value
 `json.loads` builds (an int past 2**53 an `int`, which the TypeScript holds as a BigInt),
@@ -15,13 +15,15 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from bantamkit.client import Tool
+from crabpot_runtime import _JsBigInt
 
 from ._generated import assets as _assets
-from ._generated._ts2py_adapters import PyJSONDecodeError, PyUnicodeDecodeError
-from ._generated._ts2py_runtime import _JsBigInt
+from ._generated._crabpot_adapters import PyJSONDecodeError, PyUnicodeDecodeError
+
+if TYPE_CHECKING:
+    from bantamkit.client import Tool
 
 __all__ = [
     "AssetNotFound",
@@ -93,6 +95,8 @@ def load_tool(name: str) -> Tool:
     passed the dict through would add them to every tool definition an eval-run model is
     shown, changing the agent surface every time the manifest grows.
     """
+    from bantamkit.client import Tool  # the pack is read without the wire types
+
     with _cpython_errors():
         data = _python(_assets.load_tool(name))
     return Tool(name=data["name"], description=data["description"], parameters=data["parameters"])

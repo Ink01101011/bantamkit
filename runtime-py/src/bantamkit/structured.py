@@ -1,125 +1,70 @@
-"""JSON-Schema-enforced output: validate, retry with a pointed error, bounded budget."""
+"""JSON-Schema-enforced output: validate, retry with a pointed error, bounded budget.
+
+#316 J105-PT54: compiled from `runtime-ts/src/structured.ts` by crabpot
+(`_generated/structured.py`), which has the documentation of the loop and of the gate. This module
+is its Python surface.
+"""
 
 from __future__ import annotations
 
-import jsonschema
+from typing import TYPE_CHECKING
 
-from bantamkit.agent import Agent, _supports_response_format, response_format_for
-from bantamkit.client import BantamError, Message, ModelClient
-from bantamkit.contract import (
-    extract_json,
-    json_answer_retry,
-    parse_error_message,
-    schema_instruction,
-    schema_retry_feedback,
-    validation_error_message,
-)
-from bantamkit.profile import default as profile_default
+from bantamkit.client import BantamError as BantamError
+from bantamkit.client import Message, ModelClient
+from bantamkit.contract import extract_json
 
-__all__ = ["JsonAnswerGate", "StructuredOutputError", "extract_json", "structured"]
+from ._generated import structured as _g
+from ._generated._crabpot_adapters import PyUnicodeDecodeError
+
+if TYPE_CHECKING:
+    from bantamkit.agent import Agent
+
+__all__ = ["BantamError", "JsonAnswerGate", "StructuredOutputError", "extract_json", "structured"]
+
+StructuredOutputError = _g.StructuredOutputError
+StructuredOutputError.__module__ = __name__
+StructuredOutputError.__doc__ = """No schema-valid output within the retry budget.
+
+Carries the transcript up to the raise in `messages`, as `MaxTurnsExceeded` does; the agent fills
+it in."""
+
+_compiled_init = StructuredOutputError.__init__
 
 
-class StructuredOutputError(BantamError):
-    """No schema-valid output within the retry budget.
+def _error_init(self, message: str, messages: list[Message] | None = None):
+    _compiled_init(self, message, messages)
 
-    Carries the transcript up to the raise, same payload and same reason as
-    `MaxTurnsExceeded`: when a schema gate gives up it raises from inside the
-    agent's post-hook chain, and without a slot for the transcript every
-    `schema-exhausted` run wrote `{"output": null, "messages": []}` — the runs
-    most worth diagnosing recording nothing. The agent fills the slot in
-    (`Agent.run`); a raiser that already has the transcript may pass it here.
-    """
 
-    def __init__(self, message: str, messages: list[Message] | None = None):
-        super().__init__(message)
-        self.messages: list[Message] = list(messages or [])
+_error_init.__name__ = "__init__"
+_error_init.__qualname__ = "StructuredOutputError.__init__"
+StructuredOutputError.__init__ = _error_init
 
 
 def structured(
     client: ModelClient, prompt: str, schema: dict, *, max_retries: int | None = None
 ) -> dict:
-    """Tier 1 constrains the decode, tiers 2-3 (instruction + validate/retry) still gate.
-
-    A constrained server makes the retries rare; a server that ignores or rejects
-    `response_format` changes nothing, because enforcement is only ever as good as
-    the server and validation is what actually decides.
-    """
-    if max_retries is None:
-        max_retries = profile_default("structured", "max_retries")
-    response_format = response_format_for(schema)
-    messages = [
-        Message(role="system", content=schema_instruction(schema)),
-        Message(role="user", content=prompt),
-    ]
-    error = "no attempts made"
-    for _ in range(max_retries):
-        # Re-checked per attempt: a 400 on attempt 1 silently drops the tier from here on.
-        if _supports_response_format(client):
-            resp = client.chat(messages, response_format=response_format)
-        else:
-            resp = client.chat(messages)
-        content = resp.message.content or ""
-        try:
-            data = extract_json(content)
-            jsonschema.validate(data, schema)
-            return data
-        except ValueError as e:
-            error = parse_error_message(e)
-        except jsonschema.ValidationError as e:
-            where = "/".join(str(p) for p in e.absolute_path) or "root"
-            error = validation_error_message(where, e.message)
-        messages.append(resp.message)
-        messages.append(Message(role="user", content=schema_retry_feedback(error)))
-    raise StructuredOutputError(
-        f"no valid output after {max_retries} attempts; last error: {error}"
-    )
+    """Ask for JSON matching `schema`, retrying with a pointed error up to `max_retries` attempts
+    (the profile's `structured.max_retries`), or raise `StructuredOutputError`."""
+    if max_retries is not None:
+        range(max_retries)  # a TypeError here for what is not an int, as a `for` over it has
+    try:
+        return _g.structured(client, prompt, schema, max_retries)
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None
 
 
-class JsonAnswerGate:
-    """Rescue the failure the 7b transcripts actually showed: right content, no JSON.
-
-    Fires only when the final answer has no extractable JSON at all. A parseable
-    answer that violates a schema is `SchemaGate`'s business; a parseable answer
-    that is simply wrong is the scorer's. This gate exists for the measured
-    mechanism — the model detours, answers in fluent prose, and the "ONLY this
-    JSON" instruction is a turn too far away — and it asks for exactly one
-    restatement.
-
-    Fail-open by construction: once the budget is spent the answer passes through
-    untouched. A gate that raised here would convert a scorable wrong answer into
-    an exception, and scoring must stay the judge.
-
-    `max_attempts` counts retries the gate may spend (default 1 = one restatement),
-    unlike `SchemaGate`, whose budget counts answers including the last rejected one.
-    """
+class JsonAnswerGate(_g.JsonAnswerGate):
+    """A post hook that asks once (``max_attempts``) for JSON when a final answer holds none, then
+    lets the answer through. Attach with `Agent.use(...)`; `setup` resets the budget."""
 
     def __init__(self, max_attempts: int | None = None):
-        self.max_attempts = (
-            max_attempts
-            if max_attempts is not None
-            else profile_default("json_answer", "max_attempts")
-        )
-        self.retries_used = 0
-        self._attempts = 0
+        super().__init__(max_attempts)
 
     def setup(self, agent: Agent) -> None:
-        self.retries_used = 0
-        self._attempts = 0
-        agent.add_post_hook(self)
+        super().setup(agent)
 
     def __call__(self, task: str, output: str) -> str | None:
-        # The budget is latched for the whole run (reset only in setup): when a
-        # later hook (e.g. a critique gate) keeps the run alive past this gate's
-        # fail-open, the budget must not re-arm and interleave retries with the
-        # critic's feedback.
         try:
-            extract_json(output)
-        except ValueError:
-            pass
-        else:
-            return None
-        self._attempts += 1
-        if self._attempts > self.max_attempts:
-            return None
-        self.retries_used += 1
-        return json_answer_retry()
+            return self.judge(task, output)
+        except PyUnicodeDecodeError as error:
+            raise error.python_error from None

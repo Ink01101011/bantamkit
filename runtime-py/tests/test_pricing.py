@@ -8,7 +8,7 @@ WHAT IS ASSERTED HERE AND NOT THERE: every number below is a TYPED literal rathe
 runtime's answer -- a differential between two implementations that were both changed is green
 (`feedback/differential-is-blind-to-symmetric-regression`).
 
-#316 G1 (J87-3): `bantamkit.pricing` now runs the module ts2py generates from `pricing.ts`, and
+#316 G1 (J87-3): `bantamkit.pricing` now runs the module crabpot generates from `pricing.ts`, and
 the tests whose exact input a `--suite pricing` case already compares (with Node's value pinned
 by the same-named test in `runtime-ts/test/pricing.test.mjs`) were retired; `docs/porting.md`
 (*Generated modules*) lists each with the case that covers it. What stays is what the suite does
@@ -19,6 +19,7 @@ shim's surface (`TOKEN_CLASSES` is a tuple), and inputs the suite does not spell
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -96,7 +97,7 @@ def test_price_table_path_prefers_the_env_var(monkeypatch):
     monkeypatch.setenv(PRICES_ENV, "/nowhere/at/all.json")
     assert price_table_path() == "/nowhere/at/all.json"
     monkeypatch.delenv(PRICES_ENV)
-    assert price_table_path().endswith("pricing/default.json")
+    assert price_table_path().endswith(os.path.join("pricing", "default.json"))
 
 
 # ----------------------------------------------------- property 1: classes priced apart

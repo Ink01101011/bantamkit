@@ -133,7 +133,7 @@ under `index_dir` (set as `INDEX_DIR_ENV` for the bed) and serves the `mem*` ops
                                             (`idx/` and `*.lock` left out)
     {"op": "file", "rel", "gz"?}         -> b64 | null   (decompressed when `gz`)
     {"op": "cold"}                       -> [[name, text], ...] of roots[0]'s job cold index
-    {"op": "search", "rel", "q"}         -> `shiftwork.status(base/rel, search=q)`
+    {"op": "search", "rel", "q"}         -> `retention.search_archived(base/rel, q, home)`
     {"op": "child", "now"}               -> retention.json as JSON | null, after
                                             `child_main([roots[0], home], now)`
     {"op": "due", "now"}                 -> bool
@@ -153,8 +153,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
-from bantamkit._generated._ts2py_runtime import _js_json_parse
 from bantamkit.storage import LogSegment
+from crabpot_runtime import _js_json_parse
 
 
 def _sum_n(older_than: str):
@@ -598,7 +598,6 @@ def storage_cold(req: dict) -> dict:
 def _retention_bed(bed: dict) -> list:
     import hashlib
 
-    from bantamkit import shiftwork
     from bantamkit.storage import retention
     from bantamkit.storage.hotindex import INDEX_DIR_ENV
 
@@ -654,7 +653,7 @@ def _retention_bed(bed: dict) -> list:
                 names = []
             out.append([[n, (d / n).read_text(encoding="utf-8")] for n in names])
         elif kind == "search":
-            out.append(shiftwork.status(str(base / op["rel"]), search=op["q"]))
+            out.append(retention.search_archived(str(base / op["rel"]), op["q"], home))
         elif kind == "child":
             retention.child_main([str(roots[0]), str(home)], now=op["now"])
             data = _read_or_none(retention.state_path(home))
@@ -763,7 +762,17 @@ def _lock_bed(node: str, bed: dict) -> list:
             mark = f"{p}.1.ab.writing"
             Path(mark).write_bytes(b"")
             helper = str(Path(__file__).resolve().parent / "inflight_appender.cjs")
-            child = subprocess.Popen([node, helper, str(p), mark, *op["chunks"]])
+            # A file beside the log's folder, not in it (`listdir` reads that one).
+            data = Path(bed["home"]) / "inflight-chunks.json"
+            data.write_text(json.dumps(op["chunks"]), encoding="utf-8")
+            argv = [node, helper, str(p), mark, str(data)]
+            size = len(subprocess.list2cmdline(argv))
+            if size > 30_000:
+                raise SystemExit(
+                    f"storage_ref.py _lock_bed: the command line is {size} characters, over the "
+                    "30,000 allowed for Windows; pass the data through a file or stdin"
+                )
+            child = subprocess.Popen(argv)
             out.append(None)
         elif kind == "join":
             child.wait()
@@ -852,8 +861,8 @@ def _j90_plant_temps(d: Path, entries: list) -> None:
 
 
 _J90_COLD_TEMPS = [
-    ["shard-03.json.4242.tmp", "old"], ["seg-000009.json.17.tmp", "old"], ["manifest.json.4243.tmp", "fresh"],
-    ["notes.txt.4242.tmp", "old"], ["shard-03.json.x1.tmp", "old"], ["shard-03.json.tmp", "old"],
+    ["shard-03.json.2000004242.tmp", "old"], ["seg-000009.json.2000000017.tmp", "old"], ["manifest.json.2000004243.tmp", "fresh"],
+    ["notes.txt.2000004242.tmp", "old"], ["shard-03.json.x1.tmp", "old"], ["shard-03.json.tmp", "old"],
     ["manifest.json.99.tmp", "olddir"],
 ]
 
@@ -964,8 +973,8 @@ def _j90_index(d: Path) -> dict:
     tdir, head = hi.path.parent, hi.path.name
     sha = head[:-5]
     _j90_plant_temps(tdir, [
-        [f"{head}.31.tmp", "old"], [f"{sha}.postings-00.json.32.tmp", "old"], [f"{head}.33.tmp", "fresh"],
-        ["0000000000000000.json.34.tmp", "old"], [f"{sha}.txt.35.tmp", "old"],
+        [f"{head}.2000000031.tmp", "old"], [f"{sha}.postings-00.json.2000000032.tmp", "old"], [f"{head}.2000000033.tmp", "fresh"],
+        ["0000000000000000.json.2000000034.tmp", "old"], [f"{sha}.txt.2000000035.tmp", "old"],
     ])
     (root / "facts" / "gamma.md").write_text(_J90_FACT.format(n="gamma", d="gamma word"), encoding="utf-8", newline="\n")
     again = h.HotIndex(root, "facts", home)
@@ -1048,7 +1057,7 @@ def _j90_index(d: Path) -> dict:
     def named(link: str, target: str) -> list:
         p = d / "links" / link
         real = h.HotIndex(p, "facts", d / "links-home").real
-        return [real.rsplit("/", 1)[-1], h.sha16(p) == h.sha16(d / "links" / target)]
+        return [os.path.basename(real), h.sha16(p) == h.sha16(d / "links" / target)]
 
     out["symlinks"] = {
         "dangle": named("dangle", "missing-target"),
@@ -1155,7 +1164,7 @@ def _j90_cold(d: Path) -> dict:
     before = temps()
     ci.add({"gamma": doc("gamma", "word three")})
     add = temps()
-    _j90_plant_temps(ci.dir, [["seg-000001.json.18.tmp", "old"]])
+    _j90_plant_temps(ci.dir, [["seg-000001.json.2000000018.tmp", "old"]])
     compacted = ci.compact()
     out["temps"] = {"before": before, "add": add, "compact": temps(), "compacted": compacted,
                     "query": [list(r) for r in ci.query(["word"])]}
@@ -1268,11 +1277,11 @@ def _j90_retention(d: Path) -> dict:
         # J90-3F: a run removes the archive and state temps a killed run left (lib/storage_j90.mjs).
         home, root = bed("temps")
         _j90_plant_temps(root / ".shiftwork" / "archive", [
-            ["old.json.gz.4242.tmp", "old"], ["new.json.gz.4243.tmp", "fresh"], ["notes.md.4242.tmp", "old"],
+            ["old.json.gz.2000004242.tmp", "old"], ["new.json.gz.2000004243.tmp", "fresh"], ["notes.md.2000004242.tmp", "old"],
             ["x.json.gz.12a.tmp", "old"],
         ])
         _j90_plant_temps(home / ".bantamkit", [
-            ["retention.json.77.tmp", "old"], ["retention.json.78.tmp", "fresh"], ["other.json.79.tmp", "old"],
+            ["retention.json.2000000077.tmp", "old"], ["retention.json.2000000078.tmp", "fresh"], ["other.json.2000000079.tmp", "old"],
         ])
 
         def tmps_in(x: Path) -> list:
@@ -1382,7 +1391,7 @@ SUITES = {
 
 
 def main() -> None:
-    req = json.loads(sys.stdin.read())
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     json.dump(SUITES[req["suite"]](req), sys.stdout)
 
 

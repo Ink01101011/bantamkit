@@ -1,7 +1,7 @@
 """Capability tiers and the storage lines `bantamkit_status` prints (#204, S2; job69 J69-7).
 
 **Generated, not hand-written (#316 G4, J90-3).** Every rule is `bantamkit/_generated/tiers.py`,
-compiled from `runtime-ts/src/storage/tiers.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/storage/tiers.ts` by crabpot (`docs/porting.md`, *Generated
 modules*); the TypeScript carries the contract: THREE TIERS (core always on; hook when a host
 settings file carries one of bantamkit's own hooks, `hostinstall.has_bantamkit_hooks`; host data
 when the native resolver answers a directory, `hooknative.native_memory_dir`), each probe silent,
@@ -26,6 +26,20 @@ from pathlib import Path
 from typing import Any
 
 from bantamkit._generated import tiers as _g
+
+__all__ = [
+    "current_cwd",
+    "hook_tier",
+    "host_data_tier",
+    "index_lines",
+    "log_lines",
+    "retention_line",
+    "settings_paths",
+    "status_lines",
+    "tier_line",
+    "tiers",
+    "touch_line",
+]
 
 
 def _cwd_text(p: Path | str | None) -> str | None:

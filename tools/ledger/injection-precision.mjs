@@ -102,28 +102,34 @@ function nameMatcher(name) {
 }
 
 // ---------------------------------------------------------------- the hook log
+const SEGMENT_MAX_BYTES = 16_000_000; // `runtime-ts/src/storage/logsegment.ts`'s
 /**
  * Every line of the hook log, oldest first: the rotated `<file>.1.gz`, `.2.gz`, ... (stopping
  * at the first gap, as `LogSegment.segments()` does), then the live file. Since job69 (#204)
  * the hook log rotates at 1,000,000 bytes, so the live file alone holds only the lines since
  * the last rotation; reading it alone would silently drop the instrument's history. A
- * segment that cannot be read or decompressed is skipped, as `LogSegment.read` skips it.
+ * segment that cannot be read or decompressed, or that is or unpacks to more than
+ * `SEGMENT_MAX_BYTES`, is skipped, as `LogSegment.read` skips it, and counted.
  */
 function readLogLines(file) {
   const texts = [];
+  let skipped = 0;
   for (let n = 1; fs.existsSync(`${file}.${n}.gz`); n += 1) {
-    try { texts.push(zlib.gunzipSync(fs.readFileSync(`${file}.${n}.gz`)).toString('utf8')); } catch { /* skipped */ }
+    const segment = `${file}.${n}.gz`;
+    try {
+      if (fs.statSync(segment).size > SEGMENT_MAX_BYTES) throw new RangeError('the segment is too large');
+      texts.push(zlib.gunzipSync(fs.readFileSync(segment), { maxOutputLength: SEGMENT_MAX_BYTES }).toString('utf8'));
+    } catch { skipped += 1; }
   }
   let live = null;
   try { live = fs.readFileSync(file, 'utf8'); } catch { /* no live file */ }
-  if (live === null && texts.length === 0) return null;
+  if (live === null && texts.length === 0) return { lines: [], skipped };
   if (live !== null) texts.push(live);
-  return texts.join('\n').split('\n');
+  return { lines: texts.join('\n').split('\n'), skipped };
 }
 
 function readInjections(file) {
-  const lines = readLogLines(file);
-  if (lines === null) return { records: [], legacy: 0, total: 0 };
+  const { lines, skipped } = readLogLines(file);
   const records = [];
   let legacy = 0;
   let total = 0;
@@ -138,7 +144,7 @@ function readInjections(file) {
     if (!Array.isArray(r.injected) || !r.session) { legacy += 1; continue; }
     records.push({ ts: Date.parse(r.ts), session: r.session, injected: r.injected, bytes: r.bytes, hits: r.hits });
   }
-  return { records, legacy, total };
+  return { records, legacy, total, skipped };
 }
 
 // ------------------------------------------------------------- the transcripts
@@ -198,7 +204,7 @@ function usedAfter(events, re, after) {
 }
 
 // ------------------------------------------------------------------- the join
-const { records, legacy, total } = readInjections(LOG);
+const { records, legacy, total, skipped } = readInjections(LOG);
 const sessions = readSessions(PROJECTS);
 
 // The control universe, per cwd: every name this log has ever seen injected in a session whose
@@ -279,6 +285,7 @@ const ci = (h, n) => {
 if (JSON_OUT) {
   console.log(JSON.stringify({
     log: LOG,
+    skippedSegments: skipped,
     injectionRecords: { total, legacyNoNamesOrSession: legacy, instrumented: records.length },
     joined: joined.length,
     unjoinable: unjoinable.length,
@@ -307,6 +314,9 @@ if (JSON_OUT) {
 
 console.log('injection precision — was an injected memory name later used?\n');
 console.log(`  log                     ${LOG}`);
+if (skipped > 0) {
+  console.log(`  skipped                 ${skipped} rotated segment(s): unreadable, or more than 16,000,000 bytes; their records are not counted`);
+}
 console.log(`  injection records       ${total} total, ${records.length} carry names+scores+session, ${legacy} predate this instrument`);
 console.log(`  history starts          ${firstTs ? new Date(firstTs).toISOString() : '— nothing instrumented yet'}`);
 console.log(`  joined to a transcript  ${joined.length} across ${sessionCount} session(s); ${unjoinable.length} record(s) had no transcript on disk`);

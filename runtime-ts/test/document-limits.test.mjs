@@ -1,0 +1,366 @@
+import './_sandbox.mjs';
+
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { deflateSync } from 'node:zlib';
+import { XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XML_MAX_ELEMENTS, XmlBudget } from '../dist/doclimits.js';
+import { extract, extractDocx, extractHtml, extractMhtml, extractText, isDateFormat, sniff } from '../dist/docread.js';
+import { ROOT_RELS, SHEET_NS, WORD_NS, row, zipBytes } from './docread-fixtures.mjs';
+
+// What one document may cost: parts and layers share one budget, and past it the reader says so.
+// Each input is small and stands for much more. The tests read the answer; none limits the clock.
+
+const dir = mkdtempSync(join(tmpdir(), 'document-limits-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships';
+
+function save(name, bytes) {
+  const path = join(dir, name);
+  writeFileSync(path, bytes);
+  return path;
+}
+
+const zip = (name, members) => save(name, zipBytes([['_rels/.rels', ROOT_RELS], ...Object.entries(members)], { deflate: true }));
+const relations = (targets) =>
+  `<Relationships xmlns="${PACKAGE}">${targets.map((t, i) => `<Relationship Id="r${i}" Target="${t}"/>`).join('')}</Relationships>`;
+const sheet = (body) => `<worksheet ${SHEET_NS}><sheetData>${body}</sheetData></worksheet>`;
+const word = (name, body, head = '', extra = {}) =>
+  zip(name, { 'word/document.xml': `${head}<w:document ${WORD_NS}><w:p><w:t>hi</w:t></w:p>${body}</w:document>`, ...extra });
+const workbook = (name, targets, parts, extra = {}) =>
+  zip(name, {
+    'xl/workbook.xml': `<workbook ${SHEET_NS} xmlns:r="${OFFICE}"><sheets>${targets.map((_, i) => `<sheet name="s${i}" r:id="r${i}"/>`).join('')}</sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': relations(targets),
+    ...Object.fromEntries(Object.entries(parts).map(([key, body]) => [`xl/${key}`, sheet(body)])),
+    ...extra,
+  });
+const said = (doc) => doc.omissions.map((o) => [o.subject, o.count, o.what]);
+const SEVEN = row(['<c><v>7</v></c>']);
+
+test('a part that many sheets name is read once', () => {
+  const doc = extract(workbook('one.xlsx', Array(50).fill('a.xml'), { 'a.xml': SEVEN }));
+  assert.equal(doc.parts.length, 50);
+  for (const part of doc.parts) assert.equal(part.rows, doc.parts[0].rows);
+  assert.deepEqual(doc.parts[0].rows, ['7']);
+});
+
+test('a workbook gives its first ten thousand sheets', () => {
+  const count = XLSX_MAX_SHEETS + 5;
+  const doc = extract(workbook('sheets.xlsx', Array(count).fill('a.xml'), { 'a.xml': SEVEN }));
+  assert.equal(doc.parts.length, XLSX_MAX_SHEETS);
+  assert.deepEqual(said(doc), [['size-cap', 5, '10005 sheets in this workbook; this reader reads 10000']]);
+});
+
+test('the relations of a part are counted once', () => {
+  const doc = extract(
+    word('rels.docx', '', '', {
+      'word/_rels/document.xml.rels': relations(Array(50).fill('b.xml')),
+      'word/_rels/b.xml.rels': relations(['media/i.png', ...Array.from({ length: 200_000 }, (_, i) => `x${i}`)]),
+      'word/media/i.png': '12345',
+    }),
+  );
+  assert.deepEqual(doc.parts[0].omissions.map((o) => [o.subject, o.count, o.size]), [['media', 1, 5]]);
+});
+
+test('a part with too many elements is refused, and parts share one budget', () => {
+  assert.throws(() => extract(word('many.docx', '<a/>'.repeat(XML_MAX_ELEMENTS))), {
+    message:
+      `many.docx is a zip but its word/document.xml holds ${XML_MAX_ELEMENTS + 3} elements, past the ${XML_MAX_ELEMENTS} this ` +
+      'reader parses in one part, so this reader cannot parse it',
+  });
+  const budget = new XmlBudget();
+  const part = Buffer.from('<a/>'.repeat(XML_MAX_ELEMENTS));
+  assert.deepEqual([1, 2, 3].map(() => budget.refuses(part)), ['', '', '']);
+  assert.equal(
+    budget.refuses(part),
+    'brings the XML of this file past the 67108864 bytes and 6000000 elements this reader parses',
+  );
+  assert.equal(budget.refuses(Buffer.from('<a></a>')), '');
+});
+
+test('a part with its own document type, or a long namespace name, is refused', () => {
+  const head = `<!DOCTYPE d [<!ATTLIST w:a b CDATA "${'y'.repeat(20_000)}">]>`;
+  assert.throws(() => extract(word('dtd.docx', '<w:a/>'.repeat(9), head)), {
+    message:
+      'dtd.docx is a zip but its word/document.xml declares a document type, and this reader parses such a ' +
+      'part up to 16384 bytes, so this reader cannot parse it',
+  });
+  const own = word('small.docx', '<w:p><w:t>&a;</w:t></w:p>', '<!DOCTYPE d [<!ENTITY a "own">]>');
+  assert.deepEqual(extract(own).parts[0].rows, ['hi', 'own']);
+  assert.throws(() => extract(word('ns.docx', `<b xmlns:q="${`'${'u'.repeat(99)}`.repeat(11)}"><q:a/></b>`)), {
+    message: /declares a namespace name of more than 1024 characters/,
+  });
+  assert.deepEqual(extract(word('fine.docx', `<b xmlns:q="${'u'.repeat(1000)}"><q:a/></b>`)).parts[0].rows, ['hi']);
+});
+
+test('a namespace ends with its element, however deep they stand', () => {
+  const deep = 30_000;
+  const open = Array.from({ length: deep }, (_, i) => `<a xmlns:p${i}="u">`).join('');
+  assert.deepEqual(extract(word('deep.docx', open + '</a>'.repeat(deep))).parts[0].rows, ['hi']);
+  const inner = `<b xmlns:w="other"><w:p><w:t>no</w:t></w:p></b><w:p><w:t>yes</w:t></w:p><b xmlns:w="other"/><w:p><w:t>end</w:t></w:p>`;
+  assert.deepEqual(extract(word('scope.docx', inner)).parts[0].rows, ['hi', 'yes', 'end']);
+  assert.throws(() => extract(word('unbound.docx', '<b xmlns:z="u"><z:a/></b><z:a/>')), { message: /not well-formed XML/ });
+});
+
+test('a shared string cannot be copied without bound', () => {
+  const table = `<sst ${SHEET_NS}><si><t>${'x'.repeat(1_000_000)}</t></si></sst>`;
+  const body = row(['<c><v>1</v></c>']) + row(Array(20).fill('<c t="s"><v>0</v></c>')) + row(['<c><v>2</v></c>']);
+  const doc = extract(workbook('copy.xlsx', ['a.xml'], { 'a.xml': body }, { 'xl/sharedStrings.xml': table }));
+  assert.deepEqual(doc.parts[0].rows, ['1']);
+  assert.deepEqual(doc.omissions.map((o) => [o.subject, o.count]), [['size-cap', 2]]);
+});
+
+test('rows inside rows are walked up to a limit', () => {
+  const deep = 2000;
+  const body = '<row>'.repeat(deep) + '<c><v>1</v></c>' + '</row>'.repeat(deep);
+  const doc = extract(workbook('rows.xlsx', ['a.xml'], { 'a.xml': body }));
+  const [[subject, count, what]] = said(doc);
+  assert.equal(subject, 'size-cap');
+  assert.equal(count, deep - doc.parts[0].rows.length);
+  assert.equal(what, `${deep} rows in this workbook; this reader walks ${XLSX_MAX_NESTED_WALK} elements of rows within rows`);
+});
+
+test('an open bracket in a format code opens nothing', () => {
+  const codes = { '[d': true, '[d]0': false, '[d]0[y': true, '[$-409]d': true, '"d"0': false, '[[d]0': false, '0\\d[': false };
+  for (const [code, date] of Object.entries(codes)) assert.equal(isDateFormat(code), date, code);
+});
+
+test('a refusal quotes the start of a long index', () => {
+  const body = row([`<c r="A1" t="s"><v>${'1'.repeat(100_000)}</v></c>`]);
+  const path = workbook('long.xlsx', ['a.xml'], { 'a.xml': body }, { 'xl/sharedStrings.xml': `<sst ${SHEET_NS}/>` });
+  assert.throws(() => extract(path), {
+    message: `cell A1 indexes shared string '${'1'.repeat(64)}'..., but the table has 0 entries`,
+  });
+});
+
+test('a pipe is not opened', { skip: process.platform === 'win32' }, () => {
+  const pipe = join(dir, 'pipe');
+  execFileSync('mkfifo', [pipe]);
+  for (const read of [extract, sniff, extractText, extractHtml, extractMhtml, extractDocx]) {
+    assert.throws(() => read(pipe), { message: `${pipe} is not a regular file, so this reader does not open it` });
+  }
+});
+
+const HEAD = 'MIME-Version: 1.0\nContent-Type: ';
+const nested = (depth) =>
+  HEAD + Array.from({ length: depth }, (_, i) => `multipart/mixed; boundary=b${i}\n\n--b${i}\n`).join('Content-Type: ') + '\nhello\n';
+const MIXED = `${HEAD}multipart/mixed; boundary=b\n\n`;
+
+test('a message past a limit is refused by name', () => {
+  const past = {
+    deep: [nested(2500), 'whose parts are nested 101 deep'],
+    forwarded: [`${HEAD}message/rfc822\n\n${'Content-Type: message/rfc822\n\n'.repeat(2500)}`, 'whose parts are nested 101 deep'],
+    tried: [nested(40) + '--\n'.repeat(900_000), 'whose parts are nested 36 deep'],
+    parts: [MIXED + '--b\n\nx\n'.repeat(10_001), 'of more than 10000 parts'],
+    header: [`${HEAD}text/plain; ${'a="x"; '.repeat(3000)}\n\nx\n`, 'with a header of 21012 characters that says what a part is'],
+    comments: [`${HEAD}text/plain ${'('.repeat(400)}\n\nx\n`, 'with more than 100 comments in one header'],
+    number: [`${HEAD}text/plain; charset*${'1'.repeat(5000)}=x\n\nx\n`, 'with a number of more than 4300 digits in a header'],
+    marks: [
+      MIXED + Array.from({ length: 90 }, (_, i) => `--b\nContent-Type: text/plain; n=${i}${'; a'.repeat(700)}\n\nx\n`).join(''),
+      'with more than 1048576 characters, or 60000 semicolons and quotes, in the headers that say what its parts are',
+    ],
+  };
+  for (const [name, [text, why]] of Object.entries(past)) {
+    const message = `${name}.eml is a MIME message ${why}, so this reader cannot read it`;
+    assert.throws(() => extract(save(`${name}.eml`, text)), { name: 'DocumentReadError', message });
+  }
+  assert.deepEqual(extract(save('fine.eml', nested(99))).parts[0].rows, ['hello']);
+  assert.equal(extract(save('many.eml', MIXED + '--b\n\nx\n'.repeat(9_999))).parts.length, 9_999);
+});
+
+test('a row of many pieces is one line, and a tag may hold very many attributes', () => {
+  const pieces = extract(save('pieces.html', `<html><p>${'x<b>'.repeat(200_000)}<p>a${' '.repeat(400_000)}b`));
+  assert.deepEqual(pieces.parts[0].rows, [Array(200_000).fill('x').join(' '), 'a b']);
+  const many = 'b=c '.repeat(2_000_000);
+  assert.deepEqual(extract(save('tag.html', `<html><p>a<a ${many}>x</a ${many}>y<p>z`)).parts[0].rows, ['a x y', 'z']);
+});
+
+test('a blank run inside a line does not hold the strip up', () => {
+  const blanks = ' '.repeat(400_000);
+  assert.deepEqual(extract(save('blank.eml', `${HEAD}text/plain\n\n a${blanks}b \n`)).parts[0].rows, [`a${blanks}b`]);
+});
+
+const HI = 'BT /F 12 Tf 10 10 Td (hi) Tj ET\n';
+const latin1 = (text) => Buffer.from(text, 'latin1');
+const stream = (data, head = '') => `<<${head}/Length ${data.length}>>\nstream\n${Buffer.from(data).toString('latin1')}\nendstream`;
+const flate = (text, head = '') => stream(deflateSync(latin1(text), { level: 9 }), `${head}/Filter/FlateDecode`);
+const page = (contents = '4 0 R', more = '') => `<</Type/Page/Resources<</Font<</F 5 0 R>>${more}>>/Contents ${contents}>>`;
+function pdf(objects) {
+  const every = {
+    1: '<</Type/Catalog/Pages 2 0 R>>',
+    2: '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    3: page(),
+    5: '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>',
+    ...objects,
+  };
+  const body = Object.entries(every).map(([num, object]) => `${num} 0 obj\n${object}\nendobj\n`);
+  return save('a.pdf', latin1(`%PDF-1.4\n${body.join('')}trailer\n<</Root 1 0 R>>\n`));
+}
+const unread = (part) => part.omissions.filter((o) => o.subject === 'unread-stream').map((o) => [o.what, o.count]);
+const TOO_LONG = 'a stream unpacks to more than 16777216 bytes';
+const OVER_AND_OVER = 'what this file opens and does not close would be read over and over';
+
+test('a stream of a PDF past a limit is left out by name', () => {
+  const twice = deflateSync(deflateSync(Buffer.alloc(1 << 26, ' ')));
+  const lost = [
+    [flate(HI + ' '.repeat(17_000_000)), TOO_LONG],
+    [stream(twice, '/Filter[/FlateDecode/FlateDecode]'), TOO_LONG],
+    [stream(latin1('\x81 '.repeat(140_000)), '/Filter/RunLengthDecode'), TOO_LONG],
+    [flate(`\x02${HI}`, '/DecodeParms<</Predictor 12/Columns 2000000000>>'), TOO_LONG],
+    [stream(latin1(HI), `/Filter[${'/Crypt '.repeat(17)}]`), 'a stream has more than 16 filters'],
+    [stream(latin1(HI), `/Filter/${'A'.repeat(5000)}`), `stream filter /${'A'.repeat(128)}... is one this reader does not implement`],
+  ];
+  for (const [object, why] of lost) {
+    const [part] = extract(pdf({ 3: page('[4 0 R 7 0 R]'), 4: stream(latin1(HI)), 7: object })).parts;
+    assert.deepEqual([part.rows, unread(part)], [['hi'], [[why, 1]]]);
+  }
+  const whole = flate(HI + ' '.repeat(2 ** 24 - HI.length));
+  assert.deepEqual(extract(pdf({ 4: whole })).parts[0].rows, ['hi']);
+});
+
+test('content that runs again has a limit, and the pages before it stay', () => {
+  const objects = { 2: `<</Type/Pages/Kids[${page().repeat(60)}]>>`, 4: flate(HI + ' '.repeat(100_000)) };
+  const { parts } = extract(pdf(objects));
+  assert.equal(parts.filter((part) => part.rows.length === 1).length, 42);
+  assert.deepEqual(unread(parts[41]), []);
+  assert.deepEqual(unread(parts[42]), [['the pages of this file run more than 4194304 bytes of content again', 1]]);
+});
+
+test('a form that shows nothing runs once', () => {
+  const form = '/Type/XObject/Subtype/Form';
+  const [part] = extract(
+    pdf({
+      3: page('4 0 R', '/XObject<</X 7 0 R/Y 8 0 R>>'),
+      4: flate(`${'/X Do '.repeat(100_000)}${HI}/Y Do`),
+      7: flate('0 0 m '.repeat(1000), form),
+      8: stream(latin1('BT /F 9 Tf 50 50 Td (yes) Tj ET'), `${form}/Resources<</Font<</F 5 0 R>>/XObject<</X 8 0 R>>>>`),
+    }),
+  ).parts;
+  assert.deepEqual([part.rows, part.omissions], [['yes', 'hi'], []]);
+});
+
+test('what a PDF opens and does not close is not read over and over', () => {
+  for (const open of ['['.repeat(30) + '1 '.repeat(1_000_000), '<'.repeat(400_000), '('.repeat(1_000_000), 'BI ID EI '.repeat(60_000)]) {
+    const [part] = extract(pdf({ 4: flate(HI + open) })).parts;
+    assert.deepEqual([part.rows, unread(part)], [['hi'], [[OVER_AND_OVER, 1]]]);
+  }
+  const refused = (path, why) => assert.throws(() => extract(path), (error) => error.name === 'DocumentReadError' && error.message.endsWith(why));
+  for (const open of ['<<', '[', '<', '{']) {
+    refused(save('b.pdf', `%PDF-1.4\n${`1 0 obj ${open}`.repeat(40_000)}`), OVER_AND_OVER);
+  }
+  refused(pdf({ 2: '<</Type/Pages/Kids 6 0 R>>', 6: '[<</Kids 6 0 R>><</Kids 6 0 R>>]' }), 'its page tree has more than 100000 nodes');
+  const packed = flate(`9 0 null${' '.repeat(17_000_000)}`, '/Type/ObjStm/N 1/First 4');
+  refused(pdf({ 4: stream(latin1(HI)), 8: packed }), `an object stream of it is not read: ${TOO_LONG}`);
+});
+
+test('the pages of a PDF past the 20,000th are counted', () => {
+  const tree = (first, blank, more = {}) => pdf({ 2: `<</Type/Pages/Kids[${first}${'<</Type/Page>>'.repeat(blank)}${more[6] ? '<</Kids 6 0 R>>' : ''}]>>`, 4: stream(latin1(HI)), ...more });
+  const read = (path) => {
+    const doc = extract(path);
+    return [doc.parts.length, doc.parts[0].rows, doc.omissions.map((o) => [o.subject, o.count, o.what])];
+  };
+  const past = (count, pages) => [['size-cap', count, `${pages} pages in the page tree of this document; this reader reads 20000`]];
+  assert.deepEqual(read(tree(page(), 19_999)), [20_000, ['hi'], []]);
+  assert.deepEqual(read(tree(page(), 20_000)), [20_000, ['hi'], past(1, '20001')]);
+  assert.deepEqual(read(tree(page(), 20_499)), [20_000, ['hi'], past(500, '20500')]);
+  const endless = { 6: '[<</Kids 6 0 R>><</Kids 6 0 R>>]' };
+  assert.deepEqual(read(tree(page(), 20_000, endless)), [20_000, ['hi'], past(1, 'more than 20001')]);
+  assert.throws(() => extract(tree(page(), 19_999, endless)), /its page tree has more than 100000 nodes$/);
+  assert.throws(() => extract(tree('', 20_500)), /it could not read 500 page\(s\) past the first 20000, which may hold text$/);
+  assert.throws(() => extract(tree('', 20_001, endless)), /it could not read 1 or more page\(s\) past the first 20000, which may hold text$/);
+});
+
+const omitted = (doc) => doc.omissions.map((o) => [o.subject, o.count, o.what]);
+
+test('the pages of a PDF without a page tree have the same limit', () => {
+  const without = (first, count) => {
+    const blank = Array.from({ length: count - 1 }, (_, i) => [i + 6, '<</Type/Page>>']);
+    return pdf({ 1: '<</Type/Catalog>>', 2: 'null', 3: first, 4: stream(latin1(HI)), ...Object.fromEntries(blank) });
+  };
+  const whole = extract(without(page(), 20_000));
+  assert.deepEqual([whole.parts.length, whole.parts[0].rows, omitted(whole)], [20_000, ['hi'], []]);
+  const more = extract(without(page(), 20_007));
+  const what = '20007 pages in this document, which has no page tree; this reader reads 20000';
+  assert.deepEqual([more.parts.length, more.parts[0].rows, omitted(more)], [20_000, ['hi'], [['size-cap', 7, what]]]);
+  assert.throws(() => extract(without('<</Type/Page>>', 20_007)), /it could not read 7 page\(s\) past the first 20000, which may hold text$/);
+});
+
+test('a page tree deeper than 64 levels: what hangs below is counted', () => {
+  // objects 10, 11, ... each hold the next; the kids of the last one stand `levels` below the root
+  const chain = (levels, kids) =>
+    Object.fromEntries(Array.from({ length: levels - 1 }, (_, i) => [10 + i, `<</Kids[${i === levels - 2 ? kids : `${11 + i} 0 R`}]>>`]));
+  const tree = (levels, kids, first = '3 0 R') =>
+    pdf({ 2: `<</Type/Pages/Kids[${first} 10 0 R]>>`, 4: stream(latin1(HI)), 6: page(), 7: page(), ...chain(levels, kids) });
+  const read = (path) => {
+    const doc = extract(path);
+    return [doc.parts.map((part) => part.rows), omitted(doc)];
+  };
+  const what = 'part(s) of the page tree deeper than 64 levels; this reader reads 64 levels';
+  assert.deepEqual(read(tree(64, '6 0 R 7 0 R')), [[['hi'], ['hi'], ['hi']], []]);
+  // a part named twice is one, one that stands there itself is one each time; what is no part is none
+  assert.deepEqual(read(tree(65, '6 0 R 7 0 R 6 0 R <</Type/Page>> <</Type/Page>> null 99 0 R')), [[['hi']], [['size-cap', 4, what]]]);
+  // a part that hangs higher up too is read there, before or after
+  assert.deepEqual(read(tree(65, '3 0 R')), [[['hi']], []]);
+  const later = { 2: '<</Type/Pages/Kids[10 0 R 6 0 R]>>', 4: stream(latin1(HI)), 6: page(), ...chain(65, '6 0 R') };
+  assert.deepEqual(read(pdf(later)), [[['hi']], []]);
+  // nothing above: every page of the file is read, as without a tree
+  assert.deepEqual(read(tree(65, '6 0 R 7 0 R', '')), [[['hi'], ['hi'], ['hi']], []]);
+  assert.throws(
+    () => extract(tree(65, '6 0 R', '<</Type/Page>>')),
+    /it could not read 1 part\(s\) of its page tree deeper than 64 levels, which may hold text$/,
+  );
+});
+
+test('the parts below the last level count as nodes of the page tree', () => {
+  const wide = `[${'null '.repeat(400)}]`;
+  const levels = Object.fromEntries(Array.from({ length: 62 }, (_, i) => [10 + i, `<</Kids[${11 + i} 0 R]>>`]));
+  const path = pdf({ 2: '<</Type/Pages/Kids[10 0 R]>>', 6: wide, ...levels, 72: `<</Kids[${'<</Kids 6 0 R>>'.repeat(400)}]>>` });
+  assert.throws(() => extract(path), /its page tree has more than 100000 nodes$/);
+});
+
+test('the fonts of a PDF describe so many codes', () => {
+  const said = (cmap) => {
+    const font = '<</Type/Font/Subtype/Type0/BaseFont/A/ToUnicode 6 0 R>>';
+    try {
+      return extract(pdf({ 4: stream(latin1('BT /F 9 Tf <0041> Tj ET')), 5: font, 6: flate(cmap) })).parts[0].rows;
+    } catch (error) {
+      return error.message;
+    }
+  };
+  assert.match(said(`beginbfrange ${'<0000><fffe><0000>'.repeat(40)} endbfrange`), /the fonts of this file describe more than 1000000 codes/);
+  assert.match(said('beginbfchar '.repeat(200_000)), /no \/ToUnicode map/);
+  assert.match(said(`beginbfrange ${'<0><0>['.repeat(200_000)}endbfrange`), /no \/ToUnicode map/);
+});
+
+test('a form that is silent only inside another is drawn, and a small one costs something', () => {
+  const form = (content, forms) =>
+    stream(latin1(content), `/Type/XObject/Subtype/Form/Resources<</Font<</F 5 0 R>>/XObject<<${forms}>>>>`);
+  const named = '/XObject<</A 7 0 R/B 8 0 R>>';
+  const { parts } = extract(
+    pdf({
+      2: `<</Type/Pages/Kids[${page('4 0 R', named)}${page('6 0 R', named)}]>>`,
+      4: stream(latin1('/A Do')),
+      6: stream(latin1('/B Do')),
+      7: form('/B Do BT /F 9 Tf (yes) Tj ET', '/B 8 0 R'),
+      8: form('/A Do', '/A 7 0 R'),
+    }),
+  );
+  assert.deepEqual(parts.map((part) => part.rows), [['yes'], ['yes']]);
+  const small = { 3: page('4 0 R', named), 4: flate('/A Do '.repeat(20_000)), 7: form('BT /F 9 Tf (a) Tj ET', '') };
+  assert.deepEqual(unread(extract(pdf(small)).parts[0]), [['the pages of this file run more than 4194304 bytes of content again', 1]]);
+});
+
+test('parts too small to pass a limit count once a later part could', () => {
+  const xml = (elements, blanks = 0) => Buffer.from(`${'<a/>'.repeat(elements)}${' '.repeat(blanks)}`);
+  const budget = new XmlBudget();
+  for (let i = 0; i < 3; i += 1) assert.equal(budget.refuses(xml(399_999)), '');
+  for (let i = 0; i < 3; i += 1) assert.equal(budget.refuses(xml(1_590_000)), '');
+  assert.match(budget.refuses(xml(30_004)), /past the \d+ bytes and 6000000 elements/); // one past the total
+  assert.equal(budget.refuses(xml(30_003)), '');
+  assert.match(new XmlBudget().refuses(xml(1_600_001)), /^holds 1600001 elements/);
+});

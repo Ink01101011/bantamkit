@@ -4,22 +4,18 @@
  * The `charsets` suite pins the single-byte TABLES and ICU's residual on ten CJK codecs. What it
  * did not ask is the question a MIME part asks: handed bytes and a `charset` label, what text
  * does each reader produce? This sweep asks it for EVERY module `CODEC_MODULES` lists (121 on
- * CPython 3.12.13): the reference through `docread._decoded_body` (`ref/charsets_j96_ref.py`),
+ * CPython 3.12.13): the reference through `decodeBody` (`ref/charsets_j96_ref.py`),
  * the port through `docread.decodeCharset`, over fifteen fixed byte strings plus, where the
  * codec can encode any of it, a multilingual sample encoded by CPython itself.
  *
  * Every module lands in exactly one of three sets, DECLARED here and never inferred from the run:
  *   - agree: a plain comparison case.
- *   - RULED_ELSEWHERE: a difference the owner already ruled (the CJK residual, iso-2022-jp,
- *     hz, iso-2022-kr, utf-7); a `ruling:` case quoting that ruling, STALE if they agree.
- *   - G8_RULED_DIFFERENT (J98-2): the owner's G8 rulings DC1 / DC2 of 2026-12-10, "no decoder on
- *     Node": always a `ruling:` case, so a run where the two agree is STALE, and (J98-X) one
- *     literal per side in `charsets_j96.pins.json`, so either side moving is red.
+ *   - G8_RULED_DIFFERENT (J98-2): a `ruling:` case, so a run where the two agree is STALE, and
+ *     (J98-X) one literal per side in `charsets_j96.pins.json`. Empty since J105-PT51: the six
+ *     of G8 DC1 (johab, cp950, four JIS X 0213 byte codecs) have decoders on Node.
  *   - UNRULED: a difference nobody ruled. A `ruling: UNRULED DIVERGENCE (J96-1)` case, and one
- *     literal per side (`charsets_j96.pins.json`, a digest of the module's answers) so either
- *     side moving is red while the two still differ. Empty since J98-2: DC1 / DC2 went to
- *     G8_RULED_DIFFERENT, and DC3-DC5 (`unicode_escape`, `raw_unicode_escape`, `charmap`,
- *     `punycode`, ruled "Node (UTF-8)") are agreeing modules, the reference reading them as UTF-8.
+ *     literal per side. Empty since J98-2: DC3-DC5 (`unicode_escape`, `raw_unicode_escape`,
+ *     `charmap`, `punycode`, ruled "Node (UTF-8)") are agreeing modules.
  * `BANTAMKIT_J96_RECORD=1` writes the pins instead of comparing them.
  */
 import { createHash } from 'node:crypto';
@@ -44,37 +40,7 @@ export function j96Inputs() {
   return inputs;
 }
 
-const RULED_ELSEWHERE = {
-  // The ten codecs `docread.ts` decodes through ICU: the `cjk <codec>` rulings in this suite.
-  ...Object.fromEntries(
-    ['euc_jp', 'euc_kr', 'cp932', 'gb18030', 'gbk', 'shift_jis', 'big5', 'big5hkscs', 'cp949', 'gb2312'].map((m) => [
-      m,
-      'the CJK residual ruled above (`ruling: cjk <codec>`): ICU\'s table is not CPython\'s; roadmap row 8 (o).',
-    ]),
-  ),
-  iso2022_jp: 'the iso2022_jp ruling above: ICU\'s JIS X 0208 mapping against CPython\'s.',
-  hz: 'docs/porting.md, "hz and iso-2022-kr on Node": no WHATWG decoder, the bytes read as UTF-8 (the `docread` suite\'s hz.eml ruling).',
-  iso2022_kr: 'docs/porting.md, "hz and iso-2022-kr on Node" (the `docread` suite\'s iso2022kr.eml ruling).',
-  utf_7: 'docs/porting.md, "utf-7 on Node" (the `docread` suite\'s utf7.eml ruling).',
-};
-
-const noDecoder = (m, what) =>
-  `G8 DC1, owner ruling of 2026-12-10 ("no decoder on Node", ruled different; J98-2): \`charset=${m}\` (${what}): CPython decodes it; the port has no decoder for the module and reads the bytes as UTF-8.`;
-const iso2022 = (m, what) =>
-  `G8 DC2, owner ruling of 2026-12-10 ("no decoder on Node", ruled different; J98-2): \`charset=${m}\`: the port reads it through ICU's \`iso-2022-jp\`, which knows JIS X 0208 and nothing ${what}; CPython decodes those runs and the port answers U+FFFD and the escape bytes as text.`;
-export const G8_RULED_DIFFERENT = {
-  johab: noDecoder('johab', 'Korean Johab'),
-  cp950: noDecoder('cp950', "Microsoft's Big5, the label Windows writes for Traditional Chinese"),
-  euc_jis_2004: noDecoder('euc_jis_2004', 'JIS X 0213'),
-  euc_jisx0213: noDecoder('euc_jisx0213', 'JIS X 0213'),
-  shift_jis_2004: noDecoder('shift_jis_2004', 'JIS X 0213'),
-  shift_jisx0213: noDecoder('shift_jisx0213', 'JIS X 0213'),
-  iso2022_jp_1: iso2022('iso2022_jp_1', 'of JIS X 0212'),
-  iso2022_jp_2: iso2022('iso2022_jp_2', 'of JIS X 0212, KS X 1001, GB 2312 or the ISO-8859-1/7 single shifts'),
-  iso2022_jp_2004: iso2022('iso2022_jp_2004', 'of JIS X 0213'),
-  iso2022_jp_3: iso2022('iso2022_jp_3', 'of JIS X 0213'),
-  iso2022_jp_ext: iso2022('iso2022_jp_ext', 'of JIS X 0201 katakana or JIS X 0212'),
-};
+export const G8_RULED_DIFFERENT = {};
 
 /** The differences nobody has ruled: none since J98-2 (see the header). */
 export const UNRULED_MODULES = {};
@@ -93,7 +59,8 @@ export function j96CharsetCases(ctx, docread, modules) {
     const corpus = py.samples[m] ? [...inputs, py.samples[m]] : inputs;
     const port = corpus.map((hex) => {
       try {
-        return docread.decodeCharset(Buffer.from(hex, 'hex'), m);
+        const bytes = Buffer.from(hex, 'hex');
+        return docread.decodeCharset(bytes, m);
       } catch (e) {
         return { raise: e?.name ?? 'Error' };
       }
@@ -124,8 +91,6 @@ export function j96CharsetCases(ctx, docread, modules) {
           actual: observed[m][side],
         });
       }
-    } else if (RULED_ELSEWHERE[m] !== undefined && JSON.stringify(reference) !== JSON.stringify(port)) {
-      cases.push({ name: `ruling: ${name}`, kind: 'json', expected: reference, actual: port, ruling: RULED_ELSEWHERE[m] });
     } else {
       cases.push({ name, kind: 'json', expected: reference, actual: port });
     }

@@ -12,9 +12,8 @@
  *
  * * `pyStrip` — the two agreed on the set of characters `str.isspace()` is true for (29 each,
  *   with an empty symmetric difference over all 1,114,112 codepoints) and on 200,000 random
- *   strings built from that alphabet. Kept: the REGEX spelling, because the set-based one
- *   spreads the whole string into an array of characters first, and this is called once per
- *   rendered row.
+ *   strings built from that alphabet. Now neither spelling: a look at each end, unit by
+ *   unit, which copies nothing and never looks at a blank inside.
  * * `pyRepr` — byte-identical output on every one of the 1,114,112 codepoints and on a pool of
  *   quoting edge cases. `docread`'s explicit `Cc|Cf|Cs|Co|Cn|Zl|Zp|Zs` class and `memory`'s
  *   `\p{C}|\p{Z}` are the same set spelled two ways. Kept: the precompiled class.
@@ -45,77 +44,46 @@
 // ------------------------------------------------------------------------- str.strip()
 
 import type { PyValue } from './pyjson.js';
+import { isGraphic } from './pyunicode.js';
+import { NUMBERS } from './unicodetables.js';
+import { PY_DIGIT_CLASS, PY_WORD_CLASS, PY_WS, PY_WS_CLASS, pyCaseless } from './pyclasses.js';
 
-/**
- * The characters `str.isspace()` is true for — what `strip()` and `split()` consume.
- *
- * NOT `String.prototype.trim()`'s set. Measured over all 0x110000 codepoints: Python strips 29,
- * JS strips 25, and the two disagree on six — Python also strips U+001C..U+001F and U+0085, JS
- * also strips U+FEFF. `_write_fact` ends with `fact.body.strip() + "\n"`, so each of those six
- * is a byte of difference in a file the memory store then compares, hashes and diffs; in
- * `docread` the same six decide whether a row is blank.
- */
-export const PY_WS =
-  '\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0                　';
-/** `PY_WS` as a character class, with the four characters a class gives meaning escaped. */
-export const PY_WS_CLASS = `[${PY_WS.replace(/[\]\\^-]/g, '\\$&')}]`;
-const PY_STRIP = new RegExp(`^${PY_WS_CLASS}+|${PY_WS_CLASS}+$`, 'g');
+export { PY_WS, PY_WS_CLASS, PY_WORD_CLASS, PY_DIGIT_CLASS, pyCaseless };
+const WS_UNITS: ReadonlySet<number> = new Set([...PY_WS].map((ch) => ch.charCodeAt(0)));
 
-/** `str.strip()` with no argument. */
+/** `str.strip()` with no argument: from both ends inward, so a long run of blanks inside costs nothing. */
 export function pyStrip(s: string): string {
-  return s.replace(PY_STRIP, '');
+  let start = 0;
+  let end = s.length;
+  while (start < end && WS_UNITS.has(s.charCodeAt(start))) start += 1;
+  while (end > start && WS_UNITS.has(s.charCodeAt(end - 1))) end -= 1;
+  return s.slice(start, end);
+}
+
+/** `str.rstrip(chars)`: `s` without the characters of `chars` at its end, linear as `pyStrip` is. */
+export function pyRstripChars(s: string, chars: string): string {
+  let end = s.length;
+  while (end > 0 && chars.includes(s[end - 1]!)) end -= 1;
+  return s.slice(0, end);
+}
+
+/** `str.strip(chars)`: `s` without the characters of `chars` at both ends. */
+export function pyStripChars(s: string, chars: string): string {
+  let start = 0;
+  while (start < s.length && chars.includes(s[start]!)) start += 1;
+  return pyRstripChars(s.slice(start), chars);
 }
 
 /**
  * `str.lower()`, where a port calls it: `component.ts`'s `normalizeName` (#316 G3 U4, J89-6). On
  * this side it IS `toLowerCase()`, final sigma included (`ΑΣ` -> `ας` in both runtimes, measured
  * by the `normalize_name` case in `--suite store`). The compiled component reaches it through an
- * adapter row, which since J89-7b is ts2py's runtime `toLowerCase()`: CPython's own `str.lower()`
+ * adapter row, which since J89-7b is crabpot's runtime `toLowerCase()`: CPython's own `str.lower()`
  * maps 55 code points apart from Node 26.13 on 3.11 to 3.13 (U+1C89 among them) and 28 on 3.14,
  * so the adapter answers as this does.
  */
 export function pyLower(s: string): string {
   return s.toLowerCase();
-}
-
-/**
- * CPython's `\w` for a `str` pattern (`isalnum() or '_'`), as a class for a regex compiled with
- * the `u` flag and WITHOUT `i` (#316 G3, J89-1F). Under `i`, a JS class matches every code point
- * whose simple case fold is in it, and U+0345 COMBINING GREEK YPOGEGRAMMENI (category Mn, not
- * `\w` to CPython) folds to iota, a letter: `(?<![\p{L}\p{N}_])` under `iu` was no word boundary
- * before or after it, where CPython's `\b` is. CPython's `\w` is never case-folded (an
- * `IGNORECASE` pattern tests the category of the character itself), so a regex that needs a
- * boundary is compiled without `i` and spells its words with `pyCaseless`. Swept over every
- * code point 0..0x10FFFF against CPython 3.12 (UCD 15.0): no disagreement on a code point
- * CPython has assigned; the residue is code points the newer UCD of Node's ICU assigns
- * (`tools/conformance` `store`, `J89-1F the word class over every code point`).
- */
-export const PY_WORD_CLASS = '[\\p{L}\\p{N}_]';
-
-/**
- * Every code point CPython's `re.IGNORECASE` matches for an ASCII letter beyond its two cases:
- * U+212A KELVIN SIGN is `k`, U+017F LATIN SMALL LETTER LONG S is `s` (JS's `iu` matches these
- * two as well), and U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE and U+0131 LATIN SMALL LETTER
- * DOTLESS I are `i`, which JS's `iu` does NOT match (#316 G3, J89-2: the orchestrator's ruling
- * on J89-1F's open report; Python is the reference for its own regex semantics). Swept over every
- * code point 0..0x10FFFF for all 26 letters against CPython 3.12: no other letter has a partner.
- */
-const PY_FOLD_EXTRA: Readonly<Record<string, string>> = { i: 'İı', k: 'K', s: 'ſ' };
-
-/**
- * `alternatives` (ASCII letters, `|`, `?` and nothing else) as a pattern that matches what the
- * same text matches under CPython's `re.IGNORECASE`, for a regex compiled WITHOUT `i`: each
- * letter becomes the class of its case partners (`PY_FOLD_EXTRA`). See `PY_WORD_CLASS` for why
- * the flag cannot be used.
- */
-export function pyCaseless(alternatives: string): string {
-  if (!/^[A-Za-z|?]*$/.test(alternatives)) {
-    throw new Error(`pyCaseless: only ASCII letters, "|" and "?" are supported: ${JSON.stringify(alternatives)}`);
-  }
-  return alternatives.replace(/[A-Za-z]/g, (c) => {
-    const lower = c.toLowerCase();
-    return `[${lower}${lower.toUpperCase()}${PY_FOLD_EXTRA[lower] ?? ''}]`;
-  });
 }
 
 /** `pySearchWord`'s compiled patterns, by `alternatives` (callers pass module constants). */
@@ -125,7 +93,7 @@ const PY_WORD_SEARCH = new Map<string, RegExp>();
  * CPython's `re.compile(r'\b(' + alternatives + r')\b', re.IGNORECASE).search(text)`: group 1 of
  * the first match, or `null`. `alternatives` is what `pyCaseless` takes (ASCII letters, `|`, `?`),
  * the boundary `PY_WORD_CLASS` (#316 G3: J89-1F built this regex in store.ts as `DONE_WORD_RE`;
- * J89-4a moved it here unchanged, because ts2py compiles a pattern only when it is known at
+ * J89-4a moved it here unchanged, because crabpot compiles a pattern only when it is known at
  * compile time, and this one is assembled from `PY_WORD_CLASS` and `pyCaseless` at run time).
  */
 export function pySearchWord(alternatives: string, text: string): string | null {
@@ -204,10 +172,6 @@ export function cmpCodepoint(a: string, b: string): number {
 
 // ---------------------------------------------------------------------------- repr(str)
 
-// `str.isprintable()` is false for these categories (space itself excepted). Precompiled: the
-// refusal sentences build one of these per character of a path.
-const NONPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
-
 /**
  * `repr(str)` — the refusal sentences' quoting, and `_pinned_store`'s `{raw!r}`.
  *
@@ -216,10 +180,8 @@ const NONPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
  * everything in a `C*` category and every separator except the space itself. The escapes are
  * `\xNN` below U+0100, `\uNNNN` below U+10000, `\UNNNNNNNN` above.
  *
- * The one place it can drift is a codepoint whose category changed between CPython 3.12's
- * Unicode 15.0 and the ICU this Node was built against: a newly assigned character is `Cn`
- * (not printable, escaped) for Python and assigned (printable, raw) here. A path made of
- * brand-new codepoints is the only input that reaches it.
+ * What is printable is CPython 3.12's answer (`isGraphic`, UCD 15.0, less the separators, which
+ * are all in `PY_WS`) on every Node: a character assigned later is escaped (#316).
  */
 export function pyRepr(s: string): string {
   const quote = s.includes("'") && !s.includes('"') ? '"' : "'";
@@ -227,10 +189,11 @@ export function pyRepr(s: string): string {
   for (const ch of s) {
     const code = ch.codePointAt(0) as number;
     if (ch === quote || ch === '\\') out += '\\' + ch;
+    else if (code >= 0x20 && code < 0x7f) out += ch;
     else if (ch === '\t') out += '\\t';
     else if (ch === '\n') out += '\\n';
     else if (ch === '\r') out += '\\r';
-    else if (ch !== ' ' && NONPRINTABLE.test(ch)) {
+    else if (!isGraphic(code) || PY_WS.includes(ch)) {
       if (code < 0x100) out += '\\x' + code.toString(16).padStart(2, '0');
       else if (code < 0x10000) out += '\\u' + code.toString(16).padStart(4, '0');
       else out += '\\U' + code.toString(16).padStart(8, '0');
@@ -245,8 +208,8 @@ export function pyRepr(s: string): string {
 // `bantamkit/memory/retrieval.py` and `usage.py`, whose arithmetic and text rules ARE CPython's:
 // `round(x, n)`, `math.log`, `math.log1p`, `float ** float`, `unicodedata.normalize('NFKC', s)
 // .lower()` and `unicodedata.category(ch)[0] in 'LNM'`. Each is written here once, with the Node
-// spelling the two modules used before (moved, not changed), so ts2py's adapter seam maps each
-// onto the CPython function it ports (`tools/ts2py-bantamkit/ts2py.toml`). ts2py refuses
+// spelling the two modules used before (moved, not changed), so crabpot's adapter seam maps each
+// onto the CPython function it ports (`tools/crabpot-bantamkit/crabpot.toml`). crabpot refuses
 // `Math.log`, `Math.log1p` and `Math.pow`: Node's are not CPython's (J89-2 measured, macOS arm64,
 // Node 26.13 against CPython 3.12, 30,000 doubles: `Math.log` differs in the last bit on 549,
 // `Math.log1p` on 561, `Math.pow(x, 0.37)` on 131, `Math.pow(0.5, x)` on none), and V8's own
@@ -354,7 +317,7 @@ const MARK = /^[\p{Mn}\p{Mc}]$/u;
 /**
  * A combining mark (one code point): CPython's `unicodedata.category(ch) in ('Mn', 'Mc')`, the
  * test the miner's `tokenizeLabel` (#289) makes on each character of a no-space run (moved here
- * from `skilllabel.ts` by #316 G6, J94-3, so ts2py's adapter seam maps it); the same drift as
+ * from `skilllabel.ts` by #316 G6, J94-3, so crabpot's adapter seam maps it); the same drift as
  * `pyNfkcLower`.
  */
 export function pyMark(ch: string): boolean {
@@ -366,55 +329,17 @@ const STARTS_WITH_PY_SPACE = new RegExp(`^${PY_WS_CLASS}`);
 /**
  * `s[:1].isspace()`: whether `s` starts with a character CPython's `str.isspace()` calls
  * whitespace (`PY_WS`). Moved here from `skillaudit.ts`'s `startsWithSpace` (#316 G6, J94-5) so
- * ts2py's adapter seam maps it; job44 unit F4 gated the regex against the set for every code point.
+ * crabpot's adapter seam maps it; job44 unit F4 gated the regex against the set for every code point.
  */
 export function pyStartsWithSpace(s: string): boolean {
   return STARTS_WITH_PY_SPACE.test(s);
-}
-
-const LETTER = /\p{L}/u;
-
-/**
- * `ch.isalpha()` for ONE code point: CPython's `L*` categories (`Lu Ll Lt Lm Lo`), and nothing
- * wider. Moved here from `skillaudit.ts`'s `LETTER` (#316 G6, J94-5); the same drift as
- * `pyNfkcLower` (Node's ICU is newer).
- */
-export function pyIsAlpha(ch: string): boolean {
-  return LETTER.test(ch);
-}
-
-const STARTS_WITH_LETTER = /^\p{L}/u;
-const ENDS_WITH_LETTER = /\p{L}$/u;
-
-/**
- * `s[:1].isalpha()` / `s[-1:].isalpha()`: whether `s` starts (ends) with a code point
- * `pyIsAlpha` calls a letter; false for `''`. With the `u` flag a surrogate pair is one code
- * point and a lone surrogate is none of `\p{L}`, as in CPython. Added for skillaudit's apostrophe
- * test (#316 G6, J94-5P); the same drift as `pyIsAlpha`.
- */
-export function pyStartsWithAlpha(s: string): boolean {
-  return STARTS_WITH_LETTER.test(s);
-}
-
-export function pyEndsWithAlpha(s: string): boolean {
-  return ENDS_WITH_LETTER.test(s);
-}
-
-const ALNUM = /[\p{L}\p{N}]/u;
-
-/**
- * `any(c.isalnum() for c in s)`: whether `s` holds a letter or a numeric character. Moved here
- * from `skillaudit.ts`'s `ALNUM` (#316 G6, J94-5); the same drift as `pyNfkcLower`.
- */
-export function pyHasAlnum(s: string): boolean {
-  return ALNUM.test(s);
 }
 
 // ------------------------------------------------------ CPython's KeyError and TypeError, raised
 
 /**
  * J103-D2 (#316 G11, X1): CPython's `KeyError` for `mapping[key]` on a key the mapping lacks.
- * `name` is `KeyError` and `message` is `str()` of CPython's, the key's repr (`'score'`). ts2py's
+ * `name` is `KeyError` and `message` is `str()` of CPython's, the key's repr (`'score'`). crabpot's
  * adapter seam maps it onto a Python `KeyError` with this face (`args` the key itself), so a
  * compiled raise is what the hand-written `entry["score"]` raised.
  */

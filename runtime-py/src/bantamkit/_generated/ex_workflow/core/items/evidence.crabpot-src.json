@@ -1,0 +1,4 @@
+{"crabpot_function_sources":1,"source_sha256":"d91a9d2f086b304912322abab54eaac7871546ddf9946d4bf2f639831c27e6a8","functions":[
+{"qualname":"fresh_evidence","line":28,"text":null,"name":"freshEvidence","length":2},
+{"qualname":"add_evidence","line":37,"text":null,"name":"addEvidence","length":4}
+]}

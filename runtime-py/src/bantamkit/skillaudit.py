@@ -2,7 +2,7 @@
 
 **Generated, not hand-written (#316 G6, J94-5).** Every rule is
 `bantamkit/_generated/skillaudit.py`, compiled from `runtime-ts/src/skillaudit.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*); the TypeScript is the documentation
+crabpot (`docs/porting.md`, *Generated modules*); the TypeScript is the documentation
 (exact quoted phrases and why a similarity score
 was refuted, the apostrophe rule, whole-value scalars, routers, `enabled`, one version per plugin
 resolved before anything is counted and `versions` as host truth, the symlink walk, nothing
@@ -28,13 +28,55 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsMap
+
 from bantamkit._generated import skillaudit as _g
-from bantamkit._generated._ts2py_runtime import _JsMap
+
+__all__ = [
+    "Audit",
+    "BACKSLASH",
+    "BAD_NO_BLOCK",
+    "BAD_NO_DESCRIPTION",
+    "BAD_UNTERMINATED",
+    "CHECK_FAMILIES",
+    "DOUBLE_ESCAPES",
+    "FINDING_ORDER",
+    "FRONTMATTER_FENCE",
+    "Finding",
+    "KEY_DESCRIPTION",
+    "KEY_NAME",
+    "KEY_ROUTER",
+    "KIND_FRONTMATTER",
+    "KIND_NAME_MISMATCH",
+    "KIND_NEVER_INVOKED",
+    "KIND_OVER_BUDGET",
+    "KIND_SHARED_PHRASE",
+    "OMISSION_ORDER",
+    "OMIT_DUPLICATE",
+    "OMIT_NOT_ENABLED",
+    "OMIT_STALE_VERSION",
+    "OMIT_UNPARSED",
+    "OMIT_UNREADABLE",
+    "Omission",
+    "PLUGIN_PATH_SEGMENTS",
+    "SCALAR_QUOTES",
+    "SEVERITY",
+    "SKILLS_SEGMENT",
+    "SKILL_FILE",
+    "SkillAuditError",
+    "TRUE_VALUES",
+    "VERSION_PATH_SEGMENTS",
+    "audit",
+    "audit_roots",
+    "phrases",
+    "scan_roots",
+    "unwrap_scalar",
+]
 
 SKILL_FILE = _g.SKILL_FILE
-SKILLS_SEGMENT = "skills"
-PLUGIN_PATH_SEGMENTS = 6
-VERSION_PATH_SEGMENTS = 4
+SKILLS_SEGMENT = _g.SKILLS_SEGMENT
+PLUGIN_PATH_SEGMENTS = _g.PLUGIN_PATH_SEGMENTS
+VERSION_PATH_SEGMENTS = _g._VERSION_PATH_SEGMENTS
 
 OMIT_NOT_ENABLED = _g.OMIT_NOT_ENABLED
 OMIT_DUPLICATE = _g.OMIT_DUPLICATE
@@ -56,14 +98,14 @@ BAD_NO_BLOCK = _g.BAD_NO_BLOCK
 BAD_UNTERMINATED = _g.BAD_UNTERMINATED
 BAD_NO_DESCRIPTION = _g.BAD_NO_DESCRIPTION
 
-FRONTMATTER_FENCE = "---"
-KEY_NAME = "name"
-KEY_DESCRIPTION = "description"
-KEY_ROUTER = "router"
-TRUE_VALUES = frozenset({"true", "True", "TRUE", "yes", "Yes", "YES", "on", "On", "ON"})
-SCALAR_QUOTES = ('"', "'")
-BACKSLASH = "\\"
-DOUBLE_ESCAPES = frozenset({'"', BACKSLASH})
+FRONTMATTER_FENCE = _g._FRONTMATTER_FENCE
+KEY_NAME = _g._KEY_NAME
+KEY_DESCRIPTION = _g._KEY_DESCRIPTION
+KEY_ROUTER = _g._KEY_ROUTER
+TRUE_VALUES = frozenset(_g._TRUE_VALUES)
+SCALAR_QUOTES = (_g._DOUBLE_QUOTE, _g._SINGLE_QUOTE)
+BACKSLASH = _g._BACKSLASH
+DOUBLE_ESCAPES = frozenset({_g._DOUBLE_QUOTE, BACKSLASH})
 
 SkillAuditError = _g.SkillAuditError
 

@@ -36,12 +36,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -159,6 +159,8 @@ function environment(home, extra) {
     PYTHONPATH: PIP_STUB,
     // No detached Retention child (#204, J69-6) writing into the scratch HOME these tests list.
     BANTAMKIT_RETENTION: 'off',
+    // An operator's switch must not decide these tests; the switch's own test sets it.
+    BANTAMKIT_UPDATE_CHECK: '',
     ...extra,
   };
   assert.equal(env.HOME, home, 'HOME must point at the scratch home');
@@ -496,6 +498,57 @@ test('the probe keeps what it did not fetch and leaves no temp file behind', asy
   assert.deepEqual(leftovers, [], 'a temp file survived the write');
 });
 
+/** `--import` flags for a probe that prints nothing and writes what it did to its files to `log`. */
+function watched(log) {
+  const hook = join(scratch, `watch-${counter++}.mjs`);
+  writeFileSync(hook, [
+    "import fs from 'node:fs';",
+    'const { writeFileSync, renameSync, existsSync, appendFileSync, statSync } = fs;',
+    `const note = (o) => appendFileSync(${JSON.stringify(log)}, JSON.stringify(o) + '\\n');`,
+    "const ours = (p) => String(p).includes('.update-check-');",
+    'fs.writeFileSync = (p, data, how) => {',
+    '  if (ours(p)) note({ write: String(p), flag: how?.flag });',
+    '  return writeFileSync(p, data, how);',
+    '};',
+    'fs.renameSync = (from, to) => {',
+    '  if (ours(from)) note({ rename: String(from), locked: existsSync(`${to}.lock`), mode: statSync(from).mode & 0o777 });',
+    '  return renameSync(from, to);',
+    '};',
+  ].join('\n'));
+  return { NODE_OPTIONS: `--import=${pathToFileURL(hook).href}` };
+}
+
+test('the probe writes a new private file and renames it with the record locked (#316 J105-PT112)', async () => {
+  const home = newHome();
+  const log = join(scratch, `watch-${counter++}.jsonl`);
+  await probe(home, { ...served(), ...watched(log) });
+  const [write, rename, ...more] = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(more, []);
+  assert.equal(write.flag, 'wx');
+  assert.match(write.write, /\.update-check-\d+-[0-9a-f]{8}\.json$/);
+  assert.equal(rename.rename, write.write);
+  assert.equal(rename.locked, true);
+  if (process.platform !== 'win32') assert.equal(rename.mode, 0o600);
+  assert.deepEqual(readdirSync(join(home, '.bantamkit')), ['update-check.json']);
+});
+
+test('the probe leaves a record it cannot read as it is, and replaces one that is no record', async (t) => {
+  const home = newHome();
+  const file = writeRecord(home, { ...record('0.1.0', 0), extra: { kept: true } });
+  const before = readFileSync(file);
+  await t.test('unreadable', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+    chmodSync(file, 0o000);
+    await probe(home, served());
+    chmodSync(file, 0o600);
+    assert.deepEqual(readFileSync(file), before);
+  });
+  for (const text of ['{"npm": ', '[1]', 'null']) {
+    writeRecord(home, text);
+    await probe(home, served());
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).npm.latest, SERVED, text);
+  }
+});
+
 test('the probe leaves the previous record byte-identical when both registries fail', async () => {
   const home = newHome();
   // 25 h OLD, NOT `now`. With a fresh stamp this assertion cannot fail: a probe that wrongly
@@ -555,6 +608,17 @@ test('a record with no usable checked_at is treated as due, not as fresh', async
   writeRecord(home, { npm: { package: PACKAGE, latest: '0.35.1' }, checked_at: 'whenever' });
   const r = await sessionStart({ home });
   assert.equal(r.log.updateProbe, 'spawned');
+});
+
+test('BANTAMKIT_UPDATE_CHECK=off: no line and no probe, however stale the install and the record', async () => {
+  const home = newHome();
+  installKept(home, '0.35.1');
+  writeRecord(home, record('0.36.0', 25 * 3600_000));
+  const r = await sessionStart({ home, env: { BANTAMKIT_UPDATE_CHECK: ' OFF ' } });
+  assert.deepEqual([r.log.updateState, r.log.updateProbe, r.log.updateBytes], [null, 'off', 0]);
+  assert.ok(!r.ctx.includes('the package index has'));
+  const on = await sessionStart({ home, env: { BANTAMKIT_UPDATE_CHECK: 'on' } });
+  assert.deepEqual([on.log.updateState, on.log.updateProbe], ['available', 'spawned']);
 });
 
 // ------------------------------------------------------------------ the spawn is detached ---

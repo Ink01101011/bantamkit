@@ -1,14 +1,14 @@
 /**
  * Ask the package index what the latest version is, and update when it differs — `--update`.
  *
- * THE PORT OF `runtime-py/src/bantamkit/selfupdate.py`, AND THE SENTENCES ARE COPIED FROM IT
- * BYTE FOR BYTE. That module's docstring carries the whole argument — why `docs/roadmap-agent-
- * stack.md` AS-7's "do NOT build `--update`" was reversed by the user on 2026-09-11, and why
- * three of AS-7's four reasons survive the reversal as facts that decide what the flag PRINTS
- * rather than whether it exists. It is not restated here; read it there. What belongs HERE is
- * the part that could not be copied.
+ * THIS FILE IS NODE'S EDGE (#316 J105-PT26). The walk (`updateWalk`, `runUpdateWalk`), every
+ * shared sentence and the record writer are `selfupdatecore.ts`, compiled to Python. What stays here
+ * is what npm forces: the index question and its failures (`indexCommand`, `fetchIndex`), the npm
+ * tree (`installEnvironment`, `upgradeCommand`, `readInstalledVersion`, `keptInstall`), `ROUTES`, and
+ * the path into npm's answer. Why the flag exists at all, against `docs/roadmap-agent-stack.md`
+ * AS-7, is argued in `runtime-py/src/bantamkit/selfupdate.py`.
  *
- * EXACTLY THREE THINGS DIFFER FROM THE REFERENCE, and each is a genuinely different object
+ * EXACTLY THREE THINGS DIFFER FROM PYTHON'S EDGE, and each is a genuinely different object
  * rather than a different spelling of one object:
  *
  *   1. THE QUESTION ASKED OF THE INDEX, AND THE JSON PATH. Until J65-19 (#135) each runtime
@@ -29,34 +29,13 @@
  *      `ephemeral`'s is not a translation of the reference's and must not be made into one:
  *      see the note on that row.
  *
- * `COMPARISON`, `UP_TO_DATE`, `AHEAD`, `UPDATING`, `PRINTED`, `UPDATED`, `RESTART`, `NO_ROUTE`,
- * `TIMED_OUT`, `UNREACHABLE`, `NOT_A_VERSION`, `COMMAND_FAILED`, `SHAPE_UNKNOWN`, `NOT_JSON`,
- * `NO_VERSION_FIELD` and `NO_OUTPUT` are byte-for-byte identical to the reference's. They
- * deliberately say `bantamkit-mcp` and never a package name: the PyPI distribution is
- * `bantamkit`, the npm package is `bantamkit-mcp`, and only the COMMAND the operator typed is
- * the same word on both sides — so naming the command is what keeps these sentences identical
- * instead of ruled, and still names something true.
- *
- * NO NEW DEPENDENCY. The HTTP call is the platform's own `fetch` (Node >= 20, which
- * `package.json` already requires) with `AbortSignal.timeout`; the version comparison, the
- * `shlex.join` rendering and the `str.format` substitution are hand-rolled here in the
- * `pyyaml.ts` / `pyjson.ts` / `pyargparse.ts` idiom.
- *
- * SINCE J97-5 (#316 G9) THIS FILE IS THE ASYNC SHELL. The decision after the index has answered
- * (`updateDecide`: the parse, the record, the comparison, the route refusal, the installer call,
- * the read-back and every sentence) is `selfupdatecore.ts`, which ts2py compiles to the Python
- * runtime's `_generated/selfupdatecore.py`; what each runtime answers from its own library is
- * `selfupdateseams.ts`. What stays here is this runtime's own and is not compiled: the index
- * question (`indexCommand`, `fetchIndex`) and the mapping of its failures, the npm tree
- * (`installEnvironment`, `upgradeCommand`, `readInstalledVersion`, `keptInstall`), and `runUpdate`.
- * Every name this module exported before is still exported from here.
- *
  * Layer 5 (Composition): this module reaches the network and shells out to an installer.
  * `cli.ts` is the ONLY module in `src/` that imports it — asserted structurally in
  * `test/selfupdate.test.mjs` — and it calls `runUpdate` from the flag and returns before a
  * memory store or a transport exists, the same shape `--assets-root` and `--install` use.
  */
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -72,51 +51,24 @@ import {
   spawnCommand,
 } from './npminstall.js';
 import {
-  AHEAD,
-  COMMAND_FAILED,
-  COMPARISON,
-  type DecideSeams,
-  latestFromIndexPayload,
-  NO_INSTALLED_VERSION,
-  NO_OUTPUT,
-  NO_RECORDED_ROUTE,
-  NO_ROUTE,
-  NO_VERSION_FIELD,
-  NOT_A_VERSION,
-  NOT_INSTALLED,
-  NOT_JSON,
+  latestAt,
   type Origin,
-  PRINTED,
-  PROGRAM,
-  RESTART,
-  SHAPE_UNKNOWN,
-  TIMED_OUT,
-  UNREACHABLE,
-  UP_TO_DATE,
-  UPDATED,
-  updateDecide,
-  UPDATING,
+  type Published,
+  runUpdateWalk,
+  type UpdateHost,
+  updateWalk,
+  writeRecord,
 } from './selfupdatecore.js';
-import { article, fill, recordUpdate, ROUTES, UpdateRefused } from './selfupdateseams.js';
+import { recordPath } from './updatecheck.js';
+import { olderHooks } from './updatesignal.js';
 
-// `PACKAGE`, `shlexJoin` and `runInstaller` moved to `npminstall.ts` in job51 so `--install` can
-// share the npm spawner without importing this module (see that file's header). Re-exported so
-// this module's surface — and every test importing these from `dist/selfupdate.js` — is unchanged.
-// `compareVersions` followed in J51-9a, for the same reason: `--install` from an `npx` cache orders
-// the kept install's version against its own, and must not import this module to do it.
 export { compareVersions, PACKAGE, runInstaller, shlexJoin };
-
-// J97-5: the decision and its sentences moved to `selfupdatecore.ts` (compiled to Python), and the
-// per-runtime pieces it asks to `selfupdateseams.ts`. Re-exported so this module's surface — and
-// every test importing these from `dist/selfupdate.js` — is unchanged.
 export {
   AHEAD,
   article,
   COMMAND_FAILED,
   COMPARISON,
-  type DecideSeams,
   fill,
-  latestFromIndexPayload,
   NO_INSTALLED_VERSION,
   NO_OUTPUT,
   NO_RECORDED_ROUTE,
@@ -128,18 +80,80 @@ export {
   type Origin,
   PRINTED,
   PROGRAM,
-  recordUpdate,
   RESTART,
-  ROUTES,
+  seconds,
   SHAPE_UNKNOWN,
   TIMED_OUT,
   UNREACHABLE,
   UP_TO_DATE,
   UPDATED,
-  updateDecide,
   UpdateRefused,
   UPDATING,
+} from './selfupdatecore.js';
+
+/** What the record and the routes call this package on npm. */
+const PUBLISHED: Published = { field: 'package', name: PACKAGE };
+
+/** Where `npm view --json` carries the version: at the top level. */
+const VERSION_PATH = ['version'];
+
+/**
+ * Per shape, what the real update route is — the answer to "then how DO I update this?".
+ * DIVERGENT BY CONSTRUCTION and registered in `docs/porting.md` by J46-31: the reference's
+ * rows name pip and a Python tree; these name npm and a BUILT one.
+ *
+ * `registry` is absent on purpose, exactly as it is there. It is the one shape that HAS a
+ * route through this flag, so a sentence telling its operator to go do it by hand would never
+ * be reachable, and an unreachable sentence is one more thing for nobody to check.
+ *
+ * `{command}` is the SAME string `upgradeCommand` builds and `UPDATING` prints, never a second
+ * spelling of it — `local-file` is the one row whose advice is an actual command, and the
+ * README's measured fix for the real incident is exactly this: `npm i --prefix
+ * ~/.local/share/bantamkit-mcp bantamkit-mcp@latest`.
+ *
+ * `linked` and `checkout` BOTH say "rebuild it". That is not padding and it is the difference
+ * from the reference that matters most on this side: an editable Python install serves the
+ * `.py` files a `git pull` just changed, and a Node install serves `dist/`, which is build
+ * output. `README.md#updating`'s checkout row already says `git pull && npm ci && npm run
+ * build`, and a route that stopped at `git pull` would be a remedy that changes nothing.
+ *
+ * `ephemeral` IS NOT A TRANSLATION OF THE REFERENCE'S ROW, and making it one would make it
+ * false. There it says "the next run fetches {latest} by itself", which is true of a `pipx
+ * run` environment; here the shape is an `npx` cache, and `README.md#silent-version-float`
+ * measured that `npx -y bantamkit-mcp` RESOLVES `latest` ONCE AND CACHES IT — two people with
+ * byte-identical config can be running builds resolved weeks apart. So this row is true of the
+ * cache that actually exists rather than of a fresh resolve that does not happen, and it names
+ * the only thing that changes it: the spec on the host's command line.
+ *
+ * Since J51-5 this row is reached only when there is NO kept install (`keptInstall`): with one,
+ * `runUpdate` updates that install instead, so the sentence stays true of what it describes.
+ */
+export const ROUTES: Record<string, string> = {
+  'local-file':
+    'It was installed from the file {source}, which is not the package index: reinstall it ' +
+    'from that path, or run {command} to move it onto the index.',
+  linked:
+    'It is a linked install of the tree at {source}: update that tree where it was cloned, ' +
+    'with git pull, and rebuild it — dist/ is build output, so a pull alone changes nothing.',
+  checkout:
+    'It is running out of a source tree at {source} that no installer recorded: update that ' +
+    'tree where it was cloned, with git pull, and rebuild it — dist/ is build output, so a ' +
+    'pull alone changes nothing.',
+  ephemeral:
+    'It is running from an npx cache that is discarded after the run and never updated in ' +
+    'place, so there is nothing here to update: the next run serves the same cached ' +
+    '{installed} unless the host command line asks for {package}@latest.',
 };
+
+/** The version string out of `npm view --json`'s answer, or a named refusal. */
+export function latestFromIndexPayload(text: string): string {
+  return latestAt(text, VERSION_PATH);
+}
+
+/** Write npm's entry of the update record (`writeRecord`); whether it was written. */
+export function recordUpdate(latest: string, now?: string): boolean {
+  return writeRecord(latest, PUBLISHED, recordPath(), now);
+}
 
 /**
  * The command that asks the index what `latest` is — npm itself, never a URL of this module's
@@ -208,7 +222,7 @@ export class IndexTimeout extends Error {}
  *     already has the `package.json` npm itself wrote there, leaves every sibling package
  *     alone.
  *   - with NO `package.json` in `<dir>` — which is exactly the global tree's shape, confirmed
- *     at `/Users/kktest/.local/share/mise/installs/node/25.2.1/lib`, where `node_modules` holds
+ *     at the `lib` folder of a node 25.2.1 install, where `node_modules` holds
  *     `@shopify`, `eas-cli` and `npm` and there is no `package.json` beside it — the same
  *     command PRUNES the siblings. A fixture with two packages came back with one.
  *
@@ -391,18 +405,6 @@ export function upgradeCommand(environment: Environment, latest: string): string
   return ['npm', 'install', ...npmLocation(environment), ...exact, `${PACKAGE}@${latest}`];
 }
 
-/**
- * `10` rather than `10.0`, because the sentence is read by a person, not parsed.
- *
- * The reference spells this out so that Node's default rendering of a whole number is what
- * both sides print, which is what keeps `TIMED_OUT` byte-identical instead of ruled. Here it
- * is the identity function on a number, and it exists so the pairing is visible from both
- * files rather than only from one.
- */
-export function seconds(timeout: number): string {
-  return String(timeout);
-}
-
 export interface UpdateOptions {
   /** The index request: handed the command `indexCommand` built and the timeout, answers the body. */
   readonly fetch?: (command: string[], timeout: number) => Promise<string> | string;
@@ -462,17 +464,12 @@ export function keptInstall(prefix: string = keptPrefix()): KeptInstall | null {
 }
 
 /**
- * The whole flag: ask the index, then hand its answer to `updateDecide` — or refuse, by name.
+ * The whole flag, by `updateWalk`, over npm.
  *
- * THE TWO SEAMS ARE `fetch` AND `installer`, and they are options with real defaults rather
- * than module bindings a test rewrites. A test that reached the registry would fail on a plane
- * and pass for the wrong reason off a cache; a test that ran a real installer would rewrite the
- * developer's own `node_modules` mid-suite. Both substitutes are handed in here, so every arm
- * is reachable offline and the npm command is CAPTURED, never run.
- *
- * THE INDEX IS ASKED BEFORE THE SHAPE IS JUDGED, and that order is the reference's and is
- * deliberate (`updateDecide`'s doc comment). This function owns the one `await` and the two
- * failure words of the question; everything after the answer is `updateDecide`'s (J97-5).
+ * `fetch`, `installer` AND `installedVersion` ARE OPTIONS WITH REAL DEFAULTS rather than module
+ * bindings a test rewrites. A test that reached the registry would fail on a plane and pass for the
+ * wrong reason off a cache; a test that ran a real installer would rewrite the developer's own
+ * `node_modules` mid-suite. So every arm is reachable offline and the npm command is CAPTURED.
  */
 export async function update(
   installed: string,
@@ -480,58 +477,33 @@ export async function update(
   options: UpdateOptions = {},
 ): Promise<string> {
   const ask = options.fetch ?? fetchIndex;
-  const installer = options.installer ?? runInstaller;
   const installedVersion = options.installedVersion ?? readInstalledVersion;
-  const timeout = options.timeout ?? DEFAULT_TIMEOUT_SECONDS;
   const environment = options.environment ?? installEnvironment();
-
-  let body: string;
-  try {
-    body = await ask(indexCommand(environment), timeout);
-  } catch (e) {
-    // ORDER IS LOAD-BEARING: `IndexTimeout` IS an `Error`, exactly as `TimeoutError` IS an
-    // `OSError` in the reference. Swap these two and every timeout reads as "could not be
-    // reached", which names the wrong problem and nobody notices.
-    if (e instanceof IndexTimeout) {
-      throw new UpdateRefused(fill(TIMED_OUT, { timeout: seconds(timeout) }));
-    }
-    if (e instanceof Error) throw new UpdateRefused(fill(UNREACHABLE, { reason: e.message }));
-    throw e;
-  }
-
-  const seams: DecideSeams = {
-    command: (latest) => upgradeCommand(environment, latest),
-    installer,
+  const host: UpdateHost = {
+    published: PUBLISHED,
+    versionPath: VERSION_PATH,
+    routes: ROUTES,
+    indexCommand: () => indexCommand(environment),
+    ask: async (command, timeout) => ask(command, timeout),
+    failure: (e) => (e instanceof Error ? { timedOut: e instanceof IndexTimeout, reason: e.message } : null),
+    upgradeCommand: (latest) => upgradeCommand(environment, latest),
+    installer: options.installer ?? runInstaller,
     installedVersion: () => installedVersion(environment),
+    recordPath: () => recordPath(),
   };
-  return updateDecide(installed, origin, body, seams);
+  return updateWalk(installed, origin, options.timeout ?? DEFAULT_TIMEOUT_SECONDS, host);
 }
 
 /**
- * `--update` on the CLI: ask the package index, act on the answer, print what happened, exit.
+ * `--update` on the CLI, by `runUpdateWalk`: `cli.ts` hands in the two real writers and exits with
+ * the answer. The writers are arguments so this arm is testable without a subprocess; both receive
+ * a string with LF on every platform.
  *
- * THE SENTENCES ARE NOT HERE. This function owns three things and nothing else: where the
- * shape comes from, which stream each outcome is written to, and the exit code.
+ * THE SHAPE IS `currentInstall()`'s ANSWER AND NOT A SECOND DETECTOR. `Undetermined` (a
+ * `git+https://…` origin) already names the operator's next step, so its message is quoted.
  *
- * STDOUT + EXIT 0 IS ONLY FOR AN ANSWER THAT IS ALREADY TRUE — up to date, the index behind,
- * or an update that actually ran. Everything else is `error: <sentence>` on stderr and exit 1,
- * including the install shapes this flag will not touch: an operator who typed `--update`
- * asked for an update, and a command that exits 0 having changed nothing is the J46-4 defect
- * by name. Exit 1 rather than 2 because argparse already owns 2 for a usage error.
- *
- * THE SHAPE IS `currentInstall()`'s ANSWER AND NOT A SECOND DETECTOR. J46-12 (`c9372ca`)
- * shipped it as a module-level function taking no arguments and touching no server state,
- * explicitly so this flag could ask it before a store or a transport exists.
- *
- * `Undetermined` — a `git+https://…` origin, which is neither an index nor a path on this
- * machine — is a refusal and not a fallback. Its own message already names the route, so it is
- * quoted rather than paraphrased.
- *
- * THE WRITERS ARE ARGUMENTS so this arm is testable without a subprocess and without rewriting
- * `process.stdout`. `cli.ts` hands in the real two. Both receive a UTF-8 string, which is LF
- * on every platform — the same reason the reference goes through `sys.stdout.buffer`, where
- * `print` would emit CRLF on Windows and a byte-comparing conformance runner would read that
- * as a divergence belonging to the writer rather than to the product.
+ * The tree of a shape that records no origin is the package's ROOT, walked up to from
+ * `packageDirectory`, which is `dist/`: build output a pull alone does not change (#177).
  */
 export async function runUpdate(
   out: (text: string) => void,
@@ -540,45 +512,24 @@ export async function runUpdate(
   packageDirectory: string,
   options: UpdateOptions = {},
 ): Promise<number> {
-  let shape: string;
-  let recorded: string | null;
-  try {
-    const install = (options.install ?? currentInstall)();
-    shape = install.shape;
-    recorded = install.source;
-  } catch (e) {
-    if (!(e instanceof Undetermined)) throw e;
-    err(`error: ${fill(SHAPE_UNKNOWN, { reason: e.message })}\n`);
-    return 1;
-  }
-  // `source` is `null` for the shapes that HAVE no recorded origin rather than for one whose
-  // path could not be read — `registry`, where the route is this flag itself, and `checkout`,
-  // whose tree IS the thing to update. The running package's ROOT is not a guess: it is the
-  // directory whose manifest this build reads its version from, and it is the tree the route
-  // says to `git pull`. `packageDirectory` itself is `dist/` — the build output the route says
-  // a pull alone does not change — which is why it is walked up from (#177).
-  let origin: Origin = { shape, source: recorded ?? packageRoot(packageDirectory) };
-  let current = installed;
-  let chosen = options;
-  // J51-5: an `npx` cache WITH a kept install updates the kept install — its version is the one
-  // compared and printed, and its prefix is where npm points — through exactly the registry
-  // route's lines. Decided HERE and not in `update()`, so `update()` stays a function of its
-  // arguments and never of whatever `~/.bantamkit/mcp` the machine running it happens to hold.
-  // No kept install: nothing below changes and the `ephemeral` refusal is today's.
-  if (shape === 'ephemeral') {
-    const kept = keptInstall();
-    if (kept !== null) {
-      origin = { shape: 'registry', source: kept.environment.root };
-      current = kept.version;
-      chosen = { ...options, environment: kept.environment };
-    }
-  }
-  try {
-    out(`${await update(current, origin, chosen)}\n`);
-  } catch (e) {
-    if (!(e instanceof UpdateRefused)) throw e;
-    err(`error: ${e.message}\n`);
-    return 1;
-  }
-  return 0;
+  let environment = options.environment;
+  return runUpdateWalk(out, err, installed, {
+    install: () => {
+      try {
+        return (options.install ?? currentInstall)();
+      } catch (e) {
+        if (e instanceof Undetermined) return e.message;
+        throw e;
+      }
+    },
+    packageRoot: () => packageRoot(packageDirectory),
+    kept: () => {
+      const kept = keptInstall();
+      if (kept === null) return null;
+      environment = kept.environment;
+      return { version: kept.version, source: kept.environment.root };
+    },
+    updateInstall: (version, origin) => update(version, origin, { ...options, environment }),
+    olderHooks: () => olderHooks(homedir()),
+  });
 }

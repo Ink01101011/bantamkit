@@ -126,7 +126,7 @@ def default_arm(arm: dict) -> dict:
 
 
 def main() -> int:
-    payload = json.loads(sys.stdin.read())
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     answers = {
         key: {arm["id"]: read_arm(arm, key) for arm in payload["arms"]}
         for key in payload["keys"]

@@ -7,7 +7,9 @@ Every home is a tmp dir; nothing reaches the real `~/.bantamkit`. Every fixture 
 
 from __future__ import annotations
 
+import errno
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -152,6 +154,28 @@ def test_a_failed_swap_leaves_the_live_version(tmp_path, monkeypatch):
     assert not (d / "references/history").exists()
     assert sf.state_bytes(sf.read_state(tmp_path)) == before
     assert sorted(p.name for p in d.parent.iterdir()) == ["sk-one"]
+
+
+def test_a_rollback_that_loses_the_skill_s_place_says_where_it_is(tmp_path, monkeypatch):
+    """#316 J105-PT112."""
+    d = v2(tmp_path)
+    set_stats(tmp_path, "sk-one", "1", {"successes": 4, "uses": 5})
+    set_stats(tmp_path, "sk-one", "2", {"successes": 1, "uses": 5})
+    real, calls = sf._rename, []
+
+    def rename(src, dst):
+        calls.append(src)
+        if len(calls) in (3, 4):
+            raise OSError(errno.EIO, "injected")
+        real(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sf, "_rename", rename)
+        [event] = si.judge_step(sf.read_state(tmp_path), tmp_path, NOW)
+    assert not d.exists()
+    said = r"could not roll back sk-one: EIO; sk-one is no longer at .*, its files are in .*: EIO"
+    assert re.fullmatch(said, event)
+    assert si.undo("sk-one", tmp_path).startswith("restored sk-one from its backup of ")
 
 
 def test_the_next_number_skips_a_rolled_back_one(tmp_path):

@@ -43,7 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
 from bantamkit import stdlib312
-from bantamkit._generated._ts2py_adapters import py_expanduser
+from bantamkit._generated._crabpot_adapters import py_expanduser
 from bantamkit.memory.component import (
     Memory,
     _layer_label,

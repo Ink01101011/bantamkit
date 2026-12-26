@@ -1,5 +1,5 @@
 /**
- * The MCP surface: the sixteen tools, the two resource templates, and the wire.
+ * The MCP surface: the 22 tools, the two resource templates, and the wire.
  *
  * WHY MOST OF THIS DRIVES A REAL PROCESS RATHER THAN CALLING A HANDLER. Everything this
  * unit adds lives in the gap between a handler's return value and the bytes on stdout —
@@ -223,6 +223,12 @@ test('the agent-only tools are absent from tools/list and unknown to tools/call'
     'shiftwork_plan',
     'memory_queries',
     'shiftwork_draft',
+    'workflow_draft',
+    'workflow_plan',
+    'workflow_next',
+    'workflow_complete',
+    'workflow_status',
+    'workflow_change',
   ]);
   const refused = byId(lines, 3).result;
   assert.equal(refused.isError, true);
@@ -265,7 +271,7 @@ test('the retired tools are exactly the ruled ones, none is served, and a call t
     { args: ['--store', freshStore()] },
   );
   const names = byId(lines, 2).result.tools.map((t) => t.name);
-  assert.equal(names.length, 16); // + memory_queries (#207 amendment 3), shiftwork_draft (#226)
+  assert.equal(names.length, 22); // the six workflow tools (J105-BA7) beside the sixteen
   for (const name of RETIRED_TOOLS) assert.ok(!names.includes(name), `${name} is still served`);
   for (const [id, name] of [[3, 'bantamkit_read'], [4, 'repo_map']]) {
     const refused = byId(lines, id).result;
@@ -641,17 +647,14 @@ test('bantamkit_read: a binary file is refused by naming what the reader saw', R
   );
 });
 
-test('bantamkit_read: a pdf is refused with the Node server\'s own sentence, which is a ruling', RETIRED, async () => {
-  // `docs/porting.md`: the Python server reads pdf; this one names the port that is missing.
-  // The sentence is compared to the reference's by `tools/conformance/suites/wire.mjs` as a
-  // `ruling:` case, which is required to keep DIFFERING.
+test('bantamkit_read: a pdf with no page is refused in the reader\'s words', RETIRED, async () => {
   const path = join(freshStore(), 'paper.pdf');
   const bytes = Buffer.from('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n%%EOF\n', 'latin1');
   writeFileSync(path, bytes);
   assert.equal(
     await readOne({ path }),
-    `error: cannot read paper.pdf: it is a PDF document (PDF-1.7), ${bytes.length} bytes on disk. pdf is not ` +
-      'readable by the Node server yet (the Python server reads it); see docs/porting.md',
+    `error: cannot read paper.pdf: it is a PDF document (PDF-1.7), ${bytes.length} bytes on disk. its structure ` +
+      'yielded no page at all: 1 objects were parsed and none of them is a page tree or a /Type/Page',
   );
 });
 
@@ -774,58 +777,19 @@ test('a str tool wraps to structuredContent.result; a dict tool does not', async
 
 // ============================================== raw argument bytes: 5.0 stays 5.0
 
-test('a float argument reaches the accounting log as 5.0, not 5', async () => {
-  const store = freshStore();
-  // THE SOURCE DOCUMENT IS THE TRACKED TEMPLATE, not the live job checkpoint.
-  //
-  // This line used to read `.shiftwork/job38-npx-public-install/checkpoint.json`, and that
-  // is a file `.gitignore` excludes — MEASURED: this test was the ONE failure on both
-  // Ubuntu cells of the first run this job ever had, `ENOENT ... /.shiftwork/...`, on all
-  // four cells. It passed on the laptop for the only reason it ever could: the orchestrator
-  // happened to be mid-job in that very checkout. Worse than unportable, it was
-  // non-deterministic in place — `plan.cursor` moves as the job advances, so the unit this
-  // test clocked out changed between two runs an hour apart, and nobody would have seen it.
-  //
-  // `tools/shiftwork/example-codefix-checkpoint.json` is tracked, is the template CLAUDE.md
-  // names, and is already the fixture `contract.test.mjs` validates the real schema against.
-  const checkpoint = join(scratch, 'cp-float.json');
-  writeFileSync(
-    checkpoint,
-    readFileSync(join(repoRoot, 'tools', 'shiftwork', 'example-codefix-checkpoint.json'), 'utf8'),
-  );
-  const doc = JSON.parse(readFileSync(checkpoint, 'utf8'));
-  const cursor = doc.plan.cursor;
-  const unit = doc.plan.units.find((u) => u.id === cursor);
+test('a float argument reaches its handler as 5.0, not 5', async () => {
   const raw = {
     jsonrpc: '2.0',
     id: 2,
     method: 'tools/call',
-    params: {
-      name: 'shiftwork_clock_out',
-      arguments: {
-        checkpoint,
-        unit_id: cursor,
-        status: 'done',
-        handoff_patch: { next_action: 'x' },
-        history_entry: { unit: cursor, outcome: 'done' },
-        // `duration_ms` because the line is a real accounting line since job50/F5; the two
-        // odd keys — `duration_min` with its float, `ratio` — stay because their pass-through
-        // is the point of the test.
-        accounting: { duration_min: 5.0, duration_ms: 1, tokens: 1000, ratio: 0.5 },
-      },
-    },
+    params: { name: 'validate_json', arguments: { output: '{"a": 1}', schema: { properties: { a: { const: 5 } } } } },
   };
-  assert.ok(unit, 'the real checkpoint must have a cursor unit to clock out');
   // `JSON.stringify` would emit `5`, so the wire bytes are written by hand.
-  const line = JSON.stringify(raw).replace('"duration_min":5,', '"duration_min":5.0,');
-  assert.ok(line.includes('"duration_min":5.0,'), 'the request must carry a float literal');
-  const { lines } = await session([INIT, INITIALIZED, { __raw: line, id: 2 }], { args: ['--store', store] });
-  const result = byId(lines, 2).result.structuredContent;
-  assert.equal(result.result, 'ok');
-  const log = readFileSync(`${checkpoint}.log.jsonl`, 'utf8').trim();
-  assert.ok(log.includes('"duration_min": 5.0'), `log lost the float: ${log}`);
-  assert.ok(log.includes('"ratio": 0.5'), log);
-  assert.ok(log.includes('"tokens": 1000'), log);
+  const line = JSON.stringify(raw).replace('"const":5}', '"const":5.0}');
+  assert.ok(line.includes('"const":5.0}'), 'the request must carry a float literal');
+  const { lines } = await session([INIT, INITIALIZED, { __raw: line, id: 2 }], { args: ['--store', freshStore()] });
+  const { feedback } = byId(lines, 2).result.structuredContent;
+  assert.match(feedback, /5\.0 was expected/);
 });
 
 // ==================================================== sorted(Path) over a NESTED tree
@@ -870,7 +834,7 @@ test('build_identity names its runtime and refuses to be compared across lineage
   const id = byId(lines, 2).result.structuredContent;
   assert.equal(id.runtime, 'node');
   assert.equal(id.server_name, 'bantamkit');
-  assert.equal(id.assets_files, 100); // +4: assets/langs/{core-fixed,core-latest,ja,th}.md (#292); +1: assets/tools/shiftwork_draft.json (#226); +2: assets/tools/memory_queries.json and assets/skills/memory-queries.md (#207 amendment 3); +2: assets/tools/work_plan.json and assets/tools/shiftwork_plan.json, the two work-plan manifests (workplan-dag W3); +1: assets/tools/token_ledger.json (job46 J46-18, AS-1(c)); +1: assets/pricing/default.json (job46 J46-17, AS-1(b))
+  assert.equal(id.assets_files, 106); // +6: the workflow_*.json manifests (J105-BA7)
   assert.match(id.assets_digest, /^sha256:[0-9a-f]{64}$/);
   assert.match(id.code_digest, /^sha256:[0-9a-f]{64}$/);
   assert.match(id.build_id, /^sha256:[0-9a-f]{64}$/);
@@ -971,7 +935,7 @@ test('a __pycache__ in the pack is not a different pack — the half a different
     assert.equal(compiled.assets_digest, clean.assets_digest);
     assert.equal(compiled.build_id, clean.build_id);
     // And the count is the pack as shipped, not the pack as the interpreter left it.
-    assert.equal(compiled.assets_files, 100); // +4: assets/langs/ (#292)
+    assert.equal(compiled.assets_files, 106); // +6: the workflow_*.json manifests (J105-BA7)
   } finally {
     if (previous === undefined) delete process.env.BANTAMKIT_ASSETS;
     else process.env.BANTAMKIT_ASSETS = previous;
@@ -1064,7 +1028,7 @@ test('--assets-root still answers, and it is the only thing that prints outside 
   const { lines, code } = await session([], { args: ['--assets-root'] });
   assert.equal(code, 0);
   assert.equal(lines[0], ASSETS);
-  assert.equal(lines[1], '100 files'); // +4: assets/langs/ (#292)
+  assert.equal(lines[1], '106 files'); // +4: assets/langs/ (#292)
 });
 
 // ================================================= the pydantic-shaped argument refusals
@@ -1303,7 +1267,7 @@ test('a healthy server reports Active, and the report is the six lines docs/stat
   assert.equal(rows[1].split(',')[0], `version ${declared}`);
   // AMENDED job73 A6 (#205 Task 6): 1 prompt -> 2, `skill_audit` joined `bantamkit_status`.
   // AMENDED job73 C12 (#206 Task 11): 2 prompts -> 3, `skill_propose`.
-  assert.equal(rows[2], 'serving 16 tools, 3 prompts, 2 resource templates');
+  assert.equal(rows[2], 'serving 22 tools, 3 prompts, 2 resource templates');
   // AMENDED job65/#142: line 4 names the store it counts, by path. WAS: no path, so a store the
   // walk bound ABOVE the project was invisible on the one surface that reports binding.
   assert.equal(rows[3], `memory: 1 fact in the project store, index ${INDEX_BYTES} of ${HEALTHY_BUDGET} bytes; bound to ${store}`);
@@ -1898,6 +1862,7 @@ test('a real install whose `file:` origin is gone says so — on the wire, in th
     join(project, 'node_modules', '@modelcontextprotocol'),
     'dir',
   );
+  symlinkSync(join(packageRoot, 'node_modules', 'ex-workflow'), join(project, 'node_modules', 'ex-workflow'), 'dir');
   writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'host', version: '1.0.0' }), 'utf8');
   writeFileSync(
     join(project, 'node_modules', '.package-lock.json'),

@@ -72,6 +72,7 @@ import {
   updateLine,
   updateStatus,
 } from '../dist/updatecheck.js';
+import { updateSignal } from '../dist/updatesignal.js';
 
 /** job66/#171: the command the `available` line names — THIS node and this build's cli.js, quoted. */
 const COMMAND = `"${process.execPath}" "${join(dirname(dirname(fileURLToPath(import.meta.url))), 'dist', 'cli.js')}" --update`;
@@ -773,12 +774,12 @@ test('the source writes nothing and reaches no network', () => {
 
   const imported = [...source.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
   // `node:url` since job66/#171: `updateCommand()` resolves this build's own `cli.js`. J97-2
-  // (#316 G9) moved the read, the parse, the trim, `fill` and `updateCommand` into
-  // `updateseams.ts` and the comparator into `versioncmp.ts` (each over `versionseams.ts`), so the
-  // file and URL imports are theirs now; the scan below covers all four files.
+  // (#316 G9) moved the read, the parse and `updateCommand` into
+  // `updateseams.ts` and the comparator into `versioncmp.ts` (over `versionseams.ts`, which also
+  // holds the trim), so the file and URL imports are theirs now; the scan below covers all four files.
   // J103-A3 (#316 U7): the depth limit and its prescan come from `jsondepth.ts`, which imports
   // nothing at all (asserted below).
-  assert.deepEqual(imported.sort(), ['./jsondepth.js', './updateseams.js', './versioncmp.js', 'node:os', 'node:path']);
+  assert.deepEqual(imported.sort(), ['./jsondepth.js', './updateseams.js', './versioncmp.js', './versionseams.js', 'node:os', 'node:path']);
   const depth = code(readFileSync(join(dirname(SRC), 'jsondepth.ts'), 'utf8'));
   assert.deepEqual([...depth.matchAll(/from '([^']+)'/g)].map((m) => m[1]), []);
   const seams = code(readFileSync(join(dirname(SRC), 'updateseams.ts'), 'utf8'));
@@ -831,4 +832,44 @@ test('the update command is this node and this build, absolute and quoted (job66
   assert.ok(isAbsolute(process.execPath));
   const status = decide('0.35.1', 'record', { checked_at: '2026-09-19T00:00:00Z', npm: { latest: '0.36.0' } }, 'npm', 'X');
   assert.ok(status.line.endsWith('— run `X`, then reconnect the host.'), status.line);
+});
+
+test('a stamp no writer makes is due and throws nothing', () => {
+  // The same rows as test_updatecheck.py, against the real clock: `updateSignal` takes none.
+  const home = mkdtempSync(join(tmpdir(), 'bk-signal-'));
+  mkdirSync(join(home, '.bantamkit'));
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  const second = at.replace(/\.\d{3}Z$/, 'Z');
+  const day = at.slice(0, 10);
+  const rows = [
+    [at, 'fresh'],
+    [second, 'fresh'],
+    [new Date(Date.now() - 48 * 3600_000).toISOString(), 'spawned'],
+    [second.replace('Z', '+0000'), 'spawned'],
+    [second.replace('Z', '+00:00'), 'spawned'],
+    [second.replace('T', ' ').replace('Z', ' UTC'), 'spawned'],
+    [new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), 'spawned'],
+    [second.toLowerCase(), 'spawned'],
+    [` ${second}`, 'spawned'],
+    [`${second}\n`, 'spawned'],
+    [`${day}T99:99:99Z`, 'spawned'],
+    ['2099-02-30T00:00:00Z', 'spawned'],
+    ['2099-02-28T24:00:00Z', 'spawned'],
+    ['', 'spawned'],
+    [Date.now(), 'spawned'],
+    [null, 'spawned'],
+  ];
+  const saved = process.env.BANTAMKIT_UPDATE_CHECK;
+  process.env.BANTAMKIT_UPDATE_CHECK = 'on';
+  try {
+    for (const [stamp, probe] of rows) {
+      writeFileSync(join(home, '.bantamkit', 'update-check.json'), JSON.stringify({ npm: { latest: '2.0.0', checked_at: stamp } }));
+      const platform = { install: () => null, probeKeys: ['npm'], probeCommand: () => ['probe'], startProbe: () => {} };
+      assert.equal(updateSignal(platform, home, () => {}).probe, probe, String(stamp));
+    }
+  } finally {
+    if (saved === undefined) delete process.env.BANTAMKIT_UPDATE_CHECK;
+    else process.env.BANTAMKIT_UPDATE_CHECK = saved;
+    rmSync(home, { recursive: true, force: true });
+  }
 });

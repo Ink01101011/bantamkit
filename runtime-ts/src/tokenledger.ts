@@ -31,7 +31,7 @@
  * total`), never as a comparison afterwards: a `number` past 2**53 is already rounded, so the
  * check would be reading a value this side had got wrong.
  */
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from './osfs.js';
 import { join } from 'node:path';
 
 import { BantamError } from './errors.js';
@@ -44,6 +44,7 @@ import {
   type TokenClass,
 } from './pricing.js';
 import { cmpCodepoint } from './pysem.js';
+import { readRegular } from './regularfile.js';
 
 /**
  * Every omission subject, in the order they are reported. Fixed here rather than derived from
@@ -196,7 +197,7 @@ function readUtf8Strict(path: string): string {
   // only, where `read_text(encoding="utf-8")` keeps it and `json.loads` refuses it; kept, the
   // line is `unparsed-line` on both sides, as a BOM on any later line already was.
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  return decoder.decode(readFileSync(path));
+  return decoder.decode(readRegular(path));
 }
 
 function usageOf(record: Record<string, unknown>): unknown {
@@ -253,9 +254,9 @@ export function read(
   const seenRequests = new Set<string>();
   let lines = 0;
 
-  const omit = (subject: string, site: string): void => {
+  const omit = (subject: string, relpath: string, line: number): void => {
     const seen = counts.get(subject) ?? 0;
-    if (seen === 0) sites.set(subject, site);
+    if (seen === 0) sites.set(subject, `${relpath}:${line}`);
     counts.set(subject, seen + 1);
   };
 
@@ -267,56 +268,56 @@ export function read(
       // The file exists and is a transcript by name; it is one line of nothing anyone can
       // read. Counted as ONE omission and not as N, because N is not knowable.
       lines += 1;
-      omit(OMIT_UNDECODABLE, `${relpath}:1`);
+      omit(OMIT_UNDECODABLE, relpath, 1);
       continue;
     }
-    const rows = text.split('\n');
-    for (const [index, line] of rows.entries()) {
+    let at = 0;
+    for (const line of text.split('\n')) {
+      at += 1;
       // Not a record. The last one is the file's trailing newline; counting it would put a
       // permanent off-by-one in `lines == requests + sum(counts)`.
       if (line === '') continue;
       lines += 1;
-      const site = `${relpath}:${index + 1}`;
       let record: unknown;
       try {
         record = decodeLine(line);
       } catch {
-        omit(OMIT_UNPARSED, site);
+        omit(OMIT_UNPARSED, relpath, at);
         continue;
       }
       if (!isPlainObject(record)) {
-        omit(OMIT_NOT_OBJECT, site);
+        omit(OMIT_NOT_OBJECT, relpath, at);
         continue;
       }
       const sessionId = record.sessionId;
       if (typeof sessionId !== 'string' || sessionId === '') {
-        omit(OMIT_NO_SESSION, site);
+        omit(OMIT_NO_SESSION, relpath, at);
         continue;
       }
       if (record.type !== 'assistant') {
-        omit(OMIT_NOT_ASSISTANT, site);
+        omit(OMIT_NOT_ASSISTANT, relpath, at);
         continue;
       }
       const usage = usageOf(record);
       if (usage === undefined || usage === null) {
-        omit(OMIT_NO_USAGE, site);
+        omit(OMIT_NO_USAGE, relpath, at);
         continue;
       }
-      if (!isPlainObject(usage) || !TOKEN_CLASSES.every((cls) => isCount(usage[cls]))) {
+      if (!isPlainObject(usage) || !isCount(usage.input_tokens) || !isCount(usage.cache_creation_input_tokens) || !isCount(usage.cache_read_input_tokens) || !isCount(usage.output_tokens)) {
         // A real `usage` also carries `service_tier`, `iterations` and friends. Those are the
         // host's and are ignored; what is required is that all FOUR classes this ledger
         // reports are present and are counts. A class silently defaulted to zero is a token
         // silently invented.
-        omit(OMIT_MALFORMED_USAGE, site);
+        omit(OMIT_MALFORMED_USAGE, relpath, at);
         continue;
       }
       const requestId = record.requestId;
       if (typeof requestId !== 'string' || requestId === '') {
-        omit(OMIT_NO_REQUEST_ID, site);
+        omit(OMIT_NO_REQUEST_ID, relpath, at);
         continue;
       }
       if (seenRequests.has(requestId)) {
-        omit(OMIT_DUPLICATE_REQUEST, site);
+        omit(OMIT_DUPLICATE_REQUEST, relpath, at);
         continue;
       }
       seenRequests.add(requestId);

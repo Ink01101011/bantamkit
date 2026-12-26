@@ -1,3 +1,10 @@
+import enum
+import importlib
+import sys
+from collections import deque
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from conftest import FakeClient, assistant, call
 
@@ -8,8 +15,11 @@ from bantamkit.agent import (
     ToolDef,
     coerce_arguments,
     response_format_for,
+    select_declared_arguments,
 )
+from bantamkit.budget import TokenBudget
 from bantamkit.client import BantamError, Message, Tool, Usage
+from bantamkit.evalrun import TrackingClient
 
 # `truncate` was never agent.py's symbol -- it was reachable through agent.py only
 # because agent.py imported it. C-6 changed that import to `truncate_counted`, so this
@@ -903,3 +913,90 @@ def test_no_dispatch_observation_can_carry_a_python_exception_for_a_declared_arg
             assert argument in observation, argument
     # and a well-typed call on the same tool still reaches the handler
     assert _observe(typed_tool(read), {"document": "inventory.xlsx"}) == "the page"
+
+
+# J105-PT113: what a caller hands the loop is read as 0.40.1 read it.
+
+
+class _OwnUsage:
+    prompt_tokens, completion_tokens, finish_reason, prompt_tokens_verdict = 3, 4, "stop", None
+    total = 7
+
+
+class _OwnClient:
+    def chat(self, messages, tools=None):
+        return SimpleNamespace(message=Message("assistant", "done"), usage=_OwnUsage())
+
+
+def test_a_clients_own_usage_object_is_read_by_attribute():
+    want = Usage(3, 4, "stop")
+    assert Agent(_OwnClient()).run("q").usage == want
+    assert Agent(_OwnClient()).use(TokenBudget(5)).run("q").usage == want
+    tracking = TrackingClient(_OwnClient())
+    Agent(tracking).run("q")
+    assert tracking.usage == want
+    assert Usage(1, 1) + _OwnUsage() == Usage(4, 5, "stop")
+
+
+@pytest.mark.parametrize("hold", [tuple, deque, lambda tools: {"a": tools[0]}.values()])
+def test_the_tools_may_be_any_iterable(hold):
+    client = FakeClient([assistant(tool_calls=[call("nope", {})]), assistant(content="done")])
+    agent = Agent(client)
+    agent.tools = hold([lookup_tool(str)])
+    result = agent.run("q")
+    assert [tool.name for tool in client.calls[0]["tools"]] == ["lookup"]
+    assert result.messages[-2].content.endswith("available tools: ['lookup']")
+
+
+_Colour = enum.Enum("_Colour", {"RED": "red"}, type=str)
+
+
+class _Priced(int):
+    def __format__(self, spec):
+        return "12.00"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, 1e16, {"a": 1.0}, Path("a/b"), _Colour.RED, ("x",), b"x", 2**70, _Priced(12), "plain"],
+)
+def test_add_system_joins_what_an_f_string_writes(value):
+    agent = Agent(FakeClient([]), system=value)
+    agent.add_system(value)
+    assert agent.system == f"{value}\n\n{value}"
+
+
+def test_the_helpers_take_their_documented_keywords():
+    parameters = {"properties": {"a": {"type": "integer"}}}
+    assert coerce_arguments(arguments={"a": "1"}, parameters=parameters) == {"a": 1}
+    given = {"a": 1, "b": 2}
+    assert select_declared_arguments(arguments=given, parameters=parameters) == {"a": 1}
+
+
+@pytest.mark.parametrize("module", ["agent", "client", "critique", "profile", "structured"])
+def test_the_modules_that_raise_it_export_bantam_error(module):
+    assert importlib.import_module(f"bantamkit.{module}").BantamError is BantamError
+
+
+def test_a_turn_costs_no_more_calls_with_more_tools():
+    def calls_of(count):
+        tools = [lookup_tool(str) for _ in range(count)]
+        for at, held in enumerate(tools):
+            held.tool = Tool(f"t{at}", "d", held.tool.parameters)
+        last = [assistant(tool_calls=[call(f"t{count - 1}", {"item": "x"})])]
+        agent = Agent(FakeClient([*last, assistant(content="done")]), tools=tools)
+        seen = 0
+
+        def count_calls(frame, event, arg):
+            nonlocal seen
+            seen += event in ("call", "c_call")
+
+        sys.setprofile(count_calls)
+        try:
+            agent.run("q")
+        finally:
+            sys.setprofile(None)
+        return seen
+
+    calls_of(1)
+    assert calls_of(100) == calls_of(10)

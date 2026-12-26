@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import errno
 import os
+import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +19,8 @@ import pytest
 from bantamkit import skillfile as sf
 from bantamkit import skillinstall as si
 from bantamkit import skillpromote as sp
+from bantamkit._generated import skillleft
+from bantamkit._generated import skillpromote as generated
 from bantamkit.memory.skills import SkillStore
 
 NOW = "2026-10-27T12:00:00.000Z"
@@ -131,6 +136,24 @@ def test_two_uses_wait_three_promote_as_a_symlink_to_the_source(home, auto_on):
     assert "promoted" not in state["skills"]["skill-b"]
 
 
+def test_a_project_skill_with_another_text_than_was_installed_waits_for_a_person(home, auto_on):
+    top = home.parent / "repo"
+    (top / ".git").mkdir(parents=True)
+    install(home, "skill-a", "project", str(top))
+    other = install(home, "skill-b", "project", str(top))
+    mine = install(home, "skill-c")
+    for src in (other, mine):
+        text = draft("skill-x").replace("Do it", "Do that")
+        (Path(src) / "SKILL.md").write_text(text, encoding="utf-8")
+    uses = {"skill-a": 3, "skill-b": 3, "skill-c": 3}
+    assert sp.promote_step(sf.read_state(home), uses, home, str(top), NOW, 8192) == [
+        "promoted skill skill-a",
+        "promoted skill skill-c",
+    ]
+    assert not os.path.lexists(top / ".claude" / "skills" / "skill-b")
+    assert sp.promote("skill-b", home, str(top), NOW, 8192).reason == "promoted skill skill-b"
+
+
 def test_the_budget_refuses_one_byte_over_and_passes_exactly_at_it(home):
     install(home, "skill-a")
     n = desc_bytes("skill-a")
@@ -151,6 +174,54 @@ def test_a_second_promotion_counts_the_first_link(home):
     assert sp.promote("skill-a", home, None, NOW, a).ok
     assert not sp.promote("skill-b", home, None, NOW, a + b - 1).ok
     assert sp.promote("skill-b", home, None, NOW, a + b).ok
+
+
+def test_a_promotion_writes_nothing_through_a_skills_folder_that_leads_out(home):
+    top, out = home.parent / "proj", home.parent / "out"
+    (top / ".claude").mkdir(parents=True)
+    out.mkdir()
+    (top / ".claude" / "skills").symlink_to(out, target_is_directory=True)
+    install(home, "skill-a", level="project", top=top)
+    got = sp.promote("skill-a", home, top, NOW, 8192)
+    assert not got.ok
+    assert "skills leads out of its project, to " in got.reason
+    assert got.reason.endswith("so nothing was written; replace the link with a folder")
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right there")
+def test_nothing_is_removed_through_a_skills_folder_that_leads_out(home):
+    top, out = home.parent / "proj", home.parent / "out"
+    top.mkdir()
+    source = install(home, "skill-a", level="project", top=top)
+    assert sp.promote("skill-a", home, top, NOW, 8192).ok
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    skills = top / ".claude" / "skills"
+    (skills / f"skill-a.tmp-{ended.pid}-1").mkdir()
+    note = home / ".bantamkit" / "skill-writes" / f"skill-a.{ended.pid}"
+    note.parent.mkdir(exist_ok=True)
+    note.write_text(f"{socket.gethostname()}\n{skills / 'skill-a'}", encoding="utf-8")
+    # the folder is moved out of the project and linked from it
+    (top / ".claude").rename(out)
+    (top / ".claude").symlink_to(out, target_is_directory=True)
+    there = sorted(p.name for p in (out / "skills").iterdir())
+    assert len(there) == 2
+    with pytest.raises(sf.SkillFileError, match="skills leads out of its project, to "):
+        sp.demote("skill-a", home)
+    assert sf.read_state(home)["skills"]["skill-a"]["promoted"]
+    skillleft.sweep_left(str(home), "skill-a")
+    source.rename(source.parent / "gone")
+    generated.drop_dangling(str(source))
+    assert sorted(p.name for p in (out / "skills").iterdir()) == there
+    assert note.exists()
+    # the folder is back in the project: all of it goes
+    (top / ".claude").unlink()
+    out.rename(top / ".claude")
+    skillleft.sweep_left(str(home), "skill-a")
+    generated.drop_dangling(str(source))
+    assert list(skills.iterdir()) == []
+    assert not note.exists()
 
 
 def test_a_foreign_skill_is_never_replaced(home):
@@ -370,24 +441,31 @@ def test_a_removed_copy_is_not_brought_back(home):
     assert not os.path.lexists(copy)
 
 
-def test_a_failed_swap_keeps_the_old_copy_and_the_next_write_refreshes(home, monkeypatch):
+def test_a_failed_swap_keeps_the_old_copy_and_the_next_write_refreshes(home):
     src = promoted_by_copy(home, "skill-a")
     copy = copy_of(home, "skill-a")
     old = snapshot(copy)
     before = recorded(home, "skill-a")
 
-    def refuse(target, files):
+    seen = []
+
+    def refuse(target, files, extra="default"):
+        seen.append((target, sorted(files), extra))
         raise PermissionError(errno.EACCES, "denied")
 
-    monkeypatch.setattr(sp, "rewrite_dir_atomic", refuse)
-    said = si.new_version("skill-a", draft2("skill-a"), home, NOW, "auto")
-    assert said == (
-        f"updated skill skill-a to v2; could not refresh the promoted copy at {copy}: EACCES"
+    path = src / "SKILL.md"
+    text = path.read_bytes()
+    path.write_bytes(text + b"more\n")  # a source the copy has not followed
+    assert sp.refresh_copy("skill-a", home, rewrite_dir_atomic=refuse) == (
+        f"could not refresh the promoted copy at {copy}: EACCES"
     )
+    # A `Path` and bytes, as `skillfile.rewrite_dir_atomic` takes; the generated call passes two
+    # arguments, so a defaulted extra parameter keeps JavaScript's arity (undefined).
+    assert seen[0][0] == copy and "SKILL.md" in seen[0][1]
+    assert seen[0][2] == "default"
     assert snapshot(copy) == old
     assert recorded(home, "skill-a") == before
-    monkeypatch.undo()
-    si.undo("skill-a", home)  # the source goes back to v1, and the copy still matches its record
+    path.write_bytes(text)
     si.new_version("skill-a", draft2("skill-a"), home, NOW, "auto")
     assert snapshot(copy) == snapshot(src)
 

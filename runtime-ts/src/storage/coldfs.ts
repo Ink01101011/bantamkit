@@ -3,7 +3,7 @@
  * files a query opens (`test/storage-coldindex.test.mjs`).
  *
  * Moved out of `coldindex.ts` unchanged (#316 G4, J90-3) so that module can be compiled by
- * `tools/ts2py` while this one stays an ADAPTER: the Python counterpart is the same object over
+ * `crabpot` while this one stays an ADAPTER: the Python counterpart is the same object over
  * the builtin `open(path, encoding="utf-8")` the reference's `_read_json` called, which is what
  * `pyReadText` ports (strict UTF-8, universal newlines), so the Python test's `builtins.open` spy
  * still sees every read. Strict UTF-8: a segment holding a byte that is not UTF-8 is refused

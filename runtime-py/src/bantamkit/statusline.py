@@ -54,7 +54,7 @@ log is a file on disk that anything can append to.
 
 THE CROSS-RUNTIME CONTRACT IS `docs/statusline.md`. Since #316 G7 (J95-2) this module is a
 shim: the line is computed by `bantamkit/_generated/statusline.py`, compiled from
-`runtime-ts/src/statusline.ts` by `tools/ts2py`, so a change to the rendering is a change to the
+`runtime-ts/src/statusline.ts` by crabpot, so a change to the rendering is a change to the
 TypeScript and a regeneration (`docs/porting.md`, *Generated modules*). The shim keeps the Python
 names: `Reading` a frozen dataclass, `parse` a list of tuples, `read_tail` bytes of a `Path`.
 `tools/conformance/suites/statusline.mjs` still compares the two runtimes as processes.
@@ -63,10 +63,40 @@ names: `Reading` a frozen dataclass, `parse` a list of tuples, `read_tail` bytes
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from crabpot_runtime import _JS_UNDEFINED
 
 from bantamkit._generated import statusline as _g
+
+__all__ = [
+    "ABSENT",
+    "ACTIVE",
+    "ADVERSE",
+    "DEGRADED",
+    "ELLIPSIS",
+    "EMPTY",
+    "OFF",
+    "OUTCOMES",
+    "Reading",
+    "SEP",
+    "SURPRISE",
+    "TAIL_BYTES",
+    "UNKNOWN",
+    "UNREADABLE",
+    "WIDTH",
+    "WINDOW",
+    "columns",
+    "parse",
+    "probe",
+    "read_tail",
+    "render",
+    "status_line",
+    "summarise",
+]
 
 #: How many of the log's most recent records the line describes (`statusline.ts`, `WINDOW`).
 WINDOW: int = _g.WINDOW
@@ -192,7 +222,12 @@ def render(reading: Reading) -> str:
     )
 
 
-def status_line(env: dict[str, str], store: str | None = None, start: str | None = None) -> str:
+def status_line(
+    env: dict[str, str],
+    store: str | None = None,
+    start: str | None = None,
+    look: Callable[..., Any] | None = None,
+) -> str:
     """The total entry point: a string for every input, including inputs that are wrong.
 
     The generated `statusLine` catches what a JS `catch` catches in the generated code (a JS
@@ -201,8 +236,11 @@ def status_line(env: dict[str, str], store: str | None = None, start: str | None
     the hand-written module's `except Exception` did. This runs on somebody's redraw path with
     no operator watching; the failure it must not have is a traceback where a status bar
     should be.
+
+    `look` replaces the generated `probe` (a test's one that throws).
     """
     try:
-        return str(_g.status_line(env, store, start))
+        seam = _JS_UNDEFINED if look is None else look
+        return str(_g.status_line(env, store, start, seam))
     except Exception:  # noqa: BLE001 - see the docstring
         return f"{UNKNOWN}{SEP}{SURPRISE}"

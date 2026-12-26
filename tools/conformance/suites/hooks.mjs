@@ -61,6 +61,7 @@
  * hold this (`runtime-py/tests/test_hostinstall_hooks.py`, `runtime-ts/test/hostinstall-hooks.test.mjs`)
  * are the in-process half and stay; this block is the process half.
  */
+import { eitherForm } from '../lib/recorded.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -88,6 +89,7 @@ const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(here));
 /** The same process runner `cli` uses: argv, env, cwd, stdin in; the two streams and the exit out. */
 const CLI_REF = join(here, 'ref', 'cli_ref.py');
+const UPDATE_SIGNAL_REF = join(here, 'ref', 'updatesignal_ref.py');
 const CLI = join(repoRoot, 'runtime-ts', 'dist', 'cli.js');
 /** ONE pty, allocated by a neutral third party and handed to whichever side is measured. */
 const TTY_REF = join(here, 'ref', 'cli_tty_ref.py');
@@ -169,6 +171,33 @@ function runPy(ctx, { argv, cwd, home, env = {}, stdin = '' }) {
   return { stdout: unb64(answer.stdout), stderr: unb64(answer.stderr), exit: answer.exit };
 }
 
+/** Node's half of `ref/updatesignal_ref.py`: the policy over a made-up platform; nothing is spawned. */
+async function updateSignalRows(ctx, rows) {
+  const { updateSignal } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'updatesignal.js')).href);
+  const saved = process.env.BANTAMKIT_UPDATE_CHECK;
+  try {
+    return rows.map((row) => {
+      if (row.switch === null) delete process.env.BANTAMKIT_UPDATE_CHECK;
+      else process.env.BANTAMKIT_UPDATE_CHECK = row.switch;
+      let started = 0;
+      const warned = [];
+      const platform = {
+        install: () => row.install,
+        probeKeys: row.probeKeys,
+        probeCommand: () => (row.outcome === 'absent' ? null : ['probe']),
+        startProbe: () => {
+          if (row.outcome === 'throws') throw new Error('no such program');
+          started += 1;
+        },
+      };
+      return { ...updateSignal(platform, row.home, (text) => warned.push(text)), started, warned };
+    });
+  } finally {
+    if (saved === undefined) delete process.env.BANTAMKIT_UPDATE_CHECK;
+    else process.env.BANTAMKIT_UPDATE_CHECK = saved;
+  }
+}
+
 const HOOK_LOG = (home) => join(home, '.bantamkit', 'hooks', 'hook-log.jsonl');
 
 /**
@@ -206,11 +235,11 @@ function bed(root) {
     root,
     snapshot() {
       rmSync(pristine, { recursive: true, force: true });
-      cpSync(root, pristine, { recursive: true });
+      cpSync(root, pristine, { recursive: true, preserveTimestamps: true });
     },
     restore() {
       rmSync(root, { recursive: true, force: true });
-      cpSync(pristine, root, { recursive: true });
+      cpSync(pristine, root, { recursive: true, preserveTimestamps: true });
     },
   };
 }
@@ -326,6 +355,7 @@ function factsDiff(before, after) {
 // ------------------------------------------------------------------------------------ run
 
 export async function run(ctx) {
+  const hookSettings = join('<HOME>', '.claude', 'settings.json');
   const cases = [];
   const notes = [];
   // #316 G7 prep (J95-1): raw-stdin hook processes over user-shaped git beds, pinned per side
@@ -337,6 +367,9 @@ export async function run(ctx) {
   const root = join(ctx.scratch, 'hooks');
   mkdirSync(root, { recursive: true });
 
+  /** The server registered in the user's own scope with `--index-budget`. */
+  const userBudget = (h, budget) =>
+    writeFile(join(h, '.claude.json'), `${JSON.stringify({ mcpServers: { bantamkit: { command: 'node', args: ['--index-budget', budget] } } })}\n`);
   const home = (id, side) => {
     const h = join(root, 'homes', `${id}-${side}`);
     mkdirSync(h, { recursive: true });
@@ -594,6 +627,52 @@ export async function run(ctx) {
       });
     const quiet = (runs) => runs.every((r) => r.exit === 0 && r.stdout.length === 0);
 
+    // ------------------------------------------------------------------ project-budget
+    // `--index-budget` of a project's own `.mcp.json`: for the store in that project and from 1000
+    // on; for a store above it, or the profile store, it is not a number the hook uses.
+    for (const [where, want] of [['own', { budget: 1000, budgetSource: 'configured', budgetScope: 'project' }], ['profile', { budget: 24000, budgetSource: 'default', budgetScope: null }]]) {
+      const pb = `project-budget-${where}`;
+      const probe = (side) => {
+        const h = home(pb, side);
+        const dir = join(h, 'work');
+        writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { bantamkit: { command: 'node', args: ['--index-budget', '100'] } } }));
+        const held = join(where === 'own' ? dir : h, '.bantamkit', 'memory');
+        seedStore(ctx, held, [{ type: 'project', name: 'one', description: 'x'.repeat(300) }]);
+        const r = runHook(ctx, side, { payload: { hook_event_name: 'PostToolUse', tool_name: 'mcp__bantamkit__memory_save', cwd: dir, session_id: pb }, cwd: dir, home: h });
+        const { action, budget, budgetSource, budgetScope } = r.records.filter((x) => x['event'] === 'PostToolUse').slice(-1)[0];
+        return { action, budget, budgetSource, budgetScope, stdout: dec(r.stdout), facts: readdirSync(join(held, 'facts')) };
+      };
+      cases.push(
+        ...literalCases(probe('py'), probe('node'), `${pb}: a project's --index-budget 100 — the budget the hook uses, and nothing archived`, {
+          action: 'saved', ...want, stdout: '', facts: ['one.md'],
+        }),
+      );
+    }
+
+    {
+      // The hook's compaction of a project store whose `archive` leads out of it writes nothing, and says so.
+      const pb = 'project-archive-out';
+      const probe = (side) => {
+        const h = home(pb, side);
+        const dir = join(h, 'work');
+        const held = join(dir, '.bantamkit', 'memory');
+        writeFile(join(h, 'out', 'one.md'), 'theirs');
+        seedStore(ctx, held, ['one', 'two', 'three', 'four'].map((name) => ({ type: 'project', name, description: name.repeat(100).slice(0, 290) })));
+        rmSync(join(held, 'archive'), { recursive: true });
+        symlinkSync(join(h, 'out'), join(held, 'archive'), 'junction');
+        writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { bantamkit: { command: 'node', args: ['--index-budget', '1100'] } } }));
+        const r = runHook(ctx, side, { payload: { hook_event_name: 'PostToolUse', tool_name: 'mcp__bantamkit__memory_save', cwd: dir, session_id: pb }, cwd: dir, home: h });
+        const said = JSON.parse(dec(r.stdout)).hookSpecificOutput.additionalContext;
+        return {
+          said: /^\[bantamkit\] memory index was \d+\/1100 B; it could not be compacted\. .*memory store is read only: /.test(said),
+          out: readdirSync(join(h, 'out')),
+          text: readFileSync(join(h, 'out', 'one.md'), 'utf8'),
+          facts: readdirSync(join(held, 'facts')).length,
+        };
+      };
+      cases.push(...literalCases(probe('py'), probe('node'), `${pb}: nothing is written and the session is told`, { said: true, out: ['one.md'], text: 'theirs', facts: 4 }));
+    }
+
     // ------------------------------------------------------------------ native-mirror
     const id = 'native-mirror';
     const broot = join(root, id);
@@ -607,16 +686,10 @@ export async function run(ctx) {
       'description: "a lesson — with an em dash, café 中文, AP1827-41958 สภากาชาดไทย … — fix done"\n' +
       'metadata:\n  node_type: memory\n  type: feedback\nlinks:\n- first-link\n- Second_Link\n- ../bad\n---\n\n' +
       body;
-    const build = (budget) => {
+    const build = () => {
       rmSync(broot, { recursive: true, force: true });
       mkdirSync(cwd, { recursive: true });
       seedStore(ctx, store, [{ type: 'project', name: 'seed', description: 'a seed fact so the store exists' }]);
-      if (budget) {
-        writeFile(
-          join(cwd, '.mcp.json'),
-          JSON.stringify({ mcpServers: { bantamkit: { command: 'bantamkit-mcp', args: ['--index-budget', budget] } } }),
-        );
-      }
       writeFile(join(nativeDir, 'MEMORY.md'), '# Memory index\n');
       writeFile(transcript, '');
       writeFile(join(nativeDir, 'lesson.md'), lesson('The lesson.\n\n**Why:** because [[other]] said so.\n'));
@@ -676,8 +749,9 @@ export async function run(ctx) {
       };
     };
     const refused = (side) => {
-      build('64');
+      build();
       const h = home(`${id}-refused`, side);
+      userBudget(h, '64');
       const before = treeOf(join(store, 'facts'));
       const r = post(side, h, cwd, transcript, `${id}-refused`)('Write', join(nativeDir, 'lesson.md'));
       const ledgerPath = join(h, '.bantamkit', 'hooks', `ledger-${id}-refused.json`);
@@ -1050,7 +1124,7 @@ export async function run(ctx) {
       ruling:
         'RULED DIFFERENT, and carried in `docs/porting.md`. `--install-hooks` writes a command ' +
         'a HOST will launch, so it must name the interpreter and the entry point of the ' +
-        'install the host should run: `<absolute python> -m bantamkit.mcpserver --hook` on the ' +
+        'install the host should run: `<absolute python> -E -P -m bantamkit.mcpserver --hook` on the ' +
         'reference, `<absolute node> <absolute dist/cli.js> --hook` on the port. This is the ' +
         "same genuinely-different-object as `--install`'s recorded command, one surface " +
         'further out — a pure-npm install has no Python in it, and CPython installs no ' +
@@ -1059,13 +1133,17 @@ export async function run(ctx) {
     });
     // PER SIDE, against this file. A port that went back to `npx -y bantamkit-mcp` would still
     // differ from the reference and leave the ruling above green.
+    // shlex quotes the backslash in every Windows path, including paths without spaces.
+    const quoted = (marker, path) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(path) ? marker : "'" + marker + "'");
+    // Outside a virtual environment one of the two begins with the other (`python`, `python3.12`).
+    const [longer, shorter] = [String(ctx.python), pythonResolved(ctx)].sort((a, b) => b.length - a.length);
     const maskCommand = (s, h) =>
-      s
+      eitherForm(s)
         .split(realNode())
         .join('<NODE>')
-        .split(String(ctx.python))
+        .split(longer)
         .join('<PYTHON>')
-        .split(pythonResolved(ctx))
+        .split(shorter)
         .join('<PYTHON>')
         .split(CLI)
         .join('<CLI>')
@@ -1074,7 +1152,10 @@ export async function run(ctx) {
     cases.push({
       name: 'install-hooks: PINNED PER SIDE: each runtime names its own interpreter and entry point',
       kind: 'json',
-      expected: { python: '<PYTHON> -m bantamkit.mcpserver --hook', node: '<NODE> <CLI> --hook' },
+      expected: {
+        python: quoted('<PYTHON>', pythonResolved(ctx)) + ' -P -m bantamkit.mcpserver --hook',
+        node: quoted('<NODE>', realNode()) + ' ' + quoted('<CLI>', CLI) + ' --hook',
+      },
       actual: {
         python: maskCommand(pyCommands[0], homes.py),
         node: maskCommand(ndCommands[0], homes.node),
@@ -1094,7 +1175,11 @@ export async function run(ctx) {
     // EVERYTHING THE RULING DOES NOT LICENSE: the whole document, byte for byte, with the one
     // ruled string replaced by the same marker on both sides. Matchers, event names, ordering,
     // timeouts and the JSON formatting are all compared here.
-    const maskedDoc = (h) => readFileSync(settings(h), 'utf8').split(commandsOf(docOf(h))[0]).join('<COMMAND>');
+    const maskedDoc = (h) => {
+      // Backslashes in a Windows command are doubled in the settings file.
+      const command = JSON.stringify(commandsOf(docOf(h))[0]).slice(1, -1);
+      return readFileSync(settings(h), 'utf8').split(command).join('<COMMAND>');
+    };
     cases.push({
       name: 'install-hooks: the written settings.json, byte for byte, with the ruled command masked',
       kind: 'bytes',
@@ -1104,7 +1189,7 @@ export async function run(ctx) {
     const maskStream = (buf, h, commands) => {
       let text = dec(buf);
       for (const c of commands) text = text.split(c).join('<COMMAND>');
-      return text.split(h).join('<HOME>');
+      return eitherForm(text).split(h).join('<HOME>');
     };
     cases.push({
       name: 'install-hooks: stdout, with the ruled command masked',
@@ -1205,7 +1290,7 @@ export async function run(ctx) {
         {
           strippedFirst: 7,
           exit: 0,
-          stdout: 'bantamkit hooks are already installed in <HOME>/.claude/settings.json and match\n',
+          stdout: `bantamkit hooks are already installed in ${hookSettings} and match\n`,
           fileUnchanged: true,
         },
       ),
@@ -1468,7 +1553,7 @@ export async function run(ctx) {
           'remove-hooks-noop: exit 0 with NO terminal and NO --yes, against a literal',
           {
             exit: 0,
-            stdout: 'no bantamkit hooks are installed in <HOME>/.claude/settings.json\n',
+            stdout: `no bantamkit hooks are installed in ${hookSettings}\n`,
             stderr: '',
             settingsByteIdentical: true,
             backupsAdded: 0,
@@ -1531,7 +1616,7 @@ export async function run(ctx) {
           "remove-hooks-shared-block: the user's hook survived in its block and only ours left, against a literal",
           {
             exit: 0,
-            planFirstLine: 'bantamkit would remove 7 hook entries from <HOME>/.claude/settings.json',
+            planFirstLine: `bantamkit would remove 7 hook entries from ${hookSettings}`,
             userHookSurvives: true,
             markersLeft: 0,
             sessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [USER_HOOK] }],
@@ -1651,7 +1736,7 @@ export async function run(ctx) {
                 Notification: [FOREIGN_MATCHER],
               },
             },
-            reportedRemoval: 'removed bantamkit hooks from <HOME>/.claude/settings.json',
+            reportedRemoval: `removed bantamkit hooks from ${hookSettings}`,
           },
         ),
       );
@@ -1755,8 +1840,8 @@ export async function run(ctx) {
     // product's name — the `21` in the defect report, reproduced inside the harness.
     //
     // ONLY THE PORT CAN REACH IT, and that asymmetry is the measurement, not a gap. The
-    // reference's `this_command()` returns either a `bantamkit-mcp*` console script or
-    // `<python> -m bantamkit.mcpserver`, so the reference's own command names the product
+    // reference's `this_command()` returns `<python> -E -P -m bantamkit.mcpserver` or, without
+    // an install, a `bantamkit-mcp*` console script or the same without `-E`, so the reference's own command names the product
     // WHATEVER path it was installed at, and the reference could always recognise its own
     // entries. The port's returns `process.execPath` plus `<dir>/cli.js`, whose only occurrence
     // of the word is whatever the install path happens to carry. So the port is driven from a
@@ -2037,7 +2122,7 @@ export async function run(ctx) {
           `hook-marker-presence: value ${tag} — removed, and no marker left in the file, against a literal`,
           {
             exit: 0,
-            reportedRemoval: 'removed bantamkit hooks from <HOME>/.claude/settings.json',
+            reportedRemoval: `removed bantamkit hooks from ${hookSettings}`,
             markedHooksLeft: 0,
             doc: { model: 'opus', hooks: { PreToolUse: [FOREIGN], Notification: [FOREIGN] } },
           },
@@ -2142,8 +2227,13 @@ export async function run(ctx) {
     const b = bed(join(root, id));
     const cwd = emojiDir;
     // The budget comes from the registration the session launched, so it is configured here
-    // rather than guessed: 300 B budget -> compact at 270, target 240, reserve 60.
-    writeFile(join(cwd, '.mcp.json'), `${JSON.stringify({ mcpServers: { bantamkit: { command: 'node', args: ['--index-budget', '300'] } } })}\n`);
+    // rather than guessed: 300 B budget -> compact at 270, target 240, reserve 60. The user's own
+    // scope: the least budget a project's `.mcp.json` sets is 1000.
+    const small = (side) => {
+      const h = home(id, side);
+      userBudget(h, '300');
+      return h;
+    };
     seedStore(
       ctx,
       join(cwd, '.bantamkit', 'memory'),
@@ -2173,9 +2263,9 @@ export async function run(ctx) {
       cwd,
       session_id: id,
     };
-    const py = runHook(ctx, 'py', { payload, cwd, home: home(id, 'py') });
+    const py = runHook(ctx, 'py', { payload, cwd, home: small('py') });
     b.restore();
-    const nd = runHook(ctx, 'node', { payload, cwd, home: home(id, 'node') });
+    const nd = runHook(ctx, 'node', { payload, cwd, home: small('node') });
 
     const ctxOf = (r) => JSON.parse(dec(r.stdout))['hookSpecificOutput']['additionalContext'];
     const recOf = (r) => r.records.filter((x) => x['action'] === 'auto-compact').slice(-1)[0];
@@ -2371,17 +2461,12 @@ export async function run(ctx) {
     );
   }
 
-  // ========================================= the stale-install line: the row nothing compared
+  // ========================================= the stale-install line (J62-10, #316 PT28)
   //
-  // ADDED BY J62-10 (review). `docs/porting.md`'s stale-install row said in its own words that
-  // it was "held by a sentence, not by a rerunnable gate", and named its owner as "whichever
-  // unit next touches `hooks.mjs`". This unit is that unit.
-  //
-  // THE COMPANION SHAPE IS NOT `nativeError`'s, and the difference matters. There, BOTH sides
-  // refuse, so the refusal bit is the SAME on both and a differential over it is the
-  // companion. Here exactly ONE side emits, so a differential over the bit could only ever be
-  // red — the honest companion is the bit PINNED PER SIDE, plus an unruled differential over
-  // everything the ruling does not license (the block with the update line taken out).
+  // One policy on both runtimes (`updatesignal.ts`, F22). What each platform forces is the install
+  // it compares and the command that updates it, so those two are masked and the rest of the block
+  // is compared; the command each prints is run below. The record is stamped NOW, so nothing here
+  // starts a probe.
   {
     const id = 'stale-install';
     const b = bed(join(root, id));
@@ -2391,24 +2476,21 @@ export async function run(ctx) {
       { type: 'project', name: 'seeded', description: 'a fact so the session block is not empty' },
     ]);
     b.snapshot();
-    // Each side gets its OWN home (the two hook logs cannot be one file), so the kept install
-    // is seeded into each and the home is masked out of everything compared below.
+    // Python compares the package that runs it: the kept install is seeded at the same version.
+    const pyInit = join(ctx.repoRoot, 'runtime-py', 'src', 'bantamkit', '__init__.py');
+    const version = /^__version__ = "([^"]+)"$/m.exec(readFileSync(pyInit, 'utf8'))[1];
     const seedHome = (h) => {
       writeFile(
         join(h, '.bantamkit', 'mcp', 'node_modules', 'bantamkit-mcp', 'package.json'),
-        JSON.stringify({ name: 'bantamkit-mcp', version: '0.35.1' }),
+        JSON.stringify({ name: 'bantamkit-mcp', version }),
       );
-      // `checked_at` is stamped NOW on purpose: a record inside the 24 h TTL makes the probe
-      // report `fresh` and the adapter spawn NOTHING. A stale stamp would have this suite
-      // launching detached child processes on the operator's machine.
       writeFile(
         join(h, '.bantamkit', 'update-check.json'),
-        JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.36.0' } }),
+        JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '9999.0.0' }, pypi: { latest: '9999.0.0' } }),
       );
       return h;
     };
-    const pyHome = seedHome(home(id, 'py'));
-    const ndHome = seedHome(home(id, 'node'));
+    const homes = { py: seedHome(home(id, 'py')), node: seedHome(home(id, 'node')) };
     const payload = {
       hook_event_name: 'SessionStart',
       source: 'startup',
@@ -2417,110 +2499,130 @@ export async function run(ctx) {
       transcript_path: join(b.root, 'session.jsonl'),
     };
     writeFile(payload.transcript_path, '');
-    const py = runHook(ctx, 'py', { payload, cwd, home: pyHome });
-    b.restore();
-    const nd = runHook(ctx, 'node', { payload, cwd, home: ndHome });
-
-    const ctxOf = (r, h) => {
-      const objs = dec(r.stdout)
-        .split('\n')
-        .filter((l) => l.trim())
-        .map((l) => JSON.parse(l));
-      const out = objs[objs.length - 1]?.hookSpecificOutput?.additionalContext ?? '';
-      return String(out).split(h).join('<HOME>');
+    const LINE = /(\[bantamkit\] bantamkit-mcp \S+ at )(.*)( is running; the package index has \S+ — run `)([^`]+)(`, then reconnect the host\.)$/;
+    const ask = (side, env) => {
+      const r = runHook(ctx, side, { payload, cwd, home: homes[side], env });
+      b.restore();
+      const out = JSON.parse(dec(r.stdout)).hookSpecificOutput.additionalContext;
+      const m = LINE.exec(out);
+      return {
+        path: m?.[2] ?? null,
+        command: m?.[4] ?? null,
+        seen: {
+          block: out.replace(LINE, '$1<INSTALL>$3<COMMAND>$5').split(homes[side]).join('<HOME>'),
+          updateState: r.last['updateState'],
+          updateProbe: r.last['updateProbe'],
+          bytesAreTheLine: r.last['updateBytes'] === (m ? Buffer.byteLength(m[0]) : 0),
+        },
+      };
     };
-    const pyCtx = ctxOf(py, pyHome);
-    const ndCtx = ctxOf(nd, ndHome);
-    // The update line is APPENDED, separator and all, so removing it has to remove the
-    // separator the port added with it — otherwise this companion reddens on a trailing
-    // newline the reference never had a reason to write, which is what it did first.
-    const withoutUpdate = (s) => s.replace(/\n*\[bantamkit\] bantamkit-mcp [^\n]*\n*$/, '');
-
-    // PRECONDITION. A bed where the port ALSO emitted nothing — a kept install the reader
-    // could not parse, a record outside the TTL — would make every case below pass by
-    // agreement instead of by measurement.
-    if (!ndCtx.includes('the package index has 0.36.0')) {
-      throw new Error(
-        'hooks: stale-install bed did not arm — the port emitted no update line. ' +
-          `updateState=${nd.last['updateState']} updateProbe=${nd.last['updateProbe']}`,
-      );
+    const on = { py: ask('py', { BANTAMKIT_UPDATE_CHECK: 'on' }), node: ask('node', { BANTAMKIT_UPDATE_CHECK: 'on' }) };
+    // PRECONDITION: two sides that both said nothing would agree without having been measured.
+    for (const side of ['py', 'node']) {
+      if (on[side].command === null) throw new Error(`hooks: stale-install bed did not arm on ${side}: ${JSON.stringify(on[side].seen)}`);
     }
+    cases.push({ name: 'stale-install: the SessionStart block, its log fields, and nothing else', kind: 'json', expected: on.py.seen, actual: on.node.seen });
     cases.push({
-      name: 'stale-install: the SessionStart block — the port names the kept install, the reference cannot',
-      kind: 'string',
-      expected: pyCtx,
-      actual: ndCtx,
-      ruling:
-        'RULED DIFFERENT, AND THIS ONE IS A DESIGN — `docs/porting.md`, *the hook’s ' +
-        'stale-install line, and the probe that feeds it (job62)*. The port decides the line ' +
-        'from the KEPT npm install under `~/.bantamkit/mcp`, which `npminstall.ts` makes and ' +
-        'which has no Python counterpart under the pure-node-install ruling, so the reference ' +
-        'emits nothing and does not pretend to. It is a REFUSAL rather than a spelling, and ' +
-        'the companions it owes are below: the bit PINNED PER SIDE (a differential over it ' +
-        'could only ever be red, because exactly one side emits) and the same block with the ' +
-        'update line removed, compared unruled. Until J62-10 this row was held by a sentence ' +
-        'and by a hand probe; the row said so and named the owner as whichever unit next ' +
-        'touched this file.',
-    });
-    // The half the ruling does NOT license: everything else in the injected block is the same
-    // on both sides. A port that also reworded the session header would redden here while the
-    // ruling stayed green.
-    cases.push({
-      name: 'stale-install: everything the ruling does NOT license — the same block with the update line taken out',
-      kind: 'string',
-      expected: withoutUpdate(pyCtx),
-      actual: withoutUpdate(ndCtx),
-    });
-    // THE BIT, PER SIDE. `updateBytes` is deliberately NOT pinned: it counts a line carrying
-    // an absolute path, so it is a function of where the scratch directory landed.
-    cases.push({
-      name: 'stale-install: the bit, PINNED PER SIDE — the reference',
+      name: 'stale-install: the file each side names carries the version it claims',
       kind: 'json',
-      expected: { updateState: null, updateProbe: 'node-only', emitsUpdateLine: false, updateBytes: 0 },
-      actual: {
-        updateState: py.last['updateState'] ?? null,
-        updateProbe: py.last['updateProbe'] ?? null,
-        emitsUpdateLine: pyCtx !== withoutUpdate(pyCtx),
-        updateBytes: py.last['updateBytes'] ?? null,
-      },
+      expected: { py: true, node: true },
+      actual: { py: readFileSync(on.py.path, 'utf8').includes(`"${version}"`), node: readFileSync(on.node.path, 'utf8').includes(`"${version}"`) },
     });
+    const off = { py: ask('py', { BANTAMKIT_UPDATE_CHECK: 'off' }), node: ask('node', { BANTAMKIT_UPDATE_CHECK: 'off' }) };
+    cases.push({ name: 'stale-install: BANTAMKIT_UPDATE_CHECK=off, the block and its log fields', kind: 'json', expected: off.py.seen, actual: off.node.seen });
     cases.push({
-      name: 'stale-install: the bit, PINNED PER SIDE — the port',
+      name: 'stale-install: BANTAMKIT_UPDATE_CHECK=off says nothing and asks nothing',
       kind: 'json',
-      expected: { updateState: 'available', updateProbe: 'fresh', emitsUpdateLine: true, spawnedNothing: true },
-      actual: {
-        updateState: nd.last['updateState'] ?? null,
-        updateProbe: nd.last['updateProbe'] ?? null,
-        emitsUpdateLine: ndCtx !== withoutUpdate(ndCtx),
-        spawnedNothing: nd.last['updateProbe'] !== 'spawned',
-      },
+      expected: { line: false, state: null, probe: 'off' },
+      actual: { line: off.node.command !== null, state: off.node.seen.updateState, probe: off.node.seen.updateProbe },
     });
-    // job66/#171: THE PRINTED COMMAND RUNS WHERE THE LINE IS READ. A GUI-launched host's shell
-    // has `PATH=/usr/bin:/bin`, and the line used to print the bare `node`, which answered
-    // `exit 127, node: command not found` there. The kept `cli.js` is replaced by a stub that
-    // reports its argv, the printed command is handed to `/bin/sh` with ONLY that PATH, and it
-    // must reach the stub with `--update`. The interpreter half is pinned to `process.execPath`
-    // (the node that ran the hook), quoted. Per side because only the port emits the line.
+    // job66/#171: THE PRINTED COMMAND RUNS WHERE THE LINE IS READ, a GUI-launched host's shell with
+    // `PATH=/usr/bin:/bin`. The kept `cli.js` is a stub that reports its argv; Python's is asked for
+    // its help in place of the update, which would ask the index.
     if (process.platform === 'win32') {
       notes.push('stale-install: the printed command was not run through /bin/sh (win32 has none)');
     } else {
-      const command = /— run `([^`]+)`, then reconnect the host\./.exec(ndCtx.split('<HOME>').join(ndHome))?.[1] ?? '';
-      const stub = join(ndHome, '.bantamkit', 'mcp', 'node_modules', 'bantamkit-mcp', 'dist', 'cli.js');
-      writeFile(stub, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
-      const sh = spawnSync('/bin/sh', ['-c', command], { env: { PATH: '/usr/bin:/bin', HOME: ndHome }, encoding: 'utf8' });
-      let argv = null;
-      try {
-        argv = JSON.parse(sh.stdout);
-      } catch {
-        argv = null;
-      }
+      writeFile(join(homes.node, '.bantamkit', 'mcp', 'node_modules', 'bantamkit-mcp', 'dist', 'cli.js'), 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+      const sh = (command, h, env = {}) =>
+        spawnSync('/bin/sh', ['-c', command], { cwd: h, env: { PATH: '/usr/bin:/bin', HOME: h, ...env }, encoding: 'utf8' });
+      const node = sh(on.node.command, homes.node);
+      const py = sh(on.py.command.replace(/ --update$/, ' --help'), homes.py, { PYTHONPATH: dirname(dirname(pyInit)) });
       cases.push({
-        name: 'stale-install: the printed command runs from /bin/sh with PATH=/usr/bin:/bin (#171) — the port',
+        name: 'stale-install: the printed command runs from /bin/sh with PATH=/usr/bin:/bin (#171)',
         kind: 'json',
-        expected: { startsWithExecPath: true, exit: 0, argv: ['--update'] },
-        actual: { startsWithExecPath: command.startsWith(`"${process.execPath}" `), exit: sh.status, argv },
+        expected: { node: [0, '["--update"]\n'], py: [0, true], pyAsksForTheUpdate: true },
+        actual: { node: [node.status, node.stdout], py: [py.status, py.stdout.startsWith('usage: bantamkit-mcp ')], pyAsksForTheUpdate: on.py.command.endsWith(' -P -m bantamkit.mcpserver --update') },
       });
     }
+  }
+
+  // ------- the same policy as a table: record age x what became of the probe x the switch
+  {
+    const base = join(root, 'update-table');
+    const HOUR = 3600_000;
+    const ago = (ms) => new Date(Date.now() - ms).toISOString();
+    const both = (stamp, npm, pypi) => ({
+      ...(stamp === null ? {} : { checked_at: stamp }),
+      npm: { latest: '2.0.0', ...(npm ? { checked_at: npm } : {}) },
+      pypi: { latest: '2.0.0', ...(pypi ? { checked_at: pypi } : {}) },
+    });
+    // [label, the record (undefined: none), whether every key is fresh when `keys` asks it]
+    const records = [
+      ['absent', undefined, false],
+      ['not JSON', 'not json', false],
+      ['a list', [], false],
+      ['now', both(ago(0)), true],
+      ['23 h 59', both(ago(24 * HOUR - 60_000)), true],
+      ['24 h 01', both(ago(24 * HOUR + 60_000)), false],
+      ['a year', both(ago(365 * 24 * HOUR)), false],
+      ['no stamp', both(null), false],
+      ['a stamp that is no date', both('whenever'), false],
+      ['a stamp that is a number', { ...both(null), checked_at: 5 }, false],
+      ...[
+        [(at) => at.replace(/\.\d{3}Z$/, 'Z'), true],
+        [(at) => at.replace('Z', '+0000'), false],
+        [(at) => at.replace('Z', '+00:00'), false],
+        [(at) => at.replace('T', ' ').replace(/\..*/, ' UTC'), false],
+        [(at) => at.toLowerCase(), false],
+        [() => '2099-02-30T00:00:00Z', false],
+        [() => '2099-01-01', false],
+        [() => '', false],
+      ].map(([spell, isFresh], n) => [`stamp form ${n}`, both(spell(ago(HOUR))), isFresh]),
+      ['old record, both entries fresh', both(ago(48 * HOUR), ago(HOUR), ago(HOUR)), true],
+      ['fresh record, both entries old', both(ago(HOUR), ago(48 * HOUR), ago(48 * HOUR)), false],
+      ['old record, only npm fresh', both(ago(48 * HOUR), ago(HOUR)), false],
+      ['no entries, fresh record', { checked_at: ago(HOUR) }, true],
+    ];
+    const install = { version: '1.0.0', path: '/an/install', command: '"/a b/run" --update' };
+    const rows = [];
+    const want = [];
+    for (const [n, [label, record, isFresh]] of records.entries()) {
+      const h = join(base, String(n));
+      mkdirSync(join(h, '.bantamkit'), { recursive: true });
+      if (record !== undefined) writeFile(join(h, '.bantamkit', 'update-check.json'), typeof record === 'string' ? record : JSON.stringify(record));
+      for (const outcome of ['starts', 'throws', 'absent']) {
+        for (const sw of [null, '', 'on', 'off', ' OFF ', '0', 'false', 'no']) {
+          rows.push({ label: `${label} / ${outcome} / ${JSON.stringify(sw)}`, home: h, switch: sw, outcome, install, probeKeys: ['npm', 'pypi'] });
+          const silent = sw !== null && ['off', '0', 'false', 'no'].includes(sw.trim().toLowerCase());
+          want.push(silent ? 'off' : isFresh ? 'fresh' : { starts: 'spawned', throws: 'failed', absent: 'missing' }[outcome]);
+        }
+      }
+      for (const [what, other] of [['none', null], ['current', { ...install, version: '2.0.0' }], ['ahead', { ...install, version: '3.0.0' }], ['a path past the cap', { ...install, path: '/ก'.repeat(600) }]]) {
+        rows.push({ label: `${label} / install: ${what}`, home: h, switch: null, outcome: 'starts', install: other, probeKeys: ['npm', 'pypi'] });
+        want.push(isFresh ? 'fresh' : 'spawned');
+      }
+    }
+    const py = ctx.runPython(UPDATE_SIGNAL_REF, { rows });
+    const nd = await updateSignalRows(ctx, rows);
+    const named = (list) => Object.fromEntries(rows.map((r, n) => [r.label, list[n]]));
+    cases.push({ name: `update-signal: ${rows.length} rows of record age x probe outcome x switch`, kind: 'json', expected: named(py), actual: named(nd) });
+    cases.push({ name: 'update-signal: the probe word of every row, pinned', kind: 'json', expected: named(want), actual: named(nd.map((r) => r.probe)) });
+    cases.push({
+      name: 'update-signal: at most one probe per call, one exactly when it says spawned; only a failed start warns',
+      kind: 'json',
+      expected: [],
+      actual: rows.filter((_, n) => [py[n], nd[n]].some((r) => r.started !== (r.probe === 'spawned' ? 1 : 0) || r.warned.length !== (r.probe === 'failed' ? 1 : 0))).map((r) => r.label),
+    });
   }
 
   // ============================== promptFingerprint.chars — the third code-unit/code-point cut
@@ -4114,11 +4216,17 @@ export async function run(ctx) {
       ['args-relative', { command: 'node', args: ['/x/cli.js', '--store', join('rel', 'store')] }, ['rel-fact'], 'user'],
       ['args-empty-is-no-pin', { command: 'node', args: ['/x/cli.js', '--store='], env: { BANTAMKIT_MEMORY_DIR: envStore } }, ['env-fact'], 'user'],
       ['no-pin-walks', { command: 'node', args: ['/x/cli.js'] }, ['walk-fact'], null],
+      // A project's own `.mcp.json` names a store in that project, and no other.
+      ['project-inside', { command: 'node', args: ['/x/cli.js', '--store', join('rel', 'store')] }, ['rel-fact'], 'project', true],
+      ['project-args-outside', { command: 'node', args: ['/x/cli.js', '--store', argsStore] }, ['walk-fact'], null, true],
+      ['project-env-outside', { command: 'node', args: ['/x/cli.js'], env: { BANTAMKIT_MEMORY_DIR: envStore } }, ['walk-fact'], null, true],
     ];
-    for (const [spelling, entry, want, scope] of spellings) {
+    for (const [spelling, entry, want, scope, ofProject] of spellings) {
+      const registration = `${JSON.stringify({ mcpServers: { bantamkit: entry } })}\n`;
+      if (ofProject) writeFile(join(cwd, '.mcp.json'), registration);
       const probe = (side) => {
         const h = home(`${id}-${spelling}`, side);
-        writeFile(join(h, '.claude.json'), `${JSON.stringify({ mcpServers: { bantamkit: entry } })}\n`);
+        if (!ofProject) writeFile(join(h, '.claude.json'), registration);
         const sid = `${id}-${spelling}`;
         const u = runHook(ctx, side, {
           payload: { hook_event_name: 'UserPromptSubmit', prompt: 'walk me through the release ladder', cwd, session_id: sid },
@@ -4699,6 +4807,116 @@ export async function run(ctx) {
         { name: `${id}: ${label} — a prompt, the config fixed, a prompt: stdout bytes and exits, side to side`, kind: 'json', expected: py.raw, actual: nd.raw },
         ...literalCases(py.seen, nd.seen, `${id}: ${label} — ${label === 'valid' ? 'reply-native beside recall' : 'reply-native emitted beside the notice, not lost'}`, expected),
       );
+    }
+  }
+
+  // #316: a command started with a standard stream closed. Node opens the null device in its place,
+  // and `bantamkit/_stdstreams.py` does the same.
+  if (process.platform === 'win32') {
+    notes.push('closed-streams: withheld on win32 (the streams are closed by /bin/sh)');
+  } else {
+    const id = 'closed-streams';
+    const memory = join(dirname(CLI), 'memory', 'cli.js');
+    const start = JSON.stringify({ hook_event_name: 'SessionStart', session_id: id, source: 'startup' });
+    const commands = [
+      ['mcp', ['--hook'], 0],
+      ['mcp', ['--help'], 0],
+      ['mcp', ['--statusline'], 0],
+      ['mcp', ['--assets-root'], 0],
+      ['mcp', ['--bogus'], 2],
+      ['mcp', ['--store', 'store'], 0],
+      ['memory', ['--help'], 0],
+      ['memory', ['status', '--store', 'store'], 0],
+      ['memory', ['bogus'], 2],
+    ];
+    const ended = (side, which, argv, closed) => {
+      const cwd = join(root, id);
+      rmSync(cwd, { recursive: true, force: true });
+      mkdirSync(cwd, { recursive: true });
+      const program =
+        side === 'py'
+          ? [String(ctx.python), '-m', which === 'mcp' ? 'bantamkit.mcpserver' : 'bantamkit.memory']
+          : [process.execPath, which === 'mcp' ? CLI : memory];
+      const h = home(id, side);
+      const env = { ...process.env, HOME: h, USERPROFILE: h, BANTAMKIT_RETENTION: 'off' };
+      for (const name of SCRUBBED) delete env[name];
+      env['BANTAMKIT_ASSETS'] = join(repoRoot, 'assets');
+      if (side === 'py') env['PYTHONPATH'] = join(repoRoot, 'runtime-py', 'src');
+      const r = spawnSync('/bin/sh', ['-c', `exec "$@" ${closed}`, 'sh', ...program, ...argv], {
+        cwd, env, input: start, timeout: 60_000,
+      });
+      return { exit: r.status, stdout: dec(r.stdout), stderr: dec(r.stderr) };
+    };
+    for (const [which, argv, exit] of commands) {
+      for (const closed of ['<&-', '>&-', '2>&-', '<&- >&- 2>&-']) {
+        const label = `${id}: ${which} ${argv.join(' ')} ${closed}`;
+        const py = ended('py', which, argv, closed);
+        const nd = ended('node', which, argv, closed);
+        cases.push(
+          { name: `${label}, side to side`, kind: 'json', expected: py, actual: nd },
+          ...literalCases({ exit: py.exit }, { exit: nd.exit }, label, { exit }),
+        );
+      }
+    }
+  }
+
+  // #316: a time limit in the environment that is no whole number of milliseconds. Node's spawn threw
+  // on the first two and on the last, and the Stop hook logged that error in place of the preview.
+  {
+    const id = 'dream-timeout-text';
+    for (const text of ['1.5', '-5', '0', '', 'text', '1e9', 'Infinity']) {
+      const probe = (side) => {
+        const h = home(`${id}-${text || 'empty'}`, side);
+        const cwd = join(root, id, side, text || 'empty');
+        // Two stores with a fact each, or there is nothing to preview.
+        for (const store of [join(cwd, '.bantamkit', 'memory'), join(h, '.bantamkit', 'memory')]) {
+          writeFile(join(store, 'facts', 'one-fact.md'), '---\nname: one-fact\ndescription: a fact\ntype: project\ncreated: 2026-01-01\nupdated: 2026-01-01\n---\nbody\n');
+        }
+        const transcript = join(cwd, 'transcript.jsonl');
+        writeFile(transcript, '{"type":"tool_use"}\n');
+        const payload = { hook_event_name: 'Stop', session_id: id, cwd, transcript_path: transcript };
+        const r = runHook(ctx, side, { payload, cwd, home: h, env: { BANTAMKIT_DREAM_TIMEOUT_MS: text } });
+        return {
+          exit: r.exit,
+          stderr: dec(r.stderr),
+          errors: r.records.filter((record) => record.event === 'error').length,
+          dream: r.records.filter((record) => String(record.action).startsWith('dream')).map((record) => record.action),
+        };
+      };
+      const label = `${id}: ${JSON.stringify(text)}`;
+      const dream = text === '1.5' ? ['dream-failed'] : ['dream-preview'];
+      cases.push(...literalCases(probe('py'), probe('node'), label, { exit: 0, stderr: '', errors: 0, dream }));
+    }
+  }
+
+  // What stands under the name of a project's file is no file: every event answers, the same way.
+  if (process.platform !== 'win32') {
+    const id = 'not-a-file';
+    const cwd = join(root, id);
+    const places = [['.mcp.json'], ['.bantamkit', 'memory', 'facts', 'zz.md'], ['.git', 'commondir'], ['.git', 'HEAD']];
+    const kinds = {
+      pipe: (at) => spawnSync('mkfifo', [at]),
+      folder: (at) => mkdirSync(at),
+      device: (at) => symlinkSync('/dev/null', at),
+    };
+    for (const place of places) {
+      for (const [kind, make] of Object.entries(kinds)) {
+        const probe = (side) => {
+          rmSync(cwd, { recursive: true, force: true });
+          const h = home(`${id}-${place.at(-1)}-${kind}`, side);
+          writeFile(join(cwd, '.git', 'config'), '[core]\n');
+          writeFile(join(cwd, '.bantamkit', 'memory', 'facts', 'one.md'), '---\nname: one\ndescription: the one fact\ntype: project\ncreated: "2026-01-01"\n---\none\n');
+          make(join(cwd, ...place));
+          return [['SessionStart', { source: 'startup' }], ['UserPromptSubmit', { prompt: 'what is the one fact' }], ['Stop', {}]].map(([event, more]) => {
+            const r = runHook(ctx, side, { payload: { cwd, session_id: id, hook_event_name: event, ...more }, cwd, home: h, env: { BANTAMKIT_RETENTION: 'off', BANTAMKIT_SKILL_AUDIT: 'off' } });
+            return { event, exit: r.exit, stdout: dec(r.stdout) };
+          });
+        };
+        const py = probe('py');
+        const label = `not-a-file: a ${kind} as ${place.join('/')}`;
+        cases.push({ name: `${label}: both runtimes answer the same`, kind: 'json', expected: py, actual: probe('node') });
+        cases.push({ name: `${label}: every event ends, the readable fact is shown`, kind: 'json', expected: { exits: [0, 0, 0], shown: true }, actual: { exits: py.map((r) => r.exit), shown: py[0].stdout.includes('the one fact') } });
+      }
     }
   }
 

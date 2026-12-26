@@ -1,0 +1,104 @@
+{
+  "name": "workflow_next",
+  "title": "Start units",
+  "description": "Start units and get their briefs. Give each brief to a new agent word for word. Every returned unit is running and holds its paths and its machine slot until workflow_complete, or until workflow_change releases it. Without `units` it takes what is ready in plan order, up to `max`. Returns {result: started|waiting|stopped|done|error, briefs: [{unit, role, models, text}], held, questions, removed, kept}. waiting: nothing was started; `held` says why (`removed` and `kept` may still list a clean-up). `questions` are for you or the user, not for an agent: answer a question unit with workflow_change op=answer; with result=stopped the whole job waits, answer with op=resume. It first deletes workspace paths of units that left (temp and build files, clean merged worktrees) after checking each one; `kept` says what stayed and why.",
+  "surfaces": [
+    "mcp"
+  ],
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "description": "Path of the job file, .workflow/jobs/<job>.json. Relative: from the working directory."
+      },
+      "units": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Start exactly these; refused if one is not ready."
+      },
+      "max": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Most units to start. Default 1."
+      }
+    },
+    "required": [
+      "state"
+    ],
+    "additionalProperties": false,
+    "title": "workflow_nextArguments"
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "started",
+          "waiting",
+          "stopped",
+          "done",
+          "error"
+        ],
+        "description": "How the call ended."
+      },
+      "briefs": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Started units: {unit, role, models, text}."
+      },
+      "held": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Waiting units: {unit, reason, why}."
+      },
+      "questions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Open questions: {id, text}."
+      },
+      "removed": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Deleted: {unit, path, bytes}."
+      },
+      "kept": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Not deleted: {unit, path, reason}."
+      },
+      "reason": {
+        "type": "string",
+        "description": "With error: what is wrong and what to do."
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false
+  }
+}

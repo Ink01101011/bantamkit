@@ -1,0 +1,4 @@
+{"crabpot_function_sources":1,"source_sha256":"46fc0b6790a8f558062b9e80a600fd3f238c9be2043f6924fee79f14371070d1","functions":[
+{"qualname":"assert_model","line":42,"text":null,"name":"assertModel","length":3},
+{"qualname":"correct_accounting","line":63,"text":null,"name":"correctAccounting","length":6}
+]}

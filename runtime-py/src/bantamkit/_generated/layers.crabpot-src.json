@@ -1,0 +1,16 @@
+{"crabpot_function_sources":1,"source_sha256":"4f5f358daf8a132507c39b31dbe107300360bcd31ee4ad779c375b0a84148087","functions":[
+{"qualname":"discover_project_store","line":53,"text":null,"name":"discoverProjectStore","length":1},
+{"qualname":"resolve_project_store","line":60,"text":null,"name":"resolveProjectStore","length":1},
+{"qualname":"count_facts","line":71,"text":null,"name":"countFacts","length":1},
+{"qualname":"_count_into_binding","line":102,"text":null,"name":"countIntoBinding","length":3},
+{"qualname":"_pinned_store","line":118,"text":null,"name":"pinnedStore","length":0},
+{"qualname":"_resolved_base","line":140,"text":null,"name":"resolvedBase","length":1},
+{"qualname":"_walk_to_store","line":144,"text":null,"name":"walkToStore","length":1},
+{"qualname":"load_grants","line":155,"text":null,"name":"loadGrants","length":1},
+{"qualname":"held_grants","line":216,"text":null,"name":"heldGrants","length":2},
+{"qualname":"_grants_held_notice","line":231,"text":null,"name":"grantsHeldNotice","length":1},
+{"qualname":"grants_refusal","line":250,"text":null,"name":"grantsRefusal","length":1},
+{"qualname":"grants_refused_notice","line":269,"text":null,"name":"grantsRefusedNotice","length":1},
+{"qualname":"grants_condition","line":275,"text":null,"name":"grantsCondition","length":1},
+{"qualname":"tab_sentence","line":285,"text":null,"name":"tabSentence","length":2}
+]}

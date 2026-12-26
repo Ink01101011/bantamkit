@@ -131,12 +131,12 @@ def _personality(**overrides):
             {"name": "memory_recall", "description": "recall", "inputSchema": {"type": "object"}},
             {"name": "validate_json", "description": "validate", "inputSchema": {"type": "object"}},
             {
-                "name": "shiftwork_status",
+                "name": "workflow_status",
                 "description": "status",
                 "inputSchema": {"type": "object"},
             },
         ],
-        "replies": {"validate_json": "invalid: 'b' is required", "shiftwork_status": "cursor U3"},
+        "replies": {"validate_json": "invalid: 'b' is required", "workflow_status": "2 units"},
         "recall_lines": 3,
     }
     base.update(overrides)
@@ -180,13 +180,13 @@ def _check(*endpoints: tuple[str, list[str]], extra: list[str] | None = None):
 def test_the_checker_and_its_fixture_source_are_both_present():
     """A parametrised-empty guard reports success; so does a checker with no fixture.
 
-    `shiftwork_status` is probed over a committed example checkpoint. If that file moved,
+    `workflow_status` is probed over a committed job file. If that file moved,
     the probe would degrade into "both endpoints failed identically", which compares
     equal — a surface that silently stops discriminating. The checker refuses to run in
     that state and this node is why that refusal cannot be dropped unnoticed.
     """
     assert CHECKER.is_file()
-    assert mcpdrift.EXAMPLE_CHECKPOINT.is_file(), "the checker's fixture source moved"
+    assert mcpdrift.EXAMPLE_JOB.is_file(), "the checker's fixture source moved"
     assert mcpdrift.probes(), "the behavioural probe set is empty; every call would compare equal"
     assert len(mcpdrift.FIXTURE_FACTS) >= 3, "the k-floor probe needs more facts than the floor"
 

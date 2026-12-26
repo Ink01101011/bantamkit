@@ -26,22 +26,22 @@ const ISO = /^[a-z]{2}$/;
 //
 // J95-1C (#316 G7, generated): the tag rule was one pattern,
 // `<(pasted_content|ide_[a-z_]+|system-reminder)[^<>]*>[\s\S]*?(?:<\/\1>|(?![\s\S]))` with
-// `g`, whose back reference ts2py does not lower. `stripTags` is the same scan: the leftmost
+// `g`, whose back reference crabpot does not lower. `stripTags` is the same scan: the leftmost
 // opening tag (the name the alternation takes first; the body after it always matches, so the
 // name is never backtracked), the body to the first `</name>` after it or to the end of the
 // text, one space in its place, the next scan from its end.
 const TAG_OPEN = /<(pasted_content|ide_[a-z_]+|system-reminder)[^<>]*>/;
-// `m.index` read through a binding: ts2py takes `x.index` for a compiled method of that name
+// `m.index` read through a binding: crabpot takes `x.index` for a compiled method of that name
 // (J86-R; dream.ts's `scan[TAIL]`); the same own-property read.
 const INDEX = 'index';
 // Owner ruling 2026-12-04 Q9 (J95-1B's S1): a single-quoted span is stripped when it holds two or
 // more CHARACTERS (code points), not UTF-16 units: `'😀'` is one character and stays. Spelled
-// without the `u` flag (ts2py lowers none): `'[^'\n]{2,}'` over units, except a span that is
+// without the `u` flag (crabpot lowers none): `'[^'\n]{2,}'` over units, except a span that is
 // exactly one surrogate pair. The run of `[^'\n]` between the two quotes is maximal (neither
 // quote is in the class), so units and code points differ on it only when it is one pair.
 const STRIP: RegExp[] = [
   // `[\s\S]` (any unit) as `[\u0000-\uffff]` and `(?![\s\S])` (the end) as `$` (no `m` flag): the
-  // same pattern; ts2py lowers no class escape `\s`.
+  // same pattern; crabpot lowers no class escape `\s`.
   /```[\u0000-\uffff]*?(?:```|$)/g,
   /`[^`\n]*`/g,
   /[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^ \t\r\n]+/g,

@@ -37,6 +37,18 @@
 
 set -u
 
+# An entry of PATH that is not absolute names a place in the working directory: none is searched.
+absolute=
+set -f
+IFS=:
+for entry in $PATH; do
+    case $entry in /*) absolute=${absolute:+$absolute:}$entry ;; esac
+done
+unset IFS entry
+set +f
+PATH=${absolute:-/usr/bin:/bin}
+unset absolute
+
 # The unknown state, spelled here as well as in both runtimes ON PURPOSE. This arm is
 # reached exactly when the runtime could not be asked at all, so it cannot come from the
 # runtime. It is the same three-token shape `render()` produces so the bar never changes

@@ -1,32 +1,33 @@
 """Retention: the daily, detached, verify-before-delete job (#204, S4; job69 J69-6).
 
 **Generated, not hand-written (#316 G4, J90-3).** Every rule is `bantamkit/_generated/retention.py`,
-compiled from `runtime-ts/src/storage/retention.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/storage/retention.ts` by crabpot (`docs/porting.md`, *Generated
 modules*); the TypeScript carries the contract (the five steps: ledgers, logs, segments, jobs, cold
 indexes; VERIFY, THEN DELETE; the trigger and its TTL; the child's claim). This module is the SHIM:
 the Python surface the hand-written module had, converted at every crossing (`Path` arguments as
 strings, dicts as Maps where the TypeScript takes a Map, the cold index through the
 `storage.coldindex` shim, `parse_now`'s refusal as a `ValueError`).
 
-Three seams stay CPython (`tools/ts2py-bantamkit/ts2py.toml`, *J90-3*): the archive's fsynced write
-(`retentionFs`, `retentionfs.ts`; a test swaps `retention_fs.writeArchive`), the detached spawn
-(`maybe_spawn` starts `python -m bantamkit.storage.retention <cwd> <home>`,
-`retentionspawn.ts`), and the child's second half, written here: the generated `child_sweep`
-claims the day and runs the sweep, then `child_main` runs the daily skill audit and the
-experience miner, both synchronous on this side (`retentionmain.ts` is Node's, async because its
-miner may draft through an endpoint).
+The archive's fsynced write is generated too (`retentionfs.ts`, J105-PT24): `retention_fs`, a dict
+whose `"writeArchive"` a test swaps. One seam stays CPython
+(`tools/crabpot-bantamkit/crabpot.toml`, *J90-3*): the detached spawn (`maybe_spawn` starts
+`python -m bantamkit.storage.retention <cwd> <home>`, `retentionspawn.ts`). The child's order (the
+sweep, the daily skill audit, the experience miner) is the generated `child_day`; `child_main`
+hands it Python's two runs.
 """
 
 from __future__ import annotations
 
+import importlib
 import os
 import sys
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsError, _JsMap
+
 from bantamkit._generated import retention as _g
-from bantamkit._generated._ts2py_adapters import retentionFs as retention_fs
-from bantamkit._generated._ts2py_runtime import _JsError, _JsMap
+from bantamkit._generated.retentionfs import retention_fs
 
 from .coldindex import ColdIndex
 
@@ -145,26 +146,23 @@ def maybe_spawn(home: Path | str, cwd: str, *, server: bool = False) -> str:
     return _g.maybe_spawn(os.fspath(home), os.fspath(cwd), {"server": server})
 
 
-def child_main(argv: list[str], now: str | None = None) -> int:
-    """The detached child, `<cwd> <home>`: claim the day under the lock, run, record (the generated
-    `child_sweep`); then, under the same stamp, the daily skill audit and the experience miner when
-    the audit switch is on (#205 A3, #206 Task 8). Silent; 0. The audit is the generated
-    `skillreport.daily` (J94-9) through the shim's name (a test replaces it), called with the two
-    argv strings as `retentionmain.ts` calls it; the miner's `daily` stays the shim's (its drafter
-    half is awaited on Node, so not compiled)."""
-    stamp = _g.child_sweep([os.fspath(a) for a in argv], now)
-    if stamp is None:
-        return 0
-    try:
-        from bantamkit import skillmine, skillreport
+def _run(module: str) -> Any:
+    """`bantamkit.<module>.daily`, imported when its turn comes. What it raises is an error the
+    generated `catch` takes, as Node's takes everything."""
 
-        home = Path(argv[1])
-        skillreport.daily(os.fspath(argv[1]), os.fspath(argv[0]), stamp)
-        # #206 Task 8: the experience miner after the audit, under the same claimed day.
-        skillmine.daily(home, argv[0], stamp)
-    except Exception:  # noqa: BLE001 - silent, as Node's `catch` (J90-3F; was `OSError` only)
-        pass
-    return 0
+    def daily(home: str, cwd: str, now: str, *_: Any) -> None:
+        try:
+            importlib.import_module(f"bantamkit.{module}").daily(home, cwd, now)
+        except Exception as e:
+            raise _JsError(str(e)) from e
+
+    return daily
+
+
+def child_main(argv: list[str], now: str | None = None) -> int:
+    """The detached child, `<cwd> <home>`: the generated `child_day` over this side's skill audit
+    and experience miner. Silent; 0."""
+    return _g.child_day([os.fspath(a) for a in argv], now, _run("skillreport"), _run("skillmine"))
 
 
 def search_archived(

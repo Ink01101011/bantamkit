@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from bantamkit._generated import schemacheck as _schemacheck
-from bantamkit._generated._ts2py_adapters import PyJsonSchemaRefusal, _tagged
+from bantamkit._generated._crabpot_adapters import PyJsonSchemaRefusal, _tagged, cr_int
 from bantamkit.contract import schema_error
 
 
@@ -190,3 +190,13 @@ def test_schema_error_runs_no_metaschema_backstop(monkeypatch):
         "JSON does not match schema at 'root': 'b' is a required property"
     )
 
+
+def test_int_of_a_string_takes_the_same_blanks_as_the_node_runtime():
+    """The table of `runtime-ts/test/contract.test.mjs`: `str.isspace()` less 1C to 1F."""
+    blanks = [*range(9, 14), 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B)]
+    blanks += [0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
+    assert {c for c in range(0x110000) if chr(c).isspace()} - {*blanks} == {*range(0x1C, 0x20)}
+    assert all(cr_int(f"{chr(c)}1{chr(c)}") == 1 for c in blanks)
+    for c in range(0x1C, 0x20):
+        with pytest.raises(ValueError, match="invalid literal for int"):
+            cr_int(f"1{chr(c)}")

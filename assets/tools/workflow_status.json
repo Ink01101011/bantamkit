@@ -1,0 +1,114 @@
+{
+  "name": "workflow_status",
+  "title": "Report on a job",
+  "description": "Read-only report of one job, or of every job of the repository when `state` is left out: units by status, running units and what they hold, open questions, usage against budget and estimates, checks, open lessons, and workspace paths left over (listed, never deleted). `search` looks through finished jobs too, old Shiftwork ones included. Returns {result: status|error, jobs|job, units, running, questions, usage, checks, feedback, leftovers, matches}.",
+  "surfaces": [
+    "mcp"
+  ],
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "description": "Path of the job file, .workflow/jobs/<job>.json. Relative: from the working directory."
+      },
+      "repo": {
+        "type": "string",
+        "description": "Default: the working directory."
+      },
+      "search": {
+        "type": "string",
+        "description": "Words to find in titles, notes and lessons."
+      }
+    },
+    "additionalProperties": false,
+    "title": "workflow_statusArguments"
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "status",
+          "error"
+        ],
+        "description": "How the call ended."
+      },
+      "jobs": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Without state: {job, state, units, reason?}."
+      },
+      "job": {
+        "type": "string",
+        "description": "Id of the job."
+      },
+      "units": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer"
+        },
+        "description": "Count by status."
+      },
+      "running": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "description": "Running units and what they hold."
+      },
+      "questions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Open questions: {id, text}."
+      },
+      "usage": {
+        "type": "object",
+        "description": "Used against budget and estimates."
+      },
+      "checks": {
+        "type": "object",
+        "description": "Checks and done rows."
+      },
+      "feedback": {
+        "type": "object",
+        "description": "Open lessons and who has not answered."
+      },
+      "leftovers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Paths left: {unit, path, bytes}."
+      },
+      "matches": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": "Search hits: {job, file, line}."
+      },
+      "reason": {
+        "type": "string",
+        "description": "With error: what is wrong and what to do."
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+  }
+}

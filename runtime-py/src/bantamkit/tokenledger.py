@@ -90,7 +90,7 @@ AS-1(b), and this is the surface it was waiting for.
 
 **Generated, not hand-written (#316 G2, J88-2).** The walk, every omission rule and the ceiling
 are `bantamkit/_generated/tokenledger.py`, compiled from `runtime-ts/src/tokenledger.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so both
+crabpot (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so both
 runtimes run one source and `tools/conformance/suites/tokenledger.mjs` compares them. This
 module keeps the public surface the hand-written one had (shim conveniences, listed in
 `docs/porting.md`): `read(root, model=None, prices=None)` answers the frozen `Ledger` /
@@ -105,8 +105,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from crabpot_runtime import _js_py_value
+
 from bantamkit._generated import tokenledger as _generated
-from bantamkit._generated._ts2py_runtime import _js_py_value
 from bantamkit._generated.tokenledger import (
     OMIT_DUPLICATE_REQUEST,
     OMIT_MALFORMED_USAGE,

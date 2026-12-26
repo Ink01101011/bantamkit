@@ -2,7 +2,7 @@
 
 From #315 to 0.40.x the seam fell back to PyYAML where the codec refused; R5 dropped both
 fallbacks, so Python reads, refuses and writes exactly as the generated codec does (as Node does).
-The cross-runtime side is `node tools/conformance/run.mjs --suite ts2py-codec` (and `codec`,
+The cross-runtime side is `node tools/conformance/run.mjs --suite crabpot-codec` (and `codec`,
 `store`); this file holds the Python seam itself, including the values only a Python caller can
 put into a Fact (floats at the edges, aware datetimes, a shared list, a set), which the
 conformance fuzz cannot build, and a `!!set` value, refused as on Node (owner ruling Q4,
@@ -12,13 +12,14 @@ J103-B5: the hold J103-B1 kept is gone).
 from __future__ import annotations
 
 import math
+import os
 import random
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 import yaml
+from crabpot_runtime import _JsError
 
-from bantamkit._generated._ts2py_runtime import _JsError
 from bantamkit.memory import factcodec
 from bantamkit.memory.store import Fact, MemoryStore
 
@@ -228,6 +229,27 @@ def test_a_refusal_is_the_codecs_sentence(front, sentence):
     assert str(got.value) == sentence
 
 
+@pytest.mark.parametrize(("front", "sentence"), [
+    ("name: " + "n" * 32762 + "\n",
+     "the frontmatter has 32769 characters, and at most 32768 are read"),
+    ("k:\n" + "- " * 65 + "a\n", "a list or mapping more than 64 levels deep is not read"),
+    ("k:\n" + "- " * 5000 + "a\n", "a list or mapping more than 64 levels deep is not read"),
+])
+def test_a_frontmatter_over_a_limit_is_refused_with_the_limit(front, sentence):
+    with pytest.raises(_JsError) as got:
+        factcodec.load_frontmatter(front)
+    assert str(got.value) == sentence
+
+
+def test_a_frontmatter_at_the_limits_is_read():
+    name = "n" * 32761
+    assert factcodec.load_frontmatter(f"name: {name}\n") == {"name": name}
+    read = factcodec.load_frontmatter("k:\n" + "- " * 64 + "a\n")["k"]
+    for _ in range(64):
+        (read,) = read
+    assert read == "a"
+
+
 # ------------------------------------------------------------------ J86-5: the read cache
 
 
@@ -278,6 +300,7 @@ def test_only_the_generated_answers_are_kept_and_the_cache_is_bounded(monkeypatc
             factcodec.load_frontmatter(front)
     assert factcodec._READ == {}
     # A text longer than the bound is answered and not kept.
+    monkeypatch.setattr(factcodec, "_READ_LONGEST", 1000)
     long = "name: " + "x" * (factcodec._READ_LONGEST + 1) + "\n"
     assert factcodec.load_frontmatter(long) == yaml.safe_load(long)
     assert factcodec._READ == {}
@@ -367,3 +390,26 @@ def test_the_cache_is_bounded_by_total_size_as_well_as_count(monkeypatch):
         held = sum(sys.getsizeof(text) for text in factcodec._READ)
         assert held == factcodec._READ_SIZE <= 64 << 10
     assert factcodec._READ, "nothing was kept"
+
+def test_a_fact_read_again_is_the_file_as_it_is_now(tmp_path):
+    store = MemoryStore(tmp_path)
+    store.save("project", "one", "words of the first", "body", links=["b-link"])
+    file = tmp_path / "facts" / "one.md"
+    (fact,) = store._facts()
+    fact.links.append("changed")
+    (again,) = store._facts()
+    assert again.links == ["b-link"]
+    before = file.stat()
+    text = file.read_text(encoding="utf-8").replace("the first", "the other")
+    file.write_text(text, encoding="utf-8")
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+    (edited,) = store._facts()
+    assert edited.description == "words of the other"
+
+
+def test_the_first_read_and_the_next_have_lists_of_their_own(monkeypatch):
+    monkeypatch.setattr(factcodec, "_READ", {})
+    front = "name: n\nlinks:\n- a\n- b\n"
+    first = factcodec.load_frontmatter(front)
+    first["links"].append("changed")
+    assert factcodec.load_frontmatter(front) == {"name": "n", "links": ["a", "b"]}

@@ -12,3 +12,4 @@ dist-*/
 .shiftwork/
 .release/
 .claude/
+.workflow/

@@ -1,7 +1,7 @@
 """Reply-native (#292): think in English, reply in the user's language.
 
 Generated since #316 G7 (J95-1C): the body is `bantamkit._generated.replynative`, compiled by
-`tools/ts2py` from `runtime-ts/src/replynative.ts`, whose comments hold the rules (every regex
+crabpot from `runtime-ts/src/replynative.ts`, whose comments hold the rules (every regex
 means the same thing in both engines; the tag rule as a scan; a quoted span of two or more
 characters). This module is the Python surface its Python callers (mcpserver, the tests and tools;
 the generated hook dispatch calls the generated module directly since J95-7B) import: `Mode` and
@@ -17,6 +17,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bantamkit._generated import replynative as _generated
+
+__all__ = [
+    "CORE_MAX",
+    "INJECT_MAX",
+    "LANG_ENV",
+    "Mode",
+    "NATIVE_ENV",
+    "PACK_MAX",
+    "Plan",
+    "RAW_LANG_MAX",
+    "STATE_FILE",
+    "classify",
+    "frame",
+    "mode",
+    "plan",
+    "status_line",
+]
 
 NATIVE_ENV = str(_generated.NATIVE_ENV)
 LANG_ENV = str(_generated.LANG_ENV)

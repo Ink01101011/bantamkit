@@ -82,9 +82,19 @@ export const OUTCOMES: ReadonlySet<string> = new Set([
   'escalate',
   'success',
   'error',
-  // shiftwork_clock_out / shiftwork_status
+  // shiftwork_clock_out / shiftwork_status / workflow_status
   'ok',
   'status',
+  // the workflow tools' `result` words (`error` is above)
+  'draft',
+  'written',
+  'plan',
+  'stopped',
+  'done',
+  'started',
+  'waiting',
+  'recorded',
+  'changed',
   // build_identity
   'complete',
   'partial',
@@ -213,32 +223,53 @@ export function readTail(path: string): Buffer {
  * is a way for the file's own bytes to reach the bar.
  */
 export function parse(data: Buffer): Array<[string, string]> {
-  // `fatal: true` is the reference's `bytes.decode('utf-8')`, which RAISES. Node's default
-  // decoder substitutes U+FFFD instead, and a record whose `detail` held an invalid byte
-  // would then survive here and be dropped there — a divergence in a compared line, bought
-  // for nothing. One bad line costs one record on both sides.
-  const utf8 = new TextDecoder('utf-8', { fatal: true });
+  const utf8 = strictUtf8();
   const pairs: Array<[string, string]> = [];
   let cursor = 0;
   while (cursor <= data.length) {
     let stop = data.indexOf(0x0a, cursor);
     if (stop < 0) stop = data.length;
-    const line = data.subarray(cursor, stop);
+    const pair = pairOf(utf8, data.subarray(cursor, stop));
     cursor = stop + 1;
-    if (line.length === 0) continue;
-    let record: unknown;
-    try {
-      record = JSON.parse(utf8.decode(line)) as unknown;
-    } catch {
-      continue;
-    }
-    if (record === null || typeof record !== 'object' || Array.isArray(record)) continue;
-    const { tool, outcome } = record as { tool?: unknown; outcome?: unknown };
-    if (typeof tool !== 'string' || typeof outcome !== 'string') continue;
-    if (!TOOL.test(tool) || !OUTCOMES.has(outcome)) continue;
-    pairs.push([tool, outcome]);
+    if (pair !== null) pairs.push(pair);
   }
   return pairs;
+}
+
+/** The last `WINDOW` pairs of `parse`, all that `summarise` looks at, read from the end. */
+function lastPairs(data: Buffer): Array<[string, string]> {
+  const utf8 = strictUtf8();
+  const pairs: Array<[string, string]> = [];
+  let stop = data.length;
+  while (stop > 0 && pairs.length < WINDOW) {
+    const cut = data.lastIndexOf(0x0a, stop - 1);
+    const pair = pairOf(utf8, data.subarray(cut + 1, stop));
+    stop = cut;
+    if (pair !== null) pairs.push(pair);
+  }
+  return pairs.reverse();
+}
+
+/**
+ * `fatal: true` is the reference's `bytes.decode('utf-8')`, which RAISES. Node's default decoder
+ * substitutes U+FFFD instead, and a record whose `detail` held an invalid byte would then survive
+ * here and be dropped there. One bad line costs one record on both sides.
+ */
+const strictUtf8 = (): InstanceType<typeof TextDecoder> => new TextDecoder('utf-8', { fatal: true });
+
+/** `[tool, outcome]` of one line, or `null` for a line `parse` drops. */
+function pairOf(utf8: InstanceType<typeof TextDecoder>, line: Buffer): [string, string] | null {
+  if (line.length === 0) return null;
+  let record: unknown;
+  try {
+    record = JSON.parse(utf8.decode(line)) as unknown;
+  } catch {
+    return null;
+  }
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return null;
+  const { tool, outcome } = record as { tool?: unknown; outcome?: unknown };
+  if (typeof tool !== 'string' || typeof outcome !== 'string') return null;
+  return TOOL.test(tool) && OUTCOMES.has(outcome) ? [tool, outcome] : null;
 }
 
 /**
@@ -288,7 +319,7 @@ export function probe(
   } catch (error) {
     return unknown((error as NodeJS.ErrnoException).code === 'ENOENT' ? ABSENT : UNREADABLE);
   }
-  return summarise(parse(data));
+  return summarise(lastPairs(data));
 }
 
 /**
@@ -324,9 +355,10 @@ export function statusLine(
   env: Readonly<Record<string, string | undefined>>,
   store?: string | null,
   start?: string | null,
+  look: typeof probe = probe,
 ): string {
   try {
-    return render(probe(env, store, start));
+    return render(look(env, store, start));
   } catch {
     return `${UNKNOWN}${SEP}${SURPRISE}`;
   }

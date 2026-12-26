@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { foldsCase, foldsNormalForms } from './platform.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REF = join(HERE, '..', 'ref', 'touch_ref.py');
@@ -285,8 +286,8 @@ const SPECS = {
     // Q1 realDir (owner 2026-12-05, accepted as it stands): an absolute directory is NOT
     // NFC-normalised, on disk or not (J95-F's two NFD cases).
     { name: 'realDir/a directory spelled as the disk spells it (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dir'], home: (h) => mkdirSync(join(h, 'Dir')) },
-    { name: 'realDir/a directory spelled in another case (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/dir'], home: (h) => mkdirSync(join(h, 'Dir')) },
-    { name: 'realDir/NFC given, NFD on disk (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/café'], home: (h) => mkdirSync(join(h, 'café')) },
+    { name: 'realDir/a directory spelled in another case (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/dir'], home: (h) => mkdirSync(join(h, 'Dir')), folds: foldsCase, exact: { ok: '<HOME>/dir' } },
+    { name: 'realDir/NFC given, NFD on disk (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/caf\u00e9'], home: (h) => mkdirSync(join(h, 'cafe\u0301')), folds: foldsNormalForms, exact: { ok: '<HOME>/caf\u00e9' } },
     { name: 'realDir/an NFD directory given as NFD stays NFD (Q1, J95-F)', fn: 'hn.realDir', args: ['<HOME>', '/cafe\u0301'], home: (h) => mkdirSync(join(h, 'cafe\u0301')) },
     { name: 'realDir/a missing NFD directory stays NFD (Q1, J95-F)', fn: 'hn.realDir', args: ['<HOME>', '/nope/cafe\u0301'], home: () => {} },
     { name: 'realDir/a link to a directory (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Link'], home: (h) => { mkdirSync(join(h, 'Dir')); symlinkSync(join(h, 'Dir'), join(h, 'Link')); } },
@@ -443,7 +444,8 @@ export async function j95bSuite(ctx, suite) {
       recorded[key] = spec.why ? { py: py[i], nd: node[i] } : { pin: py[i] };
       return;
     }
-    const pin = pins[key];
+    // `exact`: the answer on a disk that keeps the two spellings apart, where the one given names nothing.
+    const pin = spec.exact && !spec.folds(ctx.scratch) ? { pin: spec.exact } : pins[key];
     if (!pin) throw new Error(`g7_j95b: no pin for ${key} in ${PINS}`);
     if (spec.why) {
       cases.push({ name: `${label}: ruling`, kind: 'json', expected: py[i], actual: node[i], ruling: UNRULED_B + spec.why });

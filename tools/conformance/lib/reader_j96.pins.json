@@ -1,54 +1,4 @@
 {
- "j103-xml-decl-big5-residue.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:eb9276d6236b0640 omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:157535eba27d62a0 omissions=[]"
-  }
- },
- "j103-xml-decl-euc-jp-residue.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:7d3805b497f194b3 omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:16bbc10796ca8120 omissions=[]"
-  }
- },
- "j103-xml-decl-gbk-residue.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:834a42ce667a3c16 omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:312984005b270da5 omissions=[]"
-  }
- },
- "j103ay-xml-decl-euc-kr-residue.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:ce4fce00b5d9dae1 omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR DocumentReadError: j103ay-xml-decl-euc-kr-residue.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
-  }
- },
- "j103ay-xml-decl-gb18030-residue.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:834a42ce667a3c16 omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=9 rows=1:312984005b270da5 omissions=[]"
-  }
- },
  "j103-mime-boundary-comment.mht": {
   "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
@@ -97,6 +47,24 @@
    "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
   }
  },
+ "j103-xml-decl-big5-residue.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:eb9276d6236b0640 omissions=[]"
+  }
+ },
+ "j103-xml-decl-euc-jp-residue.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:7d3805b497f194b3 omissions=[]"
+  }
+ },
+ "j103-xml-decl-gbk-residue.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:834a42ce667a3c16 omissions=[]"
+  }
+ },
  "j103-xml-entity-chunk-latin1.xlsx": {
   "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
@@ -121,10 +89,22 @@
    "extract": "ERR DocumentReadError: j103ay-xml-decl-cp932.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding cp932, which this reader does not read"
   }
  },
+ "j103ay-xml-decl-euc-kr-residue.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:ce4fce00b5d9dae1 omissions=[]"
+  }
+ },
  "j103ay-xml-decl-euc-kr.xlsx": {
   "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=6 rows=1:556dcbf069a950eb omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-gb18030-residue.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:834a42ce667a3c16 omissions=[]"
   }
  },
  "j103ay-xml-decl-gb18030.xlsx": {

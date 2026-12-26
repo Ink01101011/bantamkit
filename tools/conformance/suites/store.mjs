@@ -37,6 +37,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { auditCorpus, corpusIntegrityCase } from '../lib/corpus.mjs';
 import { g3Cases } from '../lib/g3pure.mjs';
+import { byteNames } from '../lib/osbytes.mjs';
 
 export const name = 'store';
 export const summary = 'save/recall/index: the directory after the call, byte for byte';
@@ -200,6 +201,38 @@ const memorySave = (type, name, description, body, links = [], keywords = null) 
 });
 
 const memoryRecall = (query, stamp) => ({ op: 'memory_recall', args: [b64(query), stamp] });
+
+/**
+ * J103-K2: what Node hands `node:fs`, on any filesystem. APFS refuses a name that is not UTF-8, so
+ * the ext4 half (the name is created) cannot be seen in a file here: `lib/osbytes.mjs`, run as a child, stands in for
+ * the kernel, records each path, and keeps a byte name on disk as `%80`.
+ */
+function byteFsCases(ctx, root) {
+  const child = (request) => {
+    const r = spawnSync(process.execPath, [join(here, 'lib', 'osbytes.mjs'), JSON.stringify(request)], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`osbytes.mjs: ${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+  const dist = join(ctx.repoRoot, 'runtime-ts', 'dist');
+  const paths = ['/plain', '/caf\u00e9', '/s\udc80x', '/\udcff\udc80', '/s\ud800x', '/s\udc80\ud800x', '/s\ud83d\udc80x', '/d\udc80/\u00e9\udcfe/f'];
+  const names = [[0x61], [0x80], [0xff, 0x61], [0xc3, 0xa9, 0xc3], [0xe2, 0x82], [0xe2, 0x82, 0xac], [0xed, 0xb2, 0x80],
+    [0xf0, 0x9f, 0x92, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xc0, 0xaf], [0xe0, 0x9f, 0x80], [0xef, 0xbb, 0xbf, 0x61], [0xf0, 0x9f, 0x92]];
+  const py = ctx.runPython(REF, { op: 'ospaths', paths, names });
+  const nd = child({ op: 'sent', dist, paths, names });
+  const out = [{ name: 'J103-K2 a name as bytes: osText is os.fsdecode', kind: 'json', expected: py.text, actual: nd.text }];
+  for (const [fn, sent] of Object.entries(nd.sent)) {
+    out.push({ name: `J103-K2 the bytes fs.${fn} receives for a path are os.fsencode's`, kind: 'json', expected: py.sent, actual: sent });
+  }
+  out.push({ name: 'LITERAL: J103-K2 every path function of osfs.ts was asked', kind: 'json', expected: 19, actual: Object.keys(nd.sent).length });
+  const ran = child({ op: 'run', dist, root: join(root, 'byte-fs') });
+  out.push({
+    name: 'LITERAL: J103-K2 a store, a usage ledger and an event log below the byte names 0x80 and 0xff, where the filesystem takes them',
+    kind: 'json',
+    expected: { saved: 'saved', recalled: 1, again: 1, used: '2026-01-02T00:00:00Z', listed: ['s%80x', 't%ffx'], event: ['ev%80.jsonl'], failed: false, lost: [] },
+    actual: ran,
+  });
+  return out;
+}
 
 /** The Node side of one scenario, shaped exactly like `store_ref.py`'s answer. */
 function runNode(store, request) {
@@ -1050,6 +1083,50 @@ async function runIn(ctx, home) {
         });
       }
     }
+    // The limits of a fact file, each at the last size that reads and the first that does not. A blank
+    // run as long as the file is among them: reading it takes one pass.
+    const odd = (more, body = 'b') => `---\nname: odd\ndescription: d\ntype: project\n${more}---\n\n${body}\n`;
+    const head = 'name: odd\ndescription: d\ntype: project\n'.length;
+    const comment = (size) => `#${'c'.repeat(size - head - 2)}\n`;
+    const list = (deep) => `k:\n${'- '.repeat(deep)}a\n`;
+    const whole = (size) => odd('', 'b'.repeat(size - odd('', '').length));
+    for (const [label, text, reason] of [
+      ['a frontmatter of 32768 characters', odd(comment(32768)), null],
+      ['a frontmatter of 32769 characters', odd(comment(32769)), 'the frontmatter has 32769 characters, and at most 32768 are read'],
+      ['lists 64 levels deep', odd(list(64)), null],
+      ['lists 65 levels deep', odd(list(65)), 'a list or mapping more than 64 levels deep is not read'],
+      ['a file of 1048576 characters', whole(1048576), null],
+      ['a file of 1048577 characters', whole(1048577), 'the file has 1048577 characters, and at most 1048576 are read'],
+      ['a million blanks inside the body', odd('', `b${' '.repeat(1000000)}b`), null],
+    ]) {
+      k += 1;
+      for (const side of ['py', 'node']) {
+        const r = runOne(side, k, { 'facts/odd.md': text }, [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')])[0];
+        cases.push({
+          name: `LITERAL: ${side === 'py' ? 'python' : 'node'}: ${label}: ${reason === null ? 'read' : 'refused in one line'}, and a save beside it lands`,
+          kind: 'json',
+          expected: { status: 'saved', skipped: reason === null ? [] : [['odd.md', `malformed fact file odd.md: ${reason}`]] },
+          actual: r.error ? unb64(r.error.message) : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) },
+        });
+      }
+    }
+    // What would not read back is not written.
+    k += 1;
+    for (const side of ['py', 'node']) {
+      const results = runOne(side, k, {}, [
+        save('project', 'long-front', 'an unrelated subject', 'b', ['x'.repeat(33000)]),
+        save('project', 'long-body', 'an unrelated subject', 'b'.repeat(1048576)),
+      ]);
+      cases.push({
+        name: `LITERAL: ${side === 'py' ? 'python' : 'node'}: a save over a limit is refused`,
+        kind: 'json',
+        expected: [
+          'cannot emit a frontmatter of 33117 characters: at most 32768 are read back',
+          'cannot write a fact of 1048702 characters: at most 1048576 are read back',
+        ],
+        actual: results.map((r) => (r.error ? unb64(r.error.message) : r.status)),
+      });
+    }
     k += 1;
     for (const side of ['py', 'node']) {
       const r = runOne(
@@ -1778,7 +1855,7 @@ async function runIn(ctx, home) {
       // caller (and `memory_save`'s reply) carries. WAS a difference, FIXED IN NODE: CPython's
       // `OSError` from the buffered write has no filename, `[Errno 27] File too large`; the
       // port's `asPyOSError` over `writeFileSync`'s error kept libuv's text and the temp's path
-      // (`[Errno 27] EFBIG: EFBIG: file too large, write: '<temp>'`). `pyfs.pyWriteTextAtomic`
+      // (`[Errno 27] EFBIG: EFBIG: file too large, write: '<temp>'`). `atomicwrite.pyWriteTextAtomic`
       // now opens, writes and closes as three steps, and only the open names a file; EFBIG is in
       // the strerror table (`File too large`). The per-side literal pins the sentence itself.
       const said = {};
@@ -1953,6 +2030,10 @@ async function runIn(ctx, home) {
       ['a tab-indented second key', 'extra_stores: []\n\tother: 1\n', { error: tabbed(2, 1) }],
       ['a tab between a value and its comment', 'extra_stores: []\t# none\n', { error: tabbed(1, 17) }],
       ['a tab alone on a line', 'extra_stores: []\n\t\n', { error: tabbed(2, 1) }],
+      ['a value with 300000 blanks inside, read in one pass', `extra_stores:\n  - ../../other\nk: x${' '.repeat(300000)}y\n`, { grants: ['<ROOT>/other'] }],
+      ['a quoted value of 300000 characters past the BMP, read in one pass', `extra_stores:\n  - ../../other\nk: '${'\u{1f600}'.repeat(150000)}'\n`, { grants: ['<ROOT>/other'] }],
+      ['a doubled quote inside a quoted grant', "extra_stores:\n  - '../../o''th''er'\n", { error: `granted store does not exist: <ROOT>/o'th'er (from ${CFG})` }],
+      ['escapes inside a quoted grant', 'extra_stores:\n  - "../../o\\"th\\ er"\n', { error: `granted store does not exist: <ROOT>/o"th er (from ${CFG})` }],
       ['boundary: a tab inside a comment is accepted', '# a\tcomment\nextra_stores:\n  - ../../other\n', { grants: ['<ROOT>/other'] }],
       ['boundary: a tab inside a quoted grant is content', "extra_stores:\n  - '../../other'\n  - \"../../other\"\n", { grants: ['<ROOT>/other', '<ROOT>/other'] }],
     ];
@@ -3030,7 +3111,7 @@ async function runIn(ctx, home) {
     // D3-D5. A store ROOT the OS cannot be handed as the caller spelled it, RULED by J89-1F
     // (docs/porting.md, the `G3 as Node` rows and the G2 target-specific I/O row). The two `G3 as
     // Node` rulings went STALE by design when store.ts was generated (#316 G3 U2, J89-4b: the
-    // store's file calls take the G2 path policy, `_store_path` in tools/ts2py-bantamkit/adapters.py),
+    // store's file calls take the G2 path policy, `_store_path` in tools/crabpot-bantamkit/adapters.py),
     // and are now agreeing cases with a literal for each side:
     // - A NUL: both refuse and write nothing, with the store's could-not-be-created sentence
     //   (`MemoryValidationError`): python's mkdir raises the OSError `asPyOSError` makes of Node's
@@ -3038,10 +3119,11 @@ async function runIn(ctx, home) {
     // - A lone U+D800, which no encoding takes: both save at U+FFFD (the G2 lone-surrogate policy),
     //   where python raised `UnicodeEncodeError` before generation.
     // - U+DC80, a POSIX surrogateescape code point (the undecodable byte 0x80 of a real name):
-    //   TARGET-SPECIFIC, the G2 policy itself, still ruled. Python hands the OS the real byte (APFS
-    //   refuses it: MemoryValidationError; ext4 creates it); node, which has no such string from
-    //   its own fs, writes U+FFFD. Permanent. The companion: neither raises anything but the
-    //   store's own refusal, and neither creates any directory but the one each hands the OS.
+    //   WAS RULED target-specific (the G2 policy; J89-1F), FIXED IN NODE by J103-K2 (audit J102-A
+    //   F9). Both hand the OS the real byte now (Node through a Buffer path, osfs.ts; it saved into
+    //   `s\uFFFDx` before). What the OS does with the byte is the filesystem's answer and is the
+    //   same for both (P3, forced): APFS refuses the name (the store's could-not-be-created
+    //   sentence, nothing made), ext4 creates the directory `73 80 78`.
     // Each answer is `[what the caller is told, the base directory's entry names as bytes]`.
     const rootAnswer = (base, suffix) => {
       const py = ctx.runPython(g3ref, { op: 'store_root', roots: [`${base.py}/${suffix}`] }).out[0];
@@ -3074,25 +3156,33 @@ async function runIn(ctx, home) {
       }
     }
     {
-      const label = 'U+DC80 (a surrogateescape byte)';
-      const suffix = 's\udc80x';
-      const ruling = 'G2 target-specific I/O (docs/porting.md, J88-RF F4b; applied to a store root by J89-1F): python hands the OS the byte 0x80 (APFS refuses it: MemoryValidationError; ext4 creates it); node saves into `s\\uFFFDx`. Permanent';
-      const b = bed();
-      const base = { py: join(b, 'py'), node: join(b, 'node') };
-      for (const side of ['py', 'node']) mkdirSync(base[side], { recursive: true });
-      const a = rootAnswer(base, suffix);
-      cases.push({ name: `ruling: G2 target-specific — a store root holding ${label}`, kind: 'json', expected: a.py, actual: a.nd, ruling });
-      // The companion: what both agree on. A store's own refusal or a save, never a raw
-      // encoding error; and at most the ONE directory each side handed the OS (python's
-      // byte 0x80 or nothing, node's U+FFFD), never a third name.
-      const shape = ([answer, list]) => [
-        answer.ok !== undefined || answer.err?.[0] === 'MemoryValidationError',
-        list.every((n) => n === '738078' || n === '73efbfbd78') && list.length <= 1,
-      ];
-      cases.push({ name: `J89-1F a store root holding ${label} — a store answer, and only the directory each side names`, kind: 'json', expected: shape(a.py), actual: shape(a.nd) });
-      cases.push({ name: `LITERAL: J89-1F node's answer for a store root holding ${label}`, kind: 'json', expected: NODE_SAVES_FFFD, actual: a.nd });
+      const bytes = byteNames(join(bed(), 'k2-probe'));
+      for (const [label, suffix, hex] of [
+        ['U+DC80 (a surrogateescape byte)', 's\udc80x', '738078'],
+        ['U+DCFF (a surrogateescape byte)', 's\udcffx', '73ff78'],
+        ['U+DC80 beside a lone U+D800', 's\udc80\ud800x', '7380efbfbd78'],
+      ]) {
+        const b = bed();
+        const base = { py: join(b, 'py'), node: join(b, 'node') };
+        for (const side of ['py', 'node']) mkdirSync(base[side], { recursive: true });
+        const a = rootAnswer(base, suffix);
+        // J103-K2: enforced. The sentence names the root as the caller spelled it, on both.
+        cases.push({ name: `J103-K2 a store root holding ${label} — both hand the OS the byte (was ruled G2 target-specific)`, kind: 'json', expected: a.py, actual: a.nd });
+        // Per side, what THIS filesystem does with the byte name (P3: forced by the filesystem,
+        // shared by both runtimes): refused, and nothing made; or created under the byte name.
+        for (const [side, got] of [['python', a.py], ['node', a.nd]]) {
+          cases.push({
+            name: `LITERAL: J103-K2 ${side}'s answer for a store root holding ${label}: ${bytes.words}`,
+            kind: 'json',
+            expected: bytes.takes ? { ok: ['saved', 1], wrote: [hex] } : { err: 'MemoryValidationError', wrote: [] },
+            actual: bytes.takes ? { ok: got[0].ok, wrote: got[1] } : { err: got[0].err?.[0], wrote: got[1] },
+          });
+        }
+      }
     }
   }
+
+  if (process.platform !== 'win32') cases.push(...byteFsCases(ctx, ctx.scratch));
 
   {
     // #316 G3 (J89-1): memory/store's constants and pure functions, compared directly.

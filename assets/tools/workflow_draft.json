@@ -1,0 +1,375 @@
+{
+  "name": "workflow_draft",
+  "title": "Open a job",
+  "description": "Open a job: write .workflow/jobs/<job.id>.json from the units you planned, or from an old Shiftwork checkpoint (`from`). Call it once, at the start; add units later with workflow_change. It is a dry run unless `write` is true, and it never overwrites a file. Returns {result: draft|written|error, state, units, ready, refused, notes}. For `units`, `refused` lists every problem at once (unknown dependency, cycle, missing brief file, bad id), so one correction is enough; `from` is refused with `reason`, one problem at a time. It keeps the old file untouched; what could not be carried over is in `notes`.",
+  "surfaces": [
+    "mcp"
+  ],
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "description": "Repository root. Default: the working directory."
+      },
+      "job": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Name of the job file."
+          },
+          "goal": {
+            "type": "string",
+            "description": "What the job is for."
+          },
+          "done": {
+            "type": "string",
+            "description": "When the job is finished."
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rules every unit keeps."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Background for every agent."
+          },
+          "do_not": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What no agent may do."
+          },
+          "models": {
+            "type": "object",
+            "description": "Models allowed per role: {\"implementer\": [\"...\"]}."
+          },
+          "budget": {
+            "type": "object",
+            "properties": {
+              "tokens": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Tokens."
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Milliseconds of work."
+              },
+              "turns": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Runs."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Limits for the whole job."
+          },
+          "agreements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rules agreed for every brief."
+          },
+          "checks": {
+            "type": "object",
+            "description": "Named checks: {\"tests\": {\"command\": \"...\"}}."
+          },
+          "close_checks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Checks that must pass before close."
+          },
+          "done_rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "{\"text\": \"...\", \"n\": 0, \"of\": 5}: a count to reach before closing."
+            },
+            "description": "Measured rows of done: [{text, n, of}]."
+          },
+          "workspace_root": {
+            "type": "string",
+            "description": "Folder that holds every workspace path: the repository, a folder in it, or a new or empty one for this job. Nothing outside it is deleted."
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch the units are merged into; the clean-up asks there whether a worktree is merged. Default: HEAD only."
+          }
+        },
+        "required": [
+          "id",
+          "goal"
+        ],
+        "additionalProperties": false,
+        "description": "The job itself."
+      },
+      "units": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Letters, digits, - _ ."
+            },
+            "title": {
+              "type": "string",
+              "description": "What the unit does."
+            },
+            "role": {
+              "type": "string",
+              "description": "implementer, reviewer or planner. Default implementer."
+            },
+            "depends_on": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Units that must be done first."
+            },
+            "brief_path": {
+              "type": "string",
+              "description": "File with the full task."
+            },
+            "verify": {
+              "type": "string",
+              "description": "Command that proves the unit."
+            },
+            "touches": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Files or folders it writes, relative to the repo. Units that share one never run at once."
+            },
+            "reviews": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For a reviewer: the units it reviews."
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of job checks that must pass before done."
+            },
+            "slot": {
+              "type": "string",
+              "description": "Machine load. Default light.",
+              "enum": [
+                "heavy",
+                "light",
+                "alone"
+              ]
+            },
+            "estimate": {
+              "type": "object",
+              "properties": {
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Tokens."
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Milliseconds."
+                }
+              },
+              "additionalProperties": false,
+              "description": "Expected cost."
+            },
+            "workspace": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Absolute path under job.workspace_root."
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "temp",
+                      "build",
+                      "worktree",
+                      "evidence"
+                    ],
+                    "description": "When it is deleted; see workspace."
+                  }
+                },
+                "required": [
+                  "path",
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Paths it creates. temp and build are deleted when it leaves, a clean merged worktree when it is done, evidence never."
+            },
+            "irreversible": {
+              "type": "boolean",
+              "description": "It cannot be undone."
+            },
+            "prove": {
+              "type": "string",
+              "description": "What must be shown first when irreversible."
+            }
+          },
+          "required": [
+            "id",
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "description": "The units, each small enough for one agent."
+      },
+      "config": {
+        "type": "object",
+        "properties": {
+          "heavy_slots": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Heavy units at once."
+          },
+          "light_slots": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Light units at once."
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Units at once."
+          },
+          "min_free_memory_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Start nothing below this."
+          },
+          "min_idle_cpu_percent": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "description": "Start nothing below this."
+          },
+          "min_free_disk_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Start nothing below this."
+          },
+          "max_wait_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Longest wait before a unit goes first."
+          },
+          "over_estimate": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Times its estimate at which a unit is flagged."
+          },
+          "review_every_merges": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Ask for a review after this many merges."
+          },
+          "review_every_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Ask for a review this often."
+          },
+          "feedback": {
+            "type": "boolean",
+            "description": "Close waits for lessons."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Limits; fixed while the job is open. Defaults suit one workstation."
+      },
+      "from": {
+        "type": "string",
+        "description": "Path of a Shiftwork checkpoint to convert, in place of job and units."
+      },
+      "write": {
+        "type": "boolean",
+        "description": "Default false."
+      }
+    },
+    "additionalProperties": false,
+    "title": "workflow_draftArguments"
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "written",
+          "error"
+        ],
+        "description": "How the call ended."
+      },
+      "state": {
+        "type": "string",
+        "description": "Path of the job file."
+      },
+      "units": {
+        "type": "integer",
+        "description": "Number of units."
+      },
+      "ready": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Units that can start."
+      },
+      "refused": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Every problem found."
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "What you should know."
+      },
+      "config": {
+        "type": "object",
+        "description": "Limits of a dry run."
+      },
+      "reason": {
+        "type": "string",
+        "description": "With error: what is wrong and what to do."
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+  }
+}

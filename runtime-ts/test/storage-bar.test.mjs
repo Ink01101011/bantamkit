@@ -15,7 +15,8 @@ process.env.BANTAMKIT_INDEX_DIR ||= path.join(tmp(), 'index');
 const { MemoryStore } = await import('../dist/memory/store.js');
 
 const N = 5000;
-const BAR_MS = 15;
+// The bar is for one machine's own processor; a CI runner shares its with other jobs and gets twice it.
+const BAR_MS = process.env.CI ? 30 : 15;
 const QUERY = 'what did we decide about the release tag and the context window budget for fact 42';
 const pad = (i) => String(i).padStart(5, '0');
 const fact = (i) =>

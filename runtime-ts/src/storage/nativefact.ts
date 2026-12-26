@@ -5,7 +5,7 @@
  *
  * Moved out of `hotindex.ts` unchanged (#316 G4, J90-2). It was the `parseNative` ADAPTER onto
  * `divergence.parse_fact` (PyYAML) by the #228 row of `docs/porting.md`; since J103-B1 (owner
- * ruling R5: Python drops the PyYAML fallback) it is compiled by `tools/ts2py` like `hotindex.ts`,
+ * ruling R5: Python drops the PyYAML fallback) it is compiled by `crabpot` like `hotindex.ts`,
  * so both runtimes read a native fact with this code and the codec below.
  */
 import { BantamError } from '../errors.js';

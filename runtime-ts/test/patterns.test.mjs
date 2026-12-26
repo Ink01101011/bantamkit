@@ -17,7 +17,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -167,4 +167,30 @@ test('#153: the offending value is clipped at 200 codepoints, the sentence at 10
   const astral = se(JSON.stringify({ x: '😀'.repeat(300) }), { properties: { x: { maxLength: 1 } } });
   assert.equal(astral, `JSON does not match schema at 'x': '${'😀'.repeat(199)}…(102 more) is too long`);
   assert.equal(pyjsonschema.clipText('abc', 2), 'ab…(1 more)');
+});
+
+// ------------------------------------------------------------------ blanks at the ends of a line
+
+test('pyStripChars and pyRstripChars cut what the patterns they replaced cut', async () => {
+  const { pyRstripChars, pyStripChars } = await import(new URL('pysem.js', dist));
+  const alphabet = [' ', '\t', 'x', '\n', '\u00a0'];
+  let texts = [''];
+  for (let n = 0; n < 5; n += 1) {
+    texts = [...new Set([...texts, ...texts.flatMap((t) => alphabet.map((c) => t + c))])];
+  }
+  for (const t of texts) {
+    assert.equal(pyStripChars(t, ' \t'), t.replace(/^[ \t]+|[ \t]+$/g, ''), JSON.stringify(t));
+    assert.equal(pyRstripChars(t, ' \t'), t.replace(/[ \t]+$/, ''), JSON.stringify(t));
+  }
+});
+
+test('no skill module cuts trailing blanks with a pattern that tries every blank of a run', () => {
+  const src = join(packageRoot, 'src');
+  const found = [];
+  for (const name of readdirSync(src).filter((n) => /^skill.*\.ts$/.test(n))) {
+    readFileSync(join(src, name), 'utf8').split('\n').forEach((line, i) => {
+      if (/\[ \\t[^\]]*\]\+\$\//.test(line) && !/^\s*(?:\/\/|\*|\/\*)/.test(line)) found.push(`${name}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
 });

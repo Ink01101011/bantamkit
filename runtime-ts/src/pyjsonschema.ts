@@ -75,6 +75,10 @@ import vm from 'node:vm';
 
 import { cmpCodepoint } from './memory/pyfs.js';
 import { reprValue, type PyValue } from './pyjson.js';
+import { pyIntText } from './pyint.js';
+import { pyRepr } from './pysem.js';
+import { isGraphic } from './pyunicode.js';
+import { DIGITS, isLetter, LETTERS, NUMBERS } from './unicodetables.js';
 import {
   clipText,
   dialectOf,
@@ -358,12 +362,12 @@ function findAdditionalProperties(instance: Map<string, PyValue>, schema: PyValu
  * is parsed the way `re._parser` parses it and re-emitted as a `v`-mode RegExp whose every
  * construct means what it means in `re`:
  *
- *   - `\d` → `\p{Nd}`; `\w` → `[\p{L}\p{N}_]` (`str.isalnum() or "_"`); `\s` → the 29
- *     codepoints `str.isspace()` names (JS's `\s` adds U+FEFF and drops U+001C-1F, U+0085);
- *     `\b`/`\B` are look-arounds over that `\w`, and `\B` never matches the empty string
- *     (`SRE_AT_UNI_NON_BOUNDARY`, CPython 3.11-3.13). Measured over every codepoint: the
- *     three classes are equal except for the codepoints Unicode 16 assigned after the
- *     reference's Unicode 15 (5,004 for `\w`, 80 for `\d`, 0 for `\s`).
+ *   - `\d` → `str.isdecimal()`; `\w` → `str.isalnum() or "_"`: Node's `\p{…}` less the code
+ *     points newer than `unicodetables.ts` (UCD 15.0, the reference's); `\s` → the 29 codepoints `str.isspace()` names (JS's `\s` adds U+FEFF and drops
+ *     U+001C-1F, U+0085); `\b`/`\B` are look-arounds over that `\w`, and `\B` never matches the
+ *     empty string (`SRE_AT_UNI_NON_BOUNDARY`, CPython 3.11-3.13). A group name is
+ *     `str.isidentifier()` of Unicode 15.0: a letter assigned later is a `bad character in group
+ *     name` on every Node.
  *   - `.` → `[^\n]` (JS also stops at `\r`, U+2028, U+2029); `$` → `(?=\n?$)`; `\A` → `^`;
  *     `\Z` → `$`; `(?P<n>…)` → a group; `{,n}` → `{0,n}`; a `{` that is not a repeat is a
  *     literal; every literal is emitted as `\u{…}`, so no JS syntax rule can reach it.
@@ -406,31 +410,98 @@ const MAXREPEAT = 4294967295n;
 const MAXGROUPS = 1073741823n;
 
 const u = (cp: number): string => `\\u{${cp.toString(16)}}`;
-const RE_WORD = '[\\p{L}\\p{N}_]';
-const RE_NOT_WORD = '[^\\p{L}\\p{N}_]';
+/**
+ * The code points `nodeClass` holds and none of `tables` (`unicodetables.ts`, UCD 15.0) does, as
+ * class members: what Node's newer Unicode added, empty on a Node whose Unicode is not newer. A
+ * supported Node (>= 20) is at 15.0 or later, and assigned characters keep their category, so it
+ * lacks none of a table's. Only planes 0-3 are asked: no other plane takes letters or numbers.
+ */
+function newerThanTables(nodeClass: RegExp, tables: readonly (readonly number[])[]): string {
+  const known = new Uint8Array(0x40000);
+  for (const table of tables) {
+    for (let i = 0; i < table.length; i += 2) known.fill(1, table[i]!, table[i + 1]! + 1);
+  }
+  // The others as one text, written as UTF-16 units: a few milliseconds cheaper than a string each.
+  const units = Buffer.alloc(known.length * 4);
+  let length = 0;
+  const unit = (value: number): void => {
+    length = units.writeUInt16LE(value, length);
+  };
+  for (let cp = 0; cp < known.length; cp += 1) {
+    if (known[cp] !== 0 || (cp >= 0xd800 && cp <= 0xdfff)) continue;
+    if (cp < 0x10000) unit(cp);
+    else {
+      unit(0xd800 + ((cp - 0x10000) >> 10));
+      unit(0xdc00 + (cp & 0x3ff));
+    }
+  }
+  const ranges: number[] = [];
+  for (const match of units.toString('utf16le', 0, length).matchAll(nodeClass)) {
+    for (const char of match[0]) {
+      const cp = char.codePointAt(0)!;
+      if (ranges.length > 0 && ranges[ranges.length - 1] === cp - 1) ranges[ranges.length - 1] = cp;
+      else ranges.push(cp, cp);
+    }
+  }
+  // Written as the characters themselves, which V8 reads faster than `\u{…}`; none is ASCII, so
+  // none means anything to the class syntax.
+  let out = '';
+  for (let i = 0; i < ranges.length; i += 2) {
+    out += `${String.fromCodePoint(ranges[i]!)}-${String.fromCodePoint(ranges[i + 1]!)}`;
+  }
+  return out;
+}
+
+/** Node's short class less what is newer than the table: V8 reads a long range list far slower. */
+const lessNewer = (items: string, newer: string): string => (newer === '' ? `[${items}]` : `[[${items}]--[${newer}]]`);
+
+// Each built at the first pattern that needs it: the scan costs a few milliseconds, once.
+let wordClass: string | null = null;
+let digitClass: string | null = null;
+const reWord = (): string =>
+  (wordClass ??= lessNewer('\\p{L}\\p{N}_', newerThanTables(/[\p{L}\p{N}]+/gu, [LETTERS, NUMBERS])));
+const reDigit = (): string => (digitClass ??= lessNewer('\\p{Nd}', newerThanTables(/\p{Nd}+/gu, [DIGITS])));
 const RE_SPACE_ITEMS =
   `${u(9)}-${u(13)}${u(0x1c)}-${u(0x20)}${u(0x85)}${u(0xa0)}${u(0x1680)}${u(0x2000)}-${u(0x200a)}` +
   `${u(0x2028)}${u(0x2029)}${u(0x202f)}${u(0x205f)}${u(0x3000)}`;
-/** `\d \D \s \S \w \W` as a class member (a nested class where JS needs one). */
-const RE_CATEGORY_IN_CLASS: Record<string, string> = {
-  '\\d': '\\p{Nd}',
-  '\\D': '\\P{Nd}',
-  '\\w': RE_WORD,
-  '\\W': RE_NOT_WORD,
-  '\\s': `[${RE_SPACE_ITEMS}]`,
-  '\\S': `[^${RE_SPACE_ITEMS}]`,
-};
-const RE_AT: Record<string, string> = {
-  '\\A': '^',
-  '\\Z': '$',
-  '\\b': `(?:(?<=${RE_WORD})(?!${RE_WORD})|(?<!${RE_WORD})(?=${RE_WORD}))`,
-  '\\B': `(?:(?<=${RE_WORD})(?=${RE_WORD})|(?<!${RE_WORD})(?!${RE_WORD})(?!(?<![\\s\\S])(?![\\s\\S])))`,
-};
+/** `\d \D \s \S \w \W` as a class member (a nested class where JS needs one), or undefined. */
+function categoryClass(escape: string): string | undefined {
+  switch (escape) {
+    case '\\d':
+      return reDigit();
+    case '\\D':
+      return `[^${reDigit()}]`;
+    case '\\w':
+      return reWord();
+    case '\\W':
+      return `[^${reWord()}]`;
+    case '\\s':
+      return `[${RE_SPACE_ITEMS}]`;
+    case '\\S':
+      return `[^${RE_SPACE_ITEMS}]`;
+    default:
+      return undefined;
+  }
+}
+
+/** `\A \Z \b \B`, or undefined. */
+function atSource(escape: string): string | undefined {
+  if (escape === '\\A') return '^';
+  if (escape === '\\Z') return '$';
+  if (escape !== '\\b' && escape !== '\\B') return undefined;
+  const w = reWord();
+  if (escape === '\\b') return `(?:(?<=${w})(?!${w})|(?<!${w})(?=${w}))`;
+  return `(?:(?<=${w})(?=${w})|(?<!${w})(?!${w})(?!(?<![\\s\\S])(?![\\s\\S])))`;
+}
+
 const RE_ESCAPES: Record<string, number> = {
   '\\a': 7, '\\b': 8, '\\f': 12, '\\n': 10, '\\r': 13, '\\t': 9, '\\v': 11, '\\\\': 92,
 };
 const XID_START = /^[\p{XID_Start}_]$/u;
 const XID_CONTINUE = /^\p{XID_Continue}$/u;
+/** `cls.test(c)` as Unicode 15.0 answers it: nothing assigned later, nor the two dots 15.1 let into a name. */
+const inName = (cls: RegExp, c: string): boolean =>
+  cls.test(c) && isGraphic(c.codePointAt(0)!) && c !== '\u30fb' && c !== '\uff65';
 
 /** `re._parser.Tokenizer` over codepoints: an escape is one two-character token. */
 class ReSource {
@@ -532,8 +603,8 @@ interface ReItem {
 
 function checkGroupName(name: string): void {
   const cps = [...name];
-  if (!(XID_START.test(cps[0]!) && cps.slice(1).every((c) => XID_CONTINUE.test(c)))) {
-    throw new PyReError(`bad character in group name ${JSON.stringify(name)}`);
+  if (!(inName(XID_START, cps[0]!) && cps.slice(1).every((c) => inName(XID_CONTINUE, c)))) {
+    throw new PyReError(`bad character in group name ${pyRepr(name)}`);
   }
 }
 
@@ -554,7 +625,7 @@ function checkLookbehindGroup(state: ReState, gid: number): void {
 function classEscape(source: ReSource, escape: string): { lit: number } | { cat: string } {
   const known = RE_ESCAPES[escape];
   if (known !== undefined) return { lit: known };
-  const cat = RE_CATEGORY_IN_CLASS[escape];
+  const cat = categoryClass(escape);
   if (cat !== undefined) return { cat };
   return { lit: escapeLiteral(source, escape, true, null) };
 }
@@ -640,7 +711,7 @@ function parseFlags(source: ReSource, state: ReState, first: string): [number, n
       char = source.get();
       if (char === null) throw new PyReError('missing -, : or )');
       if (char === ')' || char === '-' || char === ':') break;
-      if (!RE_FLAGS.has(char)) throw new PyReError(/\p{L}/u.test(char) ? 'unknown flag' : 'missing -, : or )');
+      if (!RE_FLAGS.has(char)) throw new PyReError(isLetter(char.codePointAt(0)!) ? 'unknown flag' : 'missing -, : or )');
     }
   }
   if (char === ')') {
@@ -651,7 +722,7 @@ function parseFlags(source: ReSource, state: ReState, first: string): [number, n
   if (char === '-') {
     char = source.get();
     if (char === null) throw new PyReError('missing flag');
-    if (!RE_FLAGS.has(char)) throw new PyReError(/\p{L}/u.test(char) ? 'unknown flag' : 'missing flag');
+    if (!RE_FLAGS.has(char)) throw new PyReError(isLetter(char.codePointAt(0)!) ? 'unknown flag' : 'missing flag');
     for (;;) {
       const flag = RE_FLAGS.get(char!)!;
       if (flag & TYPE_FLAGS) throw new PyReError("bad inline flags: cannot turn off flags 'a', 'u' and 'L'");
@@ -659,7 +730,7 @@ function parseFlags(source: ReSource, state: ReState, first: string): [number, n
       char = source.get();
       if (char === null) throw new PyReError('missing :');
       if (char === ':') break;
-      if (!RE_FLAGS.has(char)) throw new PyReError(/\p{L}/u.test(char) ? 'unknown flag' : 'missing :');
+      if (!RE_FLAGS.has(char)) throw new PyReError(isLetter(char.codePointAt(0)!) ? 'unknown flag' : 'missing :');
     }
   }
   if (del & GLOBAL_FLAGS) throw new PyReError('bad inline flags: cannot turn off global flag');
@@ -762,10 +833,10 @@ function parseSeq(source: ReSource, state: ReState, verbose: boolean, nested: nu
 
 /** `_escape`, outside a class. */
 function parseEscape(source: ReSource, escape: string, state: ReState): ReItem {
-  const at = RE_AT[escape];
+  const at = atSource(escape);
   if (at !== undefined) return { kind: 'at', src: at };
-  const cat = RE_CATEGORY_IN_CLASS[escape];
-  if (cat !== undefined) return { kind: 'atom', src: escape === '\\d' ? '\\p{Nd}' : escape === '\\D' ? '\\P{Nd}' : cat };
+  const cat = categoryClass(escape);
+  if (cat !== undefined) return { kind: 'atom', src: cat };
   const known = RE_ESCAPES[escape];
   if (known !== undefined) return { kind: 'atom', src: u(known) };
   const c = escape.slice(1);
@@ -816,7 +887,7 @@ function parseGroup(
         const ref = source.getuntil(')', 'group name');
         checkGroupName(ref);
         const gid = state.groupdict.get(ref);
-        if (gid === undefined) throw new PyReError(`unknown group name ${JSON.stringify(ref)}`);
+        if (gid === undefined) throw new PyReError(`unknown group name ${pyRepr(ref)}`);
         if (!checkGroup(state, gid)) throw new PyReError('cannot refer to an open group');
         checkLookbehindGroup(state, gid);
         state.unsupported = true; // a named backreference
@@ -866,7 +937,7 @@ function parseGroup(
       } else {
         checkGroupName(condname);
         const gid = state.groupdict.get(condname);
-        if (gid === undefined) throw new PyReError(`unknown group name ${JSON.stringify(condname)}`);
+        if (gid === undefined) throw new PyReError(`unknown group name ${pyRepr(condname)}`);
         checkLookbehindGroup(state, gid);
       }
       const yes = parseSeq(source, state, verbose, nested + 1, false);
@@ -901,7 +972,7 @@ function parseGroup(
     if (name !== null) {
       const ogid = state.groupdict.get(name);
       if (ogid !== undefined) {
-        throw new PyReError(`redefinition of group name ${JSON.stringify(name)} as group ${group}; was group ${ogid}`);
+        throw new PyReError(`redefinition of group name ${pyRepr(name)} as group ${group}; was group ${ogid}`);
       }
       state.groupdict.set(name, group);
     }
@@ -1049,14 +1120,11 @@ function pyUnquote(text: string): string {
   });
 }
 
-/** `int(segment)` for a list index: sign, digits, underscores between them, surrounding whitespace. */
-function pyInt(segment: string): number {
-  const m = /^\s*([+-]?)(\d+(?:_\d+)*)\s*$/.exec(segment);
-  if (m === null) {
-    throw new PyJsonSchemaUnsupported(`invalid literal for int() with base 10: ${JSON.stringify(segment)}`);
-  }
-  const n = Number(m[2]!.replace(/_/g, ''));
-  return m[1] === '-' ? -n : n;
+/** `int(segment)` for a list index. */
+function pyIndex(segment: string): number {
+  const n = pyIntText(segment);
+  if (typeof n === 'string') throw new PyJsonSchemaUnsupported(n);
+  return Number(n);
 }
 
 const nowhere = (pointer: string): PyJsonSchemaRefusal => new PyJsonSchemaRefusal(pointerToNowhereSentence(pointer));
@@ -1072,7 +1140,7 @@ function resolvePointer(pointer: string, root: PyValue): PyValue {
   for (const raw of pyUnquote(pointer.slice(1)).split('/')) {
     if (contents.t === 'list' || contents.t === 'str') {
       const seq: PyValue[] = contents.t === 'list' ? contents.v : [...contents.v].map((ch) => ({ t: 'str', v: ch }));
-      const index = pyInt(raw);
+      const index = pyIndex(raw);
       const i = index < 0 ? seq.length + index : index;
       if (i < 0 || i >= seq.length) throw nowhere(pointer);
       contents = seq[i]!;

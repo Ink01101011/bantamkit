@@ -403,7 +403,7 @@ CHARSET_LABELS = list(dict.fromkeys(
 
 def charset_table(path: Path) -> Path:
     """`{label: decoded-or-"LookupError"}` for `CHARSET_PROBE`, `errors="replace"` as
-    `docread._decoded_body` decodes (a label the registry has no codec for is the string
+    `docread._decoded_payload` decodes (a label the registry has no codec for is the string
     `LookupError`, which is what that function falls back from). ASCII-escaped JSON, one
     key per line, so the bytes are the same on every platform and Node can read them."""
     table = {}

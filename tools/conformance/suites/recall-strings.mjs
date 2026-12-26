@@ -330,7 +330,7 @@ function scenarios() {
       [recall('profile subject')]],
     ['layered: a grant layer is labelled by its project directory',
       merge(emptyOwn, homeStore, storeSpec('shared', { 'g-fact': 'granted subject' }), {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [layersOp(), recall('granted subject')]],
@@ -392,7 +392,7 @@ function scenarios() {
       [recall('anything')]],
     ['layered: an unlistable grant is named, and the binding is still diagnosed',
       merge(emptyOwn, homeStore, { dirs: ['granted/facts'], modes: { 'granted/facts': 0o311 } }, {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [recall('anything')]],
@@ -401,7 +401,7 @@ function scenarios() {
     // unreadable, and the operator is told to stop looking. Reproduced, not fixed.
     ['layered: a dangling grant is NOT named — the deferred count_facts defect, end to end',
       merge(emptyOwn, homeStore, { dirs: ['granted'], symlinks: [['granted/facts', '{ROOT}/nowhere-at-all']] }, {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [recall('anything')]],
@@ -416,7 +416,7 @@ function scenarios() {
         storeSpec('granted'), {
           files: {
             'granted/facts/broken.md': 'no frontmatter at all\n',
-            'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n',
+            'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../granted\n',
           },
         }),
       { registration: 'layered', start: 'companyA' },
@@ -451,7 +451,7 @@ function scenarios() {
       [save('project', 'a', 'a long description', 'b')]],
     ['layered: a save lands in the project layer and the grant is untouched',
       merge(emptyOwn, homeStore, storeSpec('shared', { 'g-fact': 'granted subject' }), {
-        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
+        files: { 'companyA/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n', 'home/.bantamkit/config.yaml': 'extra_stores:\n- ../../shared\n' },
       }),
       { registration: 'layered', start: 'companyA' },
       [save('project', 'new_fact', 'a subject nothing else shares', 'body'), recall('granted subject')]],
@@ -691,6 +691,8 @@ function sealedProbe(scratch) {
  *
  * `<ROOT>` is `scrub`'s marker for the side's own bed, so the path is compared and not dropped.
  */
+// Use native spelling only in the literals. Each differential still compares the full answer.
+const rootPath = (...parts) => join('<ROOT>', ...parts);
 const DESIGNATED_TAIL = (from, root) =>
   `No memory store existed at or above ${from}, so ${root} was designated for this session; ` +
   'nothing was created there. That is a binding, not a search result — if your facts are in ' +
@@ -700,7 +702,7 @@ const DESIGNATED_TAIL = (from, root) =>
 /** What `memory_recall` says when the walk designated a root and nothing is saved anywhere. */
 const DESIGNATED_FROM_NOTHING =
   'no memories to search: nothing is saved in any layer bound here. ' +
-  DESIGNATED_TAIL('<ROOT>/lonely/proj', '<ROOT>/lonely/proj/.bantamkit/memory');
+  DESIGNATED_TAIL(rootPath('lonely', 'proj'), rootPath('lonely', 'proj', '.bantamkit', 'memory'));
 
 /**
  * The four answers the sealed scenario must give, in order.
@@ -722,8 +724,8 @@ const DESIGNATED_FROM_NOTHING =
 const SEALED_ANSWERS = [
   'project, profile',
   '[profile] [p-fact] (project) profile subject\nb',
-  `no memories matched. Try different words, or proceed without. ${DESIGNATED_TAIL('<ROOT>/sealed/proj', '<ROOT>/sealed/proj/.bantamkit/memory')}`,
-  'error: memory store could not be created: <ROOT>/sealed/proj/.bantamkit/memory; the directory ' +
+  `no memories matched. Try different words, or proceed without. ${DESIGNATED_TAIL(rootPath('sealed', 'proj'), rootPath('sealed', 'proj', '.bantamkit', 'memory'))}`,
+  `error: memory store could not be created: ${rootPath('sealed', 'proj', '.bantamkit', 'memory')}; the directory ` +
     'is not there and this filesystem would not make it, so nothing was written',
 ];
 
@@ -920,8 +922,8 @@ export async function run(ctx) {
     '[native] [gc-pauses] (feedback) garbage collector pauses in prod\nnative body\n\n' +
       '[project] [gc-tuning] (project) garbage collector tuning\nb\n\n' +
       '2 fact files could not be read and were skipped; every other fact was searched:\n' +
-      '[native] malformed fact file <ROOT>/native/broken.md: no frontmatter fences\n' +
-      "[native] malformed fact file <ROOT>/native/notype.md: no 'type' at the top level and none under " +
+      `[native] malformed fact file ${rootPath('native', 'broken.md')}: no frontmatter fences\n` +
+      `[native] malformed fact file ${rootPath('native', 'notype.md')}: no 'type' at the top level and none under ` +
       "'metadata:' — this file matches neither store's shape",
   ]);
   pinned('layered+native: an exact native name answers alone, past the bantamkit layers', [
@@ -930,7 +932,7 @@ export async function run(ctx) {
   pinned('layered+native: a native directory that is not there is a layer of nothing, silently', [
     'project, profile, native',
     'no memories to search: nothing is saved in any layer bound here. ' +
-      'The project store <ROOT>/companyA/.bantamkit/memory is empty; it is <ROOT>/companyA\'s own store, ' +
+      `The project store ${rootPath('companyA', '.bantamkit', 'memory')} is empty; it is ${rootPath('companyA')}'s own store, ` +
       'bound without the walk leaving that directory. That is a binding, not a search result — if your ' +
       'facts are in another store, set BANTAMKIT_MEMORY_DIR to its absolute path and restart; otherwise ' +
       'save a memory to start this one.',
@@ -1488,15 +1490,15 @@ export async function run(ctx) {
   // raw NUL grant (was a raw `OSError` out of `pyResolve`; now refused by J89-5d's sentence, in
   // layers.ts) and a flow sequence deep enough to overflow Node's stack (the reader loops now).
   {
-    const G = '<ROOT>/.bantamkit/g';
-    const CFG = '<ROOT>/.bantamkit/config.yaml';
+    const G = rootPath('.bantamkit', 'g');
+    const CFG = rootPath('.bantamkit', 'config.yaml');
     const GRANT = `grants: ${G}`;
     const INVALID = (why) => `MemoryValidationError: invalid memory config ${CFG}: ${why}`;
     const NOT_A_LIST = INVALID('extra_stores must be a list of paths');
     const NOT_ROOT = (n) => INVALID(`line ${n} is not a root "key: value" mapping entry`);
     const OUTSIDE = INVALID('a tag, an anchor, an alias or a second document is outside this reader');
     const MAPPING = INVALID('expected a mapping');
-    const MISSING = (name) => `MemoryValidationError: granted store does not exist: <ROOT>/.bantamkit/${name} (from ${CFG})`;
+    const MISSING = (name) => `MemoryValidationError: granted store does not exist: ${rootPath('.bantamkit', name)} (from ${CFG})`;
     // J103-BX (J103-BR M3): the reader's one new sentence, for a double-quoted escape it does not decode.
     const ESCAPE = INVALID('a double-quoted escape other than \\\\, \\", \\/ and a backslash before a blank is outside this reader');
     // [label, document, python's answer before J103-B2 (PyYAML; first line), both runtimes' answer

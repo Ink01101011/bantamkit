@@ -50,7 +50,7 @@ import {
   buildIdentity,
   currentInstall,
   deriveInstall,
-  originStat,
+  originState,
 } from '../dist/mcp/identity.js';
 import { installSourceCondition } from '../dist/mcp/status.js';
 
@@ -253,7 +253,7 @@ test('an origin that cannot be STATTED is not an origin that is gone', (t) => {
   chmodSync(locked, 0o000);
   let present;
   try {
-    ({ present } = originStat(buried));
+    ({ present } = originState(buried));
   } finally {
     chmodSync(locked, 0o755);
   }
@@ -312,6 +312,15 @@ test('an npx cache filled from the registry is ephemeral with no origin path to 
   assert.equal(install.shape, 'ephemeral');
   assert.equal(install.source, null);
   assert.match(install.sourceReason, /^an ephemeral install records no origin path on this machine/);
+});
+
+test('an npx cache of npm 10, which writes no marker, is known by its place', () => {
+  const entry = { resolved: 'https://registry.npmjs.org/bantamkit-mcp/-/bantamkit-mcp-0.30.0.tgz' };
+  const at = (...place) => deriveInstall(installed(join(room(), ...place), { entry }), null).shape;
+  assert.equal(at('.npm', '_npx', '5219eef610a9f734'), 'ephemeral');
+  // a project of somebody's own, in a folder that only looks a little like it
+  assert.equal(at('_npx', 'my-app'), 'registry');
+  assert.equal(at('5219eef610a9f734'), 'registry');
 });
 
 // ============================================================ the incident itself

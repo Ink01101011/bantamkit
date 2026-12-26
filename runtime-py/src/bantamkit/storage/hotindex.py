@@ -1,7 +1,7 @@
 """The hot index: a head plus sharded postings per source, derived from the files (#204, S1/S3).
 
 **Generated, not hand-written (#316 G4, J90-2).** Every rule is `bantamkit/_generated/hotindex.py`,
-compiled from `runtime-ts/src/storage/hotindex.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/storage/hotindex.ts` by crabpot (`docs/porting.md`, *Generated
 modules*); the TypeScript is the documentation of the layout (the head's two lines, the run-length
 postings, the sixteen shards per family, when a refresh is fresh, patched or rebuilt). This module
 is the SHIM: `HotIndex` keeps the Python surface it had (snake_case methods, `Path` attributes,
@@ -29,10 +29,33 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+from crabpot_runtime import _JsError, _JsMap
+
 from bantamkit._generated import hotindex as _g
-from bantamkit._generated._ts2py_runtime import _JsError, _JsMap
 
 from .. import stdlib312 as _stdlib312
+
+__all__ = [
+    "DUPLICATE",
+    "FAMILIES",
+    "FULL_REFRESH_EVERY_S",
+    "HEAD_KEYS",
+    "HotIndex",
+    "INDEX_DIR_ENV",
+    "INDEX_VERSION",
+    "Kind",
+    "Result",
+    "SEG",
+    "SHARDS",
+    "TAIL_KEYS",
+    "decode",
+    "dumps",
+    "encode",
+    "head_text",
+    "no_gc",
+    "sha16",
+    "shard_of",
+]
 
 INDEX_VERSION = _g.INDEX_VERSION
 FULL_REFRESH_EVERY_S = _g.FULL_REFRESH_EVERY_S

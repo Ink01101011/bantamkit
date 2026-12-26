@@ -43,7 +43,13 @@ SERVED_ORDER = [
     "work_plan",
     "shiftwork_plan",
     "memory_queries",  # #207 amendment 3
-    "shiftwork_draft",  # #226: appended last
+    "shiftwork_draft",  # #226
+    "workflow_draft",  # #375: the six, appended last
+    "workflow_plan",
+    "workflow_next",
+    "workflow_complete",
+    "workflow_status",
+    "workflow_change",
 ]
 
 

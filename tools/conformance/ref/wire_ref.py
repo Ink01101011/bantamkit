@@ -16,10 +16,10 @@ Request lines travel as base64 TEXT and are written verbatim. That is load-beari
 the point is a `5.0` that `json.dumps` on this side would have re-rendered, so the harness
 composes the bytes once and both runtimes are handed the same ones.
 
-WHY STDIN IS HELD OPEN. Closing it ends the session, and the server does not drain what is
-already queued: measured, a driver that wrote 13 requests and closed got 8 answers back and
-`Connection closed` for the rest. So the reader waits until every id has replied, and only
-then closes. A session that never completes is a harness timeout, not a silent short read.
+WHY STDIN IS HELD OPEN. Closing it ends the session. The reader waits until every id has
+replied, and only then closes, so a session that never completes is a harness timeout, not a
+silent short read. An `ends` session is the exception: it closes stdin right behind its last
+entry, because what a server still answers then is what it asks (#316).
 
 WHY IT IS LOCK-STEP. `MCPServer` dispatches each request as its own task, so a pipelined
 batch is answered CONCURRENTLY and out of order — measured: a `memory_recall` sent after a
@@ -155,6 +155,16 @@ def _run_session(spec: dict) -> dict:
             record(raw.decode("utf-8").rstrip("\n"))
 
     for index, line in enumerate(lines):
+        # An `ends` session writes its last entry as it is, and closes stdin with it (#316).
+        if spec.get("ends") and index == len(lines) - 1:
+            process.stdin.write(line.encode("utf-8"))
+            process.stdin.close()
+            while closed < 2:
+                before = (closed, len(frames), len(errors))
+                drain_until(None)
+                if before == (closed, len(frames), len(errors)):
+                    break  # silent for `TIMEOUT_SECONDS`
+            break
         try:
             request = json.loads(line)
             # A HARNESS DIRECTIVE, not a request. `{"conformance": "write", "path": ...,
@@ -214,7 +224,7 @@ def _run_session(spec: dict) -> dict:
                 closed += 1
             else:
                 errors.append(raw.decode("utf-8").rstrip("\n"))
-    elif seen != wanted:
+    elif seen != wanted and not spec.get("ends"):
         drain_until(None)
 
     try:

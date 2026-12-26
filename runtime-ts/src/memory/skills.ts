@@ -5,7 +5,7 @@
  * #316 G6 (J94-6) the Python is generated from this file (`_generated/skills.py`, the shim
  * `memory/skills.py`); `tools/conformance/suites/skill-layer.mjs` compares the two.
  */
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 
 import { BantamError } from '../errors.js';
 import { cmpCodepoint, pyStrip } from '../pysem.js';
@@ -15,7 +15,8 @@ import { parseSkill, readState, SKILL_FILE, SkillFileError, skillsRoot, validate
 import { DUPLICATE } from '../storage/hotindex.js';
 import type { Fact } from './factfile.js';
 import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent, pyRealpath } from './pyfs.js';
-import { oneLine, poolOf, type Pool, type SkippedFact } from './store.js';
+import { poolOf, type Pool, type SkippedFact } from './store.js';
+import { oneLine } from '../textutil.js';
 
 /** The label the layer's hits carry: `[skill] [name] (skill) description`. */
 export const SKILL_LAYER = 'skill';
@@ -39,7 +40,7 @@ const ON: ReadonlySet<string> = new Set(['on', '1', 'true', 'yes']);
 // What `skillfile`'s temp naming calls a directory it is building or has set aside: `<name>.tmp-<pid>-<n>`
 // or `<name>.old-<pid>-<n>`, `<name>` any one or more characters (line terminators included).
 // Spelled as tests on the last two `-` parts, not as `/^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/` (#316
-// G6, J94-6: ts2py refuses `[\s\S]`, as J90-3's three were spelled): a digit run holds no `-`, so
+// G6, J94-6: crabpot refuses `[\s\S]`, as J90-3's three were spelled): a digit run holds no `-`, so
 // the two runs are the parts after the last two `-`, and what is before them ends `.tmp` or `.old`
 // after at least one character. The same answer on Node over 300,000 seeded names.
 const DIGITS = /^[0-9]+$/;
@@ -183,23 +184,23 @@ export class SkillStore {
     try {
       raw = fs.readFileSync(p);
     } catch {
-      throw new BantamError(`malformed skill ${p}: SKILL.md could not be read`);
+      throw new BantamError(oneLine(`malformed skill ${p}: SKILL.md could not be read`));
     }
     let text: string;
     try {
       text = pyDecodeUtf8(raw);
     } catch {
-      throw new BantamError(`malformed skill ${p}: SKILL.md is not UTF-8`);
+      throw new BantamError(oneLine(`malformed skill ${p}: SKILL.md is not UTF-8`));
     }
     let doc;
     try {
       doc = parseSkill(text);
     } catch (e) {
-      if (e instanceof SkillFileError) throw new BantamError(`malformed skill ${p}: ${e.message}`);
+      if (e instanceof SkillFileError) throw new BantamError(oneLine(`malformed skill ${p}: ${e.message}`));
       throw e;
     }
     const broken = validate(doc, pyName(pyParent(p)));
-    if (broken.length > 0) throw new BantamError(`malformed skill ${p}: ${broken.join('; ')}`);
+    if (broken.length > 0) throw new BantamError(oneLine(`malformed skill ${p}: ${broken.join('; ')}`));
     this.lastTriggers = triggersOf(doc.metadata[TRIGGERS_KEY]);
     return {
       name: doc.name,

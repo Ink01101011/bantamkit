@@ -1,0 +1,14 @@
+{"crabpot_function_sources":1,"source_sha256":"3babf4415e64985354f6cc2e337fbd76a570796e961116b19f38a2769eb15ff5","functions":[
+{"qualname":"_kind_of","line":75,"text":null,"name":"kindOf","length":1},
+{"qualname":"_is_type","line":83,"text":null,"name":"isType","length":2},
+{"qualname":"_show","line":92,"text":null,"name":"show","length":1},
+{"qualname":"_esc","line":99,"text":null,"name":"esc","length":1},
+{"qualname":"_same","line":106,"text":null,"name":"same","length":2},
+{"qualname":"_err","line":110,"text":null,"name":"err","length":5},
+{"qualname":"_resolve","line":128,"text":null,"name":"resolve","length":2},
+{"qualname":"_rank","line":145,"text":null,"name":"rank","length":2},
+{"qualname":"_collapse","line":152,"text":null,"name":"collapse","length":1},
+{"qualname":"validate","line":163,"text":null,"name":"validate","length":2},
+{"qualname":"_walk","line":167,"text":null,"name":"walk","length":4},
+{"qualname":"assert_valid","line":274,"text":null,"name":"assertValid","length":3}
+]}

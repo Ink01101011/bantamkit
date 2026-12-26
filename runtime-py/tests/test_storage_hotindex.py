@@ -312,10 +312,10 @@ def test_a_persist_removes_its_own_stale_temps_and_no_other_index_s(tmp_path):
     sha = head[:-5]
     old = os.stat(hi.path).st_mtime - 3600
     plant = {
-        f"{head}.31.tmp": True,
-        f"{sha}.postings-00.json.32.tmp": True,
-        f"{head}.33.tmp": False,
-        "0000000000000000.json.34.tmp": True,
+        f"{head}.2000000031.tmp": True,
+        f"{sha}.postings-00.json.2000000032.tmp": True,
+        f"{head}.2000000033.tmp": False,
+        "0000000000000000.json.2000000034.tmp": True,
     }
     for name, stale in plant.items():
         (d / name).write_bytes(b"partial")
@@ -324,8 +324,8 @@ def test_a_persist_removes_its_own_stale_temps_and_no_other_index_s(tmp_path):
     _fact(tmp_path / "s", "b", "y")
     assert hi.refresh("full") in ("patched", "rebuilt") and "b" in hi.docs()
     assert sorted(n for n in os.listdir(d) if n.endswith(".tmp")) == [
-        "0000000000000000.json.34.tmp",
-        f"{head}.33.tmp",
+        "0000000000000000.json.2000000034.tmp",
+        f"{head}.2000000033.tmp",
     ]
 
 

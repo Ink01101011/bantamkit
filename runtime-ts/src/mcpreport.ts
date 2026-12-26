@@ -50,19 +50,8 @@
  * byte comparison in the conformance suite possible at all.
  */
 import { formatTimestamp, resolvePath } from './eventlog.js';
-import {
-  callArm,
-  durationText,
-  errorTool,
-  hostPlatform,
-  loadsOrNull,
-  numberText,
-  p50,
-  pairKey,
-  readLogText,
-  sortedBy,
-  timestampMs,
-} from './mcpreportseams.js';
+import { callArm, durationText, errorTool, numberText, p50 } from './mcpreportpolicy.js';
+import { hostPlatform, loadsOrNull, pairKey, readLogText, sortedBy, timestampMs } from './mcpreportseams.js';
 import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyStrip } from './memory/factfile.js';
 import { discoverProjectStore } from './memory/layers.js';
@@ -112,6 +101,11 @@ export const FOLLOW_UP_OUTCOMES: readonly string[] = [
   'raised',
   'refused-budget',
   'refused-validation',
+  // J105, the workflow tools: a refusal (the old names answer it too), a job with an open question
+  // for a person, and a `workflow_next` that started nothing.
+  'error',
+  'stopped',
+  'waiting',
 ];
 
 /**
@@ -130,7 +124,7 @@ export const FOLLOW_UP_OUTCOMES: readonly string[] = [
  * event-log `tool` (`tools/conformance/suites/mcpreport.mjs`, the `newline-tool` bed).
  *
  * The three call patterns, the error pattern and the stamp's live in `mcpreportseams.ts` (#316
- * G9, J97-3): ASCII digits and JavaScript's `.` on both runtimes (M1, M3, ruled as Node on
+ * G9, J97-3; the error pattern in `mcpreportpolicy.ts`): ASCII digits and JavaScript's `.` on both runtimes (M1, M3, ruled as Node on
  * 2026-12-10).
  */
 const TOOL_TOKEN = /^[a-z0-9_]{1,64}$/;
@@ -877,7 +871,7 @@ export function join(
 
 /**
  * The LOWER median (`p50`) and the durations line's three numbers (`durationText`) live in
- * `mcpreportseams.ts` (#316 G9, J97-3): a duration is whatever integer the host wrote, and above
+ * `mcpreportpolicy.ts` (#316 G9, J97-3): a duration is whatever integer the host wrote, and above
  * 2^53 both runtimes order and print it exactly (M4, ruled as Python 2026-12-10; Node carries a
  * `BigInt` there).
  */

@@ -13,23 +13,28 @@
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
 import { INVALID_REQUEST_FRAME, PARSE_ERROR_FRAME, RawStdioTransport } from '../dist/mcp/transport.js';
 
-function wired() {
+function wired(endWaitMs = undefined) {
   const input = new PassThrough();
   const output = new PassThrough();
   const written = [];
   output.on('data', (chunk) => written.push(...chunk.toString('utf8').split(/\r?\n/).filter(Boolean)));
-  const wire = new RawStdioTransport(input, output);
+  const wire = new RawStdioTransport(input, output, endWaitMs);
   const messages = [];
   wire.onmessage = (message) => messages.push(message);
   return { input, output, wire, messages, written };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const until = async (done) => {
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+};
+const ping = (id) => `{"jsonrpc":"2.0","id":${id},"method":"ping"}`;
 
 test('#146: two requests under one id are two entries, each answered with its own exact result', async () => {
   const { input, wire, messages, written } = wired();
@@ -77,9 +82,58 @@ test('#148: a lone surrogate is -32600 unless #160 refuses it by name; NaN anywh
   const byName = '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_save","arguments":{"d":"\\ud800"}}}';
   input.write(`{"jsonrpc":"2.0","id":3,"method":"ping","params":{"_meta":{"x":"\\ud800"}}}\n{"jsonrpc":"2.0","id":4,"method":"ping","params":{"_meta":{"x":NaN}}}\n${byName}\n`);
   await tick();
-  assert.deepEqual(written, [INVALID_REQUEST_FRAME, PARSE_ERROR_FRAME]);
-  assert.equal(messages.length, 1);
-  assert.equal(wire.rawLineFor(messages[0].id), byName);
+  const text = "Error executing tool memory_save: argument 'd' holds a lone surrogate (U+D800), which is not text; nothing was done";
+  assert.deepEqual(written, [
+    INVALID_REQUEST_FRAME,
+    PARSE_ERROR_FRAME,
+    `{"jsonrpc":"2.0","id":5,"result":{"content":[{"text":"${text}","type":"text"}],"isError":true}}`,
+  ]);
+  assert.equal(messages.length, 0);
+});
+
+test('a number the reference cannot read is refused, and a BOM is not a blank line', async () => {
+  const { input, wire, messages, written } = wired();
+  await wire.start();
+  const digits = '1'.repeat(4301);
+  const ping = (value) => `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":${value}}}\n`;
+  input.write(ping(digits) + ping(`${digits}.5`) + '\ufeff\n' + ping(`"${digits}"`) + ping(`1.${digits}`) + ping('1'.repeat(4300)));
+  await tick();
+  assert.deepEqual(written, [PARSE_ERROR_FRAME, INVALID_REQUEST_FRAME, PARSE_ERROR_FRAME]);
+  assert.equal(messages.length, 3);
+});
+
+test('the id is read from the message itself, whatever else is called id', async () => {
+  const { input, wire, messages, written } = wired();
+  await wire.start();
+  const nodes = '"params":{"nodes":[{"id":1.0}]}';
+  input.write(`{"jsonrpc":"2.0","id":9007199254740993,"method":"ping",${nodes}}\n`);
+  input.write(`{"jsonrpc":"2.0","\\u0069d":4,"method":"ping",${nodes}}\n{"jsonrpc":"2.0","id":4,"id":5.0,"method":"ping"}\n`);
+  await tick();
+  for (const message of messages) if ('id' in message) await wire.send({ jsonrpc: '2.0', id: message.id, result: {} });
+  assert.deepEqual(written, ['{"jsonrpc":"2.0","id":9007199254740993,"result":{}}', '{"jsonrpc":"2.0","id":4,"result":{}}']);
+  assert.equal(messages.length, 3);
+});
+
+test('a line ends at LF, CR or CRLF, wherever the chunks are cut', async () => {
+  const { input, wire, messages, written } = wired();
+  await wire.start();
+  const bytes = Buffer.from('{"jsonrpc":"2.0","id":"é","method":"a"}\r\n{"jsonrpc":"2.0","id":2,"method":"b"}\r{"jsonrpc":"2.0","id":3,"method":"c"}\n\n');
+  for (const byte of bytes) input.write(Buffer.from([byte]));
+  await tick();
+  input.write(bytes);
+  await tick();
+  assert.deepEqual(messages.map((m) => m.method), ['a', 'b', 'c', 'a', 'b', 'c']);
+  assert.deepEqual(written, []);
+});
+
+test('an answer to nothing this server asked is not answered', async () => {
+  const { input, wire, messages, written } = wired();
+  const errors = [];
+  wire.onerror = (error) => errors.push(error);
+  await wire.start();
+  input.write('{"jsonrpc":"2.0","id":123456789012345678901,"result":{}}\n{"jsonrpc":"2.0","method":"ping","params":{"_meta":5}}\n');
+  await tick();
+  assert.deepEqual([messages, written, errors.length], [[], [], 1]);
 });
 
 test('#148: an id that is not a str or an int makes a notification, as pydantic reads it', async () => {
@@ -100,17 +154,100 @@ test('#146: a cancellation naming a client id reaches the token that carries it'
 });
 
 test('#181: EPIPE on the output closes the transport quietly; another error still throws', async () => {
-  const { input, output, wire } = wired();
+  const { input, output, wire, messages } = wired();
   let closed = 0;
   wire.onclose = () => closed++;
   await wire.start();
   output.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
-  await tick();
-  assert.equal(closed, 1);
+  // What the client had already written is still taken.
+  input.write('{"jsonrpc":"2.0","method":"late"}\n');
+  await until(() => closed > 0);
+  assert.deepEqual([closed, messages.map((message) => message.method)], [1, ['late']]);
   assert.equal(input.destroyed, true, 'stdin is released, so an open stdin cannot keep the process alive');
   await wire.send({ jsonrpc: '2.0', id: 'x', result: {} }); // resolves, writes nothing
 
   const other = wired();
   await other.wire.start();
   assert.throws(() => other.output.emit('error', Object.assign(new Error('boom'), { code: 'EIO' })), /boom/);
+});
+
+test('a frame ends in one LF on Windows too', () => {
+  // The platform is set before the transport is loaded, so a line ending chosen at load is caught.
+  const script = `
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const { RawStdioTransport } = await import(${JSON.stringify(new URL('../dist/mcp/transport.js', import.meta.url).href)});
+    const { PassThrough } = await import('node:stream');
+    const output = new PassThrough();
+    await new RawStdioTransport(new PassThrough(), output).send({ jsonrpc: '2.0', method: 'm' });
+    process.stdout.write(output.read().toString('hex'));`;
+  const hex = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(Buffer.from(hex, 'hex').toString('utf8'), '{"jsonrpc":"2.0","method":"m"}\n');
+});
+
+/** A transport whose client ended its input behind `text`; `left` says how `finish` closed it. */
+async function ended(text, endWaitMs) {
+  const all = wired(endWaitMs);
+  const left = { closed: false, unfinished: false };
+  all.wire.onclose = () => (left.closed = true);
+  all.wire.onunfinished = () => (left.unfinished = true);
+  await all.wire.start();
+  all.input.write(text);
+  await tick();
+  return { ...all, left, finished: all.wire.finish() };
+}
+
+test('the end of the input waits for the answer of every request it follows', async () => {
+  const { wire, messages, written, left, finished } = await ended(`${ping(1)}\n${ping(2)}`);
+  assert.equal(messages.length, 2, 'a last line needs no line end');
+  await wire.send({ jsonrpc: '2.0', id: messages[0].id, result: {} });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(left.closed, false);
+  await wire.send({ jsonrpc: '2.0', id: messages[1].id, result: {} });
+  await finished;
+  assert.deepEqual(left, { closed: true, unfinished: false });
+  assert.deepEqual(written, ['{"jsonrpc":"2.0","id":1,"result":{}}', '{"jsonrpc":"2.0","id":2,"result":{}}']);
+});
+
+test('the end of the input does not wait for a cancelled request, nor for one that asks the client', async () => {
+  const cancel = '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}';
+  const cancelled = await ended(`${ping(1)}\n${cancel}\n`);
+  await cancelled.finished;
+  assert.deepEqual(cancelled.left, { closed: true, unfinished: false });
+
+  const asking = await ended(`${ping(1)}\n${ping(2)}\n`);
+  await asking.wire.send({ jsonrpc: '2.0', id: 0, method: 'sampling/createMessage' });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(asking.left.closed, false, 'the other request is still owed its answer');
+  await asking.wire.send({ jsonrpc: '2.0', id: asking.messages[1].id, result: {} });
+  await asking.finished;
+  assert.deepEqual(asking.left, { closed: true, unfinished: false });
+});
+
+test('a question that was answered or withdrawn does not stand for a request', async () => {
+  for (const settle of [
+    ({ input }) => input.write('{"jsonrpc":"2.0","id":0,"result":{}}\n'),
+    ({ wire }) => wire.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 0 } }),
+  ]) {
+    const all = wired(100);
+    let unfinished = false;
+    all.wire.onunfinished = () => (unfinished = true);
+    await all.wire.start();
+    all.input.write(`${ping(1)}\n`);
+    await tick();
+    await all.wire.send({ jsonrpc: '2.0', id: 0, method: 'sampling/createMessage' });
+    settle(all);
+    await tick();
+    await all.wire.finish();
+    assert.equal(unfinished, true, 'the request was still in hand');
+  }
+});
+
+test('writers that wait for a slow reader share one listener', async () => {
+  const output = new PassThrough({ highWaterMark: 1 });
+  const wire = new RawStdioTransport(new PassThrough(), output);
+  await wire.start();
+  const sent = Array.from({ length: 12 }, () => wire.send({ jsonrpc: '2.0', method: 'm' }));
+  assert.equal(output.listenerCount('drain'), 1);
+  output.resume();
+  await Promise.all(sent);
 });

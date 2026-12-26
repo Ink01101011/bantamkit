@@ -15,7 +15,7 @@
  * handed back as `JSON.parse` of the bytes written, so a fresh build and a file read are one
  * shape. Timestamps are ordered by code point, as Python's `sorted` orders them.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -23,6 +23,7 @@ import { cmpCodepoint } from '../pysem.js';
 import { dumpIndex } from '../storage/hotindex.js';
 import { exclusive } from '../storage/lock.js';
 import { LogSegment, type Row } from '../storage/logsegment.js';
+import { replaceFile } from '../storage/tempfile.js';
 import { TouchLog } from './log.js';
 import { FileSet, resolveRef } from './refs.js';
 import { headPrint, lsFiles, renames, type Repo } from './repo.js';
@@ -264,19 +265,6 @@ export class TouchGraph {
 
   private write(text: string): void {
     fs.mkdirSync(path.dirname(this.path), { recursive: true });
-    exclusive(this.path, () => {
-      const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-      try {
-        fs.writeFileSync(tmp, `${text}\n`, 'utf8');
-        fs.renameSync(tmp, this.path);
-      } catch (e) {
-        try {
-          fs.unlinkSync(tmp);
-        } catch {
-          /* already gone */
-        }
-        throw e;
-      }
-    });
+    exclusive(this.path, () => replaceFile(this.path, `${text}\n`));
   }
 }

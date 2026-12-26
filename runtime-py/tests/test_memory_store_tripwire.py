@@ -71,6 +71,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _writer_env import unaccounted_writer_env
 from conftest import REAL_PAIR_MARK, _no_ambient_memory_pin
 
 from bantamkit.memory.divergence import (
@@ -82,7 +83,6 @@ from bantamkit.memory.divergence import (
     compare_stores,
     native_store_root,
     store_availability,
-    unaccounted_writer_env,
 )
 from bantamkit.memory.layers import MEMORY_DIR_ENV
 
@@ -135,7 +135,7 @@ def test_the_two_real_memory_stores_have_not_drifted_apart():
     docstring and the `markers` note in `runtime-py/pyproject.toml`.
     """
     # Before comparing anything: is this resolver even looking where the writer writes?
-    # The population register in memory/divergence.py is the CI-reachable half of this
+    # The population register in tests/_writer_env.py is the CI-reachable half of this
     # question and would have reddened the default run already -- but a `-m realpair`
     # run DESELECTS that node, so the one command that reaches this node has to ask for
     # itself. Otherwise the opt-in run is the one place a wrong store can answer.
@@ -146,7 +146,7 @@ def test_the_two_real_memory_stores_have_not_drifted_apart():
             + ", ".join(sorted(unaccounted))
             + " and bantamkit_store_root() does not, so this node cannot know it is "
             "reading the store that is actually being written. See ACCOUNTED_WRITER_ENV "
-            "in bantamkit/memory/divergence.py."
+            "in runtime-py/tests/_writer_env.py."
         )
 
     # `bantamkit_store_availability()` and not `store_availability(bantamkit_store_root())`:

@@ -57,6 +57,18 @@
 
 set -u
 
+# An entry of PATH that is not absolute names a place in the working directory: none is searched.
+absolute=
+set -f
+IFS=:
+for entry in $PATH; do
+    case $entry in /*) absolute=${absolute:+$absolute:}$entry ;; esac
+done
+unset IFS entry
+set +f
+PATH=${absolute:-/usr/bin:/bin}
+unset absolute
+
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 127
 
 root=$here

@@ -119,7 +119,7 @@ test('a schema that IS a schema still answers, and the answer is unchanged', () 
     "JSON does not match schema at 'a': 'x' is not of type 'integer'",
   );
   // Every tool asset ships its own parameter block through this path on every call.
-  for (const tool of ['memory_save', 'memory_recall', 'shiftwork_clock_out', 'validate_json']) {
+  for (const tool of ['memory_save', 'memory_recall', 'workflow_complete', 'validate_json']) {
     const parameters = assets.loadToolAsset(tool)['parameters'];
     assert.doesNotThrow(() => pyjsonschema.checkSchema(pyjson.fromJs(parameters)));
   }

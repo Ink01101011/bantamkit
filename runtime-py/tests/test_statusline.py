@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import stat
 import subprocess
 import sys
@@ -292,13 +293,12 @@ def test_the_line_is_never_empty_and_never_more_than_one_line(tmp_path):
         assert line.startswith("bantamkit ")
 
 
-def test_status_line_is_total_even_when_probe_itself_falls_over(monkeypatch, tmp_path):
+def test_status_line_is_total_even_when_probe_itself_falls_over(tmp_path):
     """The outermost `except Exception` is the contract, so it is exercised rather than
     trusted: a `probe` that raises a `RuntimeError` still renders.
 
-    Since J95-2 (#316 G7) the line is the generated `statusLine`'s, so the generated `probe` is
-    the one replaced (a `[[rebound]]` row in ts2py.toml keeps it read at call time compiled too).
-    A `RuntimeError` is no JS error, so the generated catch lets it through and the shim's
+    The line is the generated `statusLine`'s, which takes its `probe` as an argument (#316
+    PT22). A `RuntimeError` is no JS error, so the generated catch lets it through and the shim's
     `except Exception` renders it; a JS error is the generated catch's own (the second half).
     """
     import bantamkit._generated.statusline as generated
@@ -307,16 +307,14 @@ def test_status_line_is_total_even_when_probe_itself_falls_over(monkeypatch, tmp
     def explode(*_args, **_kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(generated, "probe", explode)
-    assert module.status_line({}, store=str(tmp_path)) == f"{UNKNOWN}{SEP}{SURPRISE}"
+    assert module.status_line({}, store=str(tmp_path), look=explode) == f"{UNKNOWN}{SEP}{SURPRISE}"
 
-    from bantamkit._generated._ts2py_runtime import _JsError
+    from crabpot_runtime import _JsError
 
     def throw(*_args, **_kwargs):
         raise _JsError("boom")
 
-    monkeypatch.setattr(generated, "probe", throw)
-    assert generated.status_line({}, str(tmp_path)) == f"{UNKNOWN}{SEP}{SURPRISE}"
+    assert generated.status_line({}, str(tmp_path), None, throw) == f"{UNKNOWN}{SEP}{SURPRISE}"
 
 
 # --- 3. no server, no child ------------------------------------------------------------
@@ -374,7 +372,7 @@ def test_the_flag_returns_before_anything_a_server_would_touch(tmp_path):
 
     `--store` names a REGULAR FILE. Building a memory store there raises; serving is
     impossible. `--statusline` still renders and exits 0, which can only be true if it
-    returned before `_build_memory` — and the second half of the test shows the store really
+    returned before `build_memory` — and the second half of the test shows the store really
     is poisoned, so the first half is not passing because the poison was inert.
     """
     poison = tmp_path / "not-a-store"
@@ -637,3 +635,27 @@ def test_a_line_that_fits_is_never_touched_and_one_over_is_cut_by_one():
     assert at == f"{DEGRADED}{SEP}1 event{SEP}1 problem{SEP}{'t' * 27} raised"
     assert over == f"{DEGRADED}{SEP}1 event{SEP}1 problem{SEP}{'t' * 26}\u2026 raised"
     assert _columns(at) == _columns(over) == 80
+
+
+def test_probe_reads_the_log_as_summarise_reads_every_pair_of_it(tmp_path: Path) -> None:
+    lines = [
+        b'{"tool":"memory_save","outcome":"saved"}',
+        b'{"tool":"memory_recall","outcome":"error"}',
+        b'{"tool":"memory_recall","outcome":"hit"}',
+        b'{"tool":"memory_save","outcome":"nope"}',
+        b'{"tool":"memory_recall","outcome":"hit","d":"\xff"}',
+        b"junk",
+        b"[]",
+        b"null",
+        b"",
+        b"\r",
+    ]
+    rng = random.Random(3)
+    path = tmp_path / "events.jsonl"
+    for round_ in range(200):
+        size = [0, 1, 4, WINDOW, 3 * WINDOW][round_ % 5]
+        data = b"\n".join(rng.choice(lines) for _ in range(size)) + rng.choice(
+            [b"", b"\n", b"\n\n"]
+        )
+        path.write_bytes(data)
+        assert probe(_env(path)) == summarise(parse(data))

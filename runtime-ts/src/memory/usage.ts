@@ -19,16 +19,15 @@
  * The ledger is an enhancement: no `fs` error leaves this module. A write that cannot
  * happen returns `false`; a read that cannot happen reads as no usage.
  *
- * #316 G3 (J89-2): ts2py compiles this file into `runtime-py/src/bantamkit/_generated/usage.py`,
+ * #316 G3 (J89-2): crabpot compiles this file into `runtime-py/src/bantamkit/_generated/usage.py`,
  * which `bantamkit.memory.usage` serves; CPython's `**` is `pysem.pyPow` (read the note there).
  */
-import { createHash } from 'node:crypto';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
 import { pyPow } from '../pysem.js';
-import { pyRealpath } from './pyfs.js';
+import { pyPathSha256, pyRealpath } from './pyfs.js';
 
 export const USAGE_HALF_LIFE_DAYS = 14.0;
 export const LEDGER_FOLD_LINES = 5000;
@@ -90,12 +89,13 @@ interface UsageEvent {
  * `pyRealpath` IS `os.path.realpath` (#316 G3, J89-1F): a dangling symlink, and a path below
  * one, hash as the link's TARGET, as on the reference. The parent fallback over
  * `realpathSync.native` this replaced kept the link's own name, so one store had two ledgers.
- * The bytes hashed are the string's UTF-8 with a lone surrogate as U+FFFD (the G2 path policy:
- * what Node's fs would hand the OS); the reference hashes a POSIX surrogateescape code point as
- * its real byte, the one target-specific difference (docs/porting.md).
+ * The bytes hashed are the path's bytes as the OS receives them (`pyPathSha256`, the G2 path
+ * policy): the string's UTF-8, a POSIX surrogateescape code point (U+DC80..U+DCFF) as the real
+ * byte it stands for, any other lone surrogate as U+FFFD. One id on both runtimes (J103-K2;
+ * Node hashed U+FFFD for the escape before, and gave one store two ledgers across runtimes).
  */
 export function storeId(storeRoot: string): string {
-  return createHash('sha256').update(pyRealpath(storeRoot), 'utf8').digest('hex').slice(0, 16);
+  return pyPathSha256(pyRealpath(storeRoot)).slice(0, 16);
 }
 
 /**
@@ -134,7 +134,7 @@ function parseStamp(ts: string): number {
 /**
  * Days from 1970-01-01 to the proleptic Gregorian `y-mo-d` (Hinnant's `days_from_civil`), the
  * day `Date.UTC` counts: every intermediate is an integer far below 2**53, so it is exact. It
- * replaced `new Date(0)` + `setUTCFullYear` + `setUTCHours` (#316 G3, J89-2: ts2py has no
+ * replaced `new Date(0)` + `setUTCFullYear` + `setUTCHours` (#316 G3, J89-2: crabpot has no
  * `Date` arithmetic); `test/usage.test.mjs` holds the two equal on every day of years 1..9999.
  */
 function daysFromCivil(y: number, mo: number, d: number): number {
@@ -180,17 +180,26 @@ function valid(e: unknown): e is UsageEvent {
 function weightsOf(events: UsageEvent[], now: string): Map<string, number> {
   const tNow = mustParse(now);
   const w = new Map<string, number>();
+  // One recall writes its events with one stamp, so the weight of the last stamp is kept.
+  let heldTs = '';
+  let heldFolded = false;
+  let decay = 0.0;
   for (const e of events) {
     // Each field read once (#316 G3, J89-2: every read is a call in the generated Python).
     const kind = e.kind;
-    const fact = e.fact;
-    if (kind === 'folded') {
-      const age = (tNow - parseTs(e.ts)) / 1000 / 86400.0;
-      w.set(fact, (w.get(fact) ?? 0.0) + clamp(e.weight as number) * pyPow(0.5, age / USAGE_HALF_LIFE_DAYS));
-    } else if (USE.includes(kind)) {
-      const age = Math.max(0.0, (tNow - parseTs(e.ts)) / 1000 / 86400.0);
-      w.set(fact, (w.get(fact) ?? 0.0) + pyPow(0.5, age / USAGE_HALF_LIFE_DAYS));
+    const folded = kind === 'folded';
+    if (!folded && kind !== 'recall_hit' && kind !== 'body_read' && kind !== 'seed') continue;
+    const ts = e.ts;
+    if (ts !== heldTs || folded !== heldFolded) {
+      const age = (tNow - parseTs(ts)) / 1000 / 86400.0;
+      decay = pyPow(0.5, (folded ? age : Math.max(0.0, age)) / USAGE_HALF_LIFE_DAYS);
+      heldTs = ts;
+      heldFolded = folded;
     }
+    const fact = e.fact;
+    const weight = folded ? clamp(e.weight as number) * decay : decay;
+    const held = w.get(fact);
+    w.set(fact, held === undefined ? weight : held + weight);
   }
   return w;
 }
@@ -308,9 +317,18 @@ export class UsageLedger {
   append(fact: string, kind: UsageKind, ts: string, keywords?: readonly string[] | null): boolean {
     const obj: Record<string, unknown> = { ts, fact, kind };
     if (keywords !== undefined && keywords !== null) obj.keywords = [...keywords];
+    return this.appendRows([obj], ts);
+  }
+
+  /** `append` of one `kind` event for each of `facts`, in one write: what one recall used. */
+  appendUses(facts: readonly string[], kind: UsageKind, ts: string): boolean {
+    return facts.length === 0 || this.appendRows(facts.map((fact) => ({ ts, fact, kind })), ts);
+  }
+
+  private appendRows(rows: ReadonlyArray<Record<string, unknown>>, ts: string): boolean {
     const seg = this.segment();
-    if (!seg.append(obj)) {
-      MISSED.set(this.path, missedWrites(this.path) + 1);
+    if (!seg.appendAll(rows)) {
+      MISSED.set(this.path, missedWrites(this.path) + rows.length);
       return false;
     }
     let lines = 0;

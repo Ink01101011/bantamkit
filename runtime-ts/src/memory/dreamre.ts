@@ -1,24 +1,19 @@
 /**
- * The CPython `re` patterns `dream.py` compiles, and two CPython spellings `dream.ts` exports
- * (`int()` of a `\d+` run, `f"{x:.3f}"`), kept in their own module (#316 G3 U3, J89-5c) so that the
- * generated Python reaches CPython's own `re`, `int()` and `format()` instead of a translation of
- * these.
+ * The CPython `re` patterns `dream.py` compiled, kept apart from `dream.ts` (#316 G3 U3, J89-5c)
+ * and compiled into the Python runtime (#316, J105-PT93), so the scans are written once.
  *
- * WHY A MODULE OF ITS OWN. `dream.ts` is compiled to Python by `tools/ts2py`; this module is not.
- * Every pattern below is built at run time from `pysem`'s CPython classes (`PY_WS`,
- * `PY_WORD_CLASS`, `pyCaseless`) under the `u` flag, with named groups and `\p{Nd}`, so that Node
+ * Every pattern below is built at run time from CPython's classes (`pyclasses.ts`: `PY_WS`,
+ * `PY_WORD_CLASS`, `PY_DIGIT_CLASS`, `pyCaseless`) under the `u` flag, with named groups, so that Node
  * matches what CPython's `\s`, `\b`, `\d` and `re.IGNORECASE` match (`dream.ts`'s header, notes 1-4).
  * The patterns are a port of `dream.py`'s `_RELATIVE`, `_UNRESOLVED`, `_STAMPED`, `_BULLET` and
- * `_SLOT`, so Python IS the reference: the generated `dream` reaches them through ts2py ADAPTERS
- * (`tools/ts2py-bantamkit/ts2py.toml`) that run those CPython patterns, exactly as the hand-written
- * `dream.py` ran them. Node's answers are unchanged by the move: the regexes are the ones
- * `dream.ts` held, byte for byte, and the scans return what `dream.ts` read off them.
+ * `_SLOT`, so Python IS the reference for their answers. The letters, numbers and digits are
+ * `unicodetables.ts`'s (UCD 15.0) on both runtimes, whatever a CPython's own database says.
  *
- * Where Node's spelling of a CPython class differs from CPython's (a codepoint assigned in a
- * Unicode version one side's tables lack), the difference was there before the move and is not
- * changed by it.
+ * Three CPython spellings the runtimes do by hand are `dreamseams.ts`'s, passed on here.
  */
-import { pyCaseless, PY_WORD_CLASS, PY_WS, PY_WS_CLASS } from '../pysem.js';
+import { pyCaseless, PY_DIGIT_CLASS, PY_WORD_CLASS, PY_WS, PY_WS_CLASS } from '../pyclasses.js';
+
+import { formatFixed3 as fixed3, pyIntDigits as intDigits, pySubSpaces as subSpaces } from './dreamseams.js';
 
 // -------------------------------------------------------------- CPython's character classes
 
@@ -32,7 +27,7 @@ const WS = PY_WS_CLASS;
 /** `\S`, CPython's — the same 29 codepoints, negated. */
 const NOT_WS = `[^${PY_WS.replace(/[\]\\^-]/g, '\\$&')}]`;
 /** `\d`, CPython's. See note 2. */
-const ND = '\\p{Nd}';
+const ND = PY_DIGIT_CLASS;
 /** `.` without `DOTALL`, CPython's. See note 4. */
 const DOT = '[^\\n]';
 
@@ -69,10 +64,28 @@ const SLOT = new RegExp(
   'u',
 );
 
-/** `re.sub(r"\s+", " ", text)`, CPython's `\s`. */
-const SPACES = new RegExp(`${WS}+`, 'gu');
-
 // ------------------------------------------------------------------------------- the scans
+
+/** One astral character as its two UTF-16 units. No `u` flag: the pair is what is matched. */
+const PAIR = /[\ud800-\udbff][\udc00-\udfff]/g;
+const WORD_ONLY = new RegExp(`^${WORD}$`, 'u');
+const DIGIT_ONLY = new RegExp(`^${ND}$`, 'u');
+
+/**
+ * `body` with every astral character that is not a `\d` written as two BMP characters of its
+ * kind: a `\w` as `中中`, any other (an emoji) as two U+0001. `RELATIVE`, `UNRESOLVED` and
+ * `STAMPED` answer the same on it, at the same UTF-16 positions: a term is spelled without astral
+ * characters, and none of the three counts characters (`SLOT` does, `{1,60}`: it is not given
+ * this text). The reason is speed in the compiled Python: a `u` pattern runs on `re` only when
+ * its subject holds no surrogate, and on the runtime's own engine, about 50 times slower, when it
+ * does. An astral digit stays: it can be part of a match (`count`).
+ */
+function masked(body: string): string {
+  return body.replace(PAIR, (pair) => {
+    if (!WORD_ONLY.test(pair)) return '\x01\x01';
+    return DIGIT_ONLY.test(pair) ? pair : '中中';
+  });
+}
 
 /**
  * One `_RELATIVE` match. `lead` is the body from the end of the previous match (or the start) to
@@ -101,13 +114,14 @@ export interface RelativeScan {
 export function pyRelativeScan(body: string): RelativeScan {
   const matches: RelativeMatch[] = [];
   let position = 0;
-  for (const match of body.matchAll(RELATIVE)) {
+  const scanned = masked(body);
+  for (const match of scanned.matchAll(RELATIVE)) {
     const end = match.index + match[0].length;
     const groups = match.groups!;
     matches.push({
       lead: body.slice(position, end),
       term: match[0],
-      stamped: STAMPED.test(body.slice(end)),
+      stamped: STAMPED.test(scanned.slice(end)),
       simple: groups['simple'] ?? null,
       now: groups['now'] !== undefined,
       digits: groups['count'] ?? null,
@@ -121,7 +135,7 @@ export function pyRelativeScan(body: string): RelativeScan {
 /** `[match.group(0) for match in _UNRESOLVED.finditer(body)]`. */
 export function pyUnresolvedTerms(body: string): string[] {
   const out: string[] = [];
-  for (const match of body.matchAll(UNRESOLVED)) out.push(match[0]);
+  for (const match of masked(body).matchAll(UNRESOLVED)) out.push(match[0]);
   return out;
 }
 
@@ -135,73 +149,19 @@ export function pySlotGroups(text: string): [string, string] | null {
   return [match.groups!['subject']!, match.groups!['value']!];
 }
 
+// ------------------------------------------------------------------------ CPython's own (seam)
+
 /** `re.sub(r"\s+", " ", text)`: every run of CPython whitespace one space. */
 export function pySubSpaces(text: string): string {
-  return text.replace(SPACES, ' ');
+  return subSpaces(text);
 }
 
-// -------------------------------------------------------------------- two CPython spellings
-
-/**
- * `int(text)` for a run of `\p{Nd}` digits, which is what CPython's `int()` accepts.
- *
- * A decimal-digit block is exactly ten consecutive codepoints, zero to nine, and blocks can sit
- * back to back: U+1D7CE..U+1D7FF is five of them (the mathematical bold, double-struck,
- * sans-serif, sans-serif bold and monospace digits). So the run of consecutive `Nd` codepoints a
- * digit sits in is a whole number of blocks, and its value is its distance from the run's first
- * codepoint, modulo ten — no table, and correct for every script including the ones assigned
- * after this file was written. (Walking back at most nine codepoints, as this did until J89-5d,
- * read every digit of the four blocks after the first in that run as 9: `𝟘 days ago` was nine
- * days ago here and today on the reference.) Measured against CPython 3.12's `int()` over every
- * codepoint it accepts as a digit: 0 differences (`--suite dream`).
- */
+/** `int(text)` for a run of `\d` digits. */
 export function pyIntDigits(text: string): number {
-  const nd = /\p{Nd}/u;
-  let out = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0)!;
-    let zero = cp;
-    while (zero > 0 && nd.test(String.fromCodePoint(zero - 1))) zero -= 1;
-    out = out * 10 + ((cp - zero) % 10);
-  }
-  return out;
+  return intDigits(text);
 }
 
-/**
- * `f"{value:.3f}"` — round HALF TO EVEN on the exact binary value of the double.
- *
- * NOT `toFixed(3)`, which rounds ties AWAY from zero. The reachable ties are exactly the
- * odd sixteenths (a tie at three places needs the exact value to be `k/10000` with `k`
- * ending in 5, and only `j/16` is both that and a double), and four of the eight disagree:
- * CPython prints `0.062`, `0.312`, `0.562`, `0.812` where `toFixed` prints `0.063`, `0.313`,
- * `0.563`, `0.813`. A Jaccard of `1/16` is one shared token in a sixteen-token union, which
- * is an ordinary pair and not a contrived one.
- *
- * The arithmetic is exact: the double is decomposed to `mantissa * 2**exponent` over
- * `BigInt`, so nothing here rounds twice.
- */
+/** `f"{value:.3f}"`. */
 export function formatFixed3(value: number): string {
-  if (!Number.isFinite(value)) return value > 0 ? 'inf' : Number.isNaN(value) ? 'nan' : '-inf';
-  const negative = value < 0 || Object.is(value, -0);
-  const x = Math.abs(value);
-  const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, x);
-  const bits = view.getBigUint64(0);
-  const rawExponent = Number((bits >> 52n) & 0x7ffn);
-  const rawMantissa = bits & 0xfffffffffffffn;
-  // Subnormals carry no implicit leading bit and sit one exponent higher than the field says.
-  const mantissa = rawExponent === 0 ? rawMantissa : rawMantissa | (1n << 52n);
-  const exponent = (rawExponent === 0 ? 1 : rawExponent) - 1075;
-  // value = mantissa * 2**exponent, exactly. Want round-half-even of value * 1000.
-  let numerator = mantissa * 1000n;
-  let denominator = 1n;
-  if (exponent >= 0) numerator <<= BigInt(exponent);
-  else denominator = 1n << BigInt(-exponent);
-  let quotient = numerator / denominator;
-  const remainder = numerator % denominator;
-  const twice = remainder * 2n;
-  if (twice > denominator || (twice === denominator && quotient % 2n === 1n)) quotient += 1n;
-  const digits = quotient.toString().padStart(4, '0');
-  const whole = digits.slice(0, -3);
-  return `${negative && quotient !== 0n ? '-' : ''}${whole}.${digits.slice(-3)}`;
+  return fixed3(value);
 }

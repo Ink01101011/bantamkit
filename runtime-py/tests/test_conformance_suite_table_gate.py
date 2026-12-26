@@ -27,7 +27,11 @@ a gate that checked only one of them would pass through a rename.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SUITES_DIR = REPO / "tools" / "conformance" / "suites"
@@ -130,3 +134,41 @@ def test_the_heading_number_is_spellable() -> None:
         f"{served} suites run and this gate's `WORDS` cannot spell it (table ends at "
         f"{max(WORDS.values())}). Add the word; the heading check reads it."
     )
+
+
+def _run_mjs(*args: str) -> subprocess.CompletedProcess[str]:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no `node` on PATH: tools/conformance/run.mjs is a Node program")
+    return subprocess.run(
+        [node, str(REPO / "tools" / "conformance" / "run.mjs"), *args],
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("parts", [1, 2, 3, 7])
+def test_the_parts_of_a_run_hold_every_suite_once(parts: int) -> None:
+    names = [f"{k}/{parts}" for k in range(1, parts + 1)]
+    told = [_run_mjs("--list", "--shard", name).stdout.split() for name in names]
+    assert all(told)
+    assert sorted(name for part in told for name in part) == _suites()
+
+
+def test_ci_runs_every_part() -> None:
+    """The matrix names the parts and `run.mjs` divides by them: `1/3` and `2/3` alone would leave a
+    third of the suites unrun, on a green job."""
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    lines = [line for line in ci.splitlines() if line.strip().startswith("part: [")]
+    named = [re.findall(r"\d+/\d+", line) for line in lines]
+    assert len(named) == 2
+    for parts in named:
+        assert parts == [f"{k}/{len(parts)}" for k in range(1, len(parts) + 1)]
+
+
+@pytest.mark.parametrize(
+    "args",
+    ["--all --shard 4/3", "--all --shard x", "--all --shard", "--suite wire --shard 1/3"],
+)
+def test_a_part_that_is_none_is_refused(args: str) -> None:
+    done = _run_mjs(*args.split())
+    assert done.returncode == 2 and "--shard" in done.stderr

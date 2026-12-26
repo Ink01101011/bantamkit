@@ -15,7 +15,7 @@
  * layer holds is dropped before scoring (`pool(..., shadow)`), so the copies bantamkit's own
  * native export writes here never answer twice.
  */
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import { homedir } from 'node:os';
 
 import { BantamError } from '../errors.js';
@@ -24,7 +24,8 @@ import { parseNative } from '../storage/nativefact.js';
 import { cmpCodepoint } from '../pysem.js';
 import type { Fact } from './factfile.js';
 import { asPyOSError, pyJoin, PyOSError } from './pyfs.js';
-import { MemoryStore, oneLine, poolOf, poolWithout, type Pool, type SkippedFact } from './store.js';
+import { MemoryStore, poolOf, poolWithout, type Pool, type SkippedFact } from './store.js';
+import { oneLine } from '../textutil.js';
 
 /** The label the layer's hits carry: `[native] [name] (type) description`. */
 export const NATIVE_LAYER = 'native';

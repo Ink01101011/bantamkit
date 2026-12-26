@@ -1,4 +1,4 @@
-"""Reviewer adapter: fresh Codex context, host usage, and real Shiftwork MCP receipts.
+"""Reviewer adapter: fresh Codex context, host usage, and real workflow MCP receipts.
 
 Reads the run_eval JSON request on stdin. Requires the repository venv (MCP SDK),
 a built Node runtime, and a logged-in Codex CLI. Does not change user config.
@@ -21,7 +21,7 @@ SETTINGS = {"reasoning_effort": "medium", "adapter": "codex-jsonl-v1", "tools": 
 
 
 class ReviewFailed(ValueError):
-    """A clocked-out blocked review; ``envelope`` keeps its error and known usage."""
+    """A recorded blocked review; ``envelope`` keeps its error and known usage."""
 
     def __init__(self, envelope: dict):
         super().__init__(envelope["error"])
@@ -130,7 +130,6 @@ async def review(request: dict, clock_dir: Path, codex_command: list[str] | None
 
     call_dir = clock_dir / str(uuid.uuid4())
     call_dir.mkdir(parents=True, exist_ok=False)
-    checkpoint = call_dir / "checkpoint.json"
     brief = call_dir / "review.md"
     brief.write_text(json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
     schema = call_dir / "response-schema.json"
@@ -146,45 +145,40 @@ async def review(request: dict, clock_dir: Path, codex_command: list[str] | None
             value = result.structured_content
             if value is None:
                 value = json.loads(next(c.text for c in result.content if c.type == "text"))
-            if value.get("result") in ("error", "escalate"):
+            if value.get("result") == "error":
                 raise ValueError(f"{name}: {value.get('reason')}")
             return value
 
-        await tool(
-            "shiftwork_draft",
+        drafted = await tool(
+            "workflow_draft",
             {
-                "checkpoint": str(checkpoint),
-                "briefs_dir": str(call_dir / "briefs"),
+                "repo": str(call_dir),
                 "write": True,
                 "job": {
                     "id": call_dir.name,
                     "goal": "Isolated synthetic replay review",
-                    "done_definition": "Reviewer result recorded; no production release implied.",
+                    "done": "Reviewer result recorded; no production release implied.",
                     "constraints": [
                         "Use only supplied review evidence; no tools or external files."
                     ],
                 },
-                "repo": {
-                    "branch": "fixture-replay",
-                    "head_sha": "not-a-git-revision",
-                    "dirty": False,
-                },
-                "tickets": [
+                "units": [
                     {
                         "id": "QA",
                         "title": "Review supplied fixture revision",
                         "role": "reviewer",
                         "verify": "JSON response and usage validated by the measurement harness",
-                        "data_shape": "JSON review request and verdict with revision evidence",
-                        "brief": brief.read_text(encoding="utf-8"),
+                        "brief_path": str(brief),
                     }
                 ],
             },
         )
-        clocked = await tool("shiftwork_clock_in", {"checkpoint": str(checkpoint), "unit_id": "QA"})
+        state = str(call_dir / drafted["state"])
+        started = await tool("workflow_next", {"state": state, "units": ["QA"]})
+        clocked = started["briefs"][0]
         # Hand the returned brief verbatim together with its body; no personal repo context.
         prompt = (
-            "Review only the request in this clocked brief. Do not use tools, read files, "
+            "Review only the request in this brief. Do not use tools, read files, "
             "or infer defects from stage labels. Return findings for reviewed membership only. "
             "Echo reviewer_context_id and explicit per-unit revision/criterion evidence. "
             "Findings must name the relevant supplied criterion IDs.\n"
@@ -259,23 +253,25 @@ async def review(request: dict, clock_dir: Path, codex_command: list[str] | None
                 usage = extract_usage(raw)
             except ValueError:
                 usage = {}
-        # Shiftwork excludes cache reads in tokens; the replay summary also retains reads.
+        # Cache reads are not counted in tokens; the note keeps them for the replay summary.
         known = all(
             k in usage for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens")
         )
-        accounting = {
-            "tokens": sum(
-                usage[k] for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens")
-            )
+        tokens = (
+            sum(usage[k] for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
             if known
-            else 0,
-            "duration_ms": int((time.monotonic() - start) * 1000),
-            "model": MODEL,
-            "estimate": not known,
-            "note": "CLI-selected model; unknown usage is a zero estimate sentinel, not free work.",
-        }
+            else 0
+        )
+        note = "CLI-selected model; unknown usage is not free work."
         if "cache_read_input_tokens" in usage:
-            accounting["cache_read_tokens"] = usage["cache_read_input_tokens"]
+            note += f" cache_read_tokens={usage['cache_read_input_tokens']}"
+        accounting = {
+            "model": MODEL,
+            "basis": "actual" if tokens else "unknown",
+            **({"tokens": tokens} if tokens else {}),
+            "duration_ms": int((time.monotonic() - start) * 1000),
+            "note": note,
+        }
         thread_ids = []
         for line in raw.splitlines():
             try:
@@ -284,22 +280,21 @@ async def review(request: dict, clock_dir: Path, codex_command: list[str] | None
                 continue
             if event.get("type") == "thread.started" and event.get("thread_id"):
                 thread_ids.append(event["thread_id"])
+        if thread_ids:
+            accounting["agent_id"] = thread_ids[0]
         verdict = await tool(
-            "shiftwork_clock_out",
+            "workflow_complete",
             {
-                "checkpoint": str(checkpoint),
-                "unit_id": "QA",
-                "status": "done" if response is not None else "blocked",
-                "history_entry": {
-                    "unit": "QA",
-                    "outcome": failure or "Review completed; acceptance decided by replay harness.",
+                "state": state,
+                "unit": "QA",
+                "verdict": "done" if response is not None else "blocked",
+                "handoff": {
+                    "notes": failure or "Review completed; acceptance decided by replay harness."
                 },
-                "handoff_patch": {},
-                "accounting": accounting,
-                **({"agent_id": thread_ids[0]} if thread_ids else {}),
+                "usage": accounting,
             },
         )
-        receipts = {"checkpoint": str(checkpoint), "clock_out": verdict["result"]}
+        receipts = {"state": state, "complete": verdict["result"]}
     if response is None:
         # Raised outside the MCP session so callers see it unwrapped by its task group.
         raise ReviewFailed(

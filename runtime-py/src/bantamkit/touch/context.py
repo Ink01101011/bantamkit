@@ -1,7 +1,7 @@
 """What the session touched, as ranking context (#200, E1-A and E3).
 
 Generated since #316 G7 (J95-3): the body is `bantamkit._generated.context`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/context.ts`, whose header holds the rules. This module is
+crabpot from `runtime-ts/src/touch/context.ts`, whose header holds the rules. This module is
 the Python surface its Python callers (the `hookadapter` shim's `via_enabled` seam, the tests,
 `tools/eval/recall`) import; the generated hook dispatch calls the generated module directly since
 J95-7B.
@@ -32,9 +32,24 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from crabpot_runtime import _JsSet
+
 from bantamkit._generated import context as _generated
-from bantamkit._generated._ts2py_runtime import _JsSet
 from bantamkit.memory.usage import _parse as _parse_ts
+
+__all__ = [
+    "CONTEXT_WEAK_SHARE",
+    "TOUCH_WINDOW",
+    "TouchContext",
+    "VIA_ENV",
+    "VIA_MAX",
+    "VIA_ON",
+    "context_weights",
+    "via_enabled",
+    "via_label",
+    "via_pick",
+    "window",
+]
 
 TOUCH_WINDOW = int(_generated.TOUCH_WINDOW)
 CONTEXT_WEAK_SHARE = float(_generated.CONTEXT_WEAK_SHARE)

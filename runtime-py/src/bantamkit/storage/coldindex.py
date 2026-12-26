@@ -1,7 +1,7 @@
 """The cold index: immutable segments, a manifest, and 16 term-hash shards (#204, S3).
 
 **Generated, not hand-written (#316 G4, J90-3).** Every rule is `bantamkit/_generated/coldindex.py`,
-compiled from `runtime-ts/src/storage/coldindex.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/storage/coldindex.ts` by crabpot (`docs/porting.md`, *Generated
 modules*); the TypeScript is the documentation of the layout (`seg-<id>.json`, `manifest.json`, the
 sixteen `shard-<nn>.json`, THE MANIFEST DECIDES, the write order a crash cannot make a reader
 trust). This module is the SHIM: `ColdIndex` keeps the Python surface it had (snake_case methods,
@@ -21,8 +21,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsError, _JsMap
+
 from bantamkit._generated import coldindex as _g
-from bantamkit._generated._ts2py_runtime import _JsError, _JsMap
+
+__all__ = [
+    "COLD_VERSION",
+    "ColdIndex",
+    "ColdIndexError",
+]
 
 
 class _no_gc:

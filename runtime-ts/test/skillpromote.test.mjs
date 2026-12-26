@@ -5,13 +5,15 @@
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { hostname, tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 
 import { SkillStore } from '../dist/memory/skills.js';
 import * as sf from '../dist/skillfile.js';
+import { sweepLeft } from '../dist/skillleft.js';
 import * as si from '../dist/skillinstall.js';
 import * as sp from '../dist/skillpromote.js';
 
@@ -127,6 +129,18 @@ test('two uses wait, three promote as a symlink to the source', () => withAuto('
   assert.ok(!('promoted' in state.skills['skill-b']));
 }));
 
+test('a project skill with another text than was installed waits for a person', () => withAuto('on', () => {
+  const home = claudeHome();
+  const top = join(home, '..', 'repo');
+  mkdirSync(join(top, '.git'), { recursive: true });
+  const [same, other, mine] = [install(home, 'skill-a', 'project', top), install(home, 'skill-b', 'project', top), install(home, 'skill-c')];
+  for (const src of [other, mine]) writeFileSync(join(src, 'SKILL.md'), draft('skill-x').replace('Do it', 'Do that'));
+  const state = sf.readState(home);
+  assert.deepEqual(sp.promoteStep(state, { 'skill-a': 3, 'skill-b': 3, 'skill-c': 3 }, home, top, NOW, 8192), ['promoted skill skill-a', 'promoted skill skill-c']);
+  assert.ok(lexists(sp.linkPath(same)) && !lexists(sp.linkPath(other)));
+  assert.equal(sp.promote('skill-b', home, top, NOW, 8192).reason, 'promoted skill skill-b');
+}));
+
 test('the budget refuses one byte over and passes exactly at it', () => {
   const home = claudeHome();
   install(home, 'skill-a');
@@ -147,6 +161,53 @@ test('a second promotion counts the first link', () => {
   assert.ok(sp.promote('skill-a', home, null, NOW, a).ok);
   assert.ok(!sp.promote('skill-b', home, null, NOW, a + b - 1).ok);
   assert.ok(sp.promote('skill-b', home, null, NOW, a + b).ok);
+});
+
+test('a promotion writes nothing through a skills folder that leads out of the project', () => {
+  const home = claudeHome();
+  const top = join(home, '..', 'proj');
+  const out = join(home, '..', 'out');
+  mkdirSync(join(top, '.claude'), { recursive: true });
+  mkdirSync(out);
+  symlinkSync(out, join(top, '.claude', 'skills'), 'junction');
+  install(home, 'skill-a', 'project', top);
+  const got = sp.promote('skill-a', home, top, NOW, 8192);
+  assert.equal(got.ok, false);
+  assert.match(got.reason, /skills leads out of its project, to .*, so nothing was written; replace the link with a folder$/);
+  assert.deepEqual(readdirSync(out), []);
+});
+
+test('nothing is removed through a skills folder that leads out of the project', () => {
+  const home = claudeHome();
+  const top = join(home, '..', 'proj');
+  const out = join(home, '..', 'out');
+  mkdirSync(top);
+  const source = install(home, 'skill-a', 'project', top);
+  assert.ok(sp.promote('skill-a', home, top, NOW, 8192).ok);
+  const link = sp.linkPath(source);
+  const pid = spawnSync(process.execPath, ['-e', '']).pid;
+  mkdirSync(join(link, '..', `skill-a.tmp-${pid}-1`));
+  mkdirSync(join(home, '.bantamkit', 'skill-writes'), { recursive: true });
+  const note = join(home, '.bantamkit', 'skill-writes', `skill-a.${pid}`);
+  writeFileSync(note, `${hostname()}\n${link}`);
+  // the folder is moved out of the project and linked from it
+  renameSync(join(top, '.claude'), out);
+  symlinkSync(out, join(top, '.claude'), 'junction');
+  const there = readdirSync(join(out, 'skills'));
+  assert.equal(there.length, 2);
+  assert.throws(() => sp.demote('skill-a', home), { name: 'SkillFileError', message: /skills leads out of its project, to / });
+  assert.ok(sf.readState(home).skills['skill-a'].promoted);
+  sweepLeft(home, 'skill-a');
+  renameSync(source, `${source}-gone`);
+  sp.dropDangling(source);
+  assert.deepEqual(readdirSync(join(out, 'skills')), there);
+  assert.ok(existsSync(note));
+  // the folder is back in the project: all of it goes
+  rmSync(join(top, '.claude'));
+  renameSync(out, join(top, '.claude'));
+  sweepLeft(home, 'skill-a');
+  sp.dropDangling(source);
+  assert.deepEqual([readdirSync(join(top, '.claude', 'skills')), existsSync(note)], [[], false]);
 });
 
 test('a foreign skill is never replaced', () => {

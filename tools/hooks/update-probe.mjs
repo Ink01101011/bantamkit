@@ -68,11 +68,12 @@
 // alternative, a "last attempted" field, would mean writing on total failure, which the
 // paragraph above rules out for a better reason than this one is worth.
 //
-// THE BYTES ARE `selfupdate.recordUpdate`'s BYTES. `JSON.stringify(payload, null, 2)` plus one
-// trailing newline, a temp file in the SAME directory, and `renameSync` — atomic on POSIX and
-// on Windows, and never across a filesystem. Two writers (this probe and `--update`) can race
-// and lose one key's update; the cost is one delayed check and the next writer fixes it. No
-// lock, because a lock is a durable thing to get wrong in exchange for a day of freshness.
+// THE WRITE FOLLOWS `selfupdatecore.writeRecord` (#316 J105-PT112). `JSON.stringify(payload, null,
+// 2)` plus one trailing newline, to a new file with a random name in the SAME directory, readable by
+// its owner alone, then `renameSync`. Read to rename is one step against another writer: both hold
+// the record's lock (`<record>.lock`, `storage/lock.js`, two seconds at most). A record whose bytes
+// cannot be read may hold an answer this run did not get, so it is left as it is; one whose text is
+// no record is replaced.
 //
 // THE TTL IS NOT HERE. `bantamkit-hook.mjs` decides once per 24 h whether to run this at all,
 // from the `checked_at` of the record it has already loaded for its own line. Running this
@@ -82,6 +83,7 @@
 // Layer: `tools/`. One implementation, no port, no conformance case — it is not a runtime
 // surface, it is the thing that feeds one.
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -116,10 +118,10 @@ const PYPI_KEY = 'pypi';
  * `BANTAMKIT_DREAM_TIMEOUT_MS` in `bantamkit-hook.mjs`: without it the timeout is a constant no
  * test can reach, and a failure path nothing runs is a failure path nobody has seen work.
  */
-const TIMEOUT_MS = Number(process.env.BANTAMKIT_UPDATE_TIMEOUT_MS) || 10_000;
+const TIMEOUT_MS = 10_000;
 
 /**
- * Past `TIMEOUT_MS`, how long the Python process gets to report pip's own timeout before it is
+ * Past the bound, how long the Python process gets to report pip's own timeout before it is
  * killed. `fetch_index` kills pip at the bound; this covers the interpreter's start around it.
  */
 const PYTHON_GRACE_MS = 2_000;
@@ -148,7 +150,7 @@ function stamp() {
 }
 
 /**
- * `{updatecheck, selfupdate, npminstall}` from the built Node runtime, or `null`.
+ * `{updatecheck, selfupdate, npminstall, lock, timeoutMs}` from the built Node runtime, or `null`.
  *
  * IMPORTED RATHER THAN RESPELLED. `recordPath()` is where `<homedir>/.bantamkit/
  * update-check.json` is defined, and `indexCommand` / `fetchIndex` / `latestFromIndexPayload`
@@ -165,15 +167,19 @@ async function runtime() {
     // `pathToFileURL`, not a `file://` template: a repo checked out under a path with a space
     // or a `#` in it is the normal case on macOS, and a raw string import would truncate at it.
     const load = (name) => import(pathToFileURL(path.join(dist, name)).href);
-    const [updatecheck, selfupdate, npminstall] = await Promise.all([
-      load('updatecheck.js'), load('selfupdate.js'), load('npminstall.js'),
+    const [updatecheck, selfupdate, npminstall, lock, hookchildren] = await Promise.all([
+      load('updatecheck.js'), load('selfupdate.js'), load('npminstall.js'), load('storage/lock.js'),
+      load('hookchildren.js'),
     ]);
     if (typeof updatecheck.recordPath !== 'function' || typeof updatecheck.loadRecord !== 'function') return null;
     for (const name of ['indexCommand', 'fetchIndex', 'latestFromIndexPayload', 'installEnvironment']) {
       if (typeof selfupdate[name] !== 'function') return null;
     }
     if (typeof npminstall.keptCli !== 'function') return null;
-    return { updatecheck, selfupdate, npminstall };
+    if (typeof lock.exclusive !== 'function') return null;
+    if (typeof hookchildren.boundMs !== 'function') return null;
+    const timeoutMs = hookchildren.boundMs(process.env.BANTAMKIT_UPDATE_TIMEOUT_MS, TIMEOUT_MS);
+    return { updatecheck, selfupdate, npminstall, lock, timeoutMs };
   } catch {
     return null;
   }
@@ -203,11 +209,11 @@ function venvPython() {
  * What the Python runtime's `--update` would compare against, or `null`. Throws for nothing.
  *
  * `index_command()`, `fetch_index()` and `latest_from_index_payload()` are run, not copied, so
- * the argv (`-m pip install --dry-run … --report - bantamkit`), the deadline and the JSON path
+ * the argv (`-P -m pip install --dry-run … --report - bantamkit`), the deadline and the JSON path
  * (`install[0].metadata.version`) are the reference's own. Asynchronous, so it runs while the
  * npm half (synchronous, `spawnSync` inside `fetchIndex`) is asked.
  */
-function askPip() {
+function askPip({ timeoutMs }) {
   const python = venvPython();
   if (python === null) return Promise.resolve(null);
   const code = [
@@ -219,9 +225,9 @@ function askPip() {
     let out = '';
     let child;
     try {
-      child = spawn(python, ['-c', code, String(TIMEOUT_MS / 1000)], {
+      child = spawn(python, ['-P', '-c', code, String(timeoutMs / 1000)], {
         stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: TIMEOUT_MS + PYTHON_GRACE_MS,
+        timeout: timeoutMs + PYTHON_GRACE_MS,
         windowsHide: true,
       });
     } catch {
@@ -244,10 +250,10 @@ function askPip() {
  * `registry=`. Without a kept install `installEnvironment` answers `--global`, as it would for
  * that `cli.js`.
  */
-async function askNpm({ selfupdate, npminstall }) {
+async function askNpm({ selfupdate, npminstall, timeoutMs }) {
   try {
     const environment = selfupdate.installEnvironment(npminstall.keptCli());
-    const body = await selfupdate.fetchIndex(selfupdate.indexCommand(environment), TIMEOUT_MS / 1000);
+    const body = await selfupdate.fetchIndex(selfupdate.indexCommand(environment), timeoutMs / 1000);
     return accepted(selfupdate.latestFromIndexPayload(body));
   } catch {
     // A timeout, a refused registry, no npm, a captive portal's HTML: every one of them is the
@@ -300,16 +306,38 @@ async function ask(rt, updatecheck, file, directory) {
   // child that takes 20 s instead of 10 on a captive network is 10 s of a process nobody is
   // waiting for — but it is also 10 s longer that a laptop lid can close on it half-done. pip
   // is spawned first and runs on its own while `fetchIndex` blocks this thread on npm.
-  const pending = askPip();
+  const pending = askPip(rt);
   const npm = await askNpm(rt);
   const pypi = await pending;
   if (npm === null && pypi === null) return;   // nothing learned: the old record stands
 
-  const loaded = updatecheck.loadRecord(file);
-  // An UNREADABLE record is replaced rather than merged: there is nothing in it to preserve.
-  const payload = loaded.source === updatecheck.SOURCE_RECORD && loaded.record !== null
-    ? { ...loaded.record }
-    : {};
+  rt.lock.exclusive(file, () => record(updatecheck, file, directory, npm, pypi));
+}
+
+/** The record to add the answers to: `{}` when there is none, null when its bytes cannot be read. */
+function heldRecord(updatecheck, file) {
+  const { source, record: held } = updatecheck.loadRecord(file);
+  if (held !== null) return { ...held };
+  if (source === updatecheck.SOURCE_ABSENT) return {};
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  // The bytes can be read: either the text is no record, or only the loader's own read failed.
+  try {
+    const payload = JSON.parse(text);
+    return typeof payload === 'object' && payload !== null && !Array.isArray(payload) ? { ...payload } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The answers put into the record, with its lock held. */
+function record(updatecheck, file, directory, npm, pypi) {
+  const payload = heldRecord(updatecheck, file);
+  if (payload === null) return;
   const at = stamp();
   // THE RECORD'S STAMP ONLY WHEN THE RECORD AS A WHOLE WAS REFRESHED — see the header. A
   // partial success leaves it exactly where it was, which is what keeps the entry it did not
@@ -320,15 +348,9 @@ async function ask(rt, updatecheck, file, directory) {
     payload[PYPI_KEY] = { distribution: PYPI_DISTRIBUTION, latest: pypi, checked_at: at };
   }
 
-  let body;
+  const temporary = path.join(directory, `.update-check-${process.pid}-${randomBytes(4).toString('hex')}.json`);
   try {
-    body = `${JSON.stringify(payload, null, 2)}\n`;
-  } catch {
-    return;
-  }
-  const temporary = path.join(directory, `.update-check-${process.pid}-${Date.now()}.json`);
-  try {
-    fs.writeFileSync(temporary, body, 'utf8');
+    fs.writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
     fs.renameSync(temporary, file);
   } catch {
     try {

@@ -1,0 +1,14 @@
+{"crabpot_function_sources":1,"source_sha256":"e0c6ff191ea381e0152195ed5f8bf626460ba5fc1e087666ee0e9798c06fb623","functions":[
+{"qualname":"_ask","line":82,"text":null,"name":"ask","length":3},
+{"qualname":"_learn","line":108,"text":null,"name":"learn","length":3},
+{"qualname":"_has_parent","line":132,"text":null,"name":"hasParent","length":1},
+{"qualname":"_without_parent","line":139,"text":null,"name":"withoutParent","length":1},
+{"qualname":"_dropped","line":159,"text":null,"name":"dropped","length":3},
+{"qualname":"_drop","line":199,"text":null,"name":"drop","length":5},
+{"qualname":"_drop__typed.<locals>._js_fn11","line":189,"text":null,"name":"","length":0},
+{"qualname":"_drop.<locals>._js_fn14","line":216,"text":null,"name":"","length":0},
+{"qualname":"import_drive","line":226,"text":null,"name":"importDrive","length":1},
+{"qualname":"import_drive.<locals>.note","line":247,"text":null,"name":"note","length":2},
+{"qualname":"import_drive.<locals>._js_fn16","line":264,"text":null,"name":"","length":1},
+{"qualname":"import_drive.<locals>._js_fn20","line":277,"text":null,"name":"","length":1}
+]}

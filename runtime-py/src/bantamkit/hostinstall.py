@@ -14,8 +14,8 @@ exist to hold server entries and nothing else, so they are edited directly. That
 convenience — a file the host owns and rewrites is a file we should not be merging into by
 hand.
 
-WHAT THIS WRITES IS WHAT IS RUNNING. The command recorded is this interpreter's own
-`bantamkit-mcp` console script, by absolute path. Since J51-4, the Node side records its
+WHAT THIS WRITES IS WHAT IS RUNNING. The command recorded is this interpreter, by
+absolute path, with `-E -P -m bantamkit.mcpserver`. Since J51-4, the Node side records its
 own absolute command the same way -- `<absolute node> <absolute dist/cli.js>` of the kept
 install under `~/.bantamkit/mcp` -- for the same reason: the thing installed should be the
 thing that answers, and neither side should send a host looking for the other's runtime.
@@ -33,64 +33,67 @@ Layer 5 (Composition): this module reads and writes host files and shells out. N
 the runtime imports it; `mcpserver.py` calls it from the flag and returns before a store or
 a transport exists, the same shape `--assets-root` uses.
 
-## Generated (#316 G9, J97-4)
+## Generated (#316 G9, J97-4; J105-PT16)
 
-The installer is `runtime-ts/src/hostinstall.ts` compiled by ts2py (`_generated/hostinstall.py`);
-this module is its shim. What the two runtimes share is generated: the hosts, the entry, the merge
-and its refusals, the hook plan, ownership (`_is_ours` and the rest), the gate and every report
-line. What each runtime answers from its own library or its own launcher is a seam of
-`runtime-ts/src/hostinstallseams.ts`, and its Python half is the code below, kept as it was written
-and read from this module at call time: the paths (`_home`, `host_config_path`,
-`claude_settings_path`), the read (`_read_config`), the write (`_write_config` and its helpers), the
-backup, the `claude` spawn, `this_command`, `hook_command` and `_own_hook_command`. D1-D5 and
-D7-D15 of J97-1 and J97-4 answer as the owner ruled them on 2026-12-10 (J97-L; `docs/porting.md`,
-"G9 as it stands").
+The installer is `runtime-ts/src/hostinstall.ts` and the host file's own rules (where it is, the
+read, the write, the backup) are `runtime-ts/src/hostfile.ts`, both compiled by crabpot
+(`_generated/hostinstall.py`, `_generated/hostfile.py`); this module is their shim. Written here is
+what only Python answers: what a host should launch (`this_command`, `hook_command`,
+`_own_hook_command`, `_older_commands`) and the conversion of plain Python values to the tagged ones
+the generated code holds. A test may replace `_home`, `_read_config`, `_write_config`,
+`_base_can_import` and `this_command`; the generated code asks these names at call time.
 
-Every name of the hand-written module is still here with its signature. A name a caller rebinds
-here reaches the installer as it reached the hand-written one: the seams read this module, and
-`_resync` hands the generated module every other rebound name (a constant, a class, or a bridge
-that converts between Python's values and the tagged values the generated code holds; a
-`[[rebound]]` row each). `runtime-py/tests/test_shim_rebinds_hostinstall.py` holds them to
-82fc1f3c's answers.
+Assigning any other name (`hostinstall.ENTRY = x`) changes what a read here answers and nothing the
+installer does (#316 ruling R3, 1.0.0).
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
-import math
 import os
-import platform
-import re
 import shlex
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 from typing import Any as _Any
 
-from . import stdlib312 as _stdlib312
-from ._generated import hostinstall as _g
-from ._generated import jsondepth as _jsondepth
-from ._generated._ts2py_runtime import _JsBigInt, _JsMap, _JsTypeError
+from crabpot_runtime import _JsBigInt, _JsMap, _JsTypeError
 
-# J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
-# caller rebinds here on the generated module (a constant, or a bridge back into this module), and
-# `importlib.reload` re-runs this file against it: every capture below (`_G_*`, the constants, the
-# originals `_resync` compares with) must read the generated names, not what a rebinding left there,
-# or a reload calls its own bridge (`RecursionError`) and keeps the rebound values. So they are put
-# back first, and a reload answers as a fresh import.
-for _name, _value in vars(_g).setdefault(
-    "__bantamkit_generated__", {k: v for k, v in vars(_g).items() if not k.startswith("__")}
-).items():
-    if vars(_g).get(_name) is not _value:
-        setattr(_g, _name, _value)
-del _name, _value
+from . import stdlib312 as _stdlib312
+from ._generated import gitsafe as _gitsafe
+from ._generated import hostfile as _file
+from ._generated import hostinstall as _g
+
+__all__ = [
+    "ENTRY",
+    "HOOK_EVENTS",
+    "HOOK_MARKER_KEY",
+    "HOOK_MARKER_VALUE",
+    "HOOK_TIMEOUT",
+    "HOSTS",
+    "HookConsentUnavailable",
+    "HookDeclined",
+    "InstallError",
+    "claude_settings_path",
+    "config_key",
+    "entry_for",
+    "has_bantamkit_hooks",
+    "hook_command",
+    "host_config_path",
+    "install",
+    "install_hooks",
+    "remove_hooks",
+    "this_command",
+]
+
+#: This package's own `__init__.py`.
+_PACKAGE = Path(__file__).with_name("__init__.py")
 
 # The four hosts, in the order they print in `--help`. `claude` first because it is the one
 # with its own installer and therefore the one whose arm is different.
-HOSTS = ("claude", "claude-desktop", "copilot", "cursor")
+HOSTS: tuple[str, ...] = tuple(_g.HOSTS)
 
 # The entry name written into every host. One word, so a person reading their own config
 # can see where it came from, and so a second run can find what the first one wrote.
@@ -105,6 +108,7 @@ InstallError.__doc__ = (
     "A refusal, carrying the sentence the operator should read. Never a traceback."
 )
 
+
 def _home() -> Path:
     return Path.home()
 
@@ -112,35 +116,17 @@ def _home() -> Path:
 def host_config_path(host: str) -> Path:
     """The file `--install <host>` would write, on THIS platform.
 
-    Resolved from `Path.home()` and nothing else, which is what makes the tests possible:
-    point `HOME` (and `USERPROFILE` on Windows) at a temporary directory and every path
-    below moves with it, so no test can reach a real configuration file.
+    Resolved from `_home()` (and `APPDATA` on Windows) and nothing else, which is what makes
+    the tests possible: point `HOME` (and `USERPROFILE` on Windows) at a temporary directory and
+    every path below moves with it, so no test can reach a real configuration file.
 
     `claude` has no entry here on purpose — its arm shells out to `claude mcp add` and never
     names a path, because naming one would be this module claiming to know a layout the host
     is free to change.
     """
-    system = platform.system()
-    if host == "claude-desktop":
-        if system == "Darwin":
-            base = _home() / "Library" / "Application Support" / "Claude"
-            return base / "claude_desktop_config.json"
-        if system == "Windows":
-            appdata = os.environ.get("APPDATA")
-            base = Path(appdata) if appdata else _home() / "AppData" / "Roaming"
-            return base / "Claude" / "claude_desktop_config.json"
-        return _home() / ".config" / "Claude" / "claude_desktop_config.json"
-    if host == "copilot":
-        if system == "Darwin":
-            return _home() / "Library" / "Application Support" / "Code" / "User" / "mcp.json"
-        if system == "Windows":
-            appdata = os.environ.get("APPDATA")
-            base = Path(appdata) if appdata else _home() / "AppData" / "Roaming"
-            return base / "Code" / "User" / "mcp.json"
-        return _home() / ".config" / "Code" / "User" / "mcp.json"
-    if host == "cursor":
-        return _home() / ".cursor" / "mcp.json"
-    raise InstallError(f"no configuration file is written for {host}")
+    if not isinstance(host, str):
+        raise InstallError(f"no configuration file is written for {host}")
+    return Path(_g.host_config_path(host))
 
 
 def config_key(host: str) -> str:
@@ -150,7 +136,7 @@ def config_key(host: str) -> str:
     a correct entry under the wrong key is silently ignored, and the reader has no error to
     search for.
     """
-    return _G_CONFIG_KEY(host)
+    return _g.config_key(host)
 
 
 def entry_for(host: str, command: str, args: list[str]) -> dict:
@@ -160,395 +146,43 @@ def entry_for(host: str, command: str, args: list[str]) -> dict:
     field is written only where the host's own documentation shows it, because a key a host
     does not read is a key a reader has to wonder about.
     """
-    return _G_ENTRY_FOR(host, command, list(args))
+    return _g.entry_for(host, command, list(args))
 
 
-#: The characters both runtimes' own trims take for whitespace (Python's `str.strip()` and
-#: JavaScript's `trim()` agree on these and only these): a file holding nothing else is empty.
-_BOTH_SPACE = (
-    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
-    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-)
-
-#: The deepest a host file may nest (containers, the top-level object counted): one deeper is
-#: refused on both runtimes (D12, ruled 2026-12-10). `jsondepth.ts`'s `HOST_FILE_DEPTH`, compiled,
-#: since #316 J103-AY (it was a second copy here).
-_DEPTH_LIMIT = _jsondepth.HOST_FILE_DEPTH
-
-
-def _too_deep(path: object) -> InstallError:
-    return InstallError(
-        f"{path} is nested too deeply (more than {_DEPTH_LIMIT} levels), "
-        "so this refuses to touch it"
-    )
-
-
-#: Whether a JSON text nests deeper than `limit`, strings skipped, read off the text before any
-#: parser recurses: `jsondepth.ts`'s `nestedDeeperThan`, compiled, since #316 J103-AY. This was a
-#: hand-written twin of the Node walk (J97-X, three C-level passes); one source now, on both
-#: runtimes and the checkpoint, update-record and index readers alike.
-_nested_deeper_than = _jsondepth.nested_deeper_than
+def _asks_for_a_path(path: _Any) -> None:
+    """A path given as a `str` whose file is there: the hand-written read's own `AttributeError`,
+    which named `read_text` (J97-X, S7)."""
+    if not hasattr(path, "read_bytes") and _stdlib312.path_exists(path):
+        path.read_text  # noqa: B018
 
 
 def _read_config(path: Path) -> dict:
-    """The file as an object, or a refusal that says why — never a partially-read file.
+    """The file as an object, or a refusal that says why -- never a partially-read file.
 
-    A file that does not parse is NOT overwritten. It is somebody's configuration, the
-    parse error names the byte, and replacing it would destroy the only copy of whatever
-    they were in the middle of writing.
-
-    As the owner ruled on 2026-12-10 (#316 G9, J97-L), one answer on both runtimes: a file whose
-    presence cannot be told is refused as unreadable (D11; it raised `PermissionError`); the bytes
-    are read as they are, so a bare CR is a line end only where JSON says it is (D7; the refusal's
-    line and column point into the real file); bytes that are not UTF-8 are refused (D2, D3; a
-    `UnicodeDecodeError` traceback); only what both runtimes call whitespace makes a file empty
-    (`_BOTH_SPACE`: a U+FEFF alone is refused, D4, and U+001C-U+001F or U+0085 alone are no longer
-    empty, D5); and a file nested deeper than `_DEPTH_LIMIT` is refused before it is parsed (D12;
-    a `RecursionError` traceback).
-    """
+    `hostfile.ts`'s `readHostFile`, its answer as plain Python values. A test may replace this name;
+    the installer calls the generated read itself while it has not (`replacedRead`)."""
     try:
-        present = _stdlib312.path_exists(path)
-    except OSError as exc:
-        raise InstallError(f"cannot read {path}: {exc}") from None
-    if not present:
-        return {}
-    if not hasattr(path, "read_bytes"):
-        # A path given as a `str` (not a `Path`): the hand-written read's own `AttributeError`,
-        # which named `read_text` (J97-X, S7; the bytes read of D7 named `read_bytes`).
-        path.read_text  # noqa: B018
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise InstallError(f"cannot read {path}: {exc}") from None
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise InstallError(f"{path} is not UTF-8, so this refuses to touch it") from None
-    if not text.strip(_BOTH_SPACE):
-        return {}
-    if _nested_deeper_than(text, _DEPTH_LIMIT):
-        raise _too_deep(path)
-    try:
-        # `_stdlib312.json_loads(text)`, two frames shorter. CPython 3.11's C parser counts the
-        # caller's frames against the recursion limit, and the generated installer put two of
-        # its own between the command line and this read (J97-X, S1: the limit is no longer
-        # raised for the call), so this spells `json.loads` for a `str` -- its BOM refusal, then
-        # the default decoder -- in place, and a file nested as deep reads on 3.11 as it did at
-        # 2ea1bd8e. Errors are pinned to 3.12's text as `json_loads` pins them.
-        if text.startswith("\ufeff"):
-            raise json.JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", text, 0)
-        loaded = json._default_decoder.decode(text)
-    except json.JSONDecodeError as raw_exc:
-        exc = _stdlib312.pin_json_error(raw_exc)
-        raise InstallError(
-            f"{path} is not valid JSON, so this refuses to touch it: {exc.msg} "
-            f"(line {exc.lineno}, column {exc.colno})"
-        ) from None
-    except RecursionError:
-        raise _too_deep(path) from None
-    if not isinstance(loaded, dict):
-        raise InstallError(
-            f"{path} holds {type(loaded).__name__}, not an object; refusing to touch it"
-        )
-    # A NUMBER JSON CANNOT CARRY IS REFUSED HERE, before anything is planned (#118). `1e400`
-    # decodes to `inf` and `json.dumps` would write it back as the bare word `Infinity`, which
-    # no JSON parser accepts -- the host then cannot read ANY of its servers, and the next run
-    # of this very command refuses its own output. The literals `NaN`/`Infinity` that CPython's
-    # decoder tolerates take the same door: they were never valid JSON either.
-    try:
-        found = _non_finite_in(loaded, ())
-    except RecursionError:
-        raise _too_deep(path) from None
-    if found is not None:
-        where, value = found
-        raise InstallError(
-            f"{path} has a number at {where} that JSON cannot carry ({json.dumps(value)}); "
-            "refusing to touch it"
-        )
-    return loaded
-
-
-def _non_finite_in(value: object, trail: tuple[object, ...]) -> tuple[str, float] | None:
-    """The first non-finite float in `value`, with where it sits, or None. Depth-first, in
-    document order, so both runtimes name the same number when a file holds two. Iterative
-    (J97-L), so no depth a file is let through at can raise here."""
-    work: list[tuple[object, tuple[object, ...]]] = [(value, trail)]
-    while work:
-        item, at = work.pop()
-        if isinstance(item, float) and not math.isfinite(item):
-            return _where(at), item
-        if isinstance(item, dict):
-            work.extend(reversed([(child, (*at, key)) for key, child in item.items()]))
-        elif isinstance(item, list):
-            work.extend(reversed([(child, (*at, index)) for index, child in enumerate(item)]))
-    return None
-
-
-def _where(trail: tuple[object, ...]) -> str:
-    """`mcpServers.other.huge`, `servers.list[2]`: keys joined by `.`, indexes in brackets."""
-    out = ""
-    for segment in trail:
-        if isinstance(segment, int):
-            out += f"[{segment}]"
-        else:
-            out += f".{segment}" if out else segment
-    return out or "the top level"
-
-
-def _write_target(path: Path) -> Path:
-    """Where the bytes land: the file ITSELF, through any symlink (#136).
-
-    A dotfiles user keeps `~/.cursor/mcp.json` as a link into a repository. Writing a temp
-    file beside the LINK and renaming it onto the link's name replaces the link with a
-    detached regular file: the repository copy never gets the entry and the next sync reverts
-    it without a word. `os.path.realpath` is non-strict, so a link whose target does not exist
-    yet resolves to that target and the write creates it -- the link stays a link either way.
-    """
-    return Path(os.path.realpath(path))
+        _asks_for_a_path(path)
+    except OSError:
+        pass  # the read refuses it in its own words
+    return _untag(_file.read_host_file(str(path)), {})
 
 
 def _write_config(path: Path, data: dict) -> None:
     """Write the whole object, atomically, leaving no half-file behind on a crash.
 
-    Atomic ONTO THE REAL FILE: the temp file is made beside `_write_target(path)` and replaced
-    onto it, so a symlinked config is written through rather than swapped for a regular file.
-    """
-    # A parent that cannot be made (a regular file where the directory goes) is refused, as a
-    # write that fails is (D13, ruled 2026-12-10, J97-L; it raised `FileExistsError`).
+    `hostfile.ts`'s `writeHostFile`. A test may replace this name (`replacedWrite`). `json.dumps`
+    first: it refuses what JSON cannot hold in its own words, and writes a tuple as a list."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        target = _write_target(path)
-        if target != path:
-            target.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise InstallError(f"cannot write {path}: {exc}") from None
-    tmp = target.with_name(target.name + ".bantamkit-tmp")
-    # The mode of the file being replaced, carried onto its replacement. A host config holds
-    # API keys in per-server `env` blocks, and a user who chmod'ed theirs to 0600 had it come
-    # back 0644 because a fresh temp file gets the process umask. Measured on both runtimes.
-    mode = target.stat().st_mode & 0o7777 if _stdlib312.path_exists(target) else None
-    try:
-        payload = _dump_host_json(data, _detected_indent(target)) + "\n"
+        plain = json.loads(json.dumps(data))
     except RecursionError:
-        raise _too_deep(path) from None
-    try:
-        tmp.write_text(payload, encoding="utf-8")
-        if mode is not None:
-            os.chmod(tmp, mode)
-        os.replace(tmp, target)
-    except OSError as exc:
-        tmp.unlink(missing_ok=True)
-        raise InstallError(f"cannot write {path}: {exc}") from None
+        raise _file._too_deep(str(path)) from None
+    _file.write_host_file(str(path), _tag(plain, {}))
 
 
-def _detected_indent(path: Path) -> str:
-    """The indent unit the file already uses: a tab, or N spaces; two for a new file (#118).
-
-    The unit is read off the FIRST line that starts with whitespace and has something after
-    it. A JSON string cannot hold a raw newline, so every line start is structural and that
-    line is a depth-one member. A file with no such line (absent, empty, all on one line)
-    gets two spaces, which is what this writer always used. `runtime-ts`'s `detectedIndent`
-    applies the same rule to the same text.
-    """
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return "  "
-    for line in text.split("\n"):
-        if line[:1] not in (" ", "\t") or not line.strip(" \t\r"):
-            continue
-        if line[0] == "\t":
-            return "\t"
-        return " " * (len(line) - len(line.lstrip(" ")))
-    return "  "
-
-
-# A lone surrogate is all `ensure_ascii=False` leaves unencodable: `"\ud800"` in the host file
-# decodes to one, and UTF-8 cannot carry it. It goes back out as the escape it came in as.
-_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
-
-
-def _dump_host_json(data: dict, indent: str) -> str:
-    """The host file's text: the user's indent unit, non-ASCII as literal UTF-8 (#118).
-
-    `ensure_ascii=False` escapes only `"`, `\\` and C0 controls; everything else, DEL and
-    U+2028 included, is written as itself, so `"ไทย 🎉"` stays `"ไทย 🎉"` rather than coming
-    back as `\\u0e44...`. `runtime-ts` reaches the same bytes from `dumpJson`'s ASCII output
-    (`hostJsonText`), and `tools/conformance/suites/install.mjs` compares the two.
-    """
-    try:
-        text = json.dumps(data, indent=indent, ensure_ascii=False)
-    except RecursionError:
-        # `json.dumps` with an indent recurses in Python, a frame a level below the caller's
-        # own, so a file the read let through (`_DEPTH_LIMIT`) met the recursion limit on the
-        # way out from the command line. The same text, spelled without recursion (J97-X, S1:
-        # nothing in this module raises the process-wide recursion limit any more).
-        text = _dumps_flat(data, indent)
-    return _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
-
-
-def _dumps_flat(data: object, indent: str) -> str:
-    """`json.dumps(data, indent=indent, ensure_ascii=False)`, walked with a stack of its own.
-
-    The pure-Python encoder's rules in its order (`json.encoder._make_iterencode` with the
-    separators `(",", ": ")` an indent implies): a string, `None`, `True`, `False`, an `int`
-    (`int.__repr__`), a `float` (`NaN`, `Infinity`, `-Infinity`, else `float.__repr__`), a list or
-    tuple, a dict (a key a `str`, or a `float`, `bool`, `None` or `int` spelled as the encoder
-    spells it, else `TypeError`), anything else `TypeError`; a container met again inside itself
-    is `ValueError("Circular reference detected")`. Asked only where `json.dumps` met the
-    recursion limit, so a shallower file's text is `json.dumps`' own; the two are compared in
-    `test_hostinstall.py`."""
-    encode = json.encoder.encode_basestring
-    out: list[str] = []
-    on_path: set[int] = set()
-    # ("value", v, level): write v; ("next", iterator, level, is_dict, first): the container's
-    # next item, or its close; ("close", id): the container is off the path.
-    stack: list[tuple] = [("value", data, 0)]
-    while stack:
-        item = stack.pop()
-        kind = item[0]
-        if kind == "close":
-            on_path.discard(item[1])
-            continue
-        if kind == "next":
-            _, it, level, is_dict, first = item
-            for entry in it:
-                lead = ("" if first else ",") + "\n" + indent * (level + 1)
-                if is_dict:
-                    key, value = entry
-                    out.append(lead + encode(_flat_key(key)) + ": ")
-                else:
-                    value = entry
-                    out.append(lead)
-                stack.append(("next", it, level, is_dict, False))
-                stack.append(("value", value, level + 1))
-                break
-            else:
-                out.append("\n" + indent * level + ("}" if is_dict else "]"))
-            continue
-        _, value, level = item
-        if isinstance(value, str):
-            out.append(encode(value))
-        elif value is None:
-            out.append("null")
-        elif value is True:
-            out.append("true")
-        elif value is False:
-            out.append("false")
-        elif isinstance(value, int):
-            out.append(int.__repr__(value))
-        elif isinstance(value, float):
-            out.append(_flat_float(value))
-        elif isinstance(value, (list, tuple, dict)):
-            is_dict = isinstance(value, dict)
-            if not value:
-                out.append("{}" if is_dict else "[]")
-                continue
-            marker = id(value)
-            if marker in on_path:
-                raise ValueError("Circular reference detected")
-            on_path.add(marker)
-            out.append("{" if is_dict else "[")
-            stack.append(("close", marker))
-            stack.append(("next", iter(value.items() if is_dict else value), level, is_dict, True))
-        else:
-            raise TypeError(f"Object of type {value.__class__.__name__} is not JSON serializable")
-    return "".join(out)
-
-
-def _flat_float(value: float) -> str:
-    if value != value:
-        return "NaN"
-    if value == math.inf:
-        return "Infinity"
-    if value == -math.inf:
-        return "-Infinity"
-    return float.__repr__(value)
-
-
-def _flat_key(key: object) -> str:
-    if isinstance(key, str):
-        return key
-    if isinstance(key, float):
-        return _flat_float(key)
-    if key is True:
-        return "true"
-    if key is False:
-        return "false"
-    if key is None:
-        return "null"
-    if isinstance(key, int):
-        return int.__repr__(key)
-    raise TypeError(f"keys must be str, int, float, bool or None, not {key.__class__.__name__}")
-
-
-def _backup_target(path: Path) -> Path:
-    """The name the next backup of `path` gets: the first one that is not taken.
-
-    `<name>.backup-<date>` when nothing holds that name, then `<name>.backup-<date>.1`,
-    `.2`, ... on the same day. The plan lines print this same name before the write, so
-    what the plan says and what the write does are one computation.
-    """
-    stamp = date.today().isoformat()
-    candidate = path.with_name(f"{path.name}.backup-{stamp}")
-    n = 0
-    while os.path.lexists(candidate):
-        n += 1
-        candidate = path.with_name(f"{path.name}.backup-{stamp}.{n}")
-    return candidate
-
-
-def _backup(path: Path) -> Path | None:
-    """Copy the file aside before changing it. Returns the copy, or None if there was none.
-
-    Dated, so a person looking at their own config directory a week later can tell when it
-    happened -- and NEVER OVERWRITTEN (#138). Until job65 a second run on the same day wrote
-    the same `<name>.backup-<date>` on purpose, "rather than growing a pile nobody prunes";
-    the README's undo promise is that the backup restores the file as it was BEFORE bantamkit
-    touched it, and the second run was overwriting exactly that copy with the first run's
-    output. A pile of dated copies is the price of an undo that works; the counter suffix is
-    the price of keeping the documented name for the first one.
-
-    `shutil.copy2` follows a symlink on the source, so the copy holds the REAL file's bytes
-    and sits beside the path the report names.
-    """
-    if not _stdlib312.path_exists(path):
-        return None
-    backup = _backup_target(path)
-    try:
-        shutil.copy2(path, backup)
-    except OSError as exc:
-        raise InstallError(f"cannot back up {path}: {exc}") from None
-    return backup
-
-
-def _install_via_claude_cli(command: str, args: list[str]) -> list[str]:
-    """`claude mcp add`, because `~/.claude.json` is the host's file and not an MCP file."""
-    binary = shutil.which("claude")
-    if binary is None:
-        raise InstallError(
-            "the `claude` command is not on PATH, so this cannot register with Claude Code. "
-            "Install Claude Code, or add the entry by hand — `docs/install.md` gives the shape."
-        )
-    argv = [binary, "mcp", "add", ENTRY, "-s", "user", "--", command, *args]
-    try:
-        # `encoding` named rather than `text=True` alone: `text=True` decodes with the
-        # LOCALE encoding, so on a Windows console at cp874 or cp932 this would mangle
-        # whatever `claude mcp add` wrote — and the only time its output is read is when
-        # something already went wrong. The encoding gate names this class; it caught this
-        # line rather than a reviewer.
-        done = subprocess.run(
-            argv, capture_output=True, text=True, encoding="utf-8", errors="replace"
-        )
-    except OSError as exc:
-        raise InstallError(f"could not run {binary}: {exc}") from None
-    if done.returncode != 0:
-        detail = (done.stderr or done.stdout or "").strip()
-        raise InstallError(
-            f"`claude mcp add` failed (exit {done.returncode})"
-            + (f"\n{detail}" if detail else "")
-        )
-    return argv
+#: The two as written here: while a name still is one of these, nothing replaced it.
+_READ_CONFIG = _read_config
+_WRITE_CONFIG = _write_config
 
 
 def install(host: str, command: str, args: list[str], force: bool = False) -> str:
@@ -558,8 +192,17 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
     comparison is against the entry this run WOULD write, so a second run with the same
     command is a no-op that says so rather than a rewrite that looks like work.
     """
+    if not isinstance(host, str):
+        raise _g._unknown_host(repr(host))
+    if host in HOSTS and isinstance(command, str) and isinstance(args, list):
+        # `" ".join(args)`'s own refusal of an item that is no string; it came after the write
+        # until #316 J105-PT87.
+        for at, arg in enumerate(args):
+            if not isinstance(arg, str):
+                found = type(arg).__name__
+                raise TypeError(f"sequence item {at}: expected str instance, {found} found")
     try:
-        return _G_INSTALL(host, command, args, force)
+        return _g.install(host, command, args, force)
     except _JsTypeError as exc:
         # J103-A2 (F8): the generated `install`'s refusal of a command that is not a string or
         # args that are not a list, raised here as CPython's own `TypeError` (the class Node's
@@ -569,37 +212,112 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
         raise
 
 
+#: How a host starts this server: `-P` leaves the working directory out of the module path, `-E`
+#: leaves `PYTHONPATH` out, which may name it too. The other two are the forms of earlier releases.
+_ALONE_ARGS = ("-E", "-P", "-m", "bantamkit.mcpserver")
+_MODULE_ARGS = ("-P", "-m", "bantamkit.mcpserver")
+_OLDER_ARGS = ("-m", "bantamkit.mcpserver")
+
+_SCRIPT = "bantamkit-mcp"
+
+_NOTE = (
+    "without PYTHONPATH this Python does not start this bantamkit, "
+    "so the command has no -E and still reads PYTHONPATH"
+)
+
+#: Exit 0: the interpreter that runs this starts the bantamkit whose `__init__.py` is `argv[1]`,
+#: with the packages it needs (it loads each only when it is used), and finds the modules named
+#: after it.
+_ALONE_PROBE = """
+import importlib.util, os, sys
+import bantamkit, bantamkit.mcpserver, httpx, jsonschema
+same = os.path.realpath(bantamkit.__file__) == os.path.realpath(sys.argv[1])
+found = all(importlib.util.find_spec(name) is not None for name in sys.argv[2:])
+sys.exit(0 if same and found else 3)
+"""
+
+#: Seconds; past it there is no answer, and the form without `-E` is recorded.
+_ALONE_TIMEOUT = 30
+
+_ALONE: dict[str, bool] = {}
+
+
+def _starts_alone(python: str) -> bool:
+    """Whether `python -E -P` starts this very bantamkit: tried once per interpreter."""
+    if python not in _ALONE:
+        needs = ["mcp"] if importlib.util.find_spec("mcp") is not None else []
+        command = [python, "-E", "-P", "-B", "-c", _ALONE_PROBE, str(_PACKAGE), *needs]
+        try:
+            done = subprocess.run(
+                command,
+                cwd=_gitsafe.elsewhere(),
+                env=_gitsafe.program_env(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=_ALONE_TIMEOUT,
+                check=False,
+            )
+            _ALONE[python] = done.returncode == 0
+        except (OSError, ValueError, subprocess.SubprocessError):
+            _ALONE[python] = False
+    return _ALONE[python]
+
+
+def _interpreter() -> str:
+    """This interpreter, absolute. A virtual environment's is a link to the base one, and the LINK
+    is what finds the environment (`pyvenv.cfg` beside it): it is written as it is reached."""
+    if sys.prefix != sys.base_prefix:
+        return os.path.abspath(sys.executable)
+    return str(_stdlib312.path_resolve(Path(sys.executable)))
+
+
+def _console_script() -> str | None:
+    """The console script this process was started by, absolute, or `None`."""
+    argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
+    if argv0 is None or not argv0.name.startswith(_SCRIPT) or not _stdlib312.path_exists(argv0):
+        return None
+    return str(_stdlib312.path_resolve(argv0))
+
+
+def _plain_command() -> tuple[str, list[str]]:
+    """The command without `-E`: the console script that runs, else the interpreter with `-P`."""
+    script = _console_script()
+    return (_interpreter(), list(_MODULE_ARGS)) if script is None else (script, [])
+
+
 def this_command() -> tuple[str, list[str]]:
     """What a host should run to get THIS server.
 
-    `sys.argv[0]` is the console script the operator actually invoked, resolved absolute so
-    the entry does not depend on the host's PATH or working directory. Falling back to
-    `python -m bantamkit.mcpserver` matters for `python -m` invocations, where `argv[0]` is
-    the module path and naming it would write an entry that only works from one directory.
+    `<python> -E -P -m bantamkit.mcpserver`, by the interpreter's absolute path, so the entry
+    depends on neither the host's PATH nor the folder it is started in, and no module comes from
+    that folder, whatever `PYTHONPATH` holds. The console script cannot say so: its interpreter
+    reads `PYTHONPATH` before a line of this package runs. Where that form does not start this
+    bantamkit (it is on `PYTHONPATH` only) the answer is `_plain_command()`, and the report says
+    why.
     """
-    argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
-    if (
-        argv0 is not None
-        and argv0.name.startswith("bantamkit-mcp")
-        and _stdlib312.path_exists(argv0)
-    ):
-        return str(_stdlib312.path_resolve(argv0)), []
-    if sys.prefix != sys.base_prefix:
-        # A virtual environment's interpreter is a link to the base one, and the LINK is what
-        # finds the environment (`pyvenv.cfg` beside it): resolved, it named the base
-        # interpreter, which cannot import bantamkit, and the host's server failed to start
-        # (J97-L, the owner: a bug, fixed before 1.0.0). The link is written as it is reached.
-        return os.path.abspath(sys.executable), ["-m", "bantamkit.mcpserver"]
-    return str(_stdlib312.path_resolve(Path(sys.executable))), ["-m", "bantamkit.mcpserver"]
+    python = _interpreter()
+    if _starts_alone(python):
+        return python, list(_ALONE_ARGS)
+    return _plain_command()
+
+
+#: As written here: while the name still is this one, nothing replaced it.
+_THIS_COMMAND = this_command
+
+
+def _command_note(command: str, args: list[str]) -> str | None:
+    """The report's line for a command without `-E`, `None` for any other."""
+    return _NOTE if (command, args) == _plain_command() else None
 
 
 #: What `_base_can_import` runs in the base interpreter: whether `bantamkit` is FOUND on the path
 #: that interpreter starts with (its own and the user's site-packages; `-E` drops `PYTHONPATH`
-#: and the other `PYTHON*` variables, which a host does not pass). `find_spec` of a top-level name
-#: reads no module of it and runs none; the working directory (`''`, first on a `-c` path) is
-#: dropped, so where `--install` runs from cannot answer. Exit 0: found; 3: not found.
+#: and the other `PYTHON*` variables, which a host does not pass; `-P` leaves the working directory
+#: out, so where `--install` runs from cannot answer). `find_spec` of a top-level name reads no
+#: module of it and runs none. Exit 0: found; 3: not found.
 _BASE_IMPORT_PROBE = (
-    "import importlib.util, sys; del sys.path[0]; "
+    "import importlib.util, sys; "
     "sys.exit(0 if importlib.util.find_spec('bantamkit') is not None else 3)"
 )
 
@@ -610,10 +328,10 @@ _BASE_PROBE_TIMEOUT = 5
 def _base_can_import(base: str) -> bool | None:
     """Whether the interpreter `base` can import bantamkit: `True`, `False`, or `None` when the
     probe gave no answer (it could not start, timed out, or exited otherwise). #316 J103-AX
-    (J103-AR M1): one bounded run, `-E -B`, nothing read from stdin and nothing printed."""
+    (J103-AR M1): one bounded run, `-E -P -B`, nothing read from stdin and nothing printed."""
     try:
         done = subprocess.run(
-            [base, "-E", "-B", "-c", _BASE_IMPORT_PROBE],
+            [base, "-E", "-P", "-B", "-c", _BASE_IMPORT_PROBE],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -628,13 +346,15 @@ def _base_can_import(base: str) -> bool | None:
 def _older_commands() -> list[tuple[str, list[str]]]:
     """The commands an older release of this package wrote for the launcher running now.
 
+    This interpreter without a flag, with `-P` alone, and the console script, which stood in the
+    entries of the 0.x releases. `install` leaves out the one it is about to write.
+
     #316 J103-A5. Until J97-L `this_command()` resolved a virtual environment's interpreter to the
     base interpreter it links to (`str(Path(sys.executable).resolve())`, since #88), which cannot
-    import bantamkit. An entry with that command and this run's args is ours and stale, so
+    import bantamkit. An entry with that command and those args is ours and stale, so
     `install` replaces it without `--force` and says so (a hook entry it wrote is claimed already:
-    its command names `bantamkit` and ends in ` --hook`, `_is_legacy_ours`). Empty outside a
-    virtual environment, when the console script is what runs (its command never changed), and
-    when the two spellings are one string. An observation: any failure is no older command.
+    its command names `bantamkit` and ends in ` --hook`, `_is_legacy_ours`). An observation: any
+    failure is no older command.
 
     ONLY THE STALE ENTRY (#316 J103-AX, J103-AR M1). The same bytes are what THIS release writes
     from that base interpreter when it can import bantamkit itself (`pip install --user`, run
@@ -645,21 +365,18 @@ def _older_commands() -> list[tuple[str, list[str]]]:
     other does.
     """
     try:
-        argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
-        if (
-            argv0 is not None
-            and argv0.name.startswith("bantamkit-mcp")
-            and _stdlib312.path_exists(argv0)
-        ):
-            return []
+        python = _interpreter()
+        beside = Path(os.path.abspath(sys.executable)).parent / _SCRIPT
+        if os.name == "nt":
+            beside = beside.with_suffix(".exe")
+        script = _console_script() or str(_stdlib312.path_resolve(beside))
+        older = [(python, list(_OLDER_ARGS)), (python, list(_MODULE_ARGS)), (script, [])]
         if sys.prefix == sys.base_prefix:
-            return []
+            return older
         base = str(_stdlib312.path_resolve(Path(sys.executable)))
-        if base == os.path.abspath(sys.executable):
-            return []
-        if _base_can_import(base) is not False:
-            return []
-        return [(base, ["-m", "bantamkit.mcpserver"])]
+        if base != os.path.abspath(sys.executable) and _base_can_import(base) is False:
+            older.append((base, list(_OLDER_ARGS)))
+        return older
     except Exception:  # noqa: BLE001 - an observation; see the docstring
         return []
 
@@ -690,7 +407,7 @@ def _older_commands() -> list[tuple[str, list[str]]]:
 #
 # THE THREE-STATE GATE LIVES HERE AND THE TERMINAL DOES NOT. `ask` is a seam: a callable when
 # there is a terminal to ask at, `None` when there is none. `mcpserver.py` supplies the real
-# one off `sys.stdin.isatty()` — the same signal `_typed_bare_at_a_terminal` uses and for the
+# one off `sys.stdin.isatty()` — the same signal that tells a bare run at a terminal, and for the
 # same reason. Keeping the seam here is what makes the two REFUSING states testable without a
 # pty, and a refusal nothing can test is a refusal nobody has seen work.
 #
@@ -710,20 +427,14 @@ def _older_commands() -> list[tuple[str, list[str]]]:
 # `PostToolUse` IS MATCHER-LESS AND MUST STAY THAT WAY. Its arm logs a usage event for EVERY
 # tool call and runs the `memory_save` half only when the tool was that one. A second, narrower
 # entry beside it would fire the save half twice.
-HOOK_EVENTS: tuple[tuple[str, str | None], ...] = (
-    ("SessionStart", "startup|resume|clear|compact"),
-    ("PreToolUse", "Read"),
-    ("PostToolUse", None),
-    ("UserPromptSubmit", None),
-    ("PreCompact", None),
-    ("PostCompact", None),
-    ("Stop", None),
+HOOK_EVENTS: tuple[tuple[str, str | None], ...] = tuple(
+    (event, matcher) for event, matcher in _g.HOOK_EVENTS
 )
 
 # The per-entry `timeout`, in seconds, carried from `tools/hooks/install.mjs`.
-HOOK_TIMEOUT = 10
+HOOK_TIMEOUT: int = _g.HOOK_TIMEOUT
 
-_EVENT_NAMES = " ".join(event for event, _ in HOOK_EVENTS)
+_EVENT_NAMES: str = _g._EVENT_NAMES
 
 HookConsentUnavailable = _g.HookConsentUnavailable
 HookConsentUnavailable.__module__ = __name__
@@ -744,7 +455,7 @@ def _consent_unavailable(flag: str, verb: str) -> HookConsentUnavailable:
     the verb for what it is about to do to the file. The `--install-hooks` string this produces
     is byte-identical to the one that shipped before `--remove-hooks` joined it.
     """
-    return _G_CONSENT_UNAVAILABLE(flag, verb)
+    return _g._consent_unavailable(flag, verb)
 
 
 def claude_settings_path() -> Path:
@@ -755,7 +466,7 @@ def claude_settings_path() -> Path:
     else, so pointing `Path.home()` at a scratch directory moves it, which is what makes the
     tests possible — the same property `host_config_path` has and for the same reason.
     """
-    return _home() / ".claude" / "settings.json"
+    return Path(_g.claude_settings_path())
 
 
 def hook_command(command: str, args: list[str]) -> str:
@@ -801,7 +512,7 @@ HOOK_MARKER_VALUE = _g.HOOK_MARKER_VALUE
 
 def _hook_entry(matcher: str | None, command: str) -> dict:
     """One entry, in the shape Claude Code reads. `matcher` first, and only where there is one."""
-    return _G_HOOK_ENTRY(matcher, command)
+    return _g._hook_entry(matcher, command)
 
 
 def _is_legacy_ours(hook: dict) -> bool:
@@ -821,7 +532,7 @@ def _is_legacy_ours(hook: dict) -> bool:
     the entry's JSON happened to contain `bantamkit` anywhere, so a matcher, a `statusMessage`
     or a third-party script with the word in its filename was claimed as ours and deleted.
     """
-    return bool(_G_IS_LEGACY_OURS(_tag(hook, {})))
+    return bool(_g._is_legacy_ours(_tag(hook, {})))
 
 
 def _is_exactly_ours(hook: dict, own: str | None) -> bool:
@@ -847,7 +558,7 @@ def _is_exactly_ours(hook: dict, own: str | None) -> bool:
     WHAT IT CANNOT RESCUE: a stripped entry at a neutral path whose install has since MOVED.
     Nothing in such an entry names us and its command is no longer ours. `docs/hooks.md` says so.
     """
-    return bool(_G_IS_EXACTLY_OURS(_tag(hook, {}), own))
+    return bool(_g._is_exactly_ours(_tag(hook, {}), own))
 
 
 def _own_hook_command() -> str | None:
@@ -856,9 +567,13 @@ def _own_hook_command() -> str | None:
     Removal still does not need to know what a host should launch. It reads this only to
     recognise an entry the host has stripped (`_is_exactly_ours`), and a failure here must
     never stand between an operator and the ability to undo, so it is `None` and the removal
-    goes on with the entry-local tests alone.
+    goes on with the entry-local tests alone. Nothing is started to answer it: where no install
+    has tried the interpreter, the answer is the form with `-E`.
     """
     try:
+        python = _interpreter()
+        if this_command is _THIS_COMMAND and python not in _ALONE:
+            return hook_command(python, list(_ALONE_ARGS))
         return hook_command(*this_command())
     except Exception:  # noqa: BLE001 - an observation; see the docstring
         return None
@@ -883,12 +598,12 @@ def _is_ours(entry: object, own: str | None = None) -> bool:
     AMENDED 0.40.1: one arm does consult it. With `own` given, an entry whose command equals it
     exactly is ours too (`_is_exactly_ours`), because the host removes the marker.
     """
-    return bool(_G_IS_OURS(_tag(entry, {}), own))
+    return bool(_g._is_ours(_tag(entry, {}), own))
 
 
 def _is_our_hook(hook: object, own: str | None = None) -> bool:
     """ONE inner hook object: ours by marker, by a legacy spelling, or by its exact command."""
-    return bool(_G_IS_OUR_HOOK(_tag(hook, {}), own))
+    return bool(_g._is_our_hook(_tag(hook, {}), own))
 
 
 def _without_ours(entry: object, own: str | None = None) -> tuple[object | None, int]:
@@ -903,14 +618,14 @@ def _without_ours(entry: object, own: str | None = None) -> tuple[object | None,
     `None`, because `{"matcher": ..., "hooks": []}` is an artefact nobody wrote.
     """
     memo: dict[int, _Any] = {}
-    trimmed, removed = _G_WITHOUT_OURS(_tag(entry, memo), own)
+    trimmed, removed = _g._without_ours(_tag(entry, memo), own)
     return (None if trimmed is None else _untag(trimmed, memo)), removed
 
 
 def _read_hooks(path: Path, data: dict) -> dict[str, list]:
     """The `hooks` object, validated. Refuses by name rather than crashing on somebody's file."""
     memo: dict[int, _Any] = {}
-    return _untag_table(_G_READ_HOOKS(_given(path), _tag(data, memo)), memo)
+    return _untag_table(_g._read_hooks(str(path), _tag(data, memo)), memo)
 
 
 def _planned_hooks(
@@ -931,7 +646,7 @@ def _planned_hooks(
     `own` is this install's command for `_is_exactly_ours`, or `None` to leave that arm off.
     """
     memo: dict[int, _Any] = {}
-    planned = _G_PLANNED_HOOKS(_tag_table(current, memo), command, remove, own)
+    planned = _g._planned_hooks(_tag_table(current, memo), command, remove, own)
     return _untag_table(planned["hooks"], memo), planned["touched"], planned["removed"]
 
 
@@ -943,7 +658,7 @@ def _hook_plan(path: Path, command: str) -> str:
     template shows the line because the ordinary case has a file; printing a backup path for a
     file that does not exist would be the plan stating something the write will not do.
     """
-    return _G_HOOK_PLAN(str(path), command)
+    return _g._hook_plan(str(path), command)
 
 
 def _removal_plan(path: Path, events: list[str], entries: int) -> str:
@@ -959,7 +674,7 @@ def _removal_plan(path: Path, events: list[str], entries: int) -> str:
     answer to "what will this do to my file" when only some of ours are there. The count on
     the first line is entries, not events, for the same reason.
     """
-    return _G_REMOVAL_PLAN(str(path), list(events), entries)
+    return _g._removal_plan(str(path), list(events), entries)
 
 
 def _without_markers(table: dict[str, list]) -> dict[str, list]:
@@ -982,7 +697,7 @@ def _without_markers(table: dict[str, list]) -> dict[str, list]:
     and an entry with no marker is claimed only through `_is_legacy_ours`.
     """
     memo: dict[int, _Any] = {}
-    return _untag(_G_WITHOUT_MARKERS(_tag_table(table, memo)), memo)
+    return _untag(_g._without_markers(_tag_table(table, memo)), memo)
 
 
 def install_hooks(
@@ -1008,10 +723,10 @@ def install_hooks(
       5. dated backup, then one atomic write.
 
     The write itself is `_write_config` — the same temp-file replace, the same carried mode,
-    the same detected indent and literal non-ASCII through `_dump_host_json` (#118) — so the
+    the same detected indent and literal non-ASCII (`hostfile.ts`, #118) — so the
     bytes this leaves and the bytes `--install` leaves are produced by one function (RULING Q3.5).
     """
-    return _G_INSTALL_HOOKS({"ask": ask, "yes": yes, "tell": tell})
+    return _g.install_hooks({"ask": ask, "yes": yes, "tell": tell})
 
 
 def remove_hooks(
@@ -1046,7 +761,7 @@ def remove_hooks(
     launch, and calling it would put command resolution between an operator and the ability to
     undo. That is also why the plan this prints has no `command:` line.
     """
-    return _G_REMOVE_HOOKS({"ask": ask, "yes": yes, "tell": tell})
+    return _g.remove_hooks({"ask": ask, "yes": yes, "tell": tell})
 
 
 def has_bantamkit_hooks(path: Path) -> bool:
@@ -1062,7 +777,11 @@ def has_bantamkit_hooks(path: Path) -> bool:
     process's own, so the answer is about THIS install; when it cannot be worked out the arm
     is off and the answer is the entry-local one.
     """
-    return _G_HAS_BANTAMKIT_HOOKS(_given(path))
+    try:
+        _asks_for_a_path(path)
+    except OSError:
+        return False
+    return _g.has_bantamkit_hooks(str(path))
 
 
 # --------------------------------------------------------------------------- the shim's machinery
@@ -1070,41 +789,6 @@ def has_bantamkit_hooks(path: Path) -> bool:
 # The four ownership tests answer `bool(...)` of the generated one: the hand-written ones answered a
 # `bool`, and the compiled `_is_legacy_ours` (mypyc 2.4.1) answers `1` / `0` for the `or` chain that
 # ends in `command.endswith(" --hook")` (J97-4's compiled sweep; the pure build answers a `bool`).
-#: The generated functions this module calls, held so that a caller's rebinding of the same name
-#: (which `_resync` hands to the generated module) never calls back into itself.
-_G_CONFIG_KEY = _g.config_key
-_G_ENTRY_FOR = _g.entry_for
-_G_INSTALL = _g.install
-_G_CONSENT_UNAVAILABLE = _g._consent_unavailable
-_G_HOOK_ENTRY = _g._hook_entry
-_G_IS_LEGACY_OURS = _g._is_legacy_ours
-_G_IS_EXACTLY_OURS = _g._is_exactly_ours
-_G_IS_OURS = _g._is_ours
-_G_IS_OUR_HOOK = _g._is_our_hook
-_G_WITHOUT_OURS = _g._without_ours
-_G_READ_HOOKS = _g._read_hooks
-_G_PLANNED_HOOKS = _g._planned_hooks
-_G_HOOK_PLAN = _g._hook_plan
-_G_REMOVAL_PLAN = _g._removal_plan
-_G_WITHOUT_MARKERS = _g._without_markers
-_G_INSTALL_HOOKS = _g.install_hooks
-_G_REMOVE_HOOKS = _g.remove_hooks
-_G_HAS_BANTAMKIT_HOOKS = _g.has_bantamkit_hooks
-
-
-class _Given(str):
-    """A path handed to `has_bantamkit_hooks` / `_read_hooks`, as the generated module reads it (its
-    text) with the object the caller passed (`given`): the seams hand `given` to `_read_config`
-    unchanged, as the hand-written functions did, where a plain `str` (the generated tiers' path)
-    is made a `Path`, as the retired adapter row made it."""
-
-    given: _Any
-
-
-def _given(path: _Any) -> _Given:
-    held = _Given(path if isinstance(path, str) else str(path))
-    held.given = path
-    return held
 
 
 _NULL = "null"
@@ -1175,10 +859,6 @@ def _untag(value: _Any, memo: dict[int, _Any]) -> _Any:
         tag = item["t"]
         if tag == _NULL:
             out: _Any = None
-        elif tag == "held":
-            # A member of a host file the read seam held as read (J97-P): a copy, as the tagged
-            # value it stands for was untagged into one.
-            out = _untag(_tag(item["v"], {}), {})
         elif tag == "int":
             out = item["v"].value
         elif tag == "dict":
@@ -1218,235 +898,3 @@ def _untag_table(table: _Any, memo: dict[int, _Any]) -> dict[str, list]:
         else:
             out[event] = [_untag(entry, memo) for entry in listed]
     return out
-
-
-# --------------------------------------------------------------------------- rebinding
-
-# A name a caller rebinds here reaches the generated module as it reached the hand-written one:
-# `_resync` hands it each constant and class, and for a rebound function a bridge that calls this
-# module's name with the values the hand-written call site passed.
-
-
-def _bridge_config_key(host: _Any) -> _Any:
-    return _module.config_key(host)
-
-
-def _bridge_entry_for(host: _Any, command: _Any, args: _Any) -> _Any:
-    return _module.entry_for(host, command, args)
-
-
-def _bridge_consent_unavailable(flag: _Any, verb: _Any) -> _Any:
-    return _module._consent_unavailable(flag, verb)
-
-
-def _bridge_hook_entry(matcher: _Any, command: _Any) -> _Any:
-    return _module._hook_entry(matcher, command)
-
-
-def _bridge_is_legacy_ours(hook: _Any) -> _Any:
-    return _module._is_legacy_ours(_untag(hook, {}))
-
-
-def _bridge_is_exactly_ours(hook: _Any, own: _Any) -> _Any:
-    return _module._is_exactly_ours(_untag(hook, {}), own)
-
-
-def _bridge_is_our_hook(hook: _Any, own: _Any = None) -> _Any:
-    return _module._is_our_hook(_untag(hook, {}), own)
-
-
-def _bridge_is_ours(entry: _Any, own: _Any = None) -> _Any:
-    return _module._is_ours(_untag(entry, {}), own)
-
-
-def _bridge_without_ours(entry: _Any, own: _Any = None) -> _Any:
-    memo: dict[int, _Any] = {}
-    trimmed, removed = _module._without_ours(_untag(entry, memo), own)
-    return [None if trimmed is None else _tag(trimmed, memo), removed]
-
-
-def _path_of(path: _Any) -> _Any:
-    """The path a hand-written call site passed: the caller's own object behind a `_Given`, else
-    the `Path` the hand-written module held (`claude_settings_path()`, the tiers' `Path(p)`)."""
-    return path.given if type(path) is _Given else Path(path)
-
-
-def _bridge_read_hooks(path: _Any, data: _Any) -> _Any:
-    memo: dict[int, _Any] = {}
-    document = _untag(data, memo)
-    table = _module._read_hooks(_path_of(path), document)
-    # The hand-written installer handed `_read_hooks` the document it then wrote, so what a
-    # rebound one changed in it reached the file (885af931; restored by J97-L): the document it
-    # was handed, as it left it, is the one the generated code goes on with.
-    if type(document) is dict and type(data) is dict and data.get("t") == "dict":
-        fresh = _tag(document, {})["v"]
-        data["v"]._entries = fresh._entries
-        data["v"]._keys = fresh._keys
-    return _tag_table(table, memo)
-
-
-def _bridge_planned_hooks(current: _Any, command: _Any, remove: _Any, own: _Any = None) -> _Any:
-    memo: dict[int, _Any] = {}
-    hooks, touched, removed = _module._planned_hooks(
-        _untag_table(current, memo), command, remove=remove, own=own
-    )
-    return {"hooks": _tag_table(hooks, memo), "touched": touched, "removed": removed}
-
-
-def _bridge_hook_plan(path: _Any, command: _Any) -> _Any:
-    return _module._hook_plan(Path(path), command)
-
-
-def _bridge_removal_plan(path: _Any, events: _Any, entries: _Any) -> _Any:
-    return _module._removal_plan(Path(path), events, entries)
-
-
-def _bridge_without_markers(table: _Any) -> _Any:
-    return _tag(_module._without_markers(_untag_table(table, {})), {})
-
-
-def _bridge_refusal(message: _Any) -> _Any:
-    return _module.InstallError(message)
-
-
-def _bridge_declined(message: _Any) -> _Any:
-    return _module.HookDeclined(message)
-
-
-def _bridge_unavailable(message: _Any) -> _Any:
-    return _module.HookConsentUnavailable(message)
-
-
-def _bridge_has_bantamkit_hooks(path: _Any) -> _Any:
-    return bool(_module.has_bantamkit_hooks(Path(path)))
-
-
-#: Constants and classes the generated module holds this module's value of.
-_SYNCED = (
-    "ENTRY",
-    "InstallError",
-    "HOOK_TIMEOUT",
-    "_EVENT_NAMES",
-    "HookConsentUnavailable",
-    "HookDeclined",
-    "HOOK_MARKER_KEY",
-    "HOOK_MARKER_VALUE",
-)
-
-#: Tuples here the generated module holds as lists (what it iterates and searches).
-_LISTED = ("HOSTS", "HOOK_EVENTS")
-
-#: `(name here, generated name, bridge)`: while `name` is not this module's own, the generated
-#: module calls `bridge` by the generated name.
-_BRIDGED = (
-    ("config_key", "config_key", _bridge_config_key),
-    ("entry_for", "entry_for", _bridge_entry_for),
-    ("_consent_unavailable", "_consent_unavailable", _bridge_consent_unavailable),
-    ("_hook_entry", "_hook_entry", _bridge_hook_entry),
-    ("_is_legacy_ours", "_is_legacy_ours", _bridge_is_legacy_ours),
-    ("_is_exactly_ours", "_is_exactly_ours", _bridge_is_exactly_ours),
-    ("_is_our_hook", "_is_our_hook", _bridge_is_our_hook),
-    ("_is_ours", "_is_ours", _bridge_is_ours),
-    ("_without_ours", "_without_ours", _bridge_without_ours),
-    ("_read_hooks", "_read_hooks", _bridge_read_hooks),
-    ("_planned_hooks", "_planned_hooks", _bridge_planned_hooks),
-    ("_hook_plan", "_hook_plan", _bridge_hook_plan),
-    ("_removal_plan", "_removal_plan", _bridge_removal_plan),
-    ("_without_markers", "_without_markers", _bridge_without_markers),
-    # A rebound refusal class is built through its builder (a compiled module builds a class it
-    # defines without reading the name).
-    ("InstallError", "_refusal", _bridge_refusal),
-    ("HookDeclined", "_declined", _bridge_declined),
-    ("HookConsentUnavailable", "_unavailable", _bridge_unavailable),
-)
-
-_module = sys.modules[__name__]
-_ORIGINAL = {
-    name: globals()[name]
-    for name in (*_SYNCED, *_LISTED, *(n for n, _, _ in _BRIDGED), "has_bantamkit_hooks")
-}
-
-
-# (`_entry_for_listed`, the generated `entry_for` behind `list(args)` so that `install` with args
-# that are no iterable raised CPython's `'NoneType' object is not iterable`, is retired: J103-A2's
-# `ARGS_REFUSAL` refuses them in the generated `install` first, one sentence on both runtimes.)
-_GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}
-_GENERATED_VALUES = {
-    "HOSTS": _g.HOSTS,
-    "HOOK_EVENTS": _g.HOOK_EVENTS,
-    **{name: getattr(_g, name) for name in _SYNCED},
-}
-#: Whether the generated tiers module was handed a rebound `has_bantamkit_hooks` (`_resync`).
-_TIERS_BRIDGED = False
-
-
-def _listed(name: str, value: _Any) -> _Any:
-    """A rebound `HOSTS` / `HOOK_EVENTS` as the generated module reads one; as given where it is not
-    a sequence of the shape the hand-written loop unpacked (which then fails where that one did)."""
-    try:
-        if name == "HOOK_EVENTS":
-            return [list(pair) if isinstance(pair, (tuple, list)) else pair for pair in value]
-        return list(value)
-    except TypeError:
-        return value
-
-
-def _resync() -> None:
-    """Hand the generated module every name above a caller may have set here; a name set back to
-    its original hands back the generated one. Run whenever a name of this module is set or
-    deleted (`_Shim`)."""
-    global _TIERS_BRIDGED
-    names = vars(_module)
-    original = _ORIGINAL
-    for name in _SYNCED:
-        value = names.get(name, original[name])
-        want = _GENERATED_VALUES[name] if value is original[name] else value
-        if getattr(_g, name) is not want:
-            setattr(_g, name, want)
-    for name in _LISTED:
-        value = names.get(name, original[name])
-        want = _GENERATED_VALUES[name] if value is original[name] else _listed(name, value)
-        if getattr(_g, name) is not want:
-            setattr(_g, name, want)
-    for name, target, bridge in _BRIDGED:
-        rebound = names.get(name, original[name]) is not original[name]
-        want = bridge if rebound else _GENERATED[target]
-        if getattr(_g, target) is not want:
-            setattr(_g, target, want)
-    probe = names.get("has_bantamkit_hooks", original["has_bantamkit_hooks"])
-    if probe is not original["has_bantamkit_hooks"] or _TIERS_BRIDGED:
-        from ._generated import tiers as _tiers
-
-        rebound = probe is not original["has_bantamkit_hooks"]
-        _tiers.has_bantamkit_hooks = (
-            _bridge_has_bantamkit_hooks if rebound else _G_HAS_BANTAMKIT_HOOKS
-        )
-        _TIERS_BRIDGED = rebound
-
-
-class _Shim(type(sys)):  # type: ignore[misc]
-    """This module's own class: setting or deleting any of its names (`setattr`,
-    `monkeypatch.setattr`, `delattr`) hands the generated module the names again (`_resync`). A
-    write into `vars()` / `globals()` from outside bypasses it, and is not a rebinding this module
-    supports."""
-
-    def __setattr__(self, name: str, value: _Any) -> None:
-        super().__setattr__(name, value)
-        if name in _WATCHED:
-            _resync()
-
-    def __delattr__(self, name: str) -> None:
-        super().__delattr__(name)
-        if name in _WATCHED:
-            _resync()
-
-
-#: `_read_config` as written here. The read seam (`hi_read_config` in the adapters) hands the
-#: generated module only the one member of a host file it reads as tagged values, and holds the
-#: others as `json.loads` read them, when the reader is this function; a rebound `_read_config`
-#: has its whole answer tagged, as before (J97-P).
-_READ_CONFIG = _read_config
-
-#: The names whose rebinding `_resync` hands on.
-_WATCHED = frozenset(_ORIGINAL)
-sys.modules[__name__].__class__ = _Shim

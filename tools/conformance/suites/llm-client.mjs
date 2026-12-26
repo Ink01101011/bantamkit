@@ -1,6 +1,7 @@
 /**
- * llm-client — the OpenAI-compatible chat client, Python's `client.py` against Node's
- * `client.ts` (#206 Task 3), byte for byte on the wire.
+ * llm-client — the OpenAI-compatible chat client on both runtimes (#206 Task 3), byte for byte on
+ * the wire. `client.ts` is the source of both (#316 J105-PT30); what is not shared, and so what this
+ * can catch, is one request: `node:http` in `clienthttp.ts` against httpx in `client.py`.
  *
  * THE PROPERTY: for the same inputs the two runtimes send the SAME REQUEST — method, path,
  * `Authorization`, `Content-Type`, `Content-Length` and body bytes — the same number of
@@ -17,10 +18,8 @@
  * switch to `/v1/chat/completions`) is green in a differential; the per-side literals below
  * pin the path, the header, the body bytes of one request, the retry count and the waits.
  *
- * THE ONE RULING: the tail of `chat failed after N attempts: <...>` when the failure is the
- * HTTP library's own (refused, hung up). httpx and Node word those differently and httpx's
- * carries the platform's errno. Each ruled case has an unruled companion that compares the
- * refusal itself: the class, the prefix, and how many requests the stub saw.
+ * NO RULING. A failed connection is worded by `client.ts`, by kind (F13); a literal per side pins
+ * the words for a refused connection, a hang-up and a timeout.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -61,6 +60,8 @@ const answers = {
   nousage: () => [200, JSON.stringify({ choices: [{ message: { content: 'a' }, finish_reason: 'length' }] })],
   oddusage: () => [200, '{"choices": [{"message": {"role": "assistant"}}], "usage": {"prompt_tokens": 5.0, "completion_tokens": null}}'],
   boolusage: () => [200, '{"choices": [{"message": {"content": null}}], "usage": {"prompt_tokens": true}}'],
+  lowusage: () => [200, '{"choices": [{"message": {"content": "a"}}], "usage": {"prompt_tokens": -9, "completion_tokens": -1000}}'],
+  nanusage: () => [200, '{"choices": [{"message": {"content": "a"}}], "usage": {"prompt_tokens": 5, "completion_tokens": NaN}}'],
   rf400: (body) => (body.includes('"response_format"') ? [400, 'response_format unsupported'] : [200, OK]),
   bad400: () => [400, 'bad request'],
   e404: () => [404, 'it\\'s "quoted" 🐔 ' + 'x'.repeat(250)],
@@ -165,6 +166,8 @@ const CASES = [
   { id: 'no usage block', scenario: 'nousage', messages: U('x') },
   { id: 'a float prompt_tokens and a null completion_tokens', scenario: 'oddusage', messages: U('x') },
   { id: 'a boolean prompt_tokens and a null content', scenario: 'boolusage', messages: U('x') },
+  { id: 'counts below zero are not counts (J105-PT113)', scenario: 'lowusage', messages: U('x') },
+  { id: 'a completion_tokens of NaN is 0 (J105-PT113)', scenario: 'nanusage', messages: U('x') },
   { id: 'a 400 that is about response_format, twice on one client', scenario: 'rf400', messages: U('x'), responseFormat: { type: 'json_object' }, calls: 2 },
   { id: 'a 400 that survives the drop', scenario: 'bad400', messages: U('x'), responseFormat: { type: 'json_object' } },
   { id: 'a 400 with no response_format', scenario: 'bad400', messages: U('x') },
@@ -194,11 +197,10 @@ const CASES = [
   // it is parsed, in one sentence on both; until J103-AY Node threw RangeError past ~1,600 and the
   // reference read to CPython's limit (~9,990 on 3.12) and then raised RecursionError.
   ...[2, 511, 512, 513, 1600, 5000, 9995, 20000].map((d) => ({ id: `M6: an answer nested ${d} deep`, scenario: 'deep', trailing: `/${d}`, messages: U('x'), maxRetries: 1, deep: d })),
-  // The two ruled ones: the library's own failure text.
+  // F13: a failure of the connection, in the library's own words.
   { id: 'a refused connection', scenario: 'refused', messages: U('x'), maxRetries: 2, refused: true },
   { id: 'the peer hangs up', scenario: 'hangup', messages: U('x'), maxRetries: 2 },
 ];
-const RULED = new Set(['a refused connection', 'the peer hangs up']);
 
 /**
  * Each case gets its own path segment, so its requests can be told apart in the log: the
@@ -213,8 +215,8 @@ function caseBase(c, side, port, closedPort) {
 
 function nodeOutcome(e) {
   const err = { cls: e.name, msg: b64(e.message) };
-  if (e.statusCode !== undefined) {
-    err.status = e.statusCode;
+  if (e.status_code !== undefined) {
+    err.status = e.status_code;
     err.body = b64(e.body);
   }
   return { error: err };
@@ -252,7 +254,7 @@ const requestView = (r) => ({
 // platform-checked: `stub.child.kill('SIGTERM')` below only ends the stub; nothing is read
 // from a handler, so TerminateProcess on Windows ends it the same way.
 export async function run(ctx) {
-  const { OpenAICompatible } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'client.js')).href);
+  const { Message, OpenAICompatible } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'client.js')).href);
   const cases = [];
   const notes = [];
   const l11Streams = { py: null, node: '' };
@@ -290,15 +292,15 @@ export async function run(ctx) {
       const calls = [];
       for (let k = 0; k < (c.calls ?? 1); k += 1) {
         try {
-          const r = await client.chat(c.messages, c.responseFormat === undefined ? {} : { responseFormat: c.responseFormat });
+          const r = await client.chat(c.messages.map((m) => new Message(m.role, m.content)), c.responseFormat === undefined ? {} : { response_format: c.responseFormat });
           calls.push({
             ok: {
               role: r.message.role,
               content: r.message.content,
-              prompt_tokens: r.usage.promptTokens,
-              completion_tokens: r.usage.completionTokens,
-              finish_reason: r.usage.finishReason,
-              verdict: r.usage.promptTokensVerdict,
+              prompt_tokens: r.usage.prompt_tokens,
+              completion_tokens: r.usage.completion_tokens,
+              finish_reason: r.usage.finish_reason,
+              verdict: r.usage.prompt_tokens_verdict,
             },
           });
         } catch (e) {
@@ -306,7 +308,7 @@ export async function run(ctx) {
           if (c.l11) l11Streams.node += `${String(e)}\n${e.stack ?? ''}\n`;
         }
       }
-      node.push({ calls, memo: client.responseFormatUnsupported });
+      node.push({ calls, memo: client._response_format_unsupported });
     }
   } finally {
     stub.child.kill('SIGTERM');
@@ -319,25 +321,7 @@ export async function run(ctx) {
     const pyReq = seen('py', i);
     const ndReq = seen('node', i);
     cases.push({ name: `requests: ${c.id}`, kind: 'json', expected: pyReq.map(requestView), actual: ndReq.map(requestView) });
-    if (RULED.has(c.id)) {
-      cases.push({
-        name: `ruling: answer: ${c.id} (the HTTP library's own words after the prefix)`,
-        kind: 'json',
-        expected: py[i],
-        actual: node[i],
-        ruling:
-          'the text after "chat failed after N attempts: " is the HTTP library\'s own (httpx vs node:net) ' +
-          'and httpx\'s carries the platform errno; docs/porting.md, divergence row `client`',
-      });
-      const bit = (o) =>
-        o.calls.map((call) => {
-          const msg = call.error ? Buffer.from(call.error.msg, 'base64').toString('utf8') : '';
-          return { cls: call.error?.cls ?? 'ok', prefix: msg.slice(0, msg.indexOf(': ') + 2) };
-        });
-      cases.push({ name: `answer: ${c.id} — both refuse, same class and prefix`, kind: 'json', expected: bit(py[i]), actual: bit(node[i]) });
-    } else {
-      cases.push({ name: `answer: ${c.id}`, kind: 'json', expected: py[i], actual: node[i] });
-    }
+    cases.push({ name: `answer: ${c.id}`, kind: 'json', expected: py[i], actual: node[i] });
   });
 
   // ------------------------------------------------------------------ per-side literals
@@ -386,6 +370,14 @@ export async function run(ctx) {
     `chat failed after 3 attempts: server error 500: boom 💥 ${'y'.repeat(193)}`,
     msg(py[e500]),
     msg(node[e500]),
+  );
+
+  const failures = [['a refused connection', 2, 'connection refused'], ['the peer hangs up', 2, 'connection lost'], ['a read that outlasts the timeout', 1, 'timed out']];
+  literal(
+    'F13: a failed connection is TransportError in the library\'s own words',
+    failures.map(([, n, words]) => ({ cls: 'TransportError', msg: `chat failed after ${n} attempts: ${words}` })),
+    failures.map(([id]) => ({ cls: py[at(id)].calls[0].error?.cls, msg: msg(py[at(id)]) })),
+    failures.map(([id]) => ({ cls: node[at(id)].calls[0].error?.cls, msg: msg(node[at(id)]) })),
   );
 
   // L11: both refuse every such key before a request, in the one sentence; the key is nowhere.

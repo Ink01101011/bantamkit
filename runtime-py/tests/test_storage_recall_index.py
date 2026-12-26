@@ -12,8 +12,8 @@ import sys
 
 import pytest
 import yaml
+from crabpot_runtime import _JsError
 
-from bantamkit._generated._ts2py_runtime import _JsError
 from bantamkit.memory.store import MemoryStore, MemoryValidationError, load_frontmatter
 from bantamkit.storage.hotindex import FAMILIES, INDEX_DIR_ENV, SHARDS
 

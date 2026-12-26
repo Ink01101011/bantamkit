@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -21,13 +23,31 @@ from bantamkit.assets import load_skill, load_tool  # noqa: E402
 # `bantamkit` is installed in the interpreter that spawns it.
 SRC = Path(__file__).resolve().parents[1] / "src"
 REPO_ASSETS = Path(__file__).resolve().parents[2] / "assets"
+from bantamkit import _mcp_command  # noqa: E402
+from bantamkit._generated.servecommand import parse_args  # noqa: E402
 from bantamkit.mcpserver import (  # noqa: E402
-    _build_memory,
-    _parse_args,
     _version,
     build_server,
 )
-from bantamkit.memory import Memory, RecallOutcome  # noqa: E402
+from bantamkit.memory import Memory  # noqa: E402
+
+
+def command(argv):
+    """Run one command line in this process: its exit code, and the options it would serve with."""
+    served = []
+    code = _mcp_command.run(
+        argv,
+        cannot_serve=lambda: None,
+        update=lambda: pytest.fail("reached --update"),
+        serve=served.append,
+    )
+    return code, served[0] if served else None
+
+
+def memory_of(*argv):
+    code, options = command(list(argv))
+    assert code == 0
+    return _mcp_command.build_memory(options)
 
 
 def run(coro):
@@ -45,14 +65,15 @@ VALID_SCHEMA = {
 }
 
 
-def test_lists_exactly_the_sixteen_tools(tmp_path):
-    """One server, one entry point: memory and shiftwork ride the same instance.
+def test_lists_exactly_the_twenty_two_tools(tmp_path):
+    """One server, one entry point: memory and workflow ride the same instance.
 
     Seven since `build_identity` (RB-P84's second half), EIGHT since
     `bantamkit_status` (`docs/status.md`), ELEVEN since `skill_audit`, TWELVE since
     `memory_dream` (job45, roadmap row 5) and FOURTEEN since `work_plan` and
     `shiftwork_plan` (job `workplan-dag`), FIFTEEN since `memory_queries` (#207
-    amendment 3) and SIXTEEN since `shiftwork_draft` (#226): the list is EXACT, so a tool
+    amendment 3) and SIXTEEN since `shiftwork_draft` (#226) and
+    TWENTY-TWO since the six `workflow_*` tools (#375): the list is EXACT, so a tool
     added to the server is a deliberate edit here. The assertion is not relaxed to a
     membership check — an exact list is the only form that notices a tool arriving.
     """
@@ -77,6 +98,12 @@ def test_lists_exactly_the_sixteen_tools(tmp_path):
                 "token_ledger",
                 "validate_json",
                 "work_plan",
+                "workflow_change",
+                "workflow_complete",
+                "workflow_draft",
+                "workflow_next",
+                "workflow_plan",
+                "workflow_status",
             ]
 
     run(scenario())
@@ -155,7 +182,13 @@ def test_layered_recall_reads_granted_store_readonly(tmp_path, monkeypatch):
     (project_root / ".bantamkit" / "config.yaml").write_text(
         f"extra_stores:\n  - {grant}\n", encoding="utf-8"
     )
-    monkeypatch.setattr(Path, "home", lambda: tmp_path / "nohome")
+    home = tmp_path / "home"
+    (home / ".bantamkit").mkdir(parents=True)
+    (home / ".bantamkit" / "config.yaml").write_text(
+        f"extra_stores:\n  - {grant}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     server = build_server(Memory.layered(start=project_root))
 
     async def scenario():
@@ -267,134 +300,116 @@ def test_resource_templates_listed(tmp_path):
     run(scenario())
 
 
-EXAMPLE_CHECKPOINT = (
-    Path(__file__).resolve().parents[2] / "tools" / "shiftwork" / "example-checkpoint.json"
-)
-
-
-def checkpoint_copy(tmp_path):
-    path = tmp_path / "checkpoint.json"
-    path.write_text(EXAMPLE_CHECKPOINT.read_text(encoding="utf-8"), encoding="utf-8")
-    return path
-
-
-def test_shiftwork_round_trip_beside_memory_on_one_server(tmp_path):
+def test_a_job_runs_beside_memory_on_one_server(tmp_path, monkeypatch):
     """The whole workflow over MCP, on the same instance that serves memory_save."""
+    monkeypatch.chdir(tmp_path)
+    state = ".workflow/jobs/job1.json"
 
     async def scenario():
-        path = checkpoint_copy(tmp_path)
         async with Client(make_server(tmp_path)) as c:
+
+            async def call(name, **arguments):
+                answer = await c.call_tool(name, arguments)
+                assert not answer.is_error, answer.content[0].text
+                assert json.loads(answer.content[0].text) == answer.structured_content
+                return answer.structured_content
+
             saved = await c.call_tool(
                 "memory_save",
-                {"type": "project", "name": "shiftwork-job", "description": "d", "body": "b"},
+                {"type": "project", "name": "workflow-job", "description": "d", "body": "b"},
             )
             assert "saved" in saved.content[0].text
-            brief = (await c.call_tool("shiftwork_clock_in", {"checkpoint": str(path)}))
-            assert brief.structured_content["result"] == "brief"
-            assert brief.structured_content["unit"]["id"] == "U3"
-            out = await c.call_tool(
-                "shiftwork_clock_out",
-                {
-                    "checkpoint": str(path),
-                    "unit_id": "U3",
-                    "status": "done",
-                    "handoff_patch": {"next_action": "Review the diff per briefs/U4.md."},
-                    "history_entry": {"unit": "U3", "outcome": "done"},
-                    "accounting": {"tokens": 99, "duration_ms": 1500, "model": "haiku"},
-                },
+            written = await call(
+                "workflow_draft",
+                job={"id": "job1", "goal": "g", "models": {"implementer": ["model-m"]}},
+                units=[{"id": "A", "title": "a"}, {"id": "B", "title": "b", "depends_on": ["A"]}],
+                config={"min_free_memory_bytes": 1, "min_idle_cpu_percent": 1e-9},
+                write=True,
             )
-            assert out.structured_content["result"] == "ok"
-            assert out.structured_content["cursor"] == "U4"
-            again = (await c.call_tool("shiftwork_clock_in", {"checkpoint": str(path)}))
-            assert again.structured_content["unit"]["id"] == "U4"
-            status = await c.call_tool("shiftwork_status", {"checkpoint": str(path)})
-            assert status.structured_content["units"] == {"done": 2, "todo": 1}
-        # F6: the ledger is brief / accounting / brief (the second clock_in issued U4's brief
-        # and nothing has clocked it out), so the accounting line is the one with `status`.
-        lines = [
-            json.loads(line)
-            for line in (tmp_path / "checkpoint.json.log.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
-        ]
-        assert [line.get("event") for line in lines] == ["brief", None, "brief"]
-        log = lines[1]
-        assert log["model"] == "haiku" and log["unit"] == "U3" and log["briefed"] is True
+            assert written["result"] == "written" and written["ready"] == ["A"]
+            assert (await call("workflow_plan", state=state))["ready"] == ["A"]
+            for unit in ("A", "B"):
+                started = await call("workflow_next", state=state, units=[unit])
+                assert [brief["unit"] for brief in started["briefs"]] == [unit]
+                done = await call(
+                    "workflow_complete",
+                    state=state,
+                    unit=unit,
+                    verdict="done",
+                    handoff={"notes": "n", "lessons": [], "nothing": []},
+                    usage={"model": "model-m", "basis": "actual", "tokens": 9, "duration_ms": 5},
+                )
+                assert done["result"] == "recorded", done
+            assert (await call("workflow_status", state=state))["units"] == {"done": 2}
+            assert (await call("workflow_change", state=state, op="close"))["result"] == "changed"
+            assert (await call("workflow_plan", state=state))["result"] == "done"
 
     run(scenario())
 
 
-def test_shiftwork_clock_out_refuses_a_malformed_accounting_line_on_the_wire(tmp_path):
-    """job50/F5 over MCP: the served schema advertises the accounting shape, the call
-    path validates only the Python signature (`dict | None`), so the refusal has to come
-    from `clock_out` itself — structured, and leaving nothing behind on disk."""
+def test_workflow_refusals_come_back_structured_not_raised(tmp_path, monkeypatch):
+    """What is inside an argument is checked against the advertised schema, and a long value that
+    is refused is cut without leaving half a character, which the wire could not carry."""
+    monkeypatch.chdir(tmp_path)
 
     async def scenario():
-        path = checkpoint_copy(tmp_path)
-        before = path.read_bytes()
         async with Client(make_server(tmp_path)) as c:
-            out = await c.call_tool(
-                "shiftwork_clock_out",
-                {
-                    "checkpoint": str(path),
-                    "unit_id": "U3",
-                    "status": "done",
-                    "handoff_patch": {},
-                    "history_entry": {"unit": "U3", "outcome": "done"},
-                    "accounting": {"tokens": 99, "duration": 1.5, "model": "haiku"},
-                },
+
+            async def reason(name, **arguments):
+                answer = await c.call_tool(name, arguments)
+                assert not answer.is_error, answer.content[0].text
+                assert answer.structured_content["result"] == "error"
+                return answer.structured_content["reason"]
+
+            job = {"id": "job1", "goal": "g"}
+            assert await reason("workflow_draft", job=job, units=[{"id": "A"}]) == (
+                "units.0: 'title' is a required property; correct that, then call again"
             )
-            assert out.structured_content == {
-                "result": "error",
-                "reason": (
-                    "unit U3 in role implementer reported an accounting line the schema "
-                    "refuses: JSON does not match schema at 'accounting': "
-                    "'duration_ms' is a required property"
-                ),
-            }
-            again = await c.call_tool("shiftwork_clock_in", {"checkpoint": str(path)})
-            assert again.structured_content["unit"]["id"] == "U3"  # the cursor never moved
-        assert path.read_bytes() == before
-        # F6: that clock_in issued a brief, so the ledger now holds exactly its brief line —
-        # and still NO accounting line: the refused clock-out wrote nothing.
-        lines = (tmp_path / "checkpoint.json.log.jsonl").read_text(encoding="utf-8").splitlines()
-        assert [json.loads(line).get("event") for line in lines] == ["brief"]
-        assert "status" not in json.loads(lines[0])
+            assert "could not be read" in await reason("workflow_draft", **{"from": "none.json"})
+            assert (await reason("workflow_plan", state="none.json")).startswith("no job at ")
+            for shift in ("", "x"):
+                slot = shift + "x" * 370 + "\N{GRINNING FACE}" * 30
+                unit = {"id": "A", "title": "a", "slot": slot}
+                said = await reason("workflow_draft", job=job, units=[unit])
+                assert said.startswith("units.0.slot: 'x")
+                assert said.endswith("\N{GRINNING FACE}...; correct that, then call again")
 
     run(scenario())
 
 
-def test_shiftwork_refusals_come_back_structured_not_raised(tmp_path):
+def test_the_old_names_take_any_arguments_and_say_the_new_one(tmp_path):
+    new = {
+        "shiftwork_clock_in": "workflow_next",
+        "shiftwork_clock_out": "workflow_complete",
+        "shiftwork_plan": "workflow_plan",
+        "shiftwork_status": "workflow_status",
+        "shiftwork_draft": "workflow_draft",
+    }
+
     async def scenario():
-        path = checkpoint_copy(tmp_path)
-        ckpt = json.loads(path.read_text(encoding="utf-8"))
-        ckpt["handoff"]["open_questions"] = ["ask the user"]
-        path.write_text(json.dumps(ckpt), encoding="utf-8")
         async with Client(make_server(tmp_path)) as c:
-            r = await c.call_tool("shiftwork_clock_in", {"checkpoint": str(path)})
-            assert r.structured_content["result"] == "escalate"
-            bad = await c.call_tool(
-                "shiftwork_clock_out",
-                {
-                    "checkpoint": str(path),
-                    "unit_id": "U3",
-                    "status": "not-a-status",
-                    "handoff_patch": {},
-                    "history_entry": {"unit": "U3", "outcome": "done"},
-                },
-            )
-            assert bad.structured_content["result"] == "error"
+            for name, now in new.items():
+                for arguments in ({}, {"checkpoint": 5, "anything": [1]}):
+                    answer = await c.call_tool(name, arguments)
+                    assert not answer.is_error
+                    assert answer.structured_content == {
+                        "result": "error",
+                        "reason": f"{name} is now {now}; convert an open checkpoint once with "
+                        'workflow_draft {"from": "<checkpoint>", "write": true}',
+                    }
 
     run(scenario())
 
 
-def test_store_and_start_are_mutually_exclusive():
-    with pytest.raises(SystemExit):
-        _parse_args(["--store", "a", "--start", "b"])
+def test_store_and_start_are_mutually_exclusive(capsysbinary):
+    assert command(["--store", "a", "--start", "b"]) == (2, None)
+    assert capsysbinary.readouterr().err.endswith(
+        b"error: argument --start: not allowed with argument --store\n"
+    )
 
 
 def test_build_memory_store_flag_yields_single_layer(tmp_path):
-    mem = _build_memory(_parse_args(["--store", str(tmp_path / "s"), "--k", "5"]))
+    mem = memory_of("--store", str(tmp_path / "s"), "--k", "5")
     assert mem.k == 5
     assert len(mem._layers) == 1
 
@@ -402,21 +417,19 @@ def test_build_memory_store_flag_yields_single_layer(tmp_path):
 def test_build_memory_default_is_layered(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "nohome")
     (tmp_path / "proj").mkdir()  # job65/#142: a `--start` that is not there is refused
-    mem = _build_memory(_parse_args(["--start", str(tmp_path / "proj")]))
+    mem = memory_of("--start", str(tmp_path / "proj"))
     assert len(mem._layers) >= 2
 
 
-def test_a_start_that_is_not_a_directory_is_refused_by_name(tmp_path):
+def test_a_start_that_is_not_a_directory_is_refused_by_name(tmp_path, capsysbinary):
     """job65/#142: a `--start` that is not there used to bind an ancestor's store silently."""
     missing = tmp_path / "no" / "such" / "project"
-    with pytest.raises(SystemExit) as caught:
-        _build_memory(_parse_args(["--start", str(missing)]))
-    assert str(caught.value) == f"--start does not exist: {missing}"
+    assert command(["--start", str(missing)]) == (1, None)
+    assert capsysbinary.readouterr().err.decode() == f"--start does not exist: {missing}\n"
     afile = tmp_path / "afile"
     afile.write_text("x", encoding="utf-8")
-    with pytest.raises(SystemExit) as caught:
-        _build_memory(_parse_args(["--start", str(afile)]))
-    assert str(caught.value) == f"--start is not a directory: {afile}"
+    assert command(["--start", str(afile)]) == (1, None)
+    assert capsysbinary.readouterr().err.decode() == f"--start is not a directory: {afile}\n"
 
 
 def test_the_store_flag_outranks_the_env_pin_and_start_does_not(tmp_path, monkeypatch):
@@ -435,14 +448,14 @@ def test_the_store_flag_outranks_the_env_pin_and_start_does_not(tmp_path, monkey
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "nohome")
     monkeypatch.setenv(MEMORY_DIR_ENV, str(pinned))
 
-    assert _build_memory(_parse_args(["--store", str(named)])).store.root == named
-    assert _build_memory(_parse_args(["--start", str(tmp_path)])).store.root == pinned
+    assert memory_of("--store", str(named)).store.root == named
+    assert memory_of("--start", str(tmp_path)).store.root == pinned
 
 
 def test_missing_extra_yields_install_hint(tmp_path, monkeypatch):
     import bantamkit.mcpserver as m
 
-    monkeypatch.setattr(m, "MCPServer", None)
+    monkeypatch.setitem(sys.modules, "mcp.server", None)  # what `import` finds without the extra
     with pytest.raises(SystemExit, match=r"bantamkit\[mcp\]"):
         m.build_server(Memory(store=tmp_path / "store"))
 
@@ -450,25 +463,17 @@ def test_missing_extra_yields_install_hint(tmp_path, monkeypatch):
 def test_recall_k_clamped_to_advertised_bounds(tmp_path):
     seen = {}
 
-    # `recall_outcome`, not `recall`: the handler needs the layer walk's counts for the
-    # event log, so that is the method it calls and the one a probe has to intercept. The
-    # clamp under test has not moved — it still happens in the handler, before the
-    # component sees `k` at all.
-    class Probe(Memory):
-        def recall_outcome(self, query, k=None, **kwargs):
-            seen["k"] = k
-            return RecallOutcome(
-                reply="ok",
-                status="answered",
-                budget=self.k,
-                layers=1,
-                reached=1,
-                returned=1,
-                candidates=1,
-                source="project",
-            )
+    # `recallOutcome` of the compiled `Memory` is what the handler calls. The clamp is in the
+    # handler, before the component sees `k` at all.
+    memory = Memory(store=tmp_path / "store")
+    real = memory._core.recallOutcome
 
-    server = build_server(Probe(store=tmp_path / "store"))
+    def probe(query, k=None, *rest):
+        seen["k"] = k
+        return real(query, k, *rest)
+
+    memory._core.recallOutcome = probe
+    server = build_server(memory)
 
     async def scenario():
         async with Client(server) as c:
@@ -482,9 +487,9 @@ def test_recall_k_clamped_to_advertised_bounds(tmp_path):
     run(scenario())
 
 
-def test_empty_store_flag_is_rejected():
-    with pytest.raises(SystemExit, match="non-empty"):
-        _build_memory(_parse_args(["--store", ""]))
+def test_empty_store_flag_is_rejected(capsysbinary):
+    assert command(["--store", ""]) == (1, None)
+    assert capsysbinary.readouterr().err == b"--store requires a non-empty path\n"
 
 
 def test_stdio_subprocess_initializes(tmp_path):
@@ -558,6 +563,12 @@ def test_stdio_subprocess_initializes(tmp_path):
                     "token_ledger",
                     "validate_json",
                     "work_plan",
+                    "workflow_change",
+                    "workflow_complete",
+                    "workflow_draft",
+                    "workflow_next",
+                    "workflow_plan",
+                    "workflow_status",
                 ]
 
     run(scenario())
@@ -620,33 +631,35 @@ def test_module_entrypoint_serves_over_stdio(tmp_path):
                     "token_ledger",
                     "validate_json",
                     "work_plan",
+                    "workflow_change",
+                    "workflow_complete",
+                    "workflow_draft",
+                    "workflow_next",
+                    "workflow_plan",
+                    "workflow_status",
                 ]
 
     run(scenario())
 
 
-def test_nonpositive_k_flag_is_rejected():
-    with pytest.raises(SystemExit, match=">= 1"):
-        _build_memory(_parse_args(["--k", "0"]))
+def test_nonpositive_k_flag_is_rejected(capsysbinary):
+    assert command(["--k", "0"]) == (1, None)
+    assert capsysbinary.readouterr().err == b"--k must be >= 1\n"
 
 
 @pytest.mark.parametrize("budget", [1, 512, 4096, 24_000, 100_000])
 def test_index_budget_reaches_the_store_on_both_deployment_paths(tmp_path, monkeypatch, budget):
-    """P5, swept: the flag has to survive BOTH branches of `_build_memory`, not one.
+    """P5, swept: the flag has to survive BOTH branches of `build_memory`, not one.
 
     `--store` and the layered default build the store through different calls, so a
     flag threaded into only one of them passes a single-value node and ships broken
     for whichever deployment the fixture did not pick.
     """
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "nohome")
-    single = _build_memory(
-        _parse_args(["--store", str(tmp_path / "s"), "--index-budget", str(budget)])
-    )
+    single = memory_of("--store", str(tmp_path / "s"), "--index-budget", str(budget))
     assert single.store.index_budget == budget
     (tmp_path / "proj").mkdir()  # job65/#142: a `--start` that is not there is refused
-    layered = _build_memory(
-        _parse_args(["--start", str(tmp_path / "proj"), "--index-budget", str(budget)])
-    )
+    layered = memory_of("--start", str(tmp_path / "proj"), "--index-budget", str(budget))
     assert layered.store.index_budget == budget
 
 
@@ -654,14 +667,14 @@ def test_index_budget_defaults_to_the_store_default_not_a_restated_number(tmp_pa
     """A second literal here would drift from `store.py`; read the one that ships."""
     from bantamkit.memory import DEFAULT_INDEX_BUDGET
 
-    mem = _build_memory(_parse_args(["--store", str(tmp_path / "s")]))
+    mem = memory_of("--store", str(tmp_path / "s"))
     assert mem.store.index_budget == DEFAULT_INDEX_BUDGET
 
 
 @pytest.mark.parametrize("budget", ["0", "-1"])
-def test_nonpositive_index_budget_flag_is_rejected(tmp_path, budget):
-    with pytest.raises(SystemExit, match=">= 1"):
-        _build_memory(_parse_args(["--store", str(tmp_path / "s"), "--index-budget", budget]))
+def test_nonpositive_index_budget_flag_is_rejected(tmp_path, budget, capsysbinary):
+    assert command(["--store", str(tmp_path / "s"), "--index-budget", budget]) == (1, None)
+    assert capsysbinary.readouterr().err == b"--index-budget must be >= 1\n"
 
 
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
@@ -704,7 +717,7 @@ def test_packaging_reads_the_same_declaration_the_server_reads():
 # CLAUDE.md, "Two runtimes, one surface". `runtime-ts/src/cli.ts` has carried `--assets-root`
 # since it shipped; nothing here compared the two CLIs, so nothing noticed. These nodes drive
 # the Python half through a real process, because the claim is about a wire -- exit code,
-# which stream, how many lines -- and an in-process `_parse_args([...])` cannot see any of it.
+# which stream, how many lines -- and an in-process `parse_args([...])` cannot see any of it.
 
 
 def _run_cli(argv, cwd):
@@ -818,7 +831,7 @@ def test_assets_root_flag_returns_before_a_store_or_a_transport_exists(monkeypat
         raise AssertionError("--assets-root reached the server path")
 
     monkeypatch.setattr(sys, "argv", ["bantamkit-mcp", "--assets-root"])
-    monkeypatch.setattr(m, "_build_memory", boom)
+    monkeypatch.setattr(m._mcp_command, "build_memory", boom)
     monkeypatch.setattr(m, "build_server", boom)
     monkeypatch.setattr(m.asyncio, "run", boom)
 
@@ -848,8 +861,8 @@ def test_assets_root_appears_in_the_generated_help_in_the_documented_position(tm
 
 def test_assets_root_defaults_off_so_a_bare_invocation_still_serves():
     """The production invocation passes no arguments at all. It must not print and exit."""
-    assert _parse_args([]).assets_root is False
-    assert _parse_args(["--assets-root"]).assets_root is True
+    assert parse_args([])["assetsRoot"] is False
+    assert parse_args(["--assets-root"])["assetsRoot"] is True
 
 
 def test_assets_root_writes_lf_even_when_the_text_stream_would_translate(monkeypatch):
@@ -869,7 +882,8 @@ def test_assets_root_writes_lf_even_when_the_text_stream_would_translate(monkeyp
 
     raw = io.BytesIO()
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n"))
-    m._print_assets_root()
+    monkeypatch.setattr(sys, "argv", ["bantamkit-mcp", "--assets-root"])
+    m.main()
     sys.stdout.flush()
 
     written = raw.getvalue()
@@ -957,7 +971,7 @@ def test_a_bare_invocation_over_a_pipe_still_serves_a_real_session(tmp_path):
     real child and the answer is read off the wire.
 
     RED-PROOF, run 2026-09-11 against a copy of this tree with the branch made
-    unconditional (`if True:` in place of `if _typed_bare_at_a_terminal():`):
+    unconditional (`if True:` in place of the terminal check):
 
         mcp.shared.exceptions.MCPError: Connection closed
         ERROR mcp.client.stdio: Failed to parse JSONRPC message from server
@@ -1067,7 +1081,7 @@ def test_the_terminal_branch_returns_before_a_store_or_a_transport_exists(monkey
     """Same discipline as `--assets-root`: every road to a server is a detonator.
 
     A person who typed a command to see what it does has not asked for a `.bantamkit/memory`
-    directory in the cwd they were standing in, so `_build_memory` is on the list too -- and
+    directory in the cwd they were standing in, so `build_memory` is on the list too -- and
     it is the one that would fire if the branch were placed one line later.
     """
     import io
@@ -1084,7 +1098,7 @@ def test_the_terminal_branch_returns_before_a_store_or_a_transport_exists(monkey
 
     monkeypatch.setattr(sys, "argv", ["bantamkit-mcp"])
     monkeypatch.setattr(sys, "stdin", _Tty())
-    monkeypatch.setattr(m, "_build_memory", boom)
+    monkeypatch.setattr(m._mcp_command, "build_memory", boom)
     monkeypatch.setattr(m, "build_server", boom)
     monkeypatch.setattr(m.asyncio, "run", boom)
 
@@ -1106,7 +1120,7 @@ def test_the_terminal_branch_returns_before_a_store_or_a_transport_exists(monkey
     ],
 )
 def test_the_terminal_check_is_scoped_to_the_bare_command_and_reads_only_stdin(
-    argv, tty, expected, why
+    argv, tty, expected, why, monkeypatch, tmp_path, capsysbinary
 ):
     """The truth table, including the row that is the production launch path.
 
@@ -1117,17 +1131,20 @@ def test_the_terminal_check_is_scoped_to_the_bare_command_and_reads_only_stdin(
     working at a terminal.
     """
     import io
-
-    from bantamkit.mcpserver import _typed_bare_at_a_terminal
+    import sys
 
     class _Stream(io.StringIO):
         def isatty(self):
             return tty
 
-    assert _typed_bare_at_a_terminal(argv, _Stream()) is expected, why
+    monkeypatch.setattr(sys, "stdin", _Stream())
+    code, options = command([str(tmp_path) if a == "/tmp/x" else a for a in argv])
+    assert code == 0
+    assert (options is None) is expected, why
+    assert capsysbinary.readouterr().out.startswith(b"usage: ") is expected, why
 
 
-def test_no_stdin_at_all_is_not_a_person_and_cannot_take_the_serving_path_down():
+def test_no_stdin_at_all_is_not_a_person_and_cannot_take_the_serving_path_down(monkeypatch):
     """`sys.stdin` is None under a console-less launcher, and closed streams raise.
 
     Neither is a person at a terminal, and neither may be allowed to turn a serving
@@ -1136,16 +1153,17 @@ def test_no_stdin_at_all_is_not_a_person_and_cannot_take_the_serving_path_down()
     interpreter behaviour being stood in for, not an invented one.
     """
     import io
+    import sys
 
-    from bantamkit.mcpserver import _typed_bare_at_a_terminal
-
-    assert _typed_bare_at_a_terminal([], None) is False
+    monkeypatch.setattr(sys, "stdin", None)
+    assert command([])[1] is not None
 
     closed = io.StringIO()
     closed.close()
     with pytest.raises(ValueError):
         closed.isatty()
-    assert _typed_bare_at_a_terminal([], closed) is False
+    monkeypatch.setattr(sys, "stdin", closed)
+    assert command([])[1] is not None
 
 
 def test_the_served_tools_still_unwrap_a_json_encoded_list(tmp_path):
@@ -1222,3 +1240,34 @@ def test_memory_queries_lists_writes_and_refuses_over_mcp(tmp_path, monkeypatch)
 
     run(scenario())
     assert len(list((home / ".bantamkit" / "queries").glob("*.json"))) == 1
+
+
+@pytest.mark.parametrize("flag", ["--statusline", "-h", "--assets-root", "--mcp-report"])
+def test_a_printing_flag_exits_0_in_silence_when_the_reader_closed_the_pipe(tmp_path, flag):
+    """#316 J105-PT45: `bantamkit-mcp --statusline | true`. WAS: exit 120 and a traceback."""
+    read, write = os.pipe()
+    os.close(read)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", "from bantamkit.mcpserver import main; main()", flag],
+            stdin=subprocess.DEVNULL,
+            stdout=write,
+            stderr=subprocess.PIPE,
+            cwd=tmp_path,
+            env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)},
+            timeout=60,
+        )
+    finally:
+        os.close(write)
+    assert (done.returncode, done.stderr) == (0, b"")
+
+
+def test_a_number_past_every_double_binds_as_the_largest_size(tmp_path):
+    """The compiled parser reads a value of 400 digits as Node does, as infinity."""
+    memory = memory_of("--store", str(tmp_path), "--k", "9" * 400)
+    assert memory.k == sys.maxsize
+
+
+def test_a_refusal_escapes_a_byte_that_is_not_text(capfdbinary):
+    _mcp_command.err("no such flag: --\udcff ไทย\n")
+    assert capfdbinary.readouterr().err == "no such flag: --\\udcff ไทย\n".encode()

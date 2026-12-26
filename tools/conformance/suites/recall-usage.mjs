@@ -438,10 +438,12 @@ export async function run(ctx) {
   // - A lone surrogate (U+D800): WAS a difference, FIXED IN PYTHON. `.encode("utf-8")` raised
   //   UnicodeEncodeError; `usage.os_realpath` now hands the path over as Node's fs does (the G2
   //   path policy, `_os_char`), so both hash U+FFFD.
-  // - A POSIX surrogateescape code point (U+DC80): RULED, target-specific (the G2 policy row,
-  //   docs/porting.md). Python hashes the real byte 0x80 it stands for; Node, which has no such
-  //   string from its own fs, hashes U+FFFD. The companion compares what both still agree on:
-  //   both answer, neither raises. Python's literal shows U+D800 and U+DC80 no longer collide.
+  // - A POSIX surrogateescape code point (U+DC80): WAS RULED target-specific (the G2 policy row,
+  //   docs/porting.md J88-RF F4b), FIXED IN NODE by J103-K2 (audit J102-A F9). Python hashes the
+  //   real byte 0x80 it stands for; Node hashed the U+FFFD its UTF-8 encoder writes, so one store
+  //   had two ids across the runtimes. Node now hashes the bytes the OS receives
+  //   (`pyfs.pyPathSha256`: `os.fsencode` under the G2 path policy), and the ids are compared.
+  //   Python's literal shows U+D800 and U+DC80 do not collide; Node's now shows the same.
   {
     const g3ref = join(ctx.repoRoot, 'tools', 'conformance', 'ref', 'g3_ref.py');
     const dangling = join(ctx.scratch, 'usage-store', 'dangling');
@@ -464,19 +466,26 @@ export async function run(ctx) {
     };
     const ndIds = odd.map(([p]) => nodeId(p));
     odd.forEach(([, label], i) => {
-      if (label === 'a surrogateescape code point' && process.platform !== 'win32') {
-        cases.push({
-          name: `ruling: storeId — ${label} (U+DC80) hashes as the real byte on POSIX python, U+FFFD on node`,
-          kind: 'json',
-          expected: pyIds[i],
-          actual: ndIds[i],
-          ruling: 'G2 target-specific I/O (docs/porting.md, J88-RF F4b; applied to storeId by J89-1F): a POSIX python str holding U+DC80..U+DCFF names the undecodable byte of a real name, and python hashes that byte; node has no such string from its own fs and hashes the U+FFFD its UTF-8 encoder writes',
-        });
-        cases.push({ name: `J89-1F storeId — ${label}: both answer, neither raises`, kind: 'json', expected: Object.keys(pyIds[i]), actual: Object.keys(ndIds[i]) });
-      } else {
-        cases.push({ name: `J89-1F storeId — ${label}`, kind: 'json', expected: pyIds[i], actual: ndIds[i] });
-      }
+      cases.push({ name: `J89-1F storeId — ${label}`, kind: 'json', expected: pyIds[i], actual: ndIds[i] });
     });
+    // J103-K2: more paths holding surrogateescape code points, alone and beside a lone surrogate.
+    // A link's target is bytes on every POSIX filesystem, APFS too, so the last two reach the OS here.
+    if (process.platform !== 'win32') {
+      const link = join(ctx.scratch, 'usage-store', 'to-byte');
+      symlinkSync(Buffer.from([0x74, 0x80]), link);
+      const more = [
+        ['U+DCFF', join(ctx.scratch, 'usage-store', 's\udcffx')],
+        ['U+DC80 in a parent directory', join(ctx.scratch, 'usage-store', 'p\udc80', 'store')],
+        ['U+DC80 then U+D800', join(ctx.scratch, 'usage-store', 's\udc80\ud800x')],
+        ['a pair whose low half is U+DC80 (U+1F480, not an escape)', join(ctx.scratch, 'usage-store', 's\ud83d\udc80x')],
+        ['a symlink whose target is the byte 0x80', link],
+        ['a path below that symlink', join(link, 'below')],
+      ];
+      const pyMore = ctx.runPython(g3ref, { op: 'store_id', paths: more.map(([, p]) => p) }).out;
+      more.forEach(([label, p], i) => {
+        cases.push({ name: `J103-K2 storeId — ${label}`, kind: 'json', expected: pyMore[i], actual: nodeId(p) });
+      });
+    }
     // Per side: a dangling link hashes as its target (the link's own name would be a second
     // ledger), and the path below it as the target's child. Each side against its own target id.
     cases.push({ name: 'LITERAL: J89-1F python storeId of a dangling symlink and a path below it are its target\'s', kind: 'json', expected: [pyIds[4], pyIds[5]], actual: [pyIds[0], pyIds[1]] });
@@ -486,11 +495,13 @@ export async function run(ctx) {
       expected: [nodeId(join(ctx.scratch, 'usage-store', 'no-such-target')), nodeId(join(ctx.scratch, 'usage-store', 'no-such-target', 'below'))],
       actual: [ndIds[0], ndIds[1]],
     });
-    // Python, on POSIX: U+D800 (no encoding takes it: U+FFFD) and U+DC80 (the byte 0x80) are two
-    // directories and two ledgers; both used to raise. Node's two strings name ONE directory
-    // (its fs writes U+FFFD for both), so one id there is the right answer, not a collision.
+    // On POSIX: U+D800 (no encoding takes it: U+FFFD) and U+DC80 (the byte 0x80) are two
+    // directories and two ledgers; both used to raise on Python. Node's two strings named ONE
+    // directory until J103-K2 (its fs wrote U+FFFD for both).
     if (process.platform !== 'win32') {
       cases.push({ name: 'LITERAL: J89-1F python storeId of U+D800 and U+DC80 — both answer and differ', kind: 'json', expected: [true, true, true], actual: [Boolean(pyIds[2].ok), Boolean(pyIds[3].ok), pyIds[2].ok !== pyIds[3].ok] });
+      // J103-K2: Node's two strings name two directories now too (U+FFFD and the byte 0x80).
+      cases.push({ name: 'LITERAL: J103-K2 node storeId of U+D800 and U+DC80 — both answer and differ', kind: 'json', expected: [true, true, true], actual: [Boolean(ndIds[2].ok), Boolean(ndIds[3].ok), ndIds[2].ok !== ndIds[3].ok] });
     }
   }
 

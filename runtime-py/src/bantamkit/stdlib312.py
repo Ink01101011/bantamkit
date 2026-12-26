@@ -56,7 +56,7 @@ from typing import Any
 # reproduces 3.12.13, so on EVERY interpreter the CLIs parse with 3.12.13's own module, vendored
 # verbatim (`_argparse312.py`); on 3.12.13 that is the interpreter's own file, byte for byte.
 # Resolved on first use (PEP 562 `__getattr__` below), so this module imports with the standard
-# library alone -- the ts2py adapters load it by file outside the package.
+# library alone -- the crabpot adapters load it by file outside the package.
 
 
 def __getattr__(name: str) -> Any:

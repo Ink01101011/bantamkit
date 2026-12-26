@@ -13,7 +13,9 @@ import sys
 import time
 
 import pytest
+from conftest import windows_cannot_construct
 
+from bantamkit._generated.logsegment import SEGMENT_MAX_BYTES
 from bantamkit.storage import ROTATE_BYTES, LogSegment, exclusive
 from bantamkit.storage import lock as lockmod
 
@@ -167,6 +169,27 @@ def test_a_corrupt_gz_segment_is_one_skip_and_the_rest_still_reads(tmp_path):
     (tmp_path / "x.jsonl").write_bytes(b'{"i":3}\n')
     seg = LogSegment(tmp_path / "x.jsonl")
     assert seg.read() == [{"i": 2}, {"i": 3}] and seg.skipped == 1
+
+
+def test_a_segment_past_the_limit_is_one_skip_and_the_rest_still_reads(tmp_path):
+    def padded(size):
+        return gzip.compress(b'{"i":1}\n'.rjust(size))
+
+    (tmp_path / "x.jsonl.1.gz").write_bytes(padded(SEGMENT_MAX_BYTES))
+    (tmp_path / "x.jsonl.2.gz").write_bytes(padded(SEGMENT_MAX_BYTES + 1))
+    # a small line behind a file name (RFC 1952) that is as long as the limit
+    plain = gzip.compress(b'{"i":3}\n')
+    named = plain[:3] + b"\x08" + plain[4:10] + b"a" * SEGMENT_MAX_BYTES + b"\0" + plain[10:]
+    (tmp_path / "x.jsonl.3.gz").write_bytes(named)
+    (tmp_path / "x.jsonl").write_bytes(b'{"i":4}\n')
+    seg = LogSegment(tmp_path / "x.jsonl")
+    assert seg.read() == [{"i": 1}, {"i": 4}] and seg.skipped == 2
+
+
+def test_a_log_of_many_short_lines_reads_whole(tmp_path):
+    (tmp_path / "x.jsonl.1.gz").write_bytes(gzip.compress(b"{}\n" * 300_000))
+    (tmp_path / "x.jsonl").write_bytes(b"{}\n" * 300_000)
+    assert len(LogSegment(tmp_path / "x.jsonl").read()) == 600_000
 
 
 def test_exclusive_waits_out_a_held_lock_then_goes_ahead(tmp_path):
@@ -448,7 +471,7 @@ def test_a_short_write_renames_nothing_over_the_log(tmp_path, monkeypatch):
         budget[0] -= n
         return n
 
-    monkeypatch.setattr(gen, "write_sync", short)
+    monkeypatch.setattr(gen, "_jsh_write_sync", short)
     seg = LogSegment(p)
     answers = []
     budget[0] = 100
@@ -470,7 +493,14 @@ def test_a_short_write_renames_nothing_over_the_log(tmp_path, monkeypatch):
     assert sorted(os.listdir(tmp_path)) == ["x.jsonl"]
 
 
-def test_a_surrogateescape_directory_holds_the_log_and_its_lock(tmp_path, monkeypatch):
+@windows_cannot_construct(
+    because="Windows os.fsdecode uses UTF-8 with surrogatepass and rejects the byte 0xFF",
+    unmeasured=(
+        "whether the log, its exclusive lock and the event log all land in the original "
+        "undecodable directory without creating a replacement-character twin"
+    ),
+)
+def test_a_surrogateescape_directory_holds_the_log_and_its_lock(tmp_path):
     # J88-RF F4b: a Python caller's path for a directory whose name is not UTF-8 holds
     # U+DC80..U+DCFF for those bytes (`os.fsdecode`, as `os.listdir` / `os.getcwd` return it). It is
     # handed to the OS as Python's own `os` encodes it, so the log, its lock and the event log all
@@ -495,8 +525,7 @@ def test_a_surrogateescape_directory_holds_the_log_and_its_lock(tmp_path, monkey
 
         return exclusive(target, inside, *rest)
 
-    monkeypatch.setattr(gen, "exclusive", spy)
-    seg = LogSegment(os.path.join(d, "seg.jsonl"))
+    seg = LogSegment(os.path.join(d, "seg.jsonl"), lock=spy)
     assert seg.append({"a": 1}) is True and seg.read() == [{"a": 1}]
     log = EventLog(os.path.join(d, "events", "mcp.jsonl"), clock=lambda: 0)
     log.record("t", "ok", {})
@@ -505,6 +534,29 @@ def test_a_surrogateescape_directory_holds_the_log_and_its_lock(tmp_path, monkey
     assert sorted(os.listdir(real)) == [b"events", b"seg.jsonl"]
     assert os.listdir(real + b"/events") == [b"mcp.jsonl"]
     assert os.listdir(tmp_path) == ["\udcff"]
+
+
+def test_a_write_takes_the_lock_it_is_handed(tmp_path):
+    # #316 PT22: `lock` is what holds the file for `append`, `fold` and `rotate`. A Python callable
+    # given to generated code gets JavaScript's arity: the call passes three arguments, and a
+    # defaulted fourth parameter is `undefined`, not its Python default.
+    from crabpot_runtime import _JS_UNDEFINED
+
+    from bantamkit._generated import logsegment as gen
+
+    exclusive = gen.exclusive
+    seen = []
+
+    def spy(target, body, options, extra="default"):
+        seen.append((os.path.basename(target), extra))
+        return exclusive(target, body, options)
+
+    seg = LogSegment(tmp_path / "x.jsonl", lock=spy)
+    for i in range(3):
+        assert seg.append({"ts": "2000-01-01", "i": i}) is True
+    seg.fold("2001-01-01", lambda rows: rows)
+    assert seg.rotate(1) is True
+    assert seen == [("x.jsonl", _JS_UNDEFINED)] * 5
 
 
 def test_python_only_serialiser_inputs_answer_as_on_main():

@@ -6,6 +6,7 @@ Every home is a tmp dir; nothing reaches the real `~/.bantamkit`. Every fixture 
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 from pathlib import Path
@@ -298,6 +299,30 @@ def test_probation_day_29_kept_day_30_removed_and_undo_restores(tmp_path):
     assert not t.exists() and sf.read_state(tmp_path)["skills"] == {}
 
 
+def test_a_removal_that_fails_leaves_the_ones_before_it_out_of_the_state(tmp_path, monkeypatch):
+    """#316 J105-PT112."""
+    state = sf.read_state(tmp_path)
+    si.auto_step({"clusters": [record("fixing-a")]}, state, tmp_path, NOW)
+    si.auto_step({"clusters": [record("fixing-b")]}, state, tmp_path, stamp_at(1))  # one a day
+    assert sorted(state["skills"]) == ["fixing-a", "fixing-b"]
+    real = sf._rename
+
+    def rename(src, dst):
+        if Path(dst).parent.name == "fixing-b":  # its backup
+            raise PermissionError(errno.EACCES, "injected")
+        real(src, dst)
+
+    with monkeypatch.context() as patch, pytest.raises(PermissionError):
+        patch.setattr(sf, "_rename", rename)
+        si.probation_step(state, {}, tmp_path, stamp_at(31))
+    assert not target(tmp_path, "fixing-a").exists() and target(tmp_path, "fixing-b").exists()
+    now = sf.read_state(tmp_path)
+    assert (list(now["skills"]), list(now["removed"])) == (["fixing-b"], ["fixing-a"])
+    assert si.probation_step(now, {}, tmp_path, stamp_at(31)) == ["removed unused skill fixing-b"]
+    assert sf.read_state(tmp_path) == now
+    assert sorted(now["removed"]) == ["fixing-a", "fixing-b"]
+
+
 def test_probation_day_30_edited_is_proposed_never_deleted(tmp_path):
     state = _installed(tmp_path)
     skill = target(tmp_path, "fixing-a") / "SKILL.md"
@@ -370,6 +395,11 @@ def test_an_install_writes_the_records_triggers(tmp_path):
 def _plain_install(tmp_path) -> str:
     si.install(record("fixing-a"), draft("fixing-a"), None, tmp_path, NOW, auto=False)
     return "c-fixing-a"
+
+
+def test_triggers_step_leaves_a_skill_of_job_units_to_a_person(tmp_path):
+    rec = {"id": _plain_install(tmp_path), "source": "shiftwork", "triggers": ["merge feature"]}
+    assert si.triggers_step(sf.read_state(tmp_path), {"clusters": [rec]}, tmp_path, day(1)) == []
 
 
 def test_triggers_step_backfills_an_unedited_install(tmp_path):

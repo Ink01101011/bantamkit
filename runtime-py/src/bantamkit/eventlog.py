@@ -30,14 +30,14 @@ THREE HARD RULES, each with the failure it prevents:
   byte-compares both runtimes' streams; one stray write breaks the wire suite. Nothing
   in this module touches `sys.stderr` or `sys.stdout`.
 * **Metadata only.** Never a tool argument's value, never a memory body, never a
-  validated output, never a query, never a document row. Ten of the sixteen tools take
+  validated output, never a query, never a document row. Eleven of the 22 tools take
   an unbounded string (counted over `assets/tools/`: a `string` parameter with no `enum`
   or `maxLength`, or an array of such; `bantamkit_read` and `repo_map` were two more until
   job50 I5 retired them from the roster — and `work_plan` and `memory_queries` are NOT
   among them: `nodes` and `facts` are arrays of objects, not arrays of strings, so the
   rule does not reach the strings inside them; `memory_queries` records its `result`
   token only) and among those `skill_audit`'s `root`,
-  `token_ledger`'s `root` and `prices` and the five shift-work tools' `checkpoint` are
+  `token_ledger`'s `root` and `prices` and the workflow tools' `state`, `repo` and `from` are
   absolute paths; each record carries counts and tokens from a closed set, never the
   path, never a part name, never a skill id, never a mapped file, never a session id,
   never a model name. The dormant `bantamkit_read` and `repo_map` handlers keep the same
@@ -61,7 +61,7 @@ order, the timestamp format, the file location and the rotation rule are all spe
 `docs/eventlog.md`; change them there and in both runtimes or not at all.
 
 **Generated, not hand-written (#316 G2, J88-2).** Every rule is
-`bantamkit/_generated/eventlog.py`, compiled from `runtime-ts/src/eventlog.ts` by `tools/ts2py`
+`bantamkit/_generated/eventlog.py`, compiled from `runtime-ts/src/eventlog.ts` by crabpot
 (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so both runtimes run
 one source and `tools/conformance/suites/eventlog.mjs` compares them. This module keeps the
 public surface the hand-written one had (shim conveniences, listed in `docs/porting.md`):
@@ -85,8 +85,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _js_now
+
 from bantamkit._generated import eventlog as _generated
-from bantamkit._generated._ts2py_runtime import _js_now
 from bantamkit._generated.eventlog import (
     CAP_BYTES,
     EVENT_LOG_ENV,

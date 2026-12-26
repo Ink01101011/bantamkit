@@ -6,7 +6,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -119,6 +119,22 @@ test('approve with a stored draft installs it off probation; again is refused', 
   assert.ok(!('probation_until' in entry));
   assert.equal(doc(h).clusters[0].status, 'installed');
   assert.equal(await render(h, 'approve', 'c-fixing-a'), 'proposal c-fixing-a is already installed');
+});
+
+test('approve writes nothing through a folder of the project that leads out of it', async () => {
+  for (const folder of ['.bantamkit', join('.bantamkit', 'skills'), '.claude', join('.claude', 'skills')]) {
+    const h = home();
+    const [top, out] = [join(h, '..', 'proj'), join(h, '..', 'out')];
+    mkdirSync(join(top, folder, '..'), { recursive: true });
+    mkdirSync(out);
+    symlinkSync(out, join(top, folder), 'junction');
+    write(h, { ...record('fixing-a'), level: 'project', top });
+    const said = await render(h, 'approve', 'c-fixing-a');
+    const start = folder.startsWith('.claude') ? /^installed skill .*\nnot promoted: / : /^could not install proposal /;
+    assert.match(said, start);
+    assert.match(said, /skills leads out of its project, to .*, so nothing was written; replace the link with a folder/);
+    assert.deepEqual(readdirSync(out), [], folder);
+  }
 });
 
 test('approve promotes right after install', async () => {

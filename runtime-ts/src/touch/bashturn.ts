@@ -3,18 +3,18 @@
  * status` at Stop. A path already dirty before the turn is caught by its stat moving. Port of
  * `runtime-py/src/bantamkit/touch/bashturn.py`; `touch-turn` compares the two.
  *
- * `snapshot` reads `git status --porcelain=v1 -z -uall` into `path -> [xy, mtime_ns, size]`
+ * `snapshot` reads `git status --porcelain=v1 -z -uall` (`workStatus`) into `path -> [xy, mtime_ns, size]`
  * (`mtime_ns` the exact bigint as a decimal string, Python's `st_mtime_ns`; `"-"` and `-1`
  * when the path cannot be statted). A rename or copy entry keys on the destination. `changed`
  * sorts in code-point order, never UTF-16 order. The turn file's keys are written sorted, so
  * its bytes are the reference's `sort_keys=True` output. Maps, so a path named `__proto__` is
  * a key like any other.
  */
-import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { git, joinParts, type Repo } from './repo.js';
+import { replaceFile } from '../storage/tempfile.js';
+import { joinParts, type Repo, workStatus } from './repo.js';
 
 export type Entry = [string, string, number];
 export type Snapshot = Map<string, Entry>;
@@ -22,7 +22,7 @@ export type Snapshot = Map<string, Entry>;
 const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookadapter
 
 export function snapshot(repo: Repo): Snapshot | null {
-  const out = git(repo, ['status', '--porcelain=v1', '-z', '-uall']);
+  const out = workStatus(repo);
   if (out === null) return null;
   const fields = out.split('\0');
   const snap: Snapshot = new Map();
@@ -76,18 +76,7 @@ export function saveTurn(stateDir: string, session: string, snap: Snapshot, seq:
   fs.mkdirSync(stateDir, { recursive: true });
   // Own data properties in code-point order (a key `__proto__` included), as `fromEntries` makes them.
   const status = Object.fromEntries([...snap.keys()].sort(codePointCmp).map((k) => [k, snap.get(k)!]));
-  const tmp = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify({ seq, status }), 'utf8');
-    fs.renameSync(tmp, p);
-  } catch (e) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* never written */
-    }
-    throw e;
-  }
+  replaceFile(p, JSON.stringify({ seq, status }));
 }
 
 export function loadTurn(stateDir: string, session: string): [number, Snapshot] | null {

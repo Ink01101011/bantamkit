@@ -1,6 +1,7 @@
 """bantamkit's learned skills as the read-only `[skill]` recall layer (#206 Task 2, X8)."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -212,7 +213,11 @@ def test_set_aside_names_are_left_out_and_near_misses_are_listed(bed):
     # `[\s\S]+` pattern did: a line terminator in `<name>` is left out too (the hand-written `.+`
     # stopped at the LF). Mirrored in memory-skills.test.mjs.
     _, proj, _ = bed
-    out = ["x.tmp-1-2", "a-b.old-0-0", "a\nb.tmp-1-2", "a\u2028b.old-3-4", "a.b.tmp-12-345"]
+    out = ["x.tmp-1-2", "a-b.old-0-0", "a\u2028b.old-3-4", "a.b.tmp-12-345"]
+    # Win32 forbids LF in a filename. Exercise the same predicate there without mkdir.
+    assert generated._not_a_skill_dir("a\nb.tmp-1-2")
+    if os.name != "nt":
+        out.append("a\nb.tmp-1-2")
     out.append("é.tmp-1-2")
     kept = [".tmp-x-2", "a.tmp-1-", "a.tmp--2", "a.TMP-1-2", "a.tmp-1-2-x", "a.tmp-١-2", "tmp-1-2"]
     kept.append("a.tmp-1")
@@ -540,7 +545,7 @@ def test_fire_answers_as_the_window_loop_it_replaced_on_the_edges_a_skill_file_c
     # tests every token of it with `===`, so NaN never matches itself; an empty phrase occurs (at 0,
     # as `every` of nothing is true), so it fires even with no tokens. Mirrored in
     # memory-skills.test.mjs; the generated class, as the recall calls it.
-    from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
+    from crabpot_runtime import _JsMap, _JsSet
 
     nan = float("nan")
     x, y = {"name": "x"}, {"name": "y"}

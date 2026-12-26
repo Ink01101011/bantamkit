@@ -4,6 +4,7 @@
  *
  *   node tools/conformance/run.mjs --suite codec --require-byte-identical
  *   node tools/conformance/run.mjs --all
+ *   node tools/conformance/run.mjs --all --shard 2/3     one of three parts, together all suites
  *   node tools/conformance/run.mjs --list
  *
  * WHY THERE IS A PYTHON IN HERE, AND WHY THAT IS NOT A VIOLATION
@@ -159,11 +160,9 @@ const SUITE_TIMEOUT_MS = msFromEnv('BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS', DEF
 const BLOCKED_GRACE_MS = msFromEnv('BANTAMKIT_CONFORMANCE_BLOCKED_GRACE_MS', 5_000, null);
 /**
  * THE WHOLE-RUN DEADLINE (#343). `.github/workflows/ci.yml` caps the job at `timeout-minutes: 30`,
- * and that cap also pays for checkout, installs and `npm test`. A local `--all` takes 800 to 850 s
- * (803 s at J100-1's final SHA), so on a slower runner a hung `wire` (the slowest suite, 219 s)
- * would reach its own 15-minute bound after the job had died, naming nothing. Under `CI` the run
- * therefore ends itself 25 minutes after it starts, naming the suite it is in: about 1.8 times a
- * laptop's `--all`, leaving the job's other steps 5 minutes. CHOSEN, not measured on a runner.
+ * and that cap also pays for checkout and installs. Under `CI` the run therefore ends itself 25
+ * minutes after it starts, naming the suite it is in, where the job's own limit would name nothing.
+ * CI runs the suites in parts (`--shard`), each meant to take about half of that.
  * Off by default elsewhere (a local run is a human's, and the per-suite bound already ends a hung
  * suite). `CI` counts as set unless it is empty, `0` or `false` (J100-X: `CI=false` used to turn
  * the deadline on). `BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS` sets it anywhere; 0 turns it off.
@@ -514,6 +513,7 @@ const argv = process.argv.slice(2);
 const wanted = [];
 let all = false;
 let list = false;
+let shard = null;
 let requireByteIdentical = false;
 let requireExactStrings = false;
 const options = {};
@@ -522,6 +522,7 @@ for (let i = 0; i < argv.length; i += 1) {
   if (a === '--suite') wanted.push(argv[(i += 1)]);
   else if (a === '--all') all = true;
   else if (a === '--list') list = true;
+  else if (a === '--shard') shard = argv[(i += 1)] ?? '';
   else if (a === '--require-byte-identical') requireByteIdentical = true;
   else if (a === '--require-exact-strings') requireExactStrings = true;
   else if (a.startsWith('--') && a.includes('=')) {
@@ -543,12 +544,40 @@ const available = existsSync(suitesDir)
   ? readdirSync(suitesDir).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)).sort()
   : [];
 
+/**
+ * Seconds a suite takes on a GitHub runner with Node 20, for those past 30. Only the balance of the
+ * parts rests on them: a suite that is not named here counts as 12, and is in exactly one part like
+ * every other.
+ */
+const SLOW = {
+  hooks: 535, wire: 300, install: 262, instructions: 255, store: 200, crabpot: 144, cli: 96,
+  'touch-bound': 90, 'crabpot-codec': 70, memorycli: 50, 'touch-context': 40, 'llm-client': 37,
+};
+
+/** Part `k/n` of the suites: the longest first, each to the part that has the least so far. */
+function partOf(suites, spec) {
+  const [, k, n] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(spec) ?? die(`--shard wants K/N with K from 1 to N, got ${JSON.stringify(spec)}`);
+  if (Number(k) > Number(n)) die(`--shard wants K/N with K from 1 to N, got ${JSON.stringify(spec)}`);
+  const parts = Array.from({ length: Number(n) }, () => ({ seconds: 0, suites: [] }));
+  const cost = (s) => SLOW[s] ?? 12;
+  for (const s of [...suites].sort((a, b) => cost(b) - cost(a))) {
+    const least = parts.reduce((a, b) => (b.seconds < a.seconds ? b : a));
+    least.seconds += cost(s);
+    least.suites.push(s);
+  }
+  return parts[Number(k) - 1].suites.sort();
+}
+if (shard !== null && !all && !list) die('--shard divides --all; a named suite is run whole');
+const allOrPart = shard === null ? available : partOf(available, shard);
+
 if (list) {
-  for (const s of available) console.log(s);
+  for (const s of allOrPart) console.log(s);
   process.exit(0);
 }
 
-const selected = all ? available : wanted;
+// The suites of J105's rename: branches cut before it still ask for the old names.
+const RENAMED = { ts2py: 'crabpot', 'ts2py-codec': 'crabpot-codec' };
+const selected = all ? allOrPart : wanted.map((s) => (Object.hasOwn(RENAMED, s) ? RENAMED[s] : s));
 if (selected.length === 0) {
   die('nothing to run: pass --suite <name>, --all, or --list');
 }
@@ -731,6 +760,20 @@ process.on('exit', (code) => {
  * stack showing the child parked at `sys.stdin.read()`. The references still read stdin;
  * only what stands behind it changed, and a regular file always reaches EOF.
  */
+/**
+ * SELF-TEST KNOB (J105-PT74). `BANTAMKIT_CONFORMANCE_REF_ENV=NAME=value` puts one variable into
+ * the environment of every reference child `runPython` starts, and of nothing this process runs
+ * itself. It exists to make a Windows-only fault reproducible here: with
+ * `PYTHONIOENCODING=cp1252` a reference that reads its request in TEXT mode decodes it through
+ * the code page, as it does on a Windows runner. No suite and no CI job sets it.
+ */
+function refEnv() {
+  const knob = process.env.BANTAMKIT_CONFORMANCE_REF_ENV ?? '';
+  const eq = knob.indexOf('=');
+  if (knob !== '' && eq < 1) die(`BANTAMKIT_CONFORMANCE_REF_ENV must be NAME=value, got ${JSON.stringify(knob)}`);
+  return knob === '' ? {} : { [knob.slice(0, eq)]: knob.slice(eq + 1) };
+}
+
 let payloadSeq = 0;
 function runPython(scriptPath, payload, env = {}) {
   const payloadPath = join(scratch, `ref-payload-${process.pid}-${(payloadSeq += 1)}.json`);
@@ -742,7 +785,7 @@ function runPython(scriptPath, payload, env = {}) {
       stdio: [stdin, 'pipe', 'pipe'],
       encoding: 'utf8',
       maxBuffer: 256 * 1024 * 1024,
-      env: { ...process.env, ...env },
+      env: { ...process.env, ...env, ...refEnv() },
       timeout: REF_TIMEOUT_MS,
       killSignal: 'SIGKILL',
     });
@@ -874,7 +917,7 @@ announce(null);
 // process's native home is that exported scratch home: a nested run inherits HOME and USERPROFILE.
 // A stale operator variable in an operator's shell (no matching scratch home) is ignored and homedir() is
 // captured instead, or the guard below would list names under a directory the run never touches and
-// pass blind. Read-only from here on: the guard lists names under it, `ts2py-codec` copies stores
+// pass blind. Read-only from here on: the guard lists names under it, `crabpot-codec` copies stores
 // out of it, and nothing writes to it.
 const ownHome = homedir();
 const handoffTrusted =
@@ -903,11 +946,13 @@ function operatorHomeNames() {
 }
 const operatorNamesAtStart = operatorHomeNames();
 // The cargo toolchain lives under the operator's home (`~/.cargo/bin`, rustup's `~/.rustup`), and
-// the `ts2py` suites find it there. Pin it by absolute path BEFORE HOME moves, or they go red
-// with `spawnSync cargo ENOENT` the moment the scratch home hides it.
+// the `crabpot` suites find it there. Pin it by absolute path BEFORE HOME moves, or they go red
+// with `spawnSync cargo ENOENT` the moment the scratch home hides it. The package sources too.
 {
   const cargoBin = join(operatorHome, '.cargo', 'bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo');
-  if (!process.env.TS2PY_CARGO && existsSync(cargoBin)) process.env.TS2PY_CARGO = cargoBin;
+  if (!process.env.CRABPOT_CARGO && existsSync(cargoBin)) process.env.CRABPOT_CARGO = cargoBin;
+  // The pinned package sources `regen.py` reads (provision.sh puts them there), for the same reason.
+  if (!process.env.CRABPOT_SOURCES) process.env.CRABPOT_SOURCES = join(operatorHome, '.cache', 'bantamkit-offline', 'sources');
   if (!process.env.CARGO_HOME && existsSync(join(operatorHome, '.cargo'))) process.env.CARGO_HOME = join(operatorHome, '.cargo');
   if (!process.env.RUSTUP_HOME && existsSync(join(operatorHome, '.rustup'))) process.env.RUSTUP_HOME = join(operatorHome, '.rustup');
 }
@@ -933,6 +978,8 @@ process.env.BANTAMKIT_RETENTION = 'off';
 // #205 Amendment A3: the daily skill audit wakes the same child on its own switch. `skill-host`
 // turns it back on per call.
 process.env.BANTAMKIT_SKILL_AUDIT = 'off';
+// #316 PT28: no suite's SessionStart starts the detached registry probe, which asks npm and PyPI.
+process.env.BANTAMKIT_UPDATE_CHECK = 'off';
 // #206 Task 8: that child now mines, drafts and installs. No suite installs a skill or reaches an
 // endpoint unless it says so per call: the auto switch is off and no endpoint is named.
 process.env.BANTAMKIT_SKILL_AUTO = 'off';

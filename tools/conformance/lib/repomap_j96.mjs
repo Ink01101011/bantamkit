@@ -1,6 +1,6 @@
 /**
  * J96-3 (#316 G8): the repo map's calls at the edges of the walk and of the options, after
- * `repomap.py` became a shim over the module ts2py compiles from `repomap.ts`.
+ * `repomap.py` became a shim over the module crabpot compiles from `repomap.ts`.
  *
  * The three-way sweep (the hand-written v0.40.0 module, the generated one, Node) agreed on
  * 17,700 seeded calls; these are the calls where the hand-written Python and Node already

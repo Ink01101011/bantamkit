@@ -59,7 +59,7 @@ integer exactly, and `assets/tools/bantamkit_read.json` already uses this bound 
 for the same reason. Rather than let Python silently answer where Node cannot, both refuse.
 
 **Generated, not hand-written (#316 G1, J87-3).** The arithmetic and every refusal are
-`bantamkit/_generated/pricing.py`, compiled from `runtime-ts/src/pricing.ts` by `tools/ts2py`
+`bantamkit/_generated/pricing.py`, compiled from `runtime-ts/src/pricing.ts` by crabpot
 (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so the two runtimes now
 run one source and `tools/conformance/suites/pricing.mjs` compares them. This module keeps the
 public surface the hand-written one had:
@@ -86,8 +86,9 @@ public surface the hand-written one had:
 
 from __future__ import annotations
 
+from crabpot_runtime import _JS_UNDEFINED, _js_py_value
+
 from bantamkit._generated import pricing as _generated
-from bantamkit._generated._ts2py_runtime import _JS_UNDEFINED, _js_py_value
 from bantamkit._generated.pricing import (
     CURRENCY,
     MAX_SAFE_INT,

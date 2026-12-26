@@ -31,14 +31,16 @@
  *
  * `--j95-record=<file>` (a runner option) writes the observations as a pins file instead of
  * comparing; `--j95-only=1` runs these specs and nothing else of `hooks`.
- * POSIX only (symlinks, a case-insensitive-disk probe); the case-variant specs are withheld
- * where the bed's disk is case-sensitive, since there the variant spelling does not exist.
+ * POSIX only (symlinks, a probe of the disk); a spec that reaches a folder by a variant spelling
+ * (another case, or NFC for NFD) is withheld where the bed's disk keeps the two apart, since there
+ * the variant spelling names nothing.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { foldsCase, foldsNormalForms } from './platform.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI_REF = join(HERE, '..', 'ref', 'cli_ref.py');
@@ -112,7 +114,7 @@ const SPECS = [
   // ---------------------------------------------------------------------- the divergences
   {
     name: 'post-edit/file-path-in-another-case',
-    caseInsensitive: true,
+    folds: foldsCase,
     agree: true,
     // Q1 (owner ruling 2026-12-04, landed in J95-4): both runtimes answer the on-disk spelling (Python's realpath is the `realpath_sync_native` adapter), so the touch is recorded as `Src/Main.ts` on both. Was UNRULED (J95-1): Python kept the spelling given and recorded nothing.
     bed: repo,
@@ -120,7 +122,7 @@ const SPECS = [
   },
   {
     name: 'post-edit/cwd-in-another-case',
-    caseInsensitive: true,
+    folds: foldsCase,
     agree: true,
     // Q1 (owner ruling 2026-12-04, landed in J95-4): `find_repo` answers the on-disk top `<bed>/Proj` and its canonical id on both, and records the touch there (the job94 OQ2 seam closed). Was UNRULED (J95-1): Python kept the cwd spelling `<bed>/proj`.
     bed: repo,
@@ -135,7 +137,7 @@ const SPECS = [
   },
   {
     name: 'post-edit/nfd-name-on-disk-given-nfc',
-    caseInsensitive: true,
+    folds: foldsCase,
     agree: true,
     // Q1 (owner ruling 2026-12-04, landed in J95-4): `relPath` answers NFC on both, so the row is `café/x.txt` (U+00E9), the spelling `git ls-files` lists on macOS. Was UNRULED (J95-1): Node recorded the on-disk NFD bytes.
     bed: (r) => repo(r, { 'cafe\u0301/x.txt': 'x\n' }),
@@ -186,9 +188,8 @@ const SPECS = [
       writeFileSync(join(h, '.bantamkit', 'touch', `${sha16(join(r, 'Proj'))}.jsonl`), '{"ts":"2026-01-01T00:00:00Z","session":"s1","seq":1,"op":"edit","path":"Src/\\udc80.ts"}\n');
     },
     stdin: (r) => J({ hook_event_name: 'SessionStart', session_id: 's2', transcript_path: '', cwd: join(r, 'Proj'), source: 'startup' }),
-    // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock;
-    // `updateProbe` is ruled different (docs/porting.md: Python `node-only`, Node `fresh`).
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)'),
   },
   // F1 (owner ruling 2026-12-05, landed in J95-F): a cwd or a file path holding a NUL answers the
   // repository above it, as Node: an Edit of `Src/a\u0000b.ts` records that row on both (v0.40.0's
@@ -235,7 +236,7 @@ const SPECS = [
       writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
     },
     stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'Proj', 'a\u0000b')) }),
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>'),
   })),
   // J95-X (F1 as ruled, review finding A): a cwd holding a lone surrogate, high (U+D800, no
   // encoding takes it) or low (U+DC80, a POSIX surrogateescape byte), on every event that reads
@@ -268,7 +269,7 @@ const SPECS = [
     },
     stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(cwdOf(r), r) }),
     mask: (text) => {
-      const t = text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"')
+      const t = text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>')
         .replace(/\\"sig\\":\\"[0-9.]+\|/g, '\\"sig\\":\\"<MTIME>|').replace(/\\"at\\":\\"[^\\"]*\\"/g, '<AT>')
         .replace(/"ms\\": \d+/g, '"ms\\": <MS>').replace(/\\"ts\\":\\"[^\\"]*\\"/g, '<TS>');
       return t.replace(/\\"fingerprint\\":\\"[0-9a-f]{64}\\"/g, '<FINGERPRINT>');
@@ -293,7 +294,7 @@ const SPECS = [
       writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
     },
     stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'loop', 'x')) }),
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"')
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>')
       .replace(/"ms\\": \d+/g, '"ms\\": <MS>').replace(/\\"ts\\":\\"[^\\"]*\\"/g, '<TS>'),
   })),
   // H1 (owner ruling 2026-12-05, landed in J95-F): a payload holding `NaN` / `Infinity` is a
@@ -327,8 +328,6 @@ const SPECS = [
     },
     stdin: (r) => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: join(r, 'host', 'session.jsonl'), cwd: join(r, 'Proj'), tool_name: 'Write', tool_input: { file_path: join(r, 'host', 'memory', 'lesson-one.md'), content: 'x' }, tool_response: {} }),
     cwd: (r) => join(r, 'Proj'),
-    // The index temp's name carries the pid and random bytes.
-    mask: (text) => text.replace(/index\.md\.\d+\.[0-9a-f]+\.tmp/g, 'index.md.<PID>.<RAND>.tmp'),
   },
   // Q3 (owner ruling 2026-12-04, landed in J95-7): no `hook_event_name` (empty stdin, `null`, an array): the `ignored` record omits `event` on both (Node's answer). Was UNRULED (J95-1, D4/D9): Python logged `"event": null`.
   { name: 'stdin/empty', agree: true, stdin: () => Buffer.alloc(0) },
@@ -374,7 +373,7 @@ const SPECS = [
   ].flatMap(([n, homeAs]) => [['', 'given'], ['cwd-on-disk/', 'disk']].flatMap(([sub, cwdAs]) => ['SessionStart', 'Stop'].map((event) => ({
     name: `realdir/${n}/${sub}${event}`,
     agree: true,
-    caseInsensitive: n === 'home-in-another-case',
+    folds: n === 'home-in-another-case' ? foldsCase : foldsNormalForms,
     homeAs,
     cwd: (r, h) => h,
     home: (h) => {
@@ -388,11 +387,10 @@ const SPECS = [
     },
     // The payload's cwd is HOME as given, or (`cwd-on-disk/`) as the disk spells it.
     stdin: (r, h, given) => J({ hook_event_name: event, session_id: 's1', transcript_path: '', cwd: cwdAs === 'given' ? given : h, ...(event === 'SessionStart' ? { source: 'startup' } : {}) }),
-    // The seeded update-check stamp moves with the clock; `updateProbe` is ruled different
-    // (docs/porting.md: Python `node-only`, Node `fresh`) and masked here.
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    // The seeded update-check stamp moves with the clock.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>'),
   })))),
-  // sameStore (J95-7's `hook_same_store` adapter row). Owner ruling G7-1 of 2026-12-10, landed in
+  // sameStore (`hooknative.sameStore`, an adapter row until J105-PT24). Owner ruling G7-1 of 2026-12-10, landed in
   // J98-1: Node moves to a realpath compare (Python's answer, as v0.40.0): the project store
   // `<proj>/.bantamkit/memory`, a symlink to the profile store `~/.bantamkit/memory`, is one store
   // on both, so SessionStart injects the profile index and exports nothing into the host's
@@ -416,8 +414,8 @@ const SPECS = [
       symlinkSync(join(h, '.bantamkit', 'memory'), join(r, 'Proj', '.bantamkit', 'memory'));
     },
     stdin: (r) => J({ hook_event_name: 'SessionStart', session_id: 's1', transcript_path: '', cwd: join(r, 'Proj'), source: 'startup' }),
-    // The seeded update-check stamp moves with the clock; `updateProbe` is ruled different.
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+    // The seeded update-check stamp moves with the clock.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>'),
   },
 ];
 
@@ -498,13 +496,6 @@ function observe(ctx, side, spec, bedRoot, given, home = given) {
   return JSON.parse(text.replaceAll(bedRoot, '<BED>').replaceAll(slug, '<BED-SLUG>'));
 }
 
-function caseInsensitiveDisk(dir) {
-  mkdirSync(join(dir, 'CaseProbe'), { recursive: true });
-  const yes = existsSync(join(dir, 'caseprobe'));
-  rmSync(join(dir, 'CaseProbe'), { recursive: true, force: true });
-  return yes;
-}
-
 /** The cases and notes for the `hooks` suite. */
 export async function j95Suite(ctx) {
   const cases = [];
@@ -518,10 +509,9 @@ export async function j95Suite(ctx) {
   const recorded = {};
   const top = join(ctx.scratch, 'hooks-j95');
   mkdirSync(top, { recursive: true });
-  const ci = caseInsensitiveDisk(top);
   let withheld = 0;
   for (const spec of SPECS) {
-    if (spec.caseInsensitive && !ci) {
+    if (spec.folds && !spec.folds(top)) {
       withheld += 1;
       continue;
     }
@@ -567,7 +557,7 @@ export async function j95Suite(ctx) {
   if (recordTo) writeFileSync(recordTo, `${JSON.stringify(recorded, null, 1)}\n`);
   notes.push(
     `J95-1: ${SPECS.filter((s) => s.agree).length} agreeing and ${SPECS.filter((s) => !s.agree).length} UNRULED DIVERGENCE hook-process specs` +
-      ` (${cases.length} cases${withheld ? `, ${withheld} case-variant specs withheld: case-sensitive disk` : ''})`,
+      ` (${cases.length} cases${withheld ? `, ${withheld} specs withheld: this disk keeps the two spellings apart` : ''})`,
   );
   return { cases, notes };
 }

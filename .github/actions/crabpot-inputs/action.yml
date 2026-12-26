@@ -1,0 +1,39 @@
+name: crabpot inputs
+description: >-
+  What tools/crabpot/regen.py needs to write the generated modules again: the pinned package
+  sources (CRABPOT_SOURCES) and the published compiler (CRABPOT_BIN). Needs python and node on PATH.
+
+runs:
+  using: composite
+  steps:
+    # The TypeScript sources of the packages `tools/crabpot/regen.py` compiles beside this
+    # repository's (#375): their npm packages hold none. tools/crabpot/provision.sh takes them at
+    # the commits pin.json names; ex-workflow is also built there, so its clone needs its
+    # dependencies. regen.py (test_crabpot_fresh.py, the `crabpot` suites) reads CRABPOT_SOURCES.
+    - name: Provide the pinned package sources
+      shell: bash
+      run: |
+        pin() { python -c 'import json,sys; sys.stdout.write(json.load(open("tools/crabpot/pin.json"))["packages"]["ex-workflow"][sys.argv[1]])' "$1"; }
+        git -c core.autocrlf=false clone --quiet --no-checkout "$(pin url)" "$RUNNER_TEMP/ex-workflow"
+        git -C "$RUNNER_TEMP/ex-workflow" -c core.autocrlf=false checkout --quiet "$(pin rev)"
+        (cd "$RUNNER_TEMP/ex-workflow" && corepack enable && pnpm install --frozen-lockfile --ignore-scripts)
+        CRABPOT_PYTHON=python tools/crabpot/provision.sh --cache "$RUNNER_TEMP/offline" \
+          --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch
+        echo "CRABPOT_SOURCES=$RUNNER_TEMP/offline/sources" >> "$GITHUB_ENV"
+    # The compiler as npm has it, by version (pin.json) and by hash: no Rust toolchain is needed. The
+    # tests run under a HOME of their own, where rustup would find no toolchain.
+    - name: Install the compiler
+      shell: bash
+      env:
+        # @crabpot/cli-linux-x64 1.0.0. A new version in pin.json needs its own hash here.
+        INTEGRITY: sha512-Fq78vSd7ZKYPKussjJNjtCcmgi8qOhu9wPIP7UGzbAaTXcTX3jhb8L5ieueUIgYZjy9GwQijL84o8qdz5yEUzg==
+      run: |
+        version=$(python -c 'import json; print(json.load(open("tools/crabpot/pin.json"))["version"])')
+        mkdir "$RUNNER_TEMP/crabpot"
+        cd "$RUNNER_TEMP/crabpot"
+        tarball=$(npm pack --silent "@crabpot/cli-linux-x64@$version")
+        got=sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)
+        [ "$got" = "$INTEGRITY" ] || { echo "$tarball has $got, wanted $INTEGRITY" >&2; exit 1; }
+        tar xzf "$tarball"
+        package/bin/crabpot --version
+        echo "CRABPOT_BIN=$PWD/package/bin/crabpot" >> "$GITHUB_ENV"

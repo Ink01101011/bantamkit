@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 
 from bantamkit import selfupdate, updatecheck
+from bantamkit._generated import updatesignal
 from bantamkit.updatecheck import (
     SOURCE_ABSENT,
     SOURCE_RECORD,
@@ -136,18 +137,33 @@ def test_running_behind_the_index_says_run_update_and_reconnect(home):
     assert status.state == STATE_AVAILABLE
     assert status.line == (
         "update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run "
-        f"`\"{sys.executable}\" -m bantamkit.mcpserver --update`, then reconnect the host."
+        f"`{updatecheck.update_command()}`, then reconnect the host."
     )
 
 
-def test_the_update_command_is_this_interpreter_quoted():
+def test_the_update_command_is_this_interpreter_quoted(monkeypatch, tmp_path):
     """job66/#171: the bare `bantamkit-mcp --update` is on nobody's PATH under a GUI host.
 
     The command names THIS interpreter, absolute and double-quoted, so it runs with
     `PATH=/usr/bin:/bin`; an explicit `command` replaces it, which is how the conformance suite
     compares the two runtimes' sentences.
     """
-    assert updatecheck.update_command() == f'"{sys.executable}" -m bantamkit.mcpserver --update'
+    root = str(Path(updatecheck.__file__).parents[1])
+    monkeypatch.delenv("PYTHONHOME", raising=False)
+    for value, flags in (
+        (None, "-E -P"),
+        (f"{tmp_path}{os.pathsep}", "-E -P"),
+        (f"{tmp_path}{os.pathsep}{root}", "-P"),
+    ):
+        if value is None:
+            monkeypatch.delenv("PYTHONPATH", raising=False)
+        else:
+            monkeypatch.setenv("PYTHONPATH", value)
+        command = f'"{sys.executable}" {flags} -m bantamkit.mcpserver --update'
+        assert updatecheck.update_command() == command
+    monkeypatch.setenv("PYTHONHOME", sys.prefix)
+    assert " -P -m " in updatecheck.update_command()
+    assert " -E " not in updatecheck.update_command()
     assert Path(sys.executable).is_absolute()
     status = updatecheck.decide(
         "0.35.1",
@@ -395,7 +411,7 @@ def write_bytes_record(home: Path, raw: bytes) -> Path:
             "0.36.0",
             STATE_AVAILABLE,
             "update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run "
-            f"`\"{sys.executable}\" -m bantamkit.mcpserver --update`, then reconnect the host.",
+            f"`{updatecheck.update_command()}`, then reconnect the host.",
         ),
         (
             "0.35.1",
@@ -701,6 +717,28 @@ def test_the_record_path_hangs_off_home_and_not_the_cwd(home, tmp_path, monkeypa
     assert updatecheck.record_path() == path
 
 
+def _plain_imports(tree: ast.AST) -> set[str]:
+    """Every `import x` in a generated module but the one its header writes, `import
+    crabpot_runtime as _js_package` (the version and hash check of the runtime)."""
+    return {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if (alias.name, alias.asname) != ("crabpot_runtime", "_js_package")
+    }
+
+
+@pytest.mark.parametrize(
+    "plant",
+    ["import socket", "import os", "import socket as _js_package", "import crabpot_runtime"],
+)
+def test_the_generated_import_gate_reddens_on_a_planted_import(plant):
+    source = (SRC.parent / "_generated" / "updatecheck.py").read_text(encoding="utf-8")
+    assert not _plain_imports(ast.parse(source))
+    assert _plain_imports(ast.parse(f"{source}\n{plant}\n"))
+
+
 def test_the_source_writes_nothing_and_reaches_no_network():
     """Off the PARSED source, not off a sentence in a docstring.
 
@@ -725,9 +763,12 @@ def test_the_source_writes_nothing_and_reaches_no_network():
     # interpreter. Standard library only (`json`, `os`, `pathlib`, `re`, `stat`, `sys`, `errno`).
     # J97-2 (#316 G9): the generated reader, its runtime and the generated comparator, in place of
     # `bantamkit.selfupdate` (the import cycle is gone); the generated modules are walked below.
-    assert imported == {"__future__", "re", "sys", "dataclasses", "pathlib", "typing",
+    # `os`: which flags the command carries is read from `PYTHONPATH`.
+    # `importlib.util`: where a package the server needs would be loaded from (`find_spec`).
+    assert imported == {"__future__", "os", "sys", "dataclasses", "pathlib", "typing",
+                        "importlib.util",
                         "bantamkit.stdlib312", "bantamkit._generated",
-                        "bantamkit._generated._ts2py_runtime", "bantamkit._generated.versioncmp"}
+                        "crabpot_runtime", "bantamkit._generated.versioncmp"}
 
     called: set[str] = set()
     for node in ast.walk(tree):
@@ -741,26 +782,26 @@ def test_the_source_writes_nothing_and_reaches_no_network():
                "unlink", "open", "urlopen", "__import__", "import_module"}
     assert not (called & writing), called & writing
 
-    # J97-2: the generated reader and comparator import only the ts2py runtime, the adapter module
+    # J97-2: the generated reader and comparator import only the crabpot runtime, the adapter module
     # and each other, and call nothing that writes; what they reach through the adapter module is
-    # the seams' Python halves (`uc_*`, `vc_*`), each walked the same way.
+    # the seams' Python halves (`uc_*`), each walked the same way.
     generated = SRC.parent / "_generated"
-    for name in ("updatecheck.py", "versioncmp.py"):
+    for name in ("updatecheck.py", "versioncmp.py", "versionseams.py"):
         tree = ast.parse((generated / name).read_text(encoding="utf-8"))
         modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-        assert modules <= {"_ts2py_runtime", "_ts2py_adapters", "versioncmp", "jsondepth"}, (
+        assert modules <= {"crabpot_runtime", "_crabpot_adapters", "versioncmp", "versionseams",
+                           "jsondepth"}, (
             name, modules)
-        assert not any(isinstance(n, ast.Import) for n in ast.walk(tree)), name
+        assert not _plain_imports(tree), (name, _plain_imports(tree))
         reached = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-        adapters = {r for r in reached if r.startswith(("uc_", "vc_", "UC_"))}
-        assert adapters <= {"uc_fill", "uc_parse_record_text", "uc_read_record_text",
-                            "uc_trim_text", "uc_update_command", "UC_RECORD_KEY",
-                            "vc_compare_keys", "vc_version_key"}, adapters
+        adapters = {r for r in reached if r.startswith(("uc_", "UC_"))}
+        assert adapters <= {"uc_parse_record_text", "uc_read_record_text", "uc_update_command",
+                            "UC_RECORD_KEY"}, adapters
         assert not (reached & writing), (name, reached & writing)
-    halves = ast.parse((generated / "_ts2py_adapters.py").read_text(encoding="utf-8"))
+    halves = ast.parse((generated / "_crabpot_adapters.py").read_text(encoding="utf-8"))
     for node in halves.body:
         if isinstance(node, ast.FunctionDef) and (
-            node.name.startswith(("uc_", "vc_"))
+            node.name.startswith("uc_")
         ):
             calls = {getattr(c.func, "attr", getattr(c.func, "id", None))
                      for c in ast.walk(node) if isinstance(c, ast.Call)}
@@ -813,16 +854,28 @@ def test_a_direct_decide_reads_the_record_as_the_hand_written_module_did(tmp_pat
     assert updatecheck.load_record("") == ("unreadable", None)
 
 
-def test_a_rebound_comparator_is_asked_by_pythons_rules(monkeypatch):
-    """J97-2: a `compare_versions` rebound on the shim is read as the hand-written `decide` read
-    it, `order < 0` then `order == 0` by Python's rules, not by JS's (`False` is not `=== 0`,
-    `None < 0` is no error there). Answers of e2aabb5f's module, measured before the shim."""
-    record = {"checked_at": "2026-09-19", "pypi": {"latest": "0.36.0"}}
-    asked = ((False, STATE_CURRENT), (True, STATE_AHEAD), (0.0, STATE_CURRENT),
-             (-0.5, STATE_AVAILABLE))
-    for order, state in asked:
-        monkeypatch.setattr(updatecheck, "compare_versions", lambda i, latest, order=order: order)
-        assert updatecheck.decide("0.35.1", "record", record, "pypi", "C").state == state, order
-    monkeypatch.setattr(updatecheck, "compare_versions", lambda i, latest: None)
-    with pytest.raises(TypeError, match="'<' not supported"):
-        updatecheck.decide("0.35.1", "record", record, "pypi", "C")
+@pytest.mark.parametrize(
+    ("stamp", "fresh"),
+    [
+        ("2026-12-26T01:00:00Z", True),
+        ("2026-12-26T01:00:00.123Z", True),
+        ("2026-12-24T01:00:00Z", False),
+        ("2026-12-26T08:00:00+0700", False),
+        ("2026-12-26T08:00:00+07:00", False),
+        ("2026-12-26 01:00:00 UTC", False),
+        ("2026-12-26", False),
+        ("2026-12-26T01:00:00z", False),
+        (" 2026-12-26T01:00:00Z", False),
+        ("2026-12-26T01:00:00Z\n", False),
+        ("2026-13-45T99:99:99Z", False),
+        ("2027-02-30T00:00:00Z", False),
+        ("2026-12-26T24:00:00Z", False),
+        ("", False),
+        (1798246800000, False),
+        (None, False),
+    ],
+)
+def test_a_stamp_no_writer_makes_is_due_and_raises_nothing(stamp, fresh):
+    """The same rows as `updatecheck.test.mjs`."""
+    now = 1798250400000  # 2026-12-26T02:00:00Z
+    assert updatesignal._fresh({"checked_at": stamp}, "pypi", now) is fresh

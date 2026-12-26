@@ -52,12 +52,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src
 from bantamkit import hookadapter
 from bantamkit._generated import component as _g_component
 from bantamkit._generated import retrieval as _g_retrieval
-from bantamkit._generated._ts2py_runtime import _JsMap
 from bantamkit.memory import component as component_mod
 from bantamkit.memory import queries as Q
 from bantamkit.memory import retrieval
 from bantamkit.memory.component import Memory
 from bantamkit.memory.retrieval import Doc, bm25_scores, bm25_segments
+from crabpot_runtime import _JsMap
 
 
 def b64(text: str) -> str:

@@ -9,9 +9,10 @@
  * A directory that refuses the lock file (`EACCES`, `EPERM`, `EROFS` while no lock file is
  * there) gives up at once, unheld, as the reference does (#208 item 7).
  */
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
+import { pidAlive } from '../lockhost.js';
 import { cmpCodepoint } from '../pysem.js';
 
 export const LOCK_WAIT_MS = 2000;
@@ -91,33 +92,48 @@ export function exclusive<T>(target: string, body: (held: boolean) => T, options
   }
 }
 
+const PID = /^[0-9]+$/;
+const RANDOM = /^[0-9a-f]{8}$/;
+
 /**
- * The base of a writer's temp file, `<base>.<pid>.tmp` (every G4 writer names its temp so:
- * the cold index's `write`, the hot index's persist, retention's archive and state), or `null`
- * for any other name. Spelled without a regex, as retention's name tests are (#316 G4, J90-3).
+ * The base and the pid of a writer's temp file, or `null` for any other name: `<base>.<pid>.<8 hex>.tmp`
+ * (`replaceFile`), or `<base>.<pid>.tmp`, as every writer named it before 1.0.0.
  */
-export function tempBase(name: string): string | null {
-  if (!name.endsWith('.tmp')) return null;
-  const stem = name.slice(0, -4);
-  const dot = stem.lastIndexOf('.');
-  if (dot <= 0 || dot === stem.length - 1) return null;
-  for (const c of stem.slice(dot + 1)) {
-    if (c < '0' || c > '9') return null;
-  }
-  return stem.slice(0, dot);
+function tempOf(name: string): [base: string, pid: number] | null {
+  const parts = name.split('.');
+  if (parts.pop() !== 'tmp') return null;
+  const n = parts.length;
+  if (n > 2 && RANDOM.test(parts[n - 1]!) && PID.test(parts[n - 2]!)) parts.pop();
+  const pid = parts.pop();
+  const base = parts.join('.');
+  return pid === undefined || base === '' || !PID.test(pid) ? null : [base, Number(pid)];
 }
 
 /**
- * Delete each `<base>.<pid>.tmp` in `dir` whose `base` the caller `owns` and whose mtime is older
- * than `staleMs`; the names deleted, in code-point order (#316 G4, J90-3F).
+ * Delete the temp file `p` of process `pid` when that process is dead and the file older than
+ * `staleMs`; whether it did. The age still counts beside the pid: a home shared between machines
+ * holds temps whose pid is another machine's. Where nobody can say whether a process lives (Windows,
+ * a number that is no pid) the age alone decides. Only a regular file is removed, never a directory
+ * or what a link points at; one that vanishes or refuses is left.
+ */
+export function removeDeadTemp(p: string, pid: number, staleMs: number = LOCK_STALE_MS): boolean {
+  try {
+    const st = fs.lstatSync(p);
+    if (!st.isFile() || !(Date.now() - st.mtimeMs > staleMs) || pidAlive(pid) === true) return false;
+    fs.unlinkSync(p);
+    return true;
+  } catch {
+    return false; // gone already, or the directory refuses
+  }
+}
+
+/**
+ * Delete each temp in `dir` whose base the caller `owns` and that a dead process left
+ * (`removeDeadTemp`); the names deleted, in code-point order (#316 G4, J90-3F).
  *
  * A writer killed between its temp write and its rename (SIGKILL, a power cut) leaves the temp
- * behind, and no later write of the same file ever reused the name (the pid differs), so before
- * this every such orphan stayed forever, on both runtimes. THE RULE is the lock's: a temp older
- * than the lock's stale window is abandoned, as a lock that old is. A live writer never holds one
- * that old: each temp is written in one call (the archive's compressed before its temp is
- * opened) and renamed at once, and every write moves the mtime. Only a regular file is removed
- * (never a directory or what a symlink points at); one that vanishes or refuses is left.
+ * behind, and no later write of the same file ever reuses the name, so without this every such
+ * orphan would stay forever.
  */
 export function removeStaleTemps(dir: string, owns: (base: string) => boolean, staleMs: number = LOCK_STALE_MS): string[] {
   let names: string[];
@@ -127,21 +143,12 @@ export function removeStaleTemps(dir: string, owns: (base: string) => boolean, s
     return [];
   }
   const removed: string[] = [];
-  // Only a `.tmp` name can be a temp (`tempBase`), so the rest are dropped before the sort: the
+  // Only a `.tmp` name can be a temp (`tempOf`), so the rest are dropped before the sort: the
   // same names in the same order, without a call per index file (#316 G4, J90-P4: an index
   // directory holds 33 files per source, every persist sweeps it).
   for (const name of names.filter((n) => n.endsWith('.tmp')).sort(cmpCodepoint)) {
-    const base = tempBase(name);
-    if (base === null || !owns(base)) continue;
-    const p = path.join(dir, name);
-    try {
-      const st = fs.lstatSync(p);
-      if (!st.isFile() || !(Date.now() - st.mtimeMs > staleMs)) continue;
-      fs.unlinkSync(p);
-      removed.push(name);
-    } catch {
-      /* gone already, or the directory refuses: left as it is */
-    }
+    const temp = tempOf(name);
+    if (temp !== null && owns(temp[0]) && removeDeadTemp(path.join(dir, name), temp[1], staleMs)) removed.push(name);
   }
   return removed;
 }

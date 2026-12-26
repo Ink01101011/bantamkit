@@ -1,12 +1,12 @@
 """The Claude Code HOOK adapter, Python side: `bantamkit-mcp --hook`.
 
 Generated since #316 G7 (J95-7B): the dispatch, every arm, is `bantamkit._generated.hookadapter`,
-compiled by `tools/ts2py` from `runtime-ts/src/hookadapter.ts` (the sync core: `hookInput`,
+compiled by crabpot from `runtime-ts/src/hookadapter.ts` (the sync core: `hookInput`,
 `dispatchHook`), whose header holds the contract (one JSON object in on stdin, AT MOST ONE JSON
 object out, exit 0 ALWAYS, every decision one `~/.bantamkit/hooks/hook-log.jsonl` line). The
-process steps the core cannot hold (stdout, the compaction and dream children, the node-only
-update probe) are `runtime-ts/src/hookio.ts`'s adapter rows (`hook_*` in
-`tools/ts2py-bantamkit/ts2py.toml`).
+process steps the core cannot hold (stdout, the compaction and dream children, the stale-install
+line's install and its detached probe) are handed in: `_PLATFORM` here (`hookchildren.HookPlatform`;
+what is done with them is compiled from `hookchildren.ts` and `updatesignal.ts`).
 
 This module is the hand-written async shell (owner ruling 2026-12-04, Q2), the twin of
 `runtime-ts/src/hookshell.ts`: `run_hook` reads stdin whole, decodes it ONCE, parses it, loads the
@@ -14,10 +14,9 @@ skills line's module on SessionStart only (#206 Task 11) and calls the generated
 keeps the Python surface the tests and other modules import: the snake_case `HookRun` dataclass
 (converted at the crossing), `_log`, `_ledger_path`, `_write_ledger`, `_turn_open`,
 `_previous_prompt`, `_head_query`, `_fact_content_digest`, `_store_fingerprint`, the
-constants, `_js_or` / `_js_str` (`hooknative` reads the payload with them), `_DREAM_CHILD` and
-`_dream_timeout_ms` (the dream child adapter reads them), the names `hooknative` moved, and the
-seams tests patch (`secrets.token_hex` names the ledger temp; `via_enabled` here gates the
-context build).
+constants, `_js_or` / `_js_str` (`hooknative` reads the payload with them), `_DREAM_CHILD`, the
+names `hooknative` moved, and the seams tests patch (`secrets.token_hex` names the ledger temp;
+`via_enabled` here gates the context build).
 
 The hook-dispatch holds J95-7B kept (H1-H4: stdlib-json-first parse, the post-dispatch
 `in MIRROR_TOOLS` check, the `mirrorRefusal` adapter row, the `hook_write_stdout` rebind) and the
@@ -37,14 +36,18 @@ the `!` indicator, as on Node.
 from __future__ import annotations
 
 import os
-import re
 import secrets
+import signal
+import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Any
 
+from crabpot_runtime import _JS_UNDEFINED
+
+from ._generated import gitsafe as _gitsafe
 from ._generated import hookadapter as _generated
-from ._generated._ts2py_runtime import _JS_UNDEFINED
+from ._generated._crabpot_adapters import _os_text
 from .hooknative import (  # noqa: F401 - every moved name stays importable from here
     NATIVE_EXPORT_MAX,
     NATIVE_INDEX,
@@ -54,17 +57,40 @@ from .hooknative import (  # noqa: F401 - every moved name stays importable from
     NATIVE_SECTION,
     NativeExport,
     NativeMemory,
-    _collapse_whitespace,
-    _export_to_native,
     _native_fact_text,
-    _native_index_line,
-    _readable_file,
     _real_dir,
-    _resolve_native_memory,
     native_memory_dir,
 )
 from .storage import logsegment as _logsegment
 from .touch.context import via_enabled  # noqa: F401 - the seam `_via_enabled` reads
+
+__all__ = [
+    "CHECKPOINT_LINE_MAX",
+    "COMPACT_AT",
+    "COMPACT_TO",
+    "HEAD_CUT",
+    "HEAD_SHORT",
+    "HookRun",
+    "MIRROR_TOOLS",
+    "NATIVE_EXPORT_MAX",
+    "NATIVE_INDEX",
+    "NATIVE_INDEX_BYTES_MAX",
+    "NATIVE_NAME_RE",
+    "NATIVE_OVERRIDE_ENV",
+    "NATIVE_SECTION",
+    "NativeExport",
+    "NativeMemory",
+    "PRECOMPACT_FILES_MAX",
+    "PRECOMPACT_STDOUT_MAX",
+    "PROMPT_INJECT_MAX",
+    "PROMPT_MIN_CHARS",
+    "SESSION_INJECT_MAX",
+    "STOP_NUDGE_MIN_TOOL_CALLS",
+    "TAIL_BYTES",
+    "log_hook_failure",
+    "native_memory_dir",
+    "run_hook",
+]
 
 # Budgets, in BYTES of injected context, and the other constants, as Python numbers.
 SESSION_INJECT_MAX = int(_generated._SESSION_INJECT_MAX)
@@ -79,13 +105,12 @@ COMPACT_TO = float(_generated._COMPACT_TO)
 PRECOMPACT_STDOUT_MAX = int(_generated._PRECOMPACT_STDOUT_MAX)
 PRECOMPACT_FILES_MAX = int(_generated._PRECOMPACT_FILES_MAX)
 CHECKPOINT_LINE_MAX = int(_generated._CHECKPOINT_LINE_MAX)
-_LEDGER_UNSAFE = re.compile(r"[^\w-]", re.ASCII)
 _LEDGER_LOCK_WAIT_MS = int(_generated._LEDGER_LOCK_WAIT_MS)
 _LEDGER_LOCK_STALE_MS = int(_generated._LEDGER_LOCK_STALE_MS)
 _LEDGER_LOCK_POLL_MS = int(_generated._LEDGER_LOCK_POLL_MS)
-MIRROR_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
+MIRROR_TOOLS = frozenset(_generated._MIRROR_TOOLS)
 
-#: The dream preview's child (the `dreamChild` adapter runs it): the consolidation runs where the
+#: The dream preview's child (`hookchildren.dreamChild` runs it): the consolidation runs where the
 #: host's 10 s kill of the whole hook cannot take the session with it.
 _DREAM_CHILD = (
     "import json,sys\n"
@@ -99,15 +124,24 @@ _DREAM_CHILD = (
     "  'indexBefore': o.index_before, 'indexAfter': o.index_after, 'budget': o.budget}))\n"
 )
 
-
-def _dream_timeout_ms() -> float:
-    """The dream child's bound, in ms: `Number(BANTAMKIT_DREAM_TIMEOUT_MS) || 8000` (a test seam;
-    the host kills the WHOLE hook at 10 s, so the child's bound sits under that)."""
-    try:
-        value = float(os.environ.get("BANTAMKIT_DREAM_TIMEOUT_MS", "") or 0)
-    except ValueError:
-        return 8000.0
-    return value if value else 8000.0
+#: The stale-install probe (`updatesignal.ts` says when it starts): ask PyPI through pip as
+#: `--update` does and write PyPI's entry of the record, or nothing. Silent. No cache is left in a
+#: home its session has finished with, and no version is written that the reader would refuse.
+_UPDATE_CHILD = (
+    "import os\n"
+    "os.environ['PIP_NO_CACHE_DIR'] = '1'\n"
+    "try:\n"
+    "    from bantamkit import selfupdate as s, updatecheck as u\n"
+    "    from bantamkit._generated.hookchildren import bound_ms\n"
+    "    if u.record_path().parent.is_dir():\n"
+    "        ms = bound_ms(os.environ.get('BANTAMKIT_UPDATE_TIMEOUT_MS', ''), 10000)\n"
+    "        latest = s.latest_from_index_payload(s.fetch_index(s.index_command(), ms / 1000))\n"
+    "        record = {'checked_at': '2026-01-01', u.KEY: {'latest': latest}}\n"
+    "        if u.decide('0', u.SOURCE_RECORD, record).state != u.STATE_UNREADABLE:\n"
+    "            s.record_update(latest)\n"
+    "except Exception:\n"
+    "    pass\n"
+)
 
 
 @dataclass
@@ -134,11 +168,12 @@ def _js_run(run: Any) -> Any:
         "profile": run.profile,
         "dreamState": run.dream_state,
         "storeScope": run.store_scope,
+        **_HOST,
     }
 
 
 def _new_run() -> HookRun:
-    r = _generated.new_run()
+    r = _generated.new_run(_HOST)
     return HookRun(r["home"], r["state"], r["log"], r["profile"], r["dreamState"], r["storeScope"])
 
 
@@ -224,7 +259,7 @@ def _js_str(value: Any) -> str:
     return "[object Object]"
 
 
-# ------------------------------------------------- the generated dispatch reads these answers
+# ------------------------------------------------- the generated dispatch is handed these answers
 
 
 def _session_line(home: Any) -> Any:
@@ -234,7 +269,7 @@ def _session_line(home: Any) -> Any:
     return skillreport.session_line(home)
 
 
-def _random_bytes(size: Any, *rest: Any) -> bytes:
+def _random_bytes(size: Any, *_: Any) -> bytes:
     # `secrets.token_hex` is the seam a test patches to plant a link at the temp's name.
     return bytes.fromhex(secrets.token_hex(int(size)))
 
@@ -256,15 +291,130 @@ def _mode(env: Any) -> Any:
 _GENERATED_MODE = _generated.mode
 
 
+# ---------------------------------------------- the platform half (`hookchildren.HookPlatform`)
+
+
+def _write_stdout(text: str, *_: Any) -> None:
+    # Strict UTF-8 bytes, flushed: never `print` (CRLF on Windows, a console code page).
+    sys.stdout.buffer.write(text.encode("utf-8"))
+    sys.stdout.buffer.flush()
+
+
+def _set_env(name: str, value: str, *_: Any) -> None:
+    os.environ[name] = value
+
+
+def _decoded(raw: Any) -> str:
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace")
+    return "" if raw is None else str(raw)
+
+
+def _run_child(argv: list[str], timeout_ms: float, *_: Any) -> dict[str, Any]:
+    status = None
+    sig = None
+    timed_out = False
+    stdout = stderr = ""
+    try:
+        done = subprocess.run(  # argv list, no shell, the program and its script are ours
+            # An argv string as Node's spawn writes one: an unencodable lone surrogate is U+FFFD.
+            [_os_text(a) for a in argv],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_ms / 1000.0,
+            check=False,
+            env=_gitsafe.program_env(),
+        )
+        status = done.returncode
+        stdout, stderr = done.stdout or "", done.stderr or ""
+        if status < 0:
+            try:
+                sig = signal.Signals(-status).name
+            except ValueError:
+                sig = None
+    except subprocess.TimeoutExpired as e:
+        timed_out = True
+        stdout, stderr = _decoded(e.stdout), _decoded(e.stderr)
+    except OSError as e:
+        stderr = str(e) or e.__class__.__name__
+    return {
+        "status": status,
+        "signal": sig,
+        "stdout": stdout,
+        "stderr": stderr,
+        "timedOut": timed_out,
+        "failure": "",
+    }
+
+
+def _update_install(home: Any, *_: Any) -> dict[str, str]:
+    # The install that runs this hook. `__init__.py` is where its version is declared, so the line
+    # names a file that carries the number it claims, in a checkout too.
+    import bantamkit
+
+    from . import updatecheck
+
+    return {
+        "version": bantamkit.__version__,
+        "path": str(bantamkit.__file__),
+        "command": updatecheck.update_command(),
+    }
+
+
+def _start_probe(argv: list[str], *_: Any) -> None:
+    # Detached from the host's pipes and never waited for. Its cwd is the interpreter's folder and
+    # not the session's, which may be anybody's repository.
+    kwargs: dict[str, Any] = {}
+    if os.name == "nt":
+        # A hidden console, which pip inherits; DETACHED_PROCESS would have pip open a visible one.
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(  # argv list, no shell, the program and its script are ours
+        argv,
+        cwd=os.path.dirname(argv[0]) or None,
+        env=_gitsafe.program_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        **kwargs,
+    )
+
+
+_PLATFORM = {
+    "writeStdout": _write_stdout,
+    "setEnv": _set_env,
+    "compactCommand": [sys.executable, "-P", "-m", "bantamkit.memory"],
+    "dreamCommand": [sys.executable, "-P", "-c", _DREAM_CHILD],
+    "runChild": _run_child,
+    "update": {
+        "install": _update_install,
+        "probeKeys": ["pypi"],
+        "probeCommand": lambda *_: [sys.executable, "-P", "-c", _UPDATE_CHILD],
+        "startProbe": _start_probe,
+    },
+}
+
+
 def _via_enabled() -> bool:
     # The seam: `via_enabled` assigned on this module (a test's `monkeypatch`) gates the build.
     return bool(globals()["via_enabled"]())
 
 
-_generated.session_line = _session_line
-_generated.random_bytes = _random_bytes
-_generated.via_enabled = _via_enabled
 _generated.mode = _mode
+
+#: The generated `HookHost`: what the arms call that this module answers itself.
+_HOST = {
+    "sessionLine": _session_line,
+    "randomBytes": _random_bytes,
+    "viaEnabled": _via_enabled,
+    "platform": _PLATFORM,
+}
 
 
 # ---------------------------------------------------------------------- the shell
@@ -287,7 +437,7 @@ def run_hook(stdin: Any = None) -> None:
     `mcpserver` wraps this in the same `except -> log -> 0` the Node CLI has. stdin is read whole
     and decoded ONCE (Q2, D3)."""
     _seams()
-    run = _generated.new_run()
+    run = _generated.new_run(_HOST)
     stream = sys.stdin.buffer if stdin is None else stdin
     raw = stream.read()
     if isinstance(raw, bytes):

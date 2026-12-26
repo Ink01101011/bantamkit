@@ -72,6 +72,30 @@ function failThirdRename(fn) {
   }
 }
 
+test('a rollback that loses the skill\'s place says where it is (#316 J105-PT112)', () => {
+  const h = home();
+  const d = v2(h);
+  setStats(h, 'sk-one', '1', { successes: 4, uses: 5 });
+  setStats(h, 'sk-one', '2', { successes: 1, uses: 5 });
+  const { rename } = sf.seams;
+  let calls = 0;
+  sf.seams.rename = (src, dst) => {
+    calls += 1;
+    if (calls === 3 || calls === 4) throw Object.assign(new Error('injected'), { code: 'EIO' });
+    rename(src, dst);
+  };
+  let events;
+  try {
+    events = si.judgeStep(sf.readState(h), h, NOW);
+  } finally {
+    sf.seams.rename = rename;
+  }
+  assert.equal(existsSync(d), false);
+  assert.equal(events.length, 1);
+  assert.match(events[0], /^could not roll back sk-one: EIO; sk-one is no longer at .*sk-one, its files are in .*: EIO$/);
+  assert.match(si.undo('sk-one', h), /^restored sk-one from its backup of /);
+});
+
 function files(d) {
   const out = {};
   const walk = (p) => {

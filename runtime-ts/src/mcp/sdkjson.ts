@@ -36,14 +36,12 @@ import type { PyValue } from '../pyjson.js';
  *      prints as `0.00001` where `repr` gives `1e-05`.
  * The large side agrees: both switch to scientific at 1e16.
  *
- * `-0.0` keeps its sign in both. NaN and the infinities cannot occur: they are not JSON,
- * every value here arrived by parsing a JSON document, and `pyjson.parseJson` rejects
- * Python's `NaN`/`Infinity` extension the way a strict reader must.
+ * `-0.0` keeps its sign in both. NaN is not JSON; `1e999` in a call is read as an infinity.
  */
 export function serdeFloat(x: number): string {
   if (!Number.isFinite(x)) {
-    // `to_json` writes `null` for a non-finite float; unreachable from parsed JSON, kept so
-    // the function is total rather than silently emitting invalid JSON.
+    // As the SDK's frame has it. `to_json` itself writes a bare `Infinity` or `NaN`, which is not
+    // JSON.
     return 'null';
   }
   const sign = Object.is(x, -0) || x < 0 ? '-' : '';

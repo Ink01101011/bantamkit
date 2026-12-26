@@ -3,7 +3,7 @@
  * job69 J69-7), Python against Node, over the wire.
  *
  * THE PROPERTY: on an MCP-ONLY host profile — a HOME with no `.claude/`, no hook registered, no
- * native directory, a cwd with no project settings — every one of the sixteen served tools
+ * native directory, a cwd with no project settings — every one of the 22 served tools
  * answers on both runtimes and no answer is an error: tier 1 runs complete with tiers 2 and 3
  * absent, silently. `bantamkit_status` names the tiers (`storage: core on; hooks off; host data
  * off`), one line per hot index, every log and the last retention run, and the two runtimes
@@ -39,7 +39,7 @@ const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(here));
 const REF = join(here, 'ref', 'wire_ref.py');
 const ASSETS = join(repoRoot, 'assets');
-const REAL_CHECKPOINT = join(repoRoot, 'tools', 'shiftwork', 'example-codefix-checkpoint.json');
+const REAL_CHECKPOINT = join(repoRoot, 'tools', 'conformance', 'fixtures', 'shiftwork-examples', 'example-codefix-checkpoint.json');
 const SKILL_FIXTURE = join(repoRoot, 'tools', 'conformance', 'fixtures', 'skill-audit');
 const LEDGER_FIXTURE = join(repoRoot, 'tools', 'ledger', 'fixtures', 'token-ledger', 'projects');
 
@@ -154,7 +154,9 @@ export async function run(ctx) {
     ...extra,
   });
 
-  // Every served tool, with arguments it answers without an error. The order puts the save
+  const JOB_STATE = '.workflow/jobs/tier.json';
+  // Every served tool, with arguments it answers without an error (the old `shiftwork_*` names
+  // answer their new name as an ordinary result). The order puts the save
   // first, so the store the rest read exists, and the status last, after recall built the index.
   const TOOLS = [
     ['memory_save', { type: 'project', name: 'tier-probe', description: 'a probe for the capability tiers', body: 'body' }],
@@ -180,6 +182,21 @@ export async function run(ctx) {
         repo: { branch: 'main', head_sha: 'abc1234', dirty: false },
       },
     ],
+    // #375: one job from draft to close. The facts floors are 1, so no load holds the unit back.
+    [
+      'workflow_draft',
+      {
+        job: { id: 'tier', goal: 'g' },
+        units: [{ id: 'U1', title: 'one' }],
+        config: { min_free_memory_bytes: 1, min_idle_cpu_percent: 1 },
+        write: true,
+      },
+    ],
+    ['workflow_plan', { state: JOB_STATE }],
+    ['workflow_next', { state: JOB_STATE }],
+    ['workflow_complete', { state: JOB_STATE, unit: 'U1', verdict: 'done', handoff: { notes: 'n', lessons: [], nothing: [] }, usage: { model: 'm', basis: 'unknown', duration_ms: 5 } }],
+    ['workflow_change', { state: JOB_STATE, op: 'agree', args: { text: 'small units' } }],
+    ['workflow_status', { state: JOB_STATE }],
     ['bantamkit_status', {}],
   ];
   const FIRST_TOOL_ID = 3;

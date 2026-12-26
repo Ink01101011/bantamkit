@@ -1,15 +1,15 @@
 """The experience miner (#206): pieces of work, their signature, clusters and proposals.
 
-**Generated, not hand-written (#316 G6, J94-8).** Every rule but the daily walk is
+**Generated, not hand-written (#316 G6, J94-8).** Every rule, the daily run too (J105-PT12), is
 `bantamkit/_generated/skillminecore.py`, compiled from `runtime-ts/src/skillminecore.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it); the
+crabpot (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it); the
 TypeScript is the documentation. This module is the SHIM: it keeps the Python surface the
 hand-written module had, converted at every crossing (`Piece`, `Signature` and `Cluster` frozen
 dataclasses with tuples and frozensets, phrases as tuples, `Counter` document frequencies,
 `MinerCache` with `entries` / `bytes_read` / a `Path`, paths taken as `str` or `os.PathLike`
 and answered as `Path`s, the generated refusal raised as this module's `ProposalsError`).
-`daily` stays here, hand-written, as it was: in Node it is `runtime-ts/src/skillmine.ts`, NOT
-compiled, because it awaits the drafter (`skilldraft.draft`) and `improve_step` (J94-7's split).
+`daily` and `_daily` call the generated run; `error_name` and the run's clock are its two
+adapter rows (`runtime-ts/src/skillmineseams.ts`).
 
 Task 4a of `docs/superpowers/plans/2026-10-27-skills-from-experience.md` — the shiftwork
 source (R1, R2, R6, R7) and the signature every source shares; Task 5 — clustering, the X1
@@ -85,11 +85,93 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsMap, _JsSet, _JsTypeError
+
 from bantamkit import skillfile as _sf
 from bantamkit._generated import skilllabel as _label
 from bantamkit._generated import skillminecore as _g
-from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet, _JsTypeError
-from bantamkit.touch.log import AGENT_ID  # noqa: F401 - the surface it had
+from bantamkit._generated._crabpot_adapters import error_name  # noqa: F401 - the surface it had
+
+__all__ = [
+    "AUTO_FACTOR",
+    "BASH_TOOL",
+    "CACHE_NAME",
+    "CACHE_VERSION",
+    "CORRECTIONS",
+    "CUT_TAGS",
+    "Cluster",
+    "DAY_MS",
+    "EVENTS_KEEP",
+    "EVIDENCE_PROMPT_CHARS",
+    "HOOK_LOG",
+    "INTERRUPT",
+    "KEYWORDS_TOP",
+    "KEYWORD_DF_MAX",
+    "LABEL_STOPWORDS",
+    "LABEL_STOPWORDS_EN",
+    "LEVEL_PROJECT",
+    "LEVEL_USER",
+    "MINE_DAYS",
+    "MinerCache",
+    "NGRAM_SIZES",
+    "PATH_KEYS",
+    "PATH_TOOLS",
+    "PENDING_MAX",
+    "PROPOSALS_NAME",
+    "PROPOSALS_VERSION",
+    "Phrase",
+    "Piece",
+    "ProposalsError",
+    "REJECT_FACTOR",
+    "SESSION_BAR",
+    "SHIFTWORK_BAR",
+    "SIM_MIN",
+    "SIM_WEIGHTS",
+    "SOURCE_SESSION",
+    "SOURCE_SHIFTWORK",
+    "STATUSES",
+    "STEP_SHARE",
+    "Signature",
+    "TRIGGERS_TOP",
+    "TRIGGER_DF_MAX",
+    "TRIGGER_SHARE",
+    "TRIGGER_SIZES",
+    "USE_KINDS",
+    "clean_prompt",
+    "cluster",
+    "cluster_triggers",
+    "commit_subject",
+    "daily",
+    "doc_freq",
+    "draft_candidate",
+    "error_name",
+    "improve_sources",
+    "is_correction",
+    "match_previous",
+    "meets",
+    "mine",
+    "miner_pieces",
+    "ngrams",
+    "phrase_doc_freq",
+    "phrases",
+    "promote_uses",
+    "prompt_phrases",
+    "proposals",
+    "proposals_bytes",
+    "proposals_path",
+    "read_proposals",
+    "repo_key",
+    "session_pieces",
+    "session_tops",
+    "shiftwork_pieces",
+    "signature",
+    "similarity",
+    "skill_uses",
+    "status_line",
+    "tokenize_label",
+    "use_counts",
+    "write_proposals",
+]
 
 SOURCE_SHIFTWORK = _g.SOURCE_SHIFTWORK
 SOURCE_SESSION = _g.SOURCE_SESSION
@@ -267,7 +349,7 @@ def shiftwork_pieces(root: str | Path) -> list[Piece]:
 # ---------------------------------------------------------------------------- signature
 
 
-# #316 G6 (J94-3): the label tokenizer is compiled from `runtime-ts/src/skilllabel.ts` by ts2py
+# #316 G6 (J94-3): the label tokenizer is compiled from `runtime-ts/src/skilllabel.ts` by crabpot
 # (`_generated/skilllabel.py`). The names below keep the hand-written surface: `LABEL_STOPWORDS`
 # a tuple and `LABEL_STOPWORDS_EN` a frozenset, as before, and the private `_label_units` /
 # `_label_word_kept` the tests reach. `memory/skills` and `tools/skillsurface/replay.py` import
@@ -608,18 +690,6 @@ USE_KINDS = tuple(_g.USE_KINDS)
 HOOK_LOG = tuple(_g.HOOK_LOG)
 
 
-def error_name(e: BaseException) -> str:
-    """The word `miner.error` holds: `OSError` for any filesystem error (Node's errors carry an
-    errno `code` and a `syscall`, never Python's subclass names), else the class name."""
-    return "OSError" if isinstance(e, OSError) else type(e).__name__
-
-
-def _failed_doc(previous: Mapping[str, Any] | None, now: str, ms: int, error: str) -> dict:
-    """The proposals file after a miner error: the previous clusters kept as they were,
-    `miner.error` set."""
-    return _g.failed_doc(_record(previous), now, ms, error)
-
-
 def draft_candidate(doc: Mapping[str, Any]) -> dict[str, Any] | None:
     """R12: the one record the daily child drafts (the record itself, in `doc`)."""
     return _g.draft_candidate(doc)
@@ -646,117 +716,19 @@ def improve_sources(
     return _g.improve_sources(_path(home), [_piece_in(p) for p in pieces], _record(state))
 
 
-def _record_events(home: str | Path, events: list[str], now: str) -> None:
-    _call(_g.record_events, _path(home), list(events), now)
-
-
 def daily(home: str | Path, cwd: str | None, now: str) -> None:
     """The miner's once-a-day run, in the Retention child after #205's audit under the same
-    claimed day. Silent; never raises.
-
-    Runs only when `BANTAMKIT_SKILL_AUDIT` is not off (Q2). Mines both sources into
-    `skill-proposals.json` (and saves the miner cache); then, with an endpoint configured and
-    `BANTAMKIT_SKILL_AUTO` on, drafts the ONE best auto-eligible record through the endpoint
-    alone (R11, R12); then `auto_step` and `probation_step`; then (Task 10a) `stats_step` off
-    `improve_sources`, `promote_step` off `promote_uses`, (Task 10b) `improve_step` with the
-    endpoint as its only drafter, and `judge_step`, each on its own so
-    one that fails cannot lose the events before it; the events go to `skills-state.json`'s
-    `events` for the SessionStart line. A miner error writes `miner.error`
-    over the previous clusters and NOTHING later runs. A proposals file that exists and cannot
-    be read is refused: left as it is, and nothing runs.
+    claimed day. Silent; never raises. The rules are `skillminecore.ts`'s `daily` / `dailyRun`.
     """
-    import time
-
-    from bantamkit.storage.retention import audit_enabled
-
-    if not audit_enabled():
-        return
     try:
-        _daily(home, cwd, now, time.monotonic_ns)
-    except Exception:  # noqa: BLE001 - the next day's run tries again; no hook or tool fails
+        _g.daily(_path(home), cwd, now)
+    except Exception:  # noqa: BLE001 - what a JS `catch` does not take; no hook or tool fails
         pass
 
 
 def _daily(home: str | Path, cwd: str | None, now: str, clock: Any) -> None:
-    from bantamkit.skilldraft import default_chain, draft, endpoint_config
-    from bantamkit.skillfile import read_state
-    from bantamkit.skillhost import select_adapter
-    from bantamkit.skillinstall import (
-        auto_enabled,
-        auto_step,
-        draft_entry,
-        improve_step,
-        judge_step,
-        probation_step,
-        stats_step,
-        triggers_step,
-    )
-    from bantamkit.skillpromote import promote_step
-    from bantamkit.storage.retention import parse_now
-    from bantamkit.touch.repo import find_repo
-
-    t0 = clock()
-    try:
-        previous = read_proposals(home)
-    except ProposalsError:
-        return
-    try:
-        now_ms = parse_now(now)
-        repo = find_repo(cwd) if cwd else None
-        root = repo.top if repo is not None else (cwd or "")
-        cache = MinerCache.for_home(home).load()
-        pieces = miner_pieces(home, root, select_adapter(home), now_ms, cache)
-        doc = mine(pieces, previous, now, 0)
-        cache.save()
-    except Exception as e:  # noqa: BLE001 - recorded, and the later steps do not run
-        ms = (clock() - t0) // 1_000_000
-        write_proposals(home, _failed_doc(previous, now, ms, error_name(e)))
-        return
-    doc["miner"]["ms"] = (clock() - t0) // 1_000_000
-    write_proposals(home, doc)
-    written = proposals_bytes(doc)
-    if endpoint_config() is not None and auto_enabled():
-        rec = draft_candidate(doc)
-        if rec is not None:
-            out = draft(rec, default_chain(None, host_agent=False), home, cwd, now)
-            if out.ok:
-                rec["draft"] = draft_entry(out.drafter, out.text, now)
-    state = read_state(home)
-    events = auto_step(doc, state, home, now)
-    if proposals_bytes(doc) != written:
-        write_proposals(home, doc)
-    # #301: trigger phrases for skills installed before the miner had them. On its own like
-    # the steps below; it replaces `state` with the state it wrote, so probation reads the
-    # new hash and never takes a backfilled skill for a hand-edited one.
-    try:
-        events += triggers_step(state, doc, home, now)
-    except Exception:  # noqa: BLE001
-        pass
-    events += probation_step(state, skill_uses(home, state), home, now)
-    # Task 10a: count, promote, judge. Each step is on its own: one that fails leaves the
-    # events already made to be recorded, and the next day's run tries it again.
-    sources: dict[str, Any] = {}
-    try:
-        sources = improve_sources(home, pieces, state)
-        stats_step(state, sources, home, now)
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        events += promote_step(state, promote_uses(home, state, now_ms), home, cwd, now)
-    except Exception:  # noqa: BLE001
-        pass
-    # Task 10b: the improvement signals, before the judge, so a version made today is never
-    # judged on the day it is made.
-    try:
-        chain = default_chain(None, host_agent=False)
-        events += improve_step(state, sources, doc, home, cwd, now, chain)
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        events += judge_step(state, home, now)
-    except Exception:  # noqa: BLE001
-        pass
-    _record_events(home, events, now)
+    """`daily` without its gate and its catch; `clock` answers nanoseconds."""
+    _g.daily_run(_path(home), cwd, now, clock)
 
 
 def status_line(home: str | Path, sampling: bool = False) -> str:

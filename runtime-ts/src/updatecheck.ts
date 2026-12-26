@@ -37,14 +37,13 @@
  * is defined here.
  *
  * COMPILED TO PYTHON (#316 G9, J97-2): `_generated/updatecheck.py`, under the shim
- * `bantamkit/updatecheck.py`. The read, the JSON parse, the trim and the update command are
+ * `bantamkit/updatecheck.py`. The read, the JSON parse and the update command are
  * `updateseams.ts` (not compiled), where each runtime answers from its own library: U1-U4 of
  * J97-1 are as the owner ruled them on 2026-12-10, one answer on both (J97-L).
  *
- * NO NEW DEPENDENCY: `node:os`, `node:path` and the two modules above (`node:fs` and `node:url`
- * are reached through `updateseams.ts`). The `str.format` substitution the reference gets from
- * CPython is the four lines of `fill` below — `selfupdate.ts` has the same four and cannot be
- * imported for them, for the reason two paragraphs up.
+ * NO NEW DEPENDENCY: `node:os`, `node:path` and modules of this package (`node:fs` and `node:url`
+ * are reached through `updateseams.ts`). The `str.format` substitution of the sentences is
+ * `versionseams.fill`, the one `--update` uses too.
  *
  * Layer 5 (Composition): this module reads one file off the operator's home directory and
  * exists to be called from `mcp/status.ts`. It imports no MCP surface and reaches no network.
@@ -53,8 +52,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
-import { fill, parseRecordText, readRecordText, RECORD_KEY, trimText, updateCommand } from './updateseams.js';
+import { parseRecordText, readRecordText, RECORD_KEY, updateCommand } from './updateseams.js';
 import { compareVersions } from './versioncmp.js';
+import { fill, trimText } from './versionseams.js';
 
 export { compareVersions, updateCommand };
 
@@ -184,9 +184,6 @@ export interface LoadedRecord {
   record: Record<string, unknown> | null;
 }
 
-// `{name}` substitution is `updateseams.fill` (J97-2): `str.format` in the reference, the four
-// lines of `String.prototype.replace` here.
-
 /**
  * `<homedir>/.bantamkit/update-check.json`. Never relative to a cwd.
  *
@@ -251,16 +248,11 @@ function latestIn(record: Record<string, unknown>, key: string): string | null {
   const latest = (entry as Record<string, unknown>)['latest'];
   if (typeof latest !== 'string') return null;
   const trimmed = trimText(latest);
-  return versionShaped(trimmed) ? trimmed : null;
-}
-
-/** Whether a trimmed `latest` has the shape `VERSION` admits (J97-2: a name of its own). */
-function versionShaped(text: string): boolean {
-  return VERSION.test(text);
+  return VERSION.test(trimmed) ? trimmed : null;
 }
 
 /**
- * The `YYYY-MM-DD` prefix of a trimmed stamp, or `null` (J97-2: a name of its own). The prefix
+ * The `YYYY-MM-DD` prefix of a trimmed stamp, or `null`. The prefix
  * `DATE_PREFIX` admits is ten ASCII characters, so it is the first ten of the text: spelled as a
  * test and a slice rather than `exec(text)?.[1]`, which the generated Python paid a match array
  * for on every SessionStart line.

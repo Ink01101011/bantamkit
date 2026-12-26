@@ -133,7 +133,20 @@ class Stub:
     def ask(self, system, user):
         if self.answer is None:
             raise OSError("unreachable")
+        if self.answer is Stub.BOOM:
+            raise RuntimeError("boom")
         return self.answer
+
+    #: J103-H1: a drafter that raises an error that is not an OSError (the walk takes any).
+    BOOM = object()
+
+
+def stub_of(d):
+    if d == "unreachable":
+        return Stub(None)
+    if d == "boom":
+        return Stub(Stub.BOOM)
+    return Stub(d["answer"])
 
 
 def run(bed: Path, op: dict):
@@ -244,7 +257,8 @@ def run(bed: Path, op: dict):
         elif kind == "improve_step":
             state = sf.read_state(home)
             d = op.get("drafter")
-            chain = [] if d is None else [Stub(None if d == "unreachable" else d["answer"])]
+            links = op.get("drafters") or ([] if d is None else [d])
+            chain = [stub_of(x) for x in links]
             saved_auto = os.environ.get(si.AUTO_ENV)
             if op.get("env") is None:
                 os.environ.pop(si.AUTO_ENV, None)

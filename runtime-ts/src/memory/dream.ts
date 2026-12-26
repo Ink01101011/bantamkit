@@ -29,14 +29,12 @@
  *     `PY_WS`: 29 codepoints. JS `\s` is 25 and the two DISAGREE ON SIX (Python also has
  *     U+001C..U+001F and U+0085, JS also has U+FEFF). Measured symmetric difference of
  *     `PY_WS_CLASS` against CPython's `\s`: **0**. Every `\s` below is `PY_WS_CLASS`.
- *  2. `\d` — CPython's is `Nd`, JS's is `[0-9]`. `\p{Nd}` with the `u` flag is CPython's
- *     class, exactly (the only 80 disagreements are codepoints assigned in Unicode 16.0,
- *     which this Node's ICU has and CPython 3.12's UCD 15.0 does not). A count captured
- *     that way then has to be READ like Python's `int()`, which accepts any `Nd` digit —
- *     see `pyIntDigits`.
- *  3. `\b` — CPython's `\w` for a `str` pattern is `isalnum() or '_'`, which is exactly
- *     `[\p{L}\p{N}_]` (measured: CPython's `\w` is a strict subset of it, and every one of
- *     the 5,004 extras is a Unicode 16.0 assignment). JS's `\b` without `u` is ASCII-only,
+ *  2. `\d` — CPython's is `isdecimal()`, JS's is `[0-9]`. The class is `pysem`'s
+ *     `PY_DIGIT_CLASS`, from the UCD 15.0 table both runtimes read (`unicodetables.ts`), so
+ *     neither side's own Unicode version decides. A count captured that way then has to be
+ *     READ like Python's `int()`, which accepts any decimal digit — see `pyIntDigits`.
+ *  3. `\b` — CPython's `\w` for a `str` pattern is `isalnum() or '_'`: `PY_WORD_CLASS`, from
+ *     the same table. JS's `\b` without `u` is ASCII-only,
  *     so `étoday` would match there and not in Python. Spelled as lookarounds below.
  *  4. `.` — CPython's `.` without `DOTALL` is `[^\n]`. JS's also excludes `\r`, U+2028 and
  *     U+2029, and U+2028/9 SURVIVE `splitBlocks` (they are whitespace, not line ends, to
@@ -49,9 +47,9 @@
  *     `9/16`, `13/16` likewise). `formatFixed3` does the exact BigInt arithmetic.
  *
  * `str.lower()` is NOT on that list: this module is compiled to Python (`_generated/dream.py`,
- * #316 G3 J89-5c), and ts2py lowers `toLowerCase()` through its runtime's `_js_m_toLowerCase`,
+ * #316 G3 J89-5c), and crabpot lowers `toLowerCase()` through its runtime's `_js_m_toLowerCase`,
  * which answers as Node does on every code point, final sigma included (`ΟΔΟΣ` -> `οδος`;
- * J89-7b, tools/ts2py/RULES.md G2-20). So both runtimes run Node's table, and CPython's own
+ * J89-7b). So both runtimes run Node's table, and CPython's own
  * `lower()` (which differs from Node 26.13 on 55 code points on CPython 3.11-3.13 and 28 on 3.14)
  * is never consulted. `toLowerCase()` is used as-is.
  */
@@ -64,27 +62,32 @@ import {
   pySubSpaces,
   pyUnresolvedTerms,
 } from './dreamre.js';
+import { BantamError } from '../errors.js';
 import type { Fact, FactValue } from './factfile.js';
 import { formatFact } from './factfile.js';
+import { moveToNew } from './atomicwrite.js';
 import {
   pyJoin,
   pyLexists,
   pyMkdirParents,
   pyMtimeDate,
+  PyOSError,
   pyParent,
-  pyReplace,
+  pyRealpath,
 } from './pyfs.js';
 import {
   DUPLICATE_JACCARD,
   jaccard,
+  jaccardOf,
   MemoryStore,
+  refusedByStore,
   pyCompareLt,
   pyEqualValue,
   pyHashKey,
   pyText,
   tokens,
 } from './store.js';
-import { statSync } from 'node:fs';
+import { statSync } from '../osfs.js';
 
 /**
  * The two layer names this pass knows. A read-only GRANT is deliberately not one of them: a
@@ -105,10 +108,8 @@ export const SUPERSEDED_HEADING = '## superseded by a dream merge';
 
 /**
  * The patterns built from CPython's character classes (`_RELATIVE`, `_UNRESOLVED`, `_STAMPED`,
- * `_BULLET`, `_SLOT`, `\s+`) live in `dreamre.ts` (#316 G3 U3, J89-5c): they are assembled at run
- * time under the `u` flag, so the generated Python reaches CPython's own patterns through ts2py
- * adapters instead of a translation. `pyIntDigits` and `formatFixed3` moved with them and are
- * exported from here as before.
+ * `_BULLET`, `_SLOT`, `\s+`) live in `dreamre.ts`, which is compiled; what stays CPython's own on
+ * Python is in `dreamseams.ts`. `pyIntDigits` and `formatFixed3` are exported from here too.
  */
 export { formatFixed3, pyIntDigits };
 
@@ -129,7 +130,7 @@ const BLOCK_SPLIT = /\n[ \t]*\n+/;
  * escape reads a surrogate).
  */
 const SUBJECT_OK = /^[A-Za-z][A-Za-z0-9 ._'()\[\]-]*$/;
-/** J95-3: `scan.tail` read through a binding: ts2py takes `x.tail` for the method of that name
+/** J95-3: `scan.tail` read through a binding: crabpot takes `x.tail` for the method of that name
  * (touch/log.ts's `TouchLog.tail`; J86-R, J94-5's `labelOf`); the same own-property read. */
 const TAIL = 'tail';
 /** J95-1C: `scan.matches` read the same way: touch/refs.ts's `FileSet.matches` is a method now
@@ -723,19 +724,66 @@ function rebuildIfPresent(store: MemoryStore): void {
  *
  * `MemoryStore.archive` cannot be used here and the difference is exactly trap 1: it ends in
  * `rebuildIndex()` unconditionally, so archiving out of the profile store through it would
- * create the `index.md` that store has never had. The move itself is the same call `archive`
- * and `compact` make — `pyReplace`, which replaces an occupied destination on Windows as
- * well as POSIX.
- *
- * The destination is checked by the caller, which refuses the whole pair rather than
- * overwriting an earlier archived copy.
+ * create the `index.md` that store has never had. The answer is `moveToNew`'s: false when an
+ * earlier archived copy is at the destination, and then nothing moved.
  */
-function consume(store: MemoryStore, name: FactValue): void {
-  const destination = pyJoin(store.root, 'archive', `${pyText(name)}.md`);
+function consume(store: MemoryStore, name: FactValue): boolean {
+  const destination = archivePath(store, name);
   pyMkdirParents(pyParent(destination));
   const { factPath } = store.internals();
-  pyReplace(factPath(name), destination);
+  return moveToNew(factPath(name), destination);
 }
+
+function archivePath(store: MemoryStore, name: FactValue): string {
+  return pyJoin(store.root, 'archive', `${pyText(name)}.md`);
+}
+
+/**
+ * Whether the two stores keep their facts in one directory, by its resolved path, or on POSIX by
+ * its inode, which a case-insensitive disk's other spelling shares.
+ */
+function sameFacts(a: MemoryStore, b: MemoryStore): boolean {
+  const left = pyJoin(a.root, 'facts');
+  const right = pyJoin(b.root, 'facts');
+  if (pyRealpath(left) === pyRealpath(right)) return true;
+  if (process.platform === 'win32') return false;
+  try {
+    const x = statSync(left);
+    const y = statSync(right);
+    return x.ino === y.ino && x.mtimeMs === y.mtimeMs;
+  } catch {
+    return false; // one of them is not there
+  }
+}
+
+/** Whether the file at `path` reads as one of `facts`. */
+function holds(store: MemoryStore, path: string, facts: readonly Fact[]): boolean {
+  let now: Fact;
+  try {
+    now = store.readFact(path);
+  } catch (e) {
+    if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    return false;
+  }
+  const text = formatFact(now);
+  return facts.some((fact) => formatFact(fact) === text);
+}
+
+/**
+ * Why the plan's `fact` may not be written to or moved from `path`, `''` when it may. A hand-edited
+ * file can hold another fact's name: then `path` is not the file the plan read.
+ */
+function reasonToLeave(store: MemoryStore, path: string, fact: Fact): string {
+  const source = fact.source ?? path;
+  if (source !== path) return `the fact '${pyText(fact.name)}' was read from ${source}, not from ${path}; both are left as they are — rename one`;
+  return holds(store, path, [fact]) ? '' : changedSince(path);
+}
+
+const changedSince = (path: string): string => `${path} changed after this pass read it; it is left as it is — run again`;
+
+const alreadyThere = (path: string): string =>
+  `${path} already exists; refusing to overwrite an earlier ` +
+  `archived copy — restore or remove it and run again`;
 
 function fileSize(path: string): number {
   try {
@@ -764,10 +812,21 @@ function fileSize(path: string): number {
  * its failure. If the process dies between the two, the survivor holds everything and the
  * profile copy is still live — a duplicate that the next dream consolidates. The other order
  * would leave a window in which the profile copy is archived and the union has not landed.
+ *
+ * WHAT IS WRITTEN IS WHAT WAS READ. The writes run under both stores' locks, taken in the order of
+ * their resolved roots, and each fact is read again before it is written or moved: one that changed
+ * since the plan is left alone and named in `refused`, and the result counts only what was done.
+ * Two stores over one directory are refused before anything is read: each fact is its own copy there.
  */
 export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true): DreamResult {
+  if (sameFacts(project, profile)) {
+    throw refusedByStore(
+      `the project store ${project.root} and the profile store ${profile.root} are one directory, ` +
+        'where every fact would be consolidated into itself and archived; nothing was done',
+    );
+  }
   // `internals()` is read into locals and each called as a function, never as a property of
-  // the object: ts2py dispatches a property call whose name a compiled class declares as a
+  // the object: crabpot dispatches a property call whose name a compiled class declares as a
   // method (`facts`, `factPath`, ...), and these are the store's own (#316 G3 U3, J89-5c).
   const {
     facts: projectFactsOf,
@@ -775,12 +834,14 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     indexLine: projectLine,
     writeFact: writeProjectFact,
     afterWrite: afterProjectWrite,
+    locked: projectLocked,
   } = project.internals();
   const {
     facts: profileFactsOf,
     factPath: profilePath,
     indexLine: profileLine,
     afterWrite: afterProfileWrite,
+    locked: profileLocked,
   } = profile.internals();
   const projectFacts = projectFactsOf();
   const profileFacts = profileFactsOf();
@@ -804,13 +865,9 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     const key = pyHashKey(name);
     const here = byProject.get(key)!;
     const there = byProfile.get(key)!;
-    const destination = pyJoin(profile.root, 'archive', `${pyText(name)}.md`);
+    const destination = archivePath(profile, name);
     if (pyLexists(destination)) {
-      refused.push([
-        name,
-        `${destination} already exists; refusing to overwrite an earlier ` +
-          `archived copy — restore or remove it and run again`,
-      ]);
+      refused.push([name, alreadyThere(destination)]);
       continue;
     }
     const hereDate = pyMtimeDate(projectPath(name));
@@ -919,13 +976,13 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   }
 
   const similar: SimilarPair[] = [];
+  const tokensOf = (fact: Fact): Set<string> => tokens(`${pyText(fact.name)} ${pyText(fact.description)}`);
+  const profileTokens = profileFacts.map(tokensOf);
   for (const here of projectFacts) {
-    for (const there of profileFacts) {
+    const hereTokens = [...tokensOf(here)];
+    for (const [at, there] of profileFacts.entries()) {
       if (pyEqualValue(here.name, there.name)) continue;
-      const score = jaccard(
-        tokens(`${pyText(here.name)} ${pyText(here.description)}`),
-        tokens(`${pyText(there.name)} ${pyText(there.description)}`),
-      );
+      const score = jaccardOf(hereTokens, profileTokens[at]!);
       if (score >= DUPLICATE_JACCARD) {
         similar.push({ projectName: here.name, profileName: there.name, jaccard: score });
       }
@@ -942,18 +999,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
 
   const bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
   const indexBefore = bytes(projectFacts.map((f) => projectLine(f)).join(''));
-  const indexAfter = bytes(
-    projectFacts.map((f) => projectLine(planned.get(pyHashKey(f.name)) ?? f)).join(''),
-  );
   const profileIndexBefore = bytes(profileFacts.map((f) => profileLine(f)).join(''));
-  const consumedKeys = new Set(consumed.map((n) => pyHashKey(n)));
-  const profileIndexAfter = bytes(
-    profileFacts
-      .filter((f) => !consumedKeys.has(pyHashKey(f.name)))
-      .map((f) => profileLine(f))
-      .join(''),
-  );
-
   const projectSizes = new Map<string, number>();
   for (const fact of projectFacts) {
     projectSizes.set(pyHashKey(fact.name), fileSize(projectPath(fact.name)));
@@ -968,49 +1014,105 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     return total;
   };
   const factBytesBefore = sum(projectSizes.values()) + sum(profileSizes.values());
-  let factBytesAfter = factBytesBefore - sum(consumed.map((n) => profileSizes.get(pyHashKey(n))!));
-  for (const [key, fact] of planned) {
-    factBytesAfter += bytes(formatFact(fact)) - projectSizes.get(key)!;
-  }
 
-  const rewritten = sortedNames([...planned.values()].map((fact) => fact.name));
-  const allSuperseded: Superseded[] = [];
-  for (const merge of merged) allSuperseded.push(...merge.superseded);
-  const result: DreamResult = {
-    applied: false,
-    dryRun,
-    merged,
-    refused,
-    absolutised: hits,
-    unresolved,
-    similarUnmerged: similar,
-    consumed,
-    rewritten,
-    archiveDir: pyJoin(profile.root, 'archive'),
-    indexBefore,
-    indexAfter,
-    budget: project.indexBudget,
-    profileIndexBefore,
-    profileIndexAfter,
-    factBytesBefore,
-    factBytesAfter,
-    projectRoot: project.root,
-    profileRoot: profile.root,
-    overBudget: indexAfter > project.indexBudget,
-    changes: merged.length + rewritten.length,
-    superseded: allSuperseded,
+  /** The result when `written` is what the project gets, `moved` what the profile loses, and `left` is left out. */
+  const report = (
+    applied: boolean,
+    written: ReadonlyMap<string, Fact>,
+    moved: readonly FactValue[],
+    left: ReadonlySet<string>,
+  ): DreamResult => {
+    const indexAfter = bytes(
+      projectFacts.map((f) => projectLine(written.get(pyHashKey(f.name)) ?? f)).join(''),
+    );
+    const movedKeys = new Set(moved.map((n) => pyHashKey(n)));
+    const profileIndexAfter = bytes(
+      profileFacts
+        .filter((f) => !movedKeys.has(pyHashKey(f.name)))
+        .map((f) => profileLine(f))
+        .join(''),
+    );
+    let factBytesAfter = factBytesBefore - sum(moved.map((n) => profileSizes.get(pyHashKey(n))!));
+    for (const [key, fact] of written) {
+      factBytesAfter += bytes(formatFact(fact)) - projectSizes.get(key)!;
+    }
+    const rewritten = sortedNames([...written.values()].map((fact) => fact.name));
+    const kept = merged.filter((merge) => !left.has(pyHashKey(merge.name)));
+    const allSuperseded: Superseded[] = [];
+    for (const merge of kept) allSuperseded.push(...merge.superseded);
+    return {
+      applied,
+      dryRun,
+      merged: kept,
+      refused,
+      absolutised: hits.filter((hit) => !left.has(pyHashKey(hit.name))),
+      unresolved: unresolved.filter((hit) => !left.has(pyHashKey(hit.name))),
+      similarUnmerged: similar,
+      consumed: moved,
+      rewritten,
+      archiveDir: pyJoin(profile.root, 'archive'),
+      indexBefore,
+      indexAfter,
+      budget: project.indexBudget,
+      profileIndexBefore,
+      profileIndexAfter,
+      factBytesBefore,
+      factBytesAfter,
+      projectRoot: project.root,
+      profileRoot: profile.root,
+      overBudget: indexAfter > project.indexBudget,
+      changes: kept.length + rewritten.length,
+      superseded: allSuperseded,
+    };
   };
-  if (dryRun || result.overBudget || result.changes === 0) return result;
+  const plan = report(false, planned, consumed, new Set<string>());
+  if (dryRun || plan.overBudget || plan.changes === 0) return plan;
 
-  for (const fact of planned.values()) writeProjectFact(fact);
-  for (const name of consumed) consume(profile, name);
-  rebuildIfPresent(project);
-  rebuildIfPresent(profile);
-  // The hot index follows the files (#204): `rebuildIfPresent` reaches it only where an
-  // `index.md` exists, and the profile store never has one.
-  afterProjectWrite();
-  afterProfileWrite();
-  return { ...result, applied: true };
+  const written = new Map<string, Fact>();
+  const moved: FactValue[] = [];
+  const left = new Set<string>();
+  const pairs = new Set(consumed.map((n) => pyHashKey(n)));
+  const apply = (): void => {
+    for (const [key, survivor] of planned) {
+      const name = survivor.name;
+      let why = reasonToLeave(project, projectPath(name), byProject.get(key)!);
+      if (why === '' && pairs.has(key)) {
+        why = reasonToLeave(profile, profilePath(name), byProfile.get(key)!);
+        const destination = archivePath(profile, name);
+        if (why === '' && pyLexists(destination)) why = alreadyThere(destination);
+      }
+      if (why === '') {
+        writeProjectFact(survivor);
+        written.set(key, survivor);
+      } else {
+        refused.push([name, why]);
+        left.add(key);
+      }
+    }
+    for (const name of consumed) {
+      const key = pyHashKey(name);
+      if (left.has(key)) continue;
+      const there = profilePath(name);
+      // A profile copy that is a link to the project's file reads as the survivor by now.
+      if (!holds(profile, there, [byProfile.get(key)!, written.get(key)!])) refused.push([name, changedSince(there)]);
+      else if (consume(profile, name)) moved.push(name);
+      else refused.push([name, alreadyThere(archivePath(profile, name))]);
+    }
+    if (written.size === 0) return;
+    rebuildIfPresent(project);
+    rebuildIfPresent(profile);
+    // The hot index follows the files (#204): `rebuildIfPresent` reaches it only where an
+    // `index.md` exists, and the profile store never has one.
+    afterProjectWrite();
+    afterProfileWrite();
+  };
+  // Always in this order, so that two passes over the same two stores never each hold one.
+  if (cmpCodepoint(pyRealpath(project.root), pyRealpath(profile.root)) < 0) {
+    projectLocked(() => profileLocked(() => apply()));
+  } else {
+    profileLocked(() => projectLocked(() => apply()));
+  }
+  return report(written.size > 0, written, moved, left);
 }
 
 /** `min(...)` / `max(...)` over frontmatter values, with CPython's `<` and its TypeErrors. */

@@ -5,7 +5,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { test } from 'node:test';
@@ -446,6 +446,64 @@ test('a replace failure keeps the old dir and drops the backup', () => {
   }
   assert.deepEqual(readFileSync(join(target, 'SKILL.md')), FILES['SKILL.md']);
   assert.deepEqual(listing(root), ['a-b', 'a-b/SKILL.md', 'a-b/references', 'a-b/references/evidence.md', 'backups', 'backups/a-b']);
+});
+
+test('a replace that cannot be undone keeps the old skill and its backup, and says both errors (#316 J105-PT112)', () => {
+  const root = tmp();
+  const target = join(root, 'a-b');
+  const backups = join(root, 'backups');
+  sf.writeDirAtomic(target, FILES);
+  const saved = { ...sf.seams };
+  let n = 0;
+  sf.seams.rename = (src, dst) => {
+    n += 1;
+    if (n > 2) throw Object.assign(new Error('injected'), { code: n === 3 ? 'ENOSPC' : 'EACCES' });
+    saved.rename(src, dst);
+  };
+  let error;
+  try {
+    sf.replaceDirAtomic(target, { 'SKILL.md': Buffer.from('new') }, backups, NOW);
+  } catch (e) {
+    error = e;
+  } finally {
+    Object.assign(sf.seams, saved);
+  }
+  const [old] = readdirSync(root).filter((name) => name.startsWith('a-b.old-'));
+  const moved = join(root, old, 'a-b');
+  assert.equal(error.message, `ENOSPC; a-b is no longer at ${target}, its files are in ${moved}: EACCES`);
+  assert.equal(error.first.code, 'ENOSPC');
+  assert.deepEqual(readFileSync(join(moved, 'SKILL.md')), FILES['SKILL.md']);
+  assert.equal(existsSync(target), false);
+  assert.match(sf.undo(backups, 'a-b', target), /^restored a-b from its backup of /);
+  assert.deepEqual(readFileSync(join(target, 'SKILL.md')), FILES['SKILL.md']);
+});
+
+test('a state write removes the temps of dead writers and nothing else (#316 J105-PT112)', () => {
+  const h = tmp();
+  const dir = join(h, '.bantamkit');
+  const dead = 2_000_000_000; // larger than any system's highest pid
+  const gone = [`skills-state.json.tmp-${dead}-1`, `skills-state.json.tmp-${dead}-23`];
+  const kept = [
+    `skills-state.json.tmp-${process.pid}-999999`,
+    `skills-state.json.tmp-${dead}`,
+    `skills-state.json.tmp-${dead}-1.txt`,
+    `other.json.tmp-${dead}-1`,
+  ];
+  const plant = (names) => {
+    for (const name of names) {
+      writeFileSync(join(dir, name), 'partial');
+      utimesSync(join(dir, name), 1, 1);
+    }
+  };
+  sf.writeState(h, { skills: {} });
+  plant([...gone, ...kept]);
+  writeFileSync(join(dir, `skills-state.json.tmp-${dead}-7`), 'too young');
+  sf.writeState(h, { skills: {} });
+  const left = [...kept, 'skills-state.json', `skills-state.json.tmp-${dead}-7`].sort();
+  assert.deepEqual(readdirSync(dir).sort(), left);
+  plant(gone);
+  sf.updateState(h, (state) => { state.skills.a = {}; });
+  assert.deepEqual(readdirSync(dir).sort(), left);
 });
 
 test('replace refuses a missing skill', () => {

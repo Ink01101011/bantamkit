@@ -51,7 +51,7 @@ export {
 // (`_generated/contractrender.py`); this module re-exports every name it exported before, plus
 // `fillTemplate` and nine of the ten sentences only Python had (`schemaInstruction`,
 // `critiqueFeedback`, `jsonAnswerRetry`, `loopNote`, `loopWarn`, `documentUnknown`, `documentPaste`,
-// `toolArguments`, `toolArgumentTypes`; `render_evidence` stays Python's until job G's `Message`).
+// `toolArguments`, `toolArgumentTypes`), and `renderEvidence` (J105-PT31).
 // `index.ts` does not export them: they are not the agent API J103-V1 exports.
 export {
   bantamkitReadUnknownPart,
@@ -67,6 +67,7 @@ export {
   loopNote,
   loopWarn,
   parseErrorMessage,
+  renderEvidence,
   schemaInstruction,
   schemaRetryFeedback,
   toolArguments,
@@ -74,7 +75,7 @@ export {
   toolFailed,
   validationErrorMessage,
 } from './contractrender.js';
-export type { ManifestDocument, ManifestPart, OmissionRecord } from './contractrender.js';
+export type { EvidenceCall, EvidenceMessage, ManifestDocument, ManifestPart, OmissionRecord } from './contractrender.js';
 
 // ------------------------------------------------------------------------- extract_json
 

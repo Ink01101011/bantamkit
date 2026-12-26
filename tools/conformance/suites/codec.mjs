@@ -390,24 +390,21 @@ export async function run(ctx) {
     expected: [...windowsBytes],
     actual: pyfs.toCrlf(sample),
   });
-  // Half two, also decidable on every platform: what the port writes is what CPython writes
-  // HERE. `native_write` is `Path.write_text` with the default `newline=None`, so on a POSIX
-  // runner this pins the no-op and on a Windows cell it pins the CRLF — the same case,
-  // measuring the platform it is standing on rather than describing the one it is not.
+  // Half two: what the port writes is what CPython's writers write, LF on every platform
+  // (J105-PT76).
   const nativeBytes = Buffer.from(
     ctx.runPython(REF, { op: 'native_write', facts: [corpus[0]] }).written_b64[0],
     'base64',
   );
   cases.push({
-    name: 'Path.write_text on THIS platform, byte for byte',
+    name: 'a written fact holds LF on this platform, byte for byte',
     kind: 'bytes',
     expected: [...nativeBytes],
     actual: pyfs.pyNewlineOut(sample),
   });
   notes.push(
-    `os.linesep here is ${JSON.stringify(pyfs.PY_LINESEP)}; the emitter builds LF text and the ` +
-      'writer translates on the way out, which is where CPython does it too. The index budget ' +
-      'and both digests stay on the LF text, as the reference computes them.',
+    'the emitter builds LF text and the writers put it on disk as it is. The index budget and ' +
+      'both digests are computed on the same bytes.',
   );
 
   // ------------------------------------------- #120: hand-edited YAML the emitter never writes
@@ -1108,7 +1105,7 @@ export async function run(ctx) {
     // runtime's own writer and read by its own store reader. Not generated: `{}` (#120, refused
     // by ruling), an array-index key (the writer refuses one in a nested mapping; at the root it
     // is the class J103-B6 stopped on), a lone surrogate (#212 normalises it on read) and U+0085 /
-    // U+2028 / U+2029 (the #315 ruling keeps the spaces after them); those are ts2py-codec's.
+    // U+2028 / U+2029 (the #315 ruling keeps the spaces after them); those are crabpot-codec's.
     const RT_FACTS = 1500;
     let seed = 1036;
     const rnd = () => {

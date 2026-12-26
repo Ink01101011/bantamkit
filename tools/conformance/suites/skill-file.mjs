@@ -85,6 +85,14 @@ const SKILL_TEXTS = [
   '---\nname: a\ndescription: [x]\n---\n',
   '---\nname: a\nmetadata: x\n---\n',
   '---\nname: a\nmetadata: [x]\n---\n',
+  // the last frontmatter that is read by its size, and the first that is not
+  `---\nname: a\n#${'c'.repeat(32758)}\n---\nb\n`,
+  `---\nname: a\n#${'c'.repeat(32759)}\n---\nb\n`,
+  // a run of YAML 1.1 line breaks, inside quotes and in a plain value
+  `---\nname: a\ndescription: "x${' \u0085'.repeat(9000)}y"\n---\nb\n`,
+  `---\nname: a\ndescription: x${' \u0085'.repeat(9000)} y\n---\nb\n`,
+  `---\nname: a\ndescription: "x${' \u0085'.repeat(9)}--- y"\n---\nb\n`,
+  `---\nname: a\ndescription: "x${' \u0085'.repeat(9)}\u0085--- y"\n---\nb\n`,
 ];
 
 /**

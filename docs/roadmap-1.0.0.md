@@ -4,6 +4,13 @@ Tracking issue: #312. Phases, in rollout order: #313 baseline → #314 Rust TS�
 (workplan) → #315 fact-file codec → #316 migrate runtime + consolidate tests → #317 minify and
 harden → #318 release candidate and publish.
 
+**Status:** a record; each section below is as of its own date. What 1.0.0 is:
+[release notes](release-notes-1.0.0.md). Since
+they were written the compiler moved out of this repository: it is
+[crabpot](https://github.com/Ink01101011/crabpot), and `tools/ts2py` is deleted (its rulebook is in
+git history: `git show 7a760ea6:tools/ts2py/RULES.md`). How the build works now:
+[porting.md](porting.md), *For a contributor: start here*.
+
 ## #313 baseline (measured at `865538b9`, 2026-11-15, macOS arm64, Node 26.13.0, CPython in `.venv`)
 
 Every number below was produced by a command run on that commit. The scripts that are not
@@ -43,6 +50,7 @@ PyPI reaches the same CLI as `python -m bantamkit.memory` (`memory/__main__.py`)
 declares no script for it. (Since J103-A1, 2026-12-11, PyPI declares the `bantamkit-memory`
 console script too, and both print that name.)
 
+<!-- served-tools: dated -->
 **MCP.** The same 16 tools on both servers: the 14 in `docs/mcp.md` plus `memory_queries`
 and `shiftwork_draft`. **`docs/mcp.md` still says "Fourteen tools"; it is stale.** (Fixed by #333, J89-D: it now lists all sixteen.) Definitions
 are shared assets (`assets/tools/*.json`, 21 files: the 16 served plus `bantamkit_read`,
@@ -695,6 +703,9 @@ hand-written). The usage ledger's far-future folded line now weighs Infinity in 
 ## 1.0.0 release note: the generated Python (#333, draft for #318)
 
 The user-facing note #333 asks the 1.0.0 release notes to carry, kept here until #318 writes them:
+
+**Status:** this draft is out of date. It names `tools/ts2py` as a compiler in this repository and
+`shift work` among the generated modules; rewrite both before it is used.
 
 > **Part of the Python package is now generated from TypeScript.** bantamkit's core logic (the
 > memory store, recall, layers, dream, the storage layer's lock, indexes, retention and tiers,

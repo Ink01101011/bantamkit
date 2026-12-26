@@ -115,7 +115,7 @@ def run_bed(bed: dict) -> list:
 
 
 def main() -> None:
-    req = json.loads(sys.stdin.read())
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     json.dump(
         {
             "beds": [run_bed(b) for b in req.get("beds", [])],

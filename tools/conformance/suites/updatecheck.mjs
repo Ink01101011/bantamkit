@@ -55,6 +55,7 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from '
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { j97Suite } from '../lib/g9_j97.mjs';
+import { eitherForm } from '../lib/recorded.mjs';
 
 export const name = 'updatecheck';
 export const summary = 'the stale-install signal: one record, five states, two registry keys';
@@ -684,8 +685,8 @@ export async function run(ctx) {
     {
       name: 'updatecheck: the update command against a literal — the reference (#171)',
       kind: 'string',
-      expected: `"${py.constants.EXECUTABLE}" -m bantamkit.mcpserver --update`,
-      actual: commands.py,
+      expected: `"${py.constants.EXECUTABLE}" -P -m bantamkit.mcpserver --update`,
+      actual: eitherForm(commands.py),
     },
     {
       name: 'updatecheck: the update command against a literal — the port (#171)',

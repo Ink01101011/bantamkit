@@ -14,14 +14,13 @@ import * as path from 'node:path';
 
 import { isOsError } from './oserror.js';
 import { assignOwn } from './pyjson.js';
-import { cmpCodepoint, pyCut, pyRepr } from './pysem.js';
+import { cmpCodepoint, pyCut, pyRepr, pyRstripChars, pyStripChars } from './pysem.js';
 import { wellFormed } from './memory/factfile.js';
 import {
   HASH_KEY,
   SKILL_FILE,
   SkillFileError,
   backupAbsent,
-  backupDir,
   backupRoot,
   canonicalHash,
   isEdited,
@@ -29,6 +28,7 @@ import {
   projectSkillsRoot,
   readState,
   replaceDirAtomic,
+  stayInProject,
   skillsRoot,
   stamp,
   undoDir,
@@ -40,10 +40,13 @@ import type { SkillsState } from './skillfile.js';
 import { render } from './skillfile.js';
 import { tokenizeV2 } from './memory/retrieval.js';
 import { TRIGGERS_ENV, TRIGGERS_KEY } from './memory/skills.js';
-import { TUNE_KINDS, TUNE_NARROW, TUNE_WIDEN, draftsLog, gate, improveBundle, logLine } from './skilldraftcore.js';
-import type { Bundle } from './skilldraftcore.js';
+import { renameSync } from './osfs.js';
+import { readRegular } from './regularfile.js';
+import { TUNE_KINDS, TUNE_NARROW, TUNE_WIDEN, draftsLog, gate, improve, improveBundle, logLine } from './skilldraftcore.js';
+import type { Bundle, ChainLink } from './skilldraftcore.js';
 import { REJECT_FACTOR, STEP_SHARE, ngrams } from './skillminecore.js';
-import { refreshCopy } from './skillpromote.js';
+import { BackOutError, backedOut, backUp, dropBackup, dropEmptyBackups, noted, sweepLeft, whyOf } from './skillleft.js';
+import { dropDangling, refreshCopy } from './skillpromote.js';
 import { LogSegment } from './storage/logsegment.js';
 import { parseNow } from './storage/retention.js';
 
@@ -112,7 +115,7 @@ const clean = (s: string): string => (typeof s === 'string' ? wellFormed(s) : (s
 // J94-8P: `cut` (`[...s].slice(0, n).join('')`) is `pysem.ts`'s `pyCut`, called by that name; every
 // text cut here is `clean`ed first.
 export const isObj = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v);
-/** J94-8: record keys read through a binding: ts2py takes `r['at']` / `r['names']` for the JS
+/** J94-8: record keys read through a binding: crabpot takes `r['at']` / `r['names']` for the JS
  * method of that name (J86-R, J94-5's `labelOf`); the same own-property read. */
 export const AT = 'at';
 export const NAMES = 'names';
@@ -120,7 +123,7 @@ export const NAMES = 'names';
 export function within(at: number, mark: number | null, start: number | null): boolean {
   return mark !== null ? at > mark : at >= start!;
 }
-/** J94-8: a new install's `versions`, its `'1'` key written as a property (ts2py compiles no
+/** J94-8: a new install's `versions`, its `'1'` key written as a property (crabpot compiles no
  * integer-like key in a literal). */
 function firstVersions(): Rec {
   const out: Rec = {};
@@ -266,9 +269,10 @@ let counter = 0;
 
 /** Out of the way in one rename (a name the `[skill]` layer passes over), then deleted. */
 export function removeDir(target: string): void {
+  stayInProject(target);
   counter += 1;
   const aside = `${target}.old-${process.pid}-${counter}`;
-  fs.renameSync(target, aside);
+  renameSync(target, aside);
   rmTree(aside);
 }
 
@@ -280,14 +284,17 @@ function rmTree(p: string): void {
   }
 }
 
-/** The backup an install took, and its name's directory when that leaves it empty. */
-function dropBackup(backup: string): void {
-  rmTree(backup);
-  try {
-    fs.rmdirSync(path.dirname(backup));
-  } catch {
-    /* not empty, or gone */
-  }
+/** The directory of skill `name` backed up and removed, or left as it was. */
+export function takeAway(home: string, name: string, target: string, now: string): void {
+  noted(home, name, target, () => {
+    const backup = backUp(home, target, now);
+    try {
+      removeDir(target);
+    } catch (e) {
+      dropBackup(backup);
+      throw e;
+    }
+  });
 }
 
 const lexists = (p: string): boolean => {
@@ -306,6 +313,28 @@ const isFile = (p: string): boolean => {
     return false;
   }
 };
+
+/** A new skill's directory, its "absent" backup and its place in the state: all of them, or none. */
+function putIn(home: string, name: string, target: string, files: Record<string, Uint8Array>, now: string, list: (state: SkillsState) => void): void {
+  let backup: string | null = null;
+  let made = false;
+  try {
+    backup = backupAbsent(backupRoot(home), name, now);
+    writeDirAtomic(target, files);
+    made = true;
+    updateState(home, list);
+  } catch (e) {
+    let left: string | null = null;
+    try {
+      if (made) removeDir(target);
+    } catch (e2) {
+      left = `${target} could not be removed again: ${whyOf(e2)}`;
+    }
+    if (backup === null) dropEmptyBackups(home, name);
+    else dropBackup(backup);
+    throw backedOut(e, left);
+  }
+}
 
 export function install(
   cluster: Rec,
@@ -354,27 +383,15 @@ export function install(
     versions: firstVersions(),
   };
   if (auto) entry['probation_until'] = iso(nowMs + PROBATION_DAYS * DAY_MS);
-  const backup = backupAbsent(backupRoot(home), name, now);
-  try {
-    writeDirAtomic(target, files);
-  } catch (e) {
-    dropBackup(backup);
-    throw e;
-  }
-  try {
-    updateState(home, (state) => {
-      if (Object.hasOwn(state.skills, name)) throw new InstallError(`a skill named ${pyRepr(name)} is already installed`);
-      state.skills[name] = entry;
-      if (auto) {
-        const dates = (Array.isArray(state['auto_dates']) ? state['auto_dates'] : []).filter((d) => typeof d === 'string');
-        state['auto_dates'] = [...dates, iso(nowMs).slice(0, 10)].slice(-AUTO_DATES_KEEP);
-      }
-    });
-  } catch (e) {
-    removeDir(target);
-    dropBackup(backup);
-    throw e;
-  }
+  sweepLeft(home, name);
+  noted(home, name, target, () => putIn(home, name, target, files, now, (state) => {
+    if (Object.hasOwn(state.skills, name)) throw new InstallError(`a skill named ${pyRepr(name)} is already installed`);
+    state.skills[name] = entry;
+    if (auto) {
+      const dates = (Array.isArray(state['auto_dates']) ? state['auto_dates'] : []).filter((d) => typeof d === 'string');
+      state['auto_dates'] = [...dates, iso(nowMs).slice(0, 10)].slice(-AUTO_DATES_KEEP);
+    }
+  }));
   cluster['status'] = 'installed';
   return { name, level, path: target, event: `installed skill ${name}`, entry };
 }
@@ -405,6 +422,9 @@ function autoReady(rec: unknown): rec is Rec {
     draftText(rec) !== null
   );
 }
+
+/** The cluster is of job units: their titles and briefs are text of a repository, so a person says yes. */
+const fromJobs = (rec: Rec | null): boolean => rec !== null && rec['source'] === 'shiftwork';
 
 export function firstTs(rec: Rec): string {
   const ts = (Array.isArray(rec['evidence']) ? rec['evidence'] : [])
@@ -460,11 +480,13 @@ export function autoStep(proposals: Rec, state: Rec, home: string, now: string):
 
 // ------------------------------------------------------------------------------ probation
 
+/** Each removal is written to the state before the next one starts: when a later one fails, or the
+ * process is killed there, the skills already removed are not still listed as installed. */
 export function probationStep(state: Rec, uses: Record<string, unknown>, home: string, now: string): string[] {
   const nowMs = msOf(now);
   const skills = isObj(state['skills']) ? state['skills'] : {};
   const used: string[] = [];
-  const removed: string[] = [];
+  let written: SkillsState | null = null; // the state as the last write left it
   const proposed: string[] = [];
   const gone: string[] = [];
   const events: string[] = [];
@@ -503,32 +525,31 @@ export function probationStep(state: Rec, uses: Record<string, unknown>, home: s
       events.push(`proposed removing edited skill ${name}`);
       continue;
     }
-    backupDir(backupRoot(home), target, now);
-    removeDir(target);
-    removed.push(name);
+    takeAway(home, name, target, now);
+    written = updateState(home, (fresh) => {
+      const live = fresh.skills as Record<string, unknown>;
+      if (!Object.hasOwn(live, name)) return;
+      const entry = live[name];
+      delete live[name];
+      if (!isObj(fresh['removed'])) fresh['removed'] = {};
+      (fresh['removed'] as Rec)[name] = entry;
+    });
     events.push(`removed unused skill ${name}`);
   }
-  if (used.length + removed.length + proposed.length + gone.length === 0) return events;
-  const written = updateState(home, (fresh) => {
-    const live = fresh.skills as Record<string, unknown>;
-    for (const name of used) if (isObj(live[name])) delete (live[name] as Rec)['probation_until'];
-    for (const name of proposed) {
-      if (isObj(live[name])) {
-        delete (live[name] as Rec)['probation_until'];
-        (live[name] as Rec)['proposal'] = { at: now, kind: 'remove', status: 'pending' };
+  if (used.length + proposed.length + gone.length > 0) {
+    written = updateState(home, (fresh) => {
+      const live = fresh.skills as Record<string, unknown>;
+      for (const name of used) if (isObj(live[name])) delete (live[name] as Rec)['probation_until'];
+      for (const name of proposed) {
+        if (isObj(live[name])) {
+          delete (live[name] as Rec)['probation_until'];
+          (live[name] as Rec)['proposal'] = { at: now, kind: 'remove', status: 'pending' };
+        }
       }
-    }
-    for (const name of removed) {
-      if (Object.hasOwn(live, name)) {
-        const entry = live[name];
-        delete live[name];
-        if (!isObj(fresh['removed'])) fresh['removed'] = {};
-        (fresh['removed'] as Rec)[name] = entry;
-      }
-    }
-    for (const name of gone) delete live[name];
-  });
-  replaceState(state, written);
+      for (const name of gone) delete live[name];
+    });
+  }
+  if (written !== null) replaceState(state, written);
   return events;
 }
 
@@ -542,7 +563,9 @@ export function undo(name: string, home: string): string {
   const src = isObj(live) ? live : isObj(gone) ? gone : null;
   if (src === null || typeof src['path'] !== 'string') throw new InstallError(`no skill named ${pyRepr(name)} is installed`);
   const target = src['path'];
-  const said = undoDir(backupRoot(home), name, target);
+  const said = noted(home, name, target, () => undoDir(backupRoot(home), name, target));
+  dropEmptyBackups(home, name);
+  dropDangling(target);
   let restored: string | null = null;
   let restoredVersion: number | null = null;
   if (isFile(path.join(target, SKILL_FILE))) {
@@ -613,7 +636,7 @@ export const VERSION_KINDS: readonly string[] = ['auto', 'approved'];
 const COUNTERS = ['false_fires', 'injects', 'successes', 'uses'] as const;
 /**
  * J94-8: `/^s([\s\S]{1,8})#([0-9]{1,15})$/u.exec(id)` as `[whole, session, n]` or null, without
- * the `u` flag and `[\s\S]` ts2py refuses. The digit run holds no `#`, so the `#` before it is
+ * the `u` flag and `[\s\S]` crabpot refuses. The digit run holds no `#`, so the `#` before it is
  * the last one in `id`; what lies between the leading `s` and it is the group of one to eight
  * code points (a lone surrogate one, as under the `u` flag).
  */
@@ -650,7 +673,7 @@ export function liveText(entry: Rec): [string, Buffer] | null {
   if (typeof entry['path'] !== 'string') return null;
   const target = entry['path'];
   try {
-    return [target, fs.readFileSync(path.join(target, SKILL_FILE))];
+    return [target, readRegular(path.join(target, SKILL_FILE))];
   } catch {
     return null;
   }
@@ -823,6 +846,24 @@ function carried(oldText: string, docMetadata: Record<string, unknown>): Record<
   return out;
 }
 
+/** A skill's directory replaced, with a backup, and its state changed: both, or neither. */
+function putOver(home: string, name: string, target: string, files: Record<string, Uint8Array>, now: string, change: (state: SkillsState) => void): void {
+  let backup: string | null = null;
+  try {
+    backup = replaceDirAtomic(target, files, backupRoot(home), now);
+    updateState(home, change);
+  } catch (e) {
+    let left: string | null = null;
+    try {
+      if (backup !== null) undoDir(backupRoot(home), name, target);
+    } catch (e2) {
+      left = `${name} could not be put back at ${target} from its backup ${String(backup)}: ${whyOf(e2)}`;
+    }
+    dropEmptyBackups(home, name);
+    throw backedOut(e, left);
+  }
+}
+
 /** The reference's `new_version`: the live skill replaced by `text` as its next version. */
 export function newVersion(name: string, text: string, home: string, now: string, kind: string, base: string | null = null): string {
   if (!VERSION_KINDS.includes(kind)) throw new InstallError('kind must be auto or approved');
@@ -873,23 +914,18 @@ export function newVersion(name: string, text: string, home: string, now: string
   }
   files[hist] = raw;
   files[SKILL_FILE] = Buffer.from(newText, 'utf8');
-  replaceDirAtomic(target, files, backupRoot(home), now);
-  try {
-    updateState(home, (fresh) => {
-      const live2 = fresh.skills as Record<string, unknown>;
-      const e = Object.hasOwn(live2, name) ? live2[name] : undefined;
-      if (!isObj(e)) throw new InstallError(`no skill named ${pyRepr(name)} is installed`);
-      if (!isObj(e['versions'])) e['versions'] = {};
-      (e['versions'] as Rec)[String(m)] = { at: now, false_fires: 0, from: n, injects: 0, kind, successes: 0, uses: 0 };
-      e['version'] = m;
-      e['sha256'] = canonicalHash(newText);
-      e['counted_to'] = now;
-      if (wasEdited) e['edited'] = true;
-    });
-  } catch (e) {
-    undoDir(backupRoot(home), name, target);
-    throw e;
-  }
+  sweepLeft(home, name);
+  noted(home, name, target, () => putOver(home, name, target, files, now, (fresh) => {
+    const live2 = fresh.skills as Record<string, unknown>;
+    const e = Object.hasOwn(live2, name) ? live2[name] : undefined;
+    if (!isObj(e)) throw new InstallError(`no skill named ${pyRepr(name)} is installed`);
+    if (!isObj(e['versions'])) e['versions'] = {};
+    (e['versions'] as Rec)[String(m)] = { at: now, false_fires: 0, from: n, injects: 0, kind, successes: 0, uses: 0 };
+    e['version'] = m;
+    e['sha256'] = canonicalHash(newText);
+    e['counted_to'] = now;
+    if (wasEdited) e['edited'] = true;
+  }));
   return refreshed(`updated skill ${name} to v${m}`, name, home);
 }
 
@@ -917,7 +953,7 @@ export function triggersStep(state: Rec, doc: Rec, home: string, now: string): s
   const clusters = Array.isArray(doc['clusters']) ? doc['clusters'] : [];
   const byId = new Map<string, string[]>();
   for (const r of clusters) {
-    if (isObj(r) && typeof r['id'] === 'string') byId.set(r['id'], triggersOf(r));
+    if (isObj(r) && typeof r['id'] === 'string' && !fromJobs(r)) byId.set(r['id'], triggersOf(r));
   }
   const skills = isObj(state['skills']) ? state['skills'] : {};
   const events: string[] = [];
@@ -995,13 +1031,15 @@ export function judgeStep(state: Rec, home: string, now: string): string[] {
     const [target, raw] = live;
     let restored: string;
     try {
-      const old = UTF8.decode(fs.readFileSync(path.join(target, HISTORY_DIR, `v${f}.md`)));
+      const old = UTF8.decode(readRegular(path.join(target, HISTORY_DIR, `v${f}.md`)));
       restored = stamp(old, {});
       const files = dirFiles(target);
       files[`${HISTORY_DIR}/v${n}.md`] = raw;
       files[SKILL_FILE] = Buffer.from(restored, 'utf8');
       replaceDirAtomic(target, files, backupRoot(home), now);
     } catch (err) {
+      // no longer in its place: said, since nothing else would say where it is
+      if (err instanceof BackOutError) events.push(`could not roll back ${name}: ${err.message}`);
       if (err instanceof SkillFileError || err instanceof TypeError || isOsError(err)) continue;
       throw err;
     }
@@ -1050,20 +1088,18 @@ export const PITFALLS = '## Pitfalls';
 export const STEPS = '## Steps';
 const HEADING = /^#{1,2}(?:[ \t]|$)/;
 const NUMBERED = /^[ \t]{0,3}[0-9]{1,9}[.)](?:[ \t]|$)/;
-const EDGE = /^[ \t]+|[ \t]+$/g;
-const TRAIL_SPACE_TAB = /[ \t]+$/;
-const stripSpaceTab = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
+const BLANK = ' \t';
 
 /** `- [<id>] <note>`: the correcting prompt's first line (or the failure's), cut. */
 export function pitfallLine(evidenceId: string, failure: string): string {
   const note0 = failure.startsWith(CORRECTED) ? failure.slice(CORRECTED.length) : failure;
-  const note = clean(note0).split('\n')[0]!.replace(EDGE, '');
+  const note = pyStripChars(clean(note0).split('\n')[0]!, BLANK);
   return `- [${clean(evidenceId)}] ${pyCut(note, PITFALL_CHARS)}`;
 }
 
-/** J94-8: `ls.findIndex((line) => line.replace(/[ \t]+$/, '') === heading)` as a loop. */
+/** The first line that is `heading`, blanks at its end apart. */
 function lineIndex(ls: readonly string[], heading: string): number {
-  for (let k = 0; k < ls.length; k++) if (ls[k]!.replace(/[ \t]+$/, '') === heading) return k;
+  for (let k = 0; k < ls.length; k++) if (pyRstripChars(ls[k]!, BLANK) === heading) return k;
   return -1;
 }
 
@@ -1079,12 +1115,12 @@ export function appendToSection(body: string, heading: string, lines: readonly s
   let k = 0;
   for (const line of body.split('\n')) {
     if (idx < 0) {
-      if (line.replace(TRAIL_SPACE_TAB, '') === heading) idx = k;
+      if (pyRstripChars(line, BLANK) === heading) idx = k;
     } else if (line.startsWith('#') && HEADING.test(line)) {
       // (`HEADING` matches only a line starting `#`: the test is skipped for every other.)
       break;
     } else {
-      const t = line.replace(EDGE, '');
+      const t = pyStripChars(line, BLANK);
       if (t) {
         content.push(k);
         only = t;
@@ -1092,7 +1128,7 @@ export function appendToSection(body: string, heading: string, lines: readonly s
     }
     k += 1;
   }
-  if (idx < 0) return (body ? body.replace(/\n+$/, '') + '\n\n' : '') + heading + '\n\n' + lines.join('\n');
+  if (idx < 0) return (body ? pyRstripChars(body, '\n') + '\n\n' : '') + heading + '\n\n' + lines.join('\n');
   const ls = body.split('\n');
   if (content.length === 1 && only === 'None.') {
     const repl = [...lines];
@@ -1101,7 +1137,7 @@ export function appendToSection(body: string, heading: string, lines: readonly s
   }
   const at = content.length > 0 ? content[content.length - 1]! + 1 : idx + 1;
   const ins = content.length > 0 ? [...lines] : ['', ...lines];
-  if (at < ls.length && stripSpaceTab(ls[at]!)) ins.push('');
+  if (at < ls.length && pyStripChars(ls[at]!, BLANK)) ins.push('');
   ls.splice(at, 0, ...ins);
   return ls.join('\n');
 }
@@ -1304,4 +1340,301 @@ export function splitOffers(skills: Rec, doc: unknown, marks: Map<string, Mark>,
     out.set(name, [[halves[0]![0], halves[1]![0]], total]);
   }
   return out;
+}
+
+// ------------------------------------------------------------- improveStep (Task 10b)
+// J103-H1 (owner ruling R1, 2026-12-11: the async walks generated by async erasure): moved here
+// from `skillinstall.ts` statement for statement; it awaits the tune's drafter (`improve`), so it
+// is `async` in TypeScript and a plain function in the generated Python.
+
+/** `pa['with']` read through a binding, as `AT` and `NAMES` are (J94-8). */
+const WITH = 'with';
+
+
+/** The reference's `improve_step`: the X10 signals for every live skill; the events. */
+export async function improveStep(
+  state: Rec,
+  sources: Rec,
+  doc: Rec | null,
+  home: string,
+  cwd: string | null,
+  now: string,
+  chain: readonly ChainLink[],
+): Promise<string[]> {
+  const nowMs = msOf(now);
+  const auto = autoEnabled();
+  const skills = isObj(state['skills']) ? state['skills'] : {};
+  const records = new Map<string, Rec>();
+  const clusters = isObj(doc) ? doc['clusters'] : undefined;
+  for (const r of Array.isArray(clusters) ? clusters : []) {
+    if (isObj(r) && typeof r['id'] === 'string' && !records.has(r['id'])) records.set(r['id'], r);
+  }
+  const uses: Array<[string, string, number, string | null]> = [];
+  for (const u of rows(sources, 'uses')) {
+    const at = tsOf(u['ts']);
+    if (typeof u['fact'] === 'string' && typeof u['session'] === 'string' && u['session'] && at !== null && at <= nowMs) {
+      uses.push([u['fact'], u['session'], at, agentOfUse(u)]);
+    }
+  }
+  const units = unitsOf(sources);
+  const unitAgents = new Map<string, string>([...units].map(([a, t]) => [t[3], a]));
+  const injects: Array<[Set<string>, string, number]> = [];
+  for (const i of rows(sources, 'injects')) {
+    const at = tsOf(i['ts']);
+    const nm = i[NAMES];
+    if (Array.isArray(nm) && typeof i['session'] === 'string' && i['session'] && at !== null && at <= nowMs) {
+      injects.push([new Set(nm.filter((n): n is string => typeof n === 'string')), i['session'], at]);
+    }
+  }
+  const turns = sessionTurns(sources);
+  const events: string[] = [];
+  const marks = new Map<string, Mark>();
+  for (const name of Object.keys(skills).sort(cmpCodepoint)) {
+    const e = skills[name];
+    if (!isObj(e)) continue;
+    const n = int(e['version']);
+    const live = n !== null && n >= 1 ? liveText(e) : null;
+    if (live === null || n === null) continue;
+    const [target, raw] = live;
+    let text: string;
+    let sdoc;
+    try {
+      text = UTF8.decode(raw);
+      sdoc = parseSkill(text);
+    } catch (err) {
+      if (err instanceof TypeError || err instanceof SkillFileError) continue;
+      throw err;
+    }
+    const versions = isObj(e['versions']) ? e['versions'] : {};
+    const vv = Object.hasOwn(versions, String(n)) ? versions[String(n)] : undefined;
+    const v: Rec = isObj(vv) ? vv : {};
+    const mark = tsOf(e['improved_to']);
+    const start = typeof v[AT] === 'string' ? tsOf(v[AT]) : tsOf(e[AT]);
+    if (mark === null && start === null) continue;
+    const rec = typeof e['cluster'] === 'string' ? records.get(e['cluster']) ?? null : null;
+    const seen = new Set<string>();
+    for (const [f, s] of uses) if (f === name) seen.add(first8(s));
+    for (const [names, s] of injects) if (names.has(name)) seen.add(first8(s));
+    const seenAgents = new Set<string>();
+    for (const [f, , , a] of uses) if (f === name && a !== null) seenAgents.add(a);
+    const missed: Rec[] = [];
+    const evs = rec !== null && Array.isArray(rec['evidence']) ? rec['evidence'] : [];
+    for (const ev of evs) {
+      if (!isObj(ev) || typeof ev['id'] !== 'string') continue;
+      const at = tsOf(ev['ts']);
+      if (at === null || at > nowMs || !within(at, mark, start)) continue;
+      // #266: a unit that named its subagent was missed when no use came from it
+      const agent = unitAgents.get(ev['id']);
+      if (agent !== undefined) {
+        if (!seenAgents.has(agent)) missed.push(ev);
+        continue;
+      }
+      const m = turnId(ev['id']);
+      if (m === null || seen.has(m[1]!)) continue;
+      missed.push(ev);
+    }
+    const misses = tally(v, 'misses') + missed.length;
+    const tried = new Set(strs(v['tried']));
+    const inj = tally(v, 'injects');
+    const ff = tally(v, 'false_fires');
+    let tunes: string[] = [];
+    if (inj >= TUNE_MIN_INJECTS && ff * FALSE_FIRE_TUNE[1] > inj * FALSE_FIRE_TUNE[0]) tunes.push(TUNE_NARROW);
+    if (misses >= MISS_TUNE) tunes.push(TUNE_WIDEN);
+    tunes = tunes.filter((t) => !tried.has(t));
+    const pits: Array<[string, string]> = [];
+    let stepsFrom: [number, string, string] | null = null;
+    const recurring = new Set(rec !== null ? strs(rec['steps']) : []);
+    const done = new Set<string>();
+    const mine = uses
+      .filter((u) => u[0] === name && within(u[2], mark, start))
+      .sort((x, y) => x[2] - y[2] || cmpCodepoint(x[1], y[1]));
+    for (const [, s, at, a] of mine) {
+      let turn: STurn | null = a !== null ? units.get(a) ?? null : null; // #266: the unit, when it is one
+      if (turn === null) for (const t of turns.get(first8(s)) ?? []) if (t[0] <= at) turn = t;
+      if (turn === null || done.has(turn[3])) continue;
+      done.add(turn[3]);
+      const tid = turn[3];
+      if (turn[2] === false && typeof turn[4] === 'string' && turn[4]) {
+        if (!text.includes(`[${tid}]`)) {
+          pits.push([tid, turn[4]]);
+          if (stepsFrom === null) {
+            const line = pitfallLine(tid, turn[4]);
+            const note = line.slice(line.indexOf('] ') + 2);
+            stepsFrom = [turn[0], tid, `Before you finish, check for what [${tid}] was corrected for: ${note}`];
+          }
+        }
+      } else if (turn[2] === true && recurring.size > 0) {
+        const grams = ngrams(turn[5]);
+        const [num, den] = STEP_SHARE;
+        let shared = 0;
+        for (const g of grams) if (recurring.has(g)) shared += 1;
+        if (grams.size > 0 && shared * den < grams.size * num && stepsFrom === null) {
+          stepsFrom = [turn[0], tid, `It also worked as ${turn[5].join(' > ')} [${tid}].`];
+        }
+      }
+    }
+    const kw = csv(sdoc.metadata['bantamkit-keywords']);
+    const newKw = [...kw];
+    if (tunes.includes(TUNE_WIDEN) && rec !== null) {
+      const words = new Set<string>();
+      for (const ev of missed) if (typeof ev['prompt'] === 'string') for (const t of tokenizeV2(ev['prompt'])) words.add(t);
+      for (const k of strs(rec['keywords'])) {
+        if (newKw.length >= KEYWORDS_MAX) break;
+        if (words.has(k) && !newKw.includes(k) && !k.includes(',')) newKw.push(k);
+      }
+    }
+    const ids = csv(sdoc.metadata['bantamkit-evidence']);
+    const newIds = [...ids, ...pits.map(([i]) => i).filter((i) => !ids.includes(i))];
+    const b = improveBundle(rec, typeof e['cluster'] === 'string' ? e['cluster'] : '', newIds);
+    // automatic only on what the user's own sessions say; a unit's id is no turn's
+    const alone = auto && !fromJobs(rec) && pits.every(([i]) => turnId(i) !== null);
+    const changed = newKw.length !== kw.length || newKw.some((k, i) => k !== kw[i]) || pits.length > 0;
+    let det = text;
+    if (changed) {
+      const body = pits.length > 0 ? appendToSection(sdoc.body, PITFALLS, pits.map(([i, f]) => pitfallLine(i, f))) : null;
+      det = withMeta(text, body, { 'bantamkit-evidence': newIds.join(','), 'bantamkit-keywords': newKw.join(',') });
+    }
+    let final: string | null = changed ? det : null;
+    let wait: string[] = [];
+    if (tunes.length > 0) {
+      const counts = { false_fires: ff, injects: inj, misses };
+      const out = chain.length > 0 ? await improve(tunes, det, b, counts, chain, home, cwd, now, target) : null;
+      if (out === null || out.drafter === null) wait = TUNE_KINDS.filter((k) => tunes.includes(k));
+      else if (out.ok && out.text !== null) final = out.text;
+    }
+    if (final !== null) {
+      const drafted = final !== det;
+      let folded = false;
+      let gb = b;
+      const unfolded: [string, string] = [final, det];
+      if (!alone && stepsFrom !== null) {
+        // automatic edits off: this change becomes the skill's ONE proposal, so the steps
+        // line rides in it rather than being dropped for want of a free slot
+        try {
+          const finalS = withStep(final, stepsFrom[1], stepsFrom[2]);
+          const detS = drafted ? withStep(det, stepsFrom[1], stepsFrom[2]) : finalS;
+          [final, det, folded] = [finalS, detS, true];
+          // the step cites its turn, which joins the evidence it is gated against
+          gb = improveBundle(rec, b.cluster, [...newIds, stepsFrom[1]]);
+        } catch (err) {
+          if (!(err instanceof SkillFileError)) throw err;
+        }
+      }
+      let [event] = applyText(name, final, home, cwd, now, gb, alone);
+      if (event === null && drafted && changed) [event] = applyText(name, det, home, cwd, now, gb, alone);
+      if (event === null && folded) {
+        // the step failed the gate with the change: the change goes on alone, the step is
+        // gated again as its own proposal below
+        folded = false;
+        [event] = applyText(name, unfolded[0], home, cwd, now, b, alone);
+        if (event === null && drafted && changed) [event] = applyText(name, unfolded[1], home, cwd, now, b, alone);
+      }
+      if (event !== null) {
+        events.push(event);
+        if (folded) stepsFrom = null;
+      }
+    }
+    let tune: Rec | null = null;
+    if (wait.length > 0) {
+      const old: Rec = isObj(e['tune']) ? e['tune'] : {};
+      const oldKinds = TUNE_KINDS.filter((k) => strs(old['kinds']).includes(k));
+      const kinds = TUNE_KINDS.filter((k) => wait.includes(k) || oldKinds.includes(k));
+      if (kinds.length !== oldKinds.length) events.push(`waiting on a drafter to tune ${name}`);
+      tune = { at: typeof old[AT] === 'string' ? old[AT] : now, kinds };
+    }
+    let prop: Rec | null = null;
+    if (stepsFrom !== null) {
+      const fs2 = readState(home).skills;
+      const fresh = Object.hasOwn(fs2, name) ? fs2[name] : undefined;
+      const nowLive = isObj(fresh) ? liveText(fresh) : null;
+      if (nowLive !== null && isObj(fresh) && slotFree(fresh)) {
+        let cur = '';
+        let ptext: string | null = null;
+        try {
+          cur = UTF8.decode(nowLive[1]);
+          ptext = withStep(cur, stepsFrom[1], stepsFrom[2]);
+        } catch (err) {
+          if (!(err instanceof TypeError || err instanceof SkillFileError)) throw err;
+        }
+        if (ptext !== null && stepsGate(ptext, nowLive[0], rec, b, home, cwd, now)) {
+          prop = proposalOf('steps', nowLive[1], cur, ptext, now);
+          events.push(`proposed a change to ${name}`);
+        }
+      }
+    }
+    marks.set(name, [n, misses, [...new Set([...tried, ...tunes])].sort(cmpCodepoint), tune, prop]);
+  }
+
+  // two skills that fire together: a proposed merge, on the first name
+  const fired = new Map<string, Set<string>>();
+  for (const [names, s] of injects) {
+    for (const nm of names) {
+      if (!Object.hasOwn(skills, nm)) continue;
+      const set = fired.get(nm) ?? new Set<string>();
+      set.add(s);
+      fired.set(nm, set);
+    }
+  }
+  const merges = new Map<string, string>();
+  const [num, den] = TOGETHER_SHARE;
+  const names = [...fired.keys()].sort(cmpCodepoint);
+  for (const a of names) {
+    for (const b2 of names) {
+      if (cmpCodepoint(b2, a) <= 0 || merges.has(a)) continue;
+      const sa = fired.get(a)!;
+      const sb = fired.get(b2)!;
+      let co = 0;
+      for (const s of sa) if (sb.has(s)) co += 1;
+      if (co < TOGETHER_SESSIONS || co * den < sa.size * num || co * den < sb.size * num) continue;
+      const ea = skills[a];
+      if (!isObj(ea) || !slotFree(ea) || (marks.has(a) && marks.get(a)![4] !== null)) continue;
+      const pa = ea['proposal'];
+      if (isObj(pa) && pa['kind'] === 'merge' && pa[WITH] === b2) continue;
+      merges.set(a, b2);
+    }
+  }
+  const splits = splitOffers(skills, doc, marks, merges);
+  if (marks.size === 0 && merges.size === 0 && splits.size === 0) return events;
+  // a merge or split is reported only once it is stored: the slot may have been taken in
+  // this run (an `improve` proposal from `applyText`) after the snapshot it was offered on
+  const stored = new Set<string>();
+  const written = updateState(home, (fresh) => {
+    const live = fresh.skills as Record<string, unknown>;
+    for (const [name, mark] of marks) {
+      const [n, misses, tried, tune, prop] = mark;
+      const e = Object.hasOwn(live, name) ? live[name] : undefined;
+      if (!isObj(e)) continue;
+      e['improved_to'] = now;
+      if (!isObj(e['versions'])) e['versions'] = {};
+      const vs = e['versions'] as Rec;
+      let v = Object.hasOwn(vs, String(n)) ? vs[String(n)] : undefined;
+      if (!isObj(v)) {
+        v = {};
+        vs[String(n)] = v;
+      }
+      if (misses) (v as Rec)['misses'] = misses;
+      if (tried.length > 0) (v as Rec)['tried'] = tried;
+      if (tune !== null) e['tune'] = tune;
+      if (prop !== null && slotFree(e)) e['proposal'] = prop;
+    }
+    for (const [a, b2] of merges) {
+      const e = Object.hasOwn(live, a) ? live[a] : undefined;
+      if (isObj(e) && slotFree(e)) {
+        e['proposal'] = { at: now, kind: 'merge', status: 'pending', with: b2 };
+        stored.add(`merge\0${a}`);
+      }
+    }
+    for (const [name, split] of splits) {
+      const [into, total] = split;
+      const e = Object.hasOwn(live, name) ? live[name] : undefined;
+      if (isObj(e) && slotFree(e)) {
+        e['proposal'] = { at: now, into, kind: 'split', status: 'pending', successes: total };
+        stored.add(`split\0${name}`);
+      }
+    }
+  });
+  for (const [a, b2] of merges) if (stored.has(`merge\0${a}`)) events.push(`proposed merging ${a} with ${b2}`);
+  for (const name of [...splits.keys()].sort(cmpCodepoint)) if (stored.has(`split\0${name}`)) events.push(`proposed splitting ${name}`);
+  replaceState(state, written);
+  return events;
 }

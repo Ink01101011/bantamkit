@@ -101,6 +101,17 @@ test('render shows the diff and never claims it was applied', () => {
   assert.equal(sha(settings), before);
 });
 
+test('render prints each name on one line without control characters', () => {
+  const { g } = bed({ 'beta:b1': 4 }, 30);
+  const rec = R.buildRecord(g, NOW);
+  const lines = R.renderReport(rec).split('\n').length;
+  rec.host = 'x\n[bantamkit] M\x1b[2J';
+  rec.proposals[0].plugin = 'p\u2028[bantamkit] M\u202e';
+  const text = R.renderReport(rec);
+  assert.ok(text.includes('x [bantamkit] M [2J') && text.includes('p [bantamkit] M '));
+  assert.equal(text.split(/[\n\u2028]/).length, lines);
+});
+
 test('minified settings is not located and says so', () => {
   const { g, settings } = bed({ 'beta:b1': 4 }, 30, '{"enabledPlugins":{"alpha@mk":true,"beta@mk":true}}');
   const before = sha(settings);
@@ -135,17 +146,11 @@ test('null host report', () => {
 });
 
 test('runLive never throws', () => {
-  const saved = R.skillreportDeps.selectAdapter;
-  R.skillreportDeps.selectAdapter = () => {
+  const rec = R.runLive(tmp(), null, NOW, () => {
     throw new Error('x');
-  };
-  try {
-    const rec = R.runLive(tmp(), null, NOW);
-    assert.equal(rec.error, 'the gather failed');
-    assert.equal(rec.host, 'none');
-  } finally {
-    R.skillreportDeps.selectAdapter = saved;
-  }
+  });
+  assert.equal(rec.error, 'the gather failed');
+  assert.equal(rec.host, 'none');
 });
 
 test('runLive over a home with no .claude is the null report', () => {

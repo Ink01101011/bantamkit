@@ -4,11 +4,8 @@
  *
  * The Python module is the reference and this file COPIES it — its rows, its omission
  * records and its sentences, byte for byte, for the kinds it reads: `text`, `xlsx`,
- * `docx`, `html` and `mhtml`. Every constant, token and sentence below is the Python
- * one; where the reference reads something this half does not (`pdf` through
- * `pdfread`, `doc`/`rtf` through `/usr/bin/textutil`), `sniff` still IDENTIFIES the
- * container so the refusal names it, and `extract` refuses with a sentence that is a
- * DELIBERATE divergence recorded in `docs/porting.md`.
+ * `docx`, `pdf`, `html` and `mhtml`, and `doc`/`rtf` through `/usr/bin/textutil` (compiled to
+ * Python too). Every constant, token and sentence below is the Python one.
  *
  * No third-party dependency. The reference leans on four standard-library modules that
  * Node does not ship, and each is replaced by the smallest hand-written reader that
@@ -34,42 +31,40 @@
  * (`utf8Scan`).
  */
 
+import * as fs from 'node:fs';
+
 import { DocumentReadError } from './docerror.js';
+import { MAX_RELATION_STEPS, MIME_LIMITS, XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XmlBudget } from './doclimits.js';
+import type { PdfOmission } from './docpdf.js';
+import { readPdfFile } from './docpdfseams.js';
 import {
   BadZipFile,
-  binaryControl,
   XmlElement,
   XmlEncodingError,
   XmlParseError,
   ZipReader,
   bytesRepr,
-  decodeLeaf,
+  decodeCharset,
   decodeUtf8,
   errorMessage,
   fileSize,
-  hasBinaryControl,
-  htmlHead,
-  htmlRows,
+  type HtmlTags,
   isDamagedMember,
   isMimeHeaderUnparsable,
   isOsError,
   isUnreadableOptional,
   type MimeLeaf,
   mimeLeaves,
-  missingMember,
   normJoin,
+  parsedRows,
   parseXml,
   posixDirname,
   pyInt,
   pySplitlines,
   readPrefix,
-  readPythonOnly,
-  refusalFrom,
-  paragraphRows,
+  readByModule,
+  runTextutil,
   relsMemberOf,
-  sharedStringTexts,
-  sheetTally,
-  textRows,
   statPath,
   utf8Cut,
   utf8Length,
@@ -79,6 +74,7 @@ import {
 } from './docseams.js';
 import { pyJoin, pyName, pySuffix } from './memory/pyfs.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
+import { isAlnum } from './unicodetables.js';
 
 export const NS_S = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}';
 export const NS_W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}';
@@ -89,6 +85,9 @@ export const NS_R = '{http://schemas.openxmlformats.org/officeDocument/2006/rela
 export const SUPPORTED = ['text', 'xlsx', 'docx', 'pdf', 'html', 'mhtml'] as const;
 export const TEXTUTIL_SUPPORTED = ['doc', 'rtf'] as const;
 export const TEXTUTIL = '/usr/bin/textutil';
+export const TEXTUTIL_TIMEOUT = 60;
+// `fs.constants.X_OK`, spelled out: crabpot reads no `fs.constants` (`touch/repo.ts`).
+const X_OK = 1;
 export const DEFAULT_ROW_LIMIT = 50;
 export const PAGE_MAX_ROWS = 200;
 export const PAGE_MAX_BYTES = 3072;
@@ -97,8 +96,19 @@ export const TEXT_MAX_BYTES = 16 * 1024 * 1024;
 export const OMIT_MEDIA = 'media';
 export const OMIT_BLANK_ROWS = 'blank-rows';
 export const OMIT_NUMBER_FORMAT = 'number-format';
+// A page that produced no row at all: a scan or graphics-only page that ran no text-showing
+// operator; a page whose every character came from a font with no character map; a page whose
+// every character mapped and is WHITESPACE; or one whose operators placed no character either
+// way. It is a page nobody could read rather than a page holding nothing, and that difference
+// is the whole reason this token exists — so which of the four it is travels in `facts`.
 export const OMIT_UNREAD_PAGE = 'unread-page';
+// Characters this reader met and refused to guess at: codes shown through a font that carries
+// no `/ToUnicode` map, i.e. glyph indices. Dropped from the rows and counted here.
 export const OMIT_UNMAPPED = 'unmapped-text';
+// Bytes of a plain-text file that lie past the point where the file stops BEING text: a
+// sequence no UTF-8 continuation can complete, or a C0 code that is binary framing. `sniff`
+// votes on a 4096-byte head, so `extract` routinely meets bytes that verdict never saw, and
+// those bytes can contradict it. The prefix that IS text is content; the rest is COUNTED.
 export const OMIT_UNREAD_TAIL = 'unread-tail';
 // What a ceiling THIS READER imposes kept out of the rows. Not a property of the file, which
 // is exactly why it is declared as a count instead of applied in silence. Three ceilings carry
@@ -106,9 +116,7 @@ export const OMIT_UNREAD_TAIL = 'unread-tail';
 // plain-text file and for the markup of an `.html`/`.mhtml` (the same constant, because "how
 // much of a file this reader reads" is one number and not one per container), and rows past
 // `XLSX_MAX_TEXT_BYTES` for a workbook, where the thing that runs away is the RENDERING rather
-// than the file. The reference has a FOURTH — `textutil`'s output for a `.doc` or an `.rtf` —
-// which this side cannot have and does not owe, because it does not read those two kinds at
-// all (docs/porting.md, "pdf, doc and rtf on Node").
+// than the file. A FOURTH is `textutil`'s output for a `.doc` or an `.rtf` (`extractTextutil`).
 //
 // The principle overclaimed until review round 5 (H3), and the correction is worth stating
 // because the sentence is what stopped anyone looking: `.docx` had no ceiling of any kind, and
@@ -137,12 +145,12 @@ export const OMIT_DUPLICATE_CELL = 'duplicate-cell';
 // The refusal class lives in `docerror.ts` (J96-4) so `docseams.ts` can raise it too.
 export { DocumentReadError };
 
-// ts2py reads `x.exists`, `x.named`, `x.count` and `x.index` as the methods of those names that
+// crabpot reads `x.exists`, `x.named`, `x.count` and `x.index` as the methods of those names that
 // other compiled modules declare, unless the receiver's declared type is an interface or a type
 // literal naming the field as data (J87-12). These declare it; each is the plain field read.
 
 /** What `statPath` answers, as `sniffOpen` and `openZip` read it. */
-type StatSeen = { readonly exists: boolean; readonly isDir: boolean };
+type StatSeen = { readonly exists: boolean; readonly isDir: boolean; readonly isOther: boolean };
 
 /** `container.named`. */
 function namedOf(container: { readonly named: string }): string {
@@ -164,7 +172,6 @@ export {
   decodeCharset,
   decodeQuotedPrintable,
   decodeUu,
-  htmlRows,
   parseXml,
   pyCodecModule,
   pyNormalizeEncoding,
@@ -176,7 +183,6 @@ export {
   XmlEncodingError,
   XmlParseError,
   ZipMemberUnreadable,
-  ZipMethodUnsupported,
   ZipReader,
 } from './docseams.js';
 export type { Utf8Scan } from './docseams.js';
@@ -241,7 +247,7 @@ export interface OmissionDict {
 
 /** Something the file holds that the rows do not carry, as a COUNT and the fact behind it. */
 export class Omission {
-  // Declared fields and not parameter properties (J96-4): ts2py compiles a field the class
+  // Declared fields and not parameter properties (J96-4): crabpot compiles a field the class
   // declares. The same six own properties, in the same order, as before.
   readonly subject: string;
   readonly count: number;
@@ -365,13 +371,19 @@ export class Page {
   }
 }
 
+/** Whether `text` holds a character `clean` replaces. */
+function breaksRow(text: string): boolean {
+  return text.includes('\n') || text.includes('\t') || text.includes('\r');
+}
+
 /** One rendered row is one line: no embedded newline or tab may survive a cell value. */
 function clean(text: string): string {
-  // One pass, and none for a text with nothing to replace: the same string as three replaces.
-  return ROW_BREAKS.test(text) ? String(text).replace(ROW_BREAKS_ALL, ' ') : text;
+  let out = text;
+  if (text.includes('\n')) out = out.replaceAll('\n', ' ');
+  if (text.includes('\t')) out = out.replaceAll('\t', ' ');
+  if (text.includes('\r')) out = out.replaceAll('\r', ' ');
+  return out;
 }
-const ROW_BREAKS = /[\t\r\n]/;
-const ROW_BREAKS_ALL = /[\t\r\n]/g;
 
 // --------------------------------------------------------------- what a file IS, from bytes
 
@@ -463,13 +475,55 @@ const ZIP_MEMBERS: readonly (readonly [string, string])[] = [
 export const HEAD_BYTES = 4096;
 const MIME_HEADER = /^[A-Za-z][A-Za-z0-9-]*:[ \t]/;
 
-// The C0 codes a plain-text document legitimately carries: tab, the newline family, and ESC.
-const TEXT_CONTROLS = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1b]);
+// The C0 codes that are binary framing: every one but tab, the newline family and ESC, the ones
+// a plain-text document legitimately carries. One class, for one search.
+// eslint-disable-next-line no-control-regex
+const BINARY_CONTROL = /[\x00-\x08\x0e-\x1a\x1c-\x1f]/;
 
-// Not called by this module since J96-P: the per-code definition the seams' class
-// (`hasBinaryControl`, `binaryControl` in `docseams.ts`, J96-X) is held to.
-function isBinaryControl(code: number): boolean {
-  return code < 0x20 && !TEXT_CONTROLS.has(code);
+/**
+ * The first C0 code in `text` that is binary framing: the text before it and its code, or `null`
+ * where there is none.
+ */
+export function binaryControl(text: string): [string, number] | null {
+  const found = BINARY_CONTROL.exec(text);
+  if (found === null) return null;
+  return [text.slice(0, found.index), found[0].charCodeAt(0)];
+}
+
+// The head of an HTML document, after its `<`. Python's `\s+` is asked of `pyStrip`, and its
+// `\b` after a tag name of the next character, by Unicode 15.0.
+const HTML_TAG = /^(?:(!doctype)|html|head|body)/i;
+const HTML_WORD = /^html/i;
+const HTML_HINT = /<(?:!doctype|html|head|body)/i;
+// `[:2048]` counts code points, as the `u` flag does.
+const FIRST_2048 = /^[\s\S]{0,2048}/u;
+
+/** `_HTML_HEAD.search(stripped[:2048])`: the head of an HTML document, in its first 2048 characters. */
+export function htmlHead(stripped: string): boolean {
+  // A search before anything costlier in Python: most texts name none of the four.
+  if (!HTML_HINT.test(stripped)) return false;
+  const head = stripped.length <= 2048 ? stripped : (FIRST_2048.exec(stripped) as RegExpExecArray)[0];
+  const tails = head.split('<');
+  for (let k = 1; k < tails.length; k += 1) {
+    const tail = tails[k] as string;
+    const found = HTML_TAG.exec(tail);
+    if (found === null) continue;
+    if (found[1] === undefined) {
+      const next = tail.codePointAt(found[0].length);
+      if (next === undefined || (next !== 95 && !isAlnum(next))) return true;
+      continue;
+    }
+    const rest = tail.slice(found[0].length);
+    const after = pyStrip(`${rest}|`);
+    if (after.length <= rest.length && HTML_WORD.test(after)) return true;
+  }
+  return false;
+}
+
+/** A part's payload as text, its `charset` label deciding how (`decodeCharset`). */
+export function decodeBody(payload: Buffer | null, charset: string | null): string {
+  if (payload === null) return '';
+  return decodeCharset(payload, charset ?? 'utf-8');
 }
 
 function startsWith(head: Uint8Array, magic: Uint8Array): boolean {
@@ -501,7 +555,7 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
     if (names.includes('mimetype')) mimetype = decodeUtf8(readMember(zf, 'mimetype', path));
     listed = true;
   } catch (err) {
-    if (err instanceof ZipNameNotUtf8) throw refusalFrom(err, nameNotUtf8(path, err));
+    if (err instanceof ZipNameNotUtf8) throw nameNotUtf8(path, err);
     if (err instanceof BadZipFile || isOsError(err)) {
       return [
         new Container(
@@ -556,11 +610,10 @@ function textKind(head: Uint8Array, named: string): Container | null {
   if (htmlHead(stripped)) {
     return new Container('html', 'an HTML document', named);
   }
-  // One regex search, not a loop of `isBinaryControl` over the code points (J96-P): the class
+  // One regex search, not a loop over the code points (J96-P): the class
   // is the same 26 codes, all below U+0020, so a UTF-16 unit matches it exactly where a code
-  // point does (a surrogate is never one of them). A seam since J96-X (`hasBinaryControl`), so
-  // the Python half can read `_is_binary_control` where a caller rebound it.
-  if (!hasBinaryControl(text)) return new Container('text', 'plain text in no document container', named);
+  // point does (a surrogate is never one of them).
+  if (!BINARY_CONTROL.test(text)) return new Container('text', 'plain text in no document container', named);
   return null;
 }
 
@@ -587,6 +640,7 @@ export function sniff(path: string): Container {
  */
 function sniffOpen(path: string): [Container, ZipReader | null] {
   const st: StatSeen = statPath(path);
+  if (st.isOther) throw notAFile(path);
   if (st.isDir) throw new DocumentReadError(`${pyPathStr(path)} is a directory, not a document`);
   if (!st.exists) throw new DocumentReadError(`no such file: ${pyPathStr(path)}`);
   const named = pySuffix(path).toLowerCase().replace(/^\.+/, '');
@@ -682,21 +736,24 @@ function nameNotUtf8(path: string, err: ZipNameNotUtf8): DocumentReadError {
   );
 }
 
+/** A pipe, a socket or a device: to open one may wait for ever, and reading it may not end. */
+function notAFile(path: string): DocumentReadError {
+  return new DocumentReadError(`${pyPathStr(path)} is not a regular file, so this reader does not open it`);
+}
+
 function openZip(path: string): ZipReader {
   const st: StatSeen = statPath(path);
+  if (st.isOther) throw notAFile(path);
   if (!st.exists) throw new DocumentReadError(`no such file: ${pyPathStr(path)}`);
   try {
     return ZipReader.open(path);
   } catch (err) {
-    if (err instanceof ZipNameNotUtf8) throw refusalFrom(err, nameNotUtf8(path, err));
+    if (err instanceof ZipNameNotUtf8) throw nameNotUtf8(path, err);
     if (!(err instanceof BadZipFile)) throw err;
     const head = readPrefix(path, 8);
-    throw refusalFrom(
-      err,
-      new DocumentReadError(
-        `${pyPathName(path)} is not a zip archive, so it is not an OOXML document; ` +
-          `it starts with ${bytesRepr(head)} (${fileSize(path)} bytes on disk)`,
-      ),
+    throw new DocumentReadError(
+      `${pyPathName(path)} is not a zip archive, so it is not an OOXML document; ` +
+        `it starts with ${bytesRepr(head)} (${fileSize(path)} bytes on disk)`,
     );
   }
 }
@@ -718,39 +775,32 @@ function parsePart(data: Uint8Array, member: string, path: string): XmlElement {
     // packages, naming the label; it escaped as a bare `LookupError` / `ValueError` until J103-AY.
     if (err instanceof XmlEncodingError) {
       const label = errorMessage(err).slice('unknown encoding: '.length);
-      throw refusalFrom(
-        err,
-        new DocumentReadError(
-          `${pyPathName(path)} is a zip but its ${member} declares the encoding ${label}, which this reader does not read`,
-        ),
+      throw new DocumentReadError(
+        `${pyPathName(path)} is a zip but its ${member} declares the encoding ${label}, which this reader does not read`,
       );
     }
     if (!(err instanceof XmlParseError)) throw err;
-    throw refusalFrom(
-      err,
-      new DocumentReadError(
-        `${pyPathName(path)} is a zip but its ${member} is not well-formed XML, so this reader cannot parse it`,
-      ),
+    throw new DocumentReadError(
+      `${pyPathName(path)} is a zip but its ${member} is not well-formed XML, so this reader cannot parse it`,
     );
   }
 }
 
 function readMember(zf: ZipReader, name: string, path: string): Buffer {
-  if (!zf.has(name)) {
-    const sample = pySorted(zf.namelist()).slice(0, 8).join(', ') || '(empty archive)';
-    throw missingMember(
-      zf,
-      name,
-      new DocumentReadError(`${pyPathName(path)} is a zip but has no ${name}; it contains: ${sample}`),
-    );
-  }
   // The fifth arm, and it is not zipfile's: a member that decompresses past
   // `ZIP_MEMBER_MAX_BYTES`. The gate is the UNCOMPRESSED SIZE the central directory declares,
   // read before anything is decompressed, and it is deliberately the cheapest possible check —
   // a member that says it is 46 MB costs no inflate at all to refuse. Those are the attacker's
   // bytes, so declaring LOW is answered one layer down, in `ZipReader.read`: the clamp there
   // is what makes this gate a ceiling rather than a suggestion.
-  const declared = zf.declaredSize(name);
+  let declared = 0;
+  try {
+    declared = zf.declaredSize(name);
+  } catch (err) {
+    if (zf.has(name)) throw err;
+    const sample = pySorted(zf.namelist()).slice(0, 8).join(', ') || '(empty archive)';
+    throw new DocumentReadError(`${pyPathName(path)} is a zip but has no ${name}; it contains: ${sample}`);
+  }
   if (declared > ZIP_MEMBER_MAX_BYTES) {
     throw new DocumentReadError(
       `${pyPathName(path)} is a zip but its ${name} declares ${declared} bytes uncompressed, ` +
@@ -768,27 +818,19 @@ function readMember(zf: ZipReader, name: string, path: string): Buffer {
     // Until review round 3 the method arm printed the encrypted sentence and the damaged
     // pair crossed the wire as `isError` frames, on both sides.
     if (err instanceof ZipMemberUnreadable) {
-      if (err.method !== undefined) {
-        throw refusalFrom(
-          err,
-          new DocumentReadError(
-            `${pyPathName(path)} is a zip but its ${name} uses compression method ${err.method}, which this reader cannot decompress`,
-          ),
+      const unsupported = zf.methodOf(name, err);
+      if (unsupported !== undefined) {
+        throw new DocumentReadError(
+          `${pyPathName(path)} is a zip but its ${name} uses ${unsupported}, which this reader cannot decompress`,
         );
       }
-      throw refusalFrom(
-        err,
-        new DocumentReadError(
-          `${pyPathName(path)} is a zip but its ${name} is encrypted, so this reader cannot read it without a password`,
-        ),
+      throw new DocumentReadError(
+        `${pyPathName(path)} is a zip but its ${name} is encrypted, so this reader cannot read it without a password`,
       );
     }
     if (isDamagedMember(err)) {
-      throw refusalFrom(
-        err,
-        new DocumentReadError(
-          `${pyPathName(path)} is a zip but its ${name} is damaged (${errorMessage(err)}), so this reader cannot read it`,
-        ),
+      throw new DocumentReadError(
+        `${pyPathName(path)} is a zip but its ${name} is damaged (${errorMessage(err)}), so this reader cannot read it`,
       );
     }
     throw err;
@@ -807,16 +849,38 @@ function mediaIndex(zf: ZipReader): Map<string, number> {
   return out;
 }
 
-function relTargets(zf: ZipReader, member: string, members: Set<string>): string[] {
-  const rels = relsMemberOf(member);
-  if (!members.has(rels)) return [];
-  let tree: XmlElement;
+/** A member read tolerantly costs no more than a required one: the size it declares is asked before it is opened. */
+function oversized(zf: ZipReader, name: string): boolean {
+  return zf.declaredSize(name) > ZIP_MEMBER_MAX_BYTES;
+}
+
+/** A part a document must have, parsed within `budget`. */
+function requiredPart(zf: ZipReader, member: string, path: string, budget: XmlBudget): XmlElement {
+  const data = readMember(zf, member, path);
+  const why = budget.refuses(data);
+  if (why !== '') {
+    throw new DocumentReadError(`${pyPathName(path)} is a zip but its ${member} ${why}, so this reader cannot parse it`);
+  }
+  return parsePart(data, member, path);
+}
+
+/** A part a document can do without: null when it cannot be read, or is past `budget`. */
+function optionalPart(zf: ZipReader, member: string, budget: XmlBudget): XmlElement | null {
+  if (oversized(zf, member)) return null;
   try {
-    tree = parseXml(zf.read(rels));
+    const data = zf.read(member);
+    return budget.refuses(data) === '' ? parseXml(data) : null;
   } catch (err) {
-    if (isUnreadableOptional(err)) return [];
+    if (isUnreadableOptional(err)) return null;
     throw err;
   }
+}
+
+function relTargets(zf: ZipReader, member: string, members: Set<string>, budget: XmlBudget): string[] {
+  const rels = relsMemberOf(member);
+  if (!members.has(rels)) return [];
+  const tree = optionalPart(zf, rels, budget);
+  if (tree === null) return [];
   const out: string[] = [];
   for (const rel of tree.children) {
     const target = rel.get('Target') ?? '';
@@ -827,24 +891,50 @@ function relTargets(zf: ZipReader, member: string, members: Set<string>): string
   return out;
 }
 
-function anchoredMedia(zf: ZipReader, member: string, media: Map<string, number>): Map<string, number> {
-  const members = new Set(zf.namelist());
-  const reached = new Map<string, number>();
-  for (const first of relTargets(zf, member, members)) {
-    const direct = media.get(first);
-    if (direct !== undefined) {
-      reached.set(first, direct);
-      continue;
-    }
-    for (const second of relTargets(zf, first, members)) {
-      const size = media.get(second);
-      if (size !== undefined) reached.set(second, size);
-    }
+/** The media the parts of one package reach. A part's relations are read once, however often named. */
+class MediaAnchors {
+  private readonly members: Set<string>;
+  private readonly targets = new Map<string, Set<string>>();
+
+  constructor(
+    private readonly zf: ZipReader,
+    private readonly media: Map<string, number>,
+    private readonly budget: XmlBudget,
+  ) {
+    this.members = new Set(zf.namelist());
   }
-  return reached;
+
+  private targetsOf(member: string): Set<string> {
+    let known = this.targets.get(member);
+    if (known === undefined) {
+      known = new Set(relTargets(this.zf, member, this.members, this.budget));
+      this.targets.set(member, known);
+    }
+    return known;
+  }
+
+  /** Reached from `member` directly, or through one part it names. */
+  anchored(member: string): Map<string, number> {
+    const reached = new Map<string, number>();
+    for (const first of this.targetsOf(member)) {
+      const direct = this.media.get(first);
+      if (direct !== undefined) {
+        reached.set(first, direct);
+        continue;
+      }
+      const seconds = this.targetsOf(first);
+      this.budget.steps += 1 + seconds.size;
+      if (this.budget.steps > MAX_RELATION_STEPS) break;
+      for (const second of seconds) {
+        const size = this.media.get(second);
+        if (size !== undefined) reached.set(second, size);
+      }
+    }
+    return reached;
+  }
 }
 
-// A `Map` and not a record (J96-4): ts2py refuses an integer-like key in an object literal.
+// A `Map` and not a record (J96-4): crabpot refuses an integer-like key in an object literal.
 const BUILTIN_DATE_FORMATS: ReadonlyMap<number, string> = new Map([
   [14, 'mm-dd-yy'],
   [15, 'd-mmm-yy'],
@@ -867,26 +957,24 @@ function isLocaleDateId(id: number): boolean {
 const FORMAT_LITERAL = /\[[^\]]*\]|"[^"]*"|\\[^\n]/g;
 
 export function isDateFormat(code: string): boolean {
-  const bare = (code.replace(FORMAT_LITERAL, '').split(';')[0] as string).toLowerCase();
+  // A `[` after the last `]` opens no literal; as `(` it is not tried against the rest of the code.
+  const last = code.lastIndexOf(']') + 1;
+  const closed = code.slice(0, last) + code.slice(last).replaceAll('[', '(');
+  const bare = (closed.replace(FORMAT_LITERAL, '').split(';')[0] as string).toLowerCase();
   return [...'ymdhs'].some((ch) => bare.includes(ch));
 }
 
-function dateFormats(zf: ZipReader): string[] {
+function dateFormats(zf: ZipReader, budget: XmlBudget): string[] {
   if (!zf.has('xl/styles.xml')) return [];
-  let root: XmlElement;
-  try {
-    root = parseXml(zf.read('xl/styles.xml'));
-  } catch (err) {
-    if (isUnreadableOptional(err)) return [];
-    throw err;
-  }
-  // A `numFmtId` past 2**53 is a `bigint` (`pyInt`), a key of its own, as `int()`'s is.
+  const root = optionalPart(zf, 'xl/styles.xml', budget);
+  if (root === null) return [];
   const custom = new Map<number | bigint, string>();
   for (const node of root.iter(NS_S + 'numFmt')) {
     const id = pyInt(node.get('numFmtId') || '-1');
     if (id === null) continue;
     custom.set(id, node.get('formatCode') || '');
   }
+  const dates = new Map<number | bigint, boolean>();
   const cellXfs = root.first(NS_S + 'cellXfs');
   const out: string[] = [];
   for (const xf of cellXfs ? cellXfs.children : []) {
@@ -896,14 +984,22 @@ function dateFormats(zf: ZipReader): string[] {
       continue;
     }
     const code = custom.get(fmtId);
-    if (code !== undefined) out.push(isDateFormat(code) ? code : '');
+    if (code !== undefined) {
+      let date = dates.get(fmtId);
+      if (date === undefined) {
+        date = isDateFormat(code);
+        dates.set(fmtId, date);
+      }
+      out.push(date ? code : '');
+    }
     // A `bigint` id (past 2**53) is no built-in one.
     else if (typeof fmtId !== 'number') out.push('');
     else if (BUILTIN_DATE_FORMATS.has(fmtId)) out.push(BUILTIN_DATE_FORMATS.get(fmtId) as string);
     else if (isLocaleDateId(fmtId)) out.push(`built-in numFmtId ${fmtId} (locale-dependent date)`);
     else out.push('');
   }
-  return out;
+  // Every sheet asks whether there is one date style; with none the list says so by itself.
+  return out.some((code) => code !== '') ? out : [];
 }
 
 // `String.fromCharCode(65 + rem)` for `rem` in 0..25, spelled as the alphabet (J96-4).
@@ -987,6 +1083,8 @@ interface TextBudget {
   remaining: number;
   total: number;
   dropped: number;
+  /** Elements walked for rows that hold more than cells. */
+  walked?: number;
 }
 
 /**
@@ -1016,7 +1114,8 @@ interface TextBudget {
  * spends asking for more.
  */
 export function columnIndex(ref: string | undefined, fallback: number): [number, string] {
-  if (!ref) return [fallback, ''];
+  // A cell with no reference keeps its XML position, and one past XFD is said to be there.
+  if (!ref) return [fallback, fallback < XLSX_MAX_COLUMNS ? '' : UNPLACED_RANGE];
   const match = /^([A-Za-z]+)[0-9]+$/.exec(ref);
   if (match === null) return [fallback, UNPLACED_SHAPE];
   const letters = match[1] as string;
@@ -1034,14 +1133,307 @@ export function columnIndex(ref: string | undefined, fallback: number): [number,
 /** The letters-to-number fold, once per spelling: three letters of either case, 140,608 keys at most. */
 const COLUMN_OF = new Map<string, number>();
 
-function sharedStrings(zf: ZipReader, path: string): string[] {
+/** `seq[index]` for a Python list: a negative index counts from the end. */
+function pyIndex(list: readonly string[], index: number | bigint): string | undefined {
+  // A `bigint` (`pyInt` past 2**53) is out of every list's range, either end.
+  if (typeof index === 'bigint') return undefined;
+  const i = index < 0 ? list.length + index : index;
+  return i >= 0 && i < list.length ? list[i] : undefined;
+}
+
+const SHEET_ROW = NS_S + 'row';
+const SHEET_C = NS_S + 'c';
+const SHEET_IS = NS_S + 'is';
+const SHEET_T = NS_S + 't';
+const SHEET_V = NS_S + 'v';
+const SHEET_R = NS_S + 'r';
+
+/** The shared string at an index that is not one of `shared`'s, `0` on: Python's negative one, or the refusal. */
+function sharedText(cell: XmlElement, raw: string, index: number | bigint | null, shared: readonly string[]): string {
+  const hit = index === null ? undefined : pyIndex(shared, index);
+  if (hit === undefined) {
+    throw new DocumentReadError(
+      `cell ${cell.get('r') ?? 'None'} indexes shared string ${raw.length > 64 ? `${pyRepr(raw.slice(0, 64))}...` : pyRepr(raw)}, ` +
+        `but the table has ${shared.length} entries`,
+    );
+  }
+  return hit;
+}
+
+/** The text of a cell that is neither a number nor a shared string, by its `t`. */
+function cellText(cell: XmlElement, kind: string): string {
+  if (kind === 'inlineStr') {
+    const node = cell.first(SHEET_IS);
+    if (node === undefined) return '';
+    // One run is the usual string; from the second on they are kept and joined once.
+    let out = '';
+    let runs: string[] | null = null;
+    // `is/t`, and `is/r/t` or `is/rPh/t`: the format has nothing deeper.
+    for (const child of node.children) {
+      for (const t of child.tag === SHEET_T ? [child] : child.children) {
+        if (t.tag !== SHEET_T) continue;
+        if (runs !== null) runs.push(t.text);
+        else if (out === '') out = t.text;
+        else runs = [out, t.text];
+      }
+    }
+    return runs === null ? out : runs.join('');
+  }
+  const value = cell.first(SHEET_V);
+  const raw = value === undefined ? '' : value.text;
+  if (kind === 'b') return raw === '1' ? 'TRUE' : 'FALSE';
+  return raw;
+}
+
+/**
+ * The text of each `<si>` of a shared-string table, in order: its direct `<t>`, or the `<t>` of each
+ * `<r>` run, joined; `<rPh>` phonetics are skipped.
+ */
+export function sharedStringTexts(root: XmlElement): string[] {
+  const out: string[] = [];
+  for (const si of root.children) {
+    let text = '';
+    let runs: string[] | null = null;
+    for (const child of si.children) {
+      const tag = child.tag;
+      if (tag === SHEET_T) {
+        if (runs !== null) runs.push(child.text);
+        else if (text === '') text = child.text;
+        else runs = [text, child.text];
+      } else if (tag === SHEET_R) {
+        for (const sub of child.children) {
+          if (sub.tag !== SHEET_T) continue;
+          if (runs !== null) runs.push(sub.text);
+          else if (text === '') text = sub.text;
+          else runs = [text, sub.text];
+        }
+      }
+    }
+    out.push(runs === null ? text : runs.join(''));
+  }
+  return out;
+}
+
+/** What `sheetTally` hands `sheetRows`: the rendered rows and the counts the omissions are made of. */
+export interface SheetTally {
+  rows: string[];
+  /** Rows that rendered as an empty line. */
+  blank: number;
+  /** Per date format code, per column: the stored numbers it formats. */
+  dated: Map<string, Map<number, number>>;
+  /** Per reason `columnIndex` gave, per column: the cells it could not place. */
+  unplaced: Map<string, Map<number, number>>;
+  /** Per column: the cells a later cell in the same row replaced. */
+  duplicated: Map<number, number>;
+}
+
+/** One more cell of `column` under `key`. */
+function tallyUnder(counts: Map<string, Map<number, number>>, key: string, column: number): void {
+  let columns = counts.get(key);
+  if (columns === undefined) {
+    columns = new Map();
+    counts.set(key, columns);
+  }
+  columns.set(column, (columns.get(column) ?? 0) + 1);
+}
+
+/** The columns `dated` counts for the date format a cell's `s` names, null for a style that is none. */
+function datedColumns(
+  dated: Map<string, Map<number, number>>,
+  dateStyles: readonly string[],
+  style: string,
+): Map<number, number> | null {
+  const index = pyInt(style || '0');
+  const code = index === null ? '' : (pyIndex(dateStyles, index) ?? '');
+  if (code === '') return null;
+  let columns = dated.get(code);
+  if (columns === undefined) {
+    columns = new Map();
+    dated.set(code, columns);
+  }
+  return columns;
+}
+
+/** The names of the first columns, `A` on, made as sheets need them (`columnNames`). */
+const COLUMN_NAMES: string[] = [];
+
+/** `COLUMN_NAMES`, long enough to name `column`, 256 more at a time and never past `XFD`. */
+function columnNames(column: number): string[] {
+  while (COLUMN_NAMES.length <= column && COLUMN_NAMES.length < XLSX_MAX_COLUMNS) {
+    for (let k = 0; k < 256; k += 1) COLUMN_NAMES.push(columnLetter(COLUMN_NAMES.length));
+  }
+  return COLUMN_NAMES;
+}
+
+/**
+ * A row's fields as one line, with no tab of a field's own; `unbroken` takes the line breaks. The
+ * line is searched, not each field: a field holds a tab exactly where the line has more of them
+ * than the join put there.
+ */
+function rowLine(fields: readonly string[]): string {
+  const line = fields.join('\t');
+  return line.split('\t').length > fields.length ? fields.map((field) => clean(field)).join('\t') : line;
+}
+
+/** The rows with each line break in them a space; all of them are searched at once. */
+function unbroken(rows: string[]): string[] {
+  const text = rows.join('');
+  if (!text.includes('\n') && !text.includes('\r')) return rows;
+  return rows.map((row) => row.replaceAll('\n', ' ').replaceAll('\r', ' '));
+}
+
+const ROW_NUMBER = /^[0-9]+$/;
+/** The last row a worksheet has, 1,048,576, is seven digits: a longer `r` is not guessed from. */
+const MAX_ROW_DIGITS = 7;
+
+/** Whether a row stands anywhere but in `sheetData`: inside another row its elements are walked twice. */
+function holdsNestedRows(root: XmlElement): boolean {
+  let direct = 0;
+  for (const data of root.children) {
+    for (const row of data.children) if (row.tag === SHEET_ROW) direct += 1;
+  }
+  let all = 0;
+  for (const _row of root.iter(SHEET_ROW)) all += 1;
+  return all > direct;
+}
+
+/**
+ * The per-cell walk of `sheetRows`: every `<row>` under `root`, each cell's text placed in its
+ * column, one tab-joined line per row, the workbook budget charged per row, and the counts the
+ * omissions are made of.
+ *
+ * Most cells sit in the column after the last one, or skip the columns a row above skipped there.
+ * So the name of that column with the row's number is compared with the cell's reference first, and
+ * `columnIndex` reads every other reference: a guess decides nothing, the comparison does.
+ */
+export function sheetTally(
+  root: XmlElement,
+  shared: readonly string[],
+  dateStyles: readonly string[],
+  budget: TextBudget,
+): SheetTally {
+  const rows: string[] = [];
+  let blank = 0;
+  const dated = new Map<string, Map<number, number>>();
+  const unplaced = new Map<string, Map<number, number>>();
+  const duplicated = new Map<number, number>();
+  // The shared string an index names and the counts a style adds to, once per spelling of each.
+  const texts = new Map<string, string>();
+  const styles = new Map<string, Map<number, number> | null>();
+  const styled = dateStyles.some((code) => code !== '');
+  const names = columnNames(0);
+  // Where the cell sat that last skipped the column the guess expected, by that column.
+  const jumps = new Map<number, number>();
+  let remaining = budget.remaining;
+  let total = 0;
+  let dropped = 0;
+  const nested = holdsNestedRows(root);
+  // The longest shared string a cell of this sheet names, and whether a full row of it is too much.
+  let longest = 0;
+  let wide = false;
+  for (const row of root.iter(SHEET_ROW)) {
+    total += 1;
+    if (nested && remaining > 0) {
+      for (const _node of row.iter()) budget.walked = (budget.walked ?? 0) + 1;
+      if ((budget.walked ?? 0) > XLSX_MAX_NESTED_WALK) remaining = 0;
+    }
+    if (remaining <= 0) {
+      dropped += 1;
+      continue;
+    }
+    const number = row.get('r') ?? '';
+    // How many of `names` may be compared: none in a row that does not say its number in digits.
+    const named = number.length <= MAX_ROW_DIGITS && ROW_NUMBER.test(number) ? names.length : 0;
+    // The row's texts by column, as wide as its last filled cell; `''` is a column with no text.
+    const fields: string[] = [];
+    let position = 0;
+    let next = 0;
+    for (const cell of row.iter(SHEET_C)) {
+      const kind = cell.get('t');
+      let text = '';
+      if (kind === 's') {
+        const value = cell.first(SHEET_V);
+        const raw = value === undefined ? '' : value.text;
+        const seen = texts.get(raw);
+        if (seen !== undefined) text = seen;
+        else {
+          const index = pyInt(raw);
+          if (typeof index === 'number' && index >= 0 && index < shared.length) text = shared[index] as string;
+          else text = sharedText(cell, raw, index, shared);
+          texts.set(raw, text);
+          const length = text.length;
+          if (length > longest) {
+            longest = length;
+            wide = longest * XLSX_MAX_COLUMNS > XLSX_MAX_TEXT_BYTES;
+          }
+        }
+      } else if (kind === undefined || kind === 'n') {
+        const value = cell.first(SHEET_V);
+        if (value !== undefined) text = value.text;
+      } else text = cellText(cell, kind);
+      const at = position;
+      position += 1;
+      if (text === '') {
+        next += 1;
+        continue;
+      }
+      const ref = cell.get('r');
+      let column = next;
+      if (next >= named || ref !== `${names[next] as string}${number}`) {
+        const jump = jumps.get(next) ?? named;
+        if (jump < named && ref === `${names[jump] as string}${number}`) column = jump;
+        else {
+          const [found, unplaceable] = columnIndex(ref, at);
+          column = found;
+          jumps.set(next, column);
+          if (unplaceable) tallyUnder(unplaced, unplaceable, column);
+        }
+      }
+      if (column >= fields.length) {
+        while (fields.length < column) fields.push('');
+        fields.push(text);
+        next = fields.length;
+      } else {
+        if (fields[column]) duplicated.set(column, (duplicated.get(column) ?? 0) + 1);
+        fields[column] = text;
+      }
+      if (styled && (kind === undefined || kind === 'n')) {
+        const style = cell.get('s') ?? '';
+        let columns = styles.get(style);
+        if (columns === undefined) {
+          columns = datedColumns(dated, dateStyles, style);
+          styles.set(style, columns);
+        }
+        if (columns !== null) {
+          const count = columns.get(column);
+          columns.set(column, count === undefined ? 1 : count + 1);
+        }
+      }
+    }
+    if (next > named && named > 0) columnNames(next);
+    if (wide && fields.length * longest > XLSX_MAX_TEXT_BYTES && fields.reduce((sum, field) => sum + field.length, 0) > XLSX_MAX_TEXT_BYTES) {
+      dropped += 1;
+      remaining = 0;
+      continue;
+    }
+    const line = rowLine(fields);
+    remaining -= utf8Length(line);
+    if (line === '') blank += 1;
+    rows.push(line);
+  }
+  budget.remaining = remaining;
+  budget.total += total;
+  budget.dropped += dropped;
+  return { rows: unbroken(rows), blank, dated, unplaced, duplicated };
+}
+
+function sharedStrings(zf: ZipReader, path: string, budget: XmlBudget): string[] {
   if (!zf.has('xl/sharedStrings.xml')) return [];
   // `readMember` and not `zf.read`, as `_shared_strings` calls `_read` and not `zf.read`: the
   // string table is a part this reader cannot do without, so a damaged or encrypted one owes
   // the reader's own sentence — and it is the member ceiling's door one call before any
-  // worksheet reaches it, which is where a workbook's biggest part actually is. The walk of its
-  // `<si>` entries is the `sharedStringTexts` seam (J96-P, `docseams.ts`).
-  return sharedStringTexts(parsePart(readMember(zf, 'xl/sharedStrings.xml', path), 'xl/sharedStrings.xml', path));
+  // worksheet reaches it, which is where a workbook's biggest part actually is.
+  return sharedStringTexts(requiredPart(zf, 'xl/sharedStrings.xml', path, budget));
 }
 
 /**
@@ -1074,8 +1466,6 @@ function sheetRows(
   dateStyles: readonly string[] = [],
   budget: TextBudget = { remaining: XLSX_MAX_TEXT_BYTES, total: 0, dropped: 0 },
 ): [string[], Omission[]] {
-  // The per-cell walk is the `sheetTally` seam (J96-P, `docseams.ts`): the counts it hands back
-  // are the ones the loop that stood here kept, and the omissions are still built here.
   const tally = sheetTally(root, shared, dateStyles, budget);
   const blank = tally.blank;
   const dated = tally.dated;
@@ -1130,11 +1520,11 @@ function sheetRows(
   return [tally.rows, omissions];
 }
 
-function worksheetTargets(zf: ZipReader, path: string): [string, string | undefined][] {
-  const workbook = parsePart(readMember(zf, 'xl/workbook.xml', path), 'xl/workbook.xml', path);
+function worksheetTargets(zf: ZipReader, path: string, budget: XmlBudget): [string, string | undefined][] {
+  const workbook = requiredPart(zf, 'xl/workbook.xml', path, budget);
   const rels = new Map<string | undefined, string>();
   const member = 'xl/_rels/workbook.xml.rels';
-  for (const rel of parsePart(readMember(zf, member, path), member, path).children) {
+  for (const rel of requiredPart(zf, member, path, budget).children) {
     const target = rel.get('Target') ?? '';
     if (target.startsWith('/')) rels.set(rel.get('Id'), target.replace(/^\/+/, ''));
     else rels.set(rel.get('Id'), normJoin('xl', target));
@@ -1161,6 +1551,14 @@ function mediaOmission(media: Map<string, number>): Omission[] {
   return [new Omission(OMIT_MEDIA, media.size, size, [], pySorted(kinds).join(', '))];
 }
 
+interface SheetRead {
+  readonly rows: readonly string[];
+  readonly omissions: readonly Omission[];
+}
+
+/** A sheet past a limit: its part has no rows, and the document says how many such there are. */
+const NOTHING_READ: SheetRead = { rows: [], omissions: [] };
+
 /**
  * Every declared sheet, under ONE `XLSX_MAX_TEXT_BYTES` budget for the whole workbook.
  *
@@ -1181,20 +1579,46 @@ export function extractXlsx(path: string, opened: ZipReader | null = null): Docu
   // (J96-P); one `extract` handed in is `extract`'s to close.
   try {
     const budget: TextBudget = { remaining: XLSX_MAX_TEXT_BYTES, total: 0, dropped: 0 };
-    const shared = sharedStrings(zf, path);
-    const dateStyles = dateFormats(zf);
+    const xml = new XmlBudget();
+    const shared = sharedStrings(zf, path, xml);
+    const dateStyles = dateFormats(zf, xml);
     const media = mediaIndex(zf);
+    const anchors = new MediaAnchors(zf, media, xml);
     const parts: Part[] = [];
-    let index = 0;
-    for (const [name, target] of worksheetTargets(zf, path)) {
+    const read = new Map<string, SheetRead>();
+    const sheets = worksheetTargets(zf, path, xml);
+    let unread = 0;
+    let why = '';
+    for (const [name, target] of sheets) {
       if (target === undefined) {
         throw new DocumentReadError(`sheet ${pyRepr(name)} has no resolvable worksheet part`);
       }
-      const sheet = parsePart(readMember(zf, target, path), target, path);
-      const [rows, sheetOmissions] = sheetRows(sheet, shared, dateStyles, budget);
-      const omissions = [...mediaOmission(anchoredMedia(zf, target, media)), ...sheetOmissions];
-      parts.push(new Part(name, index, rows, omissions));
-      index += 1;
+      if (parts.length === XLSX_MAX_SHEETS) {
+        if (why === '') why = `${sheets.length} sheets in this workbook; this reader reads ${XLSX_MAX_SHEETS}`;
+        unread += sheets.length - parts.length;
+        break;
+      }
+      let sheet = read.get(target);
+      if (sheet === undefined) {
+        const data = readMember(zf, target, path);
+        const past = xml.refuses(data);
+        if (past !== '') {
+          // With nothing read there is nothing to give.
+          if (parts.length === unread) {
+            throw new DocumentReadError(
+              `${pyPathName(path)} is a zip but its ${target} ${past}, so this reader cannot parse it`,
+            );
+          }
+          if (why === '') why = `${target} ${past}`;
+          unread += 1;
+          sheet = NOTHING_READ;
+        } else {
+          const [rows, omissions] = sheetRows(parsePart(data, target, path), shared, dateStyles, budget);
+          sheet = { rows, omissions: [...mediaOmission(anchors.anchored(target)), ...omissions] };
+        }
+        read.set(target, sheet);
+      } else if (sheet === NOTHING_READ) unread += 1;
+      parts.push(new Part(name, parts.length, sheet.rows, sheet.omissions));
     }
     const capped: Omission[] = [];
     if (budget.dropped) {
@@ -1204,28 +1628,105 @@ export function extractXlsx(path: string, opened: ZipReader | null = null): Docu
           budget.dropped,
           0,
           [],
-          `${budget.total} rows in this workbook; this reader renders ${XLSX_MAX_TEXT_BYTES} bytes of cell text`,
+          (budget.walked ?? 0) > XLSX_MAX_NESTED_WALK
+            ? `${budget.total} rows in this workbook; this reader walks ${XLSX_MAX_NESTED_WALK} elements of rows within rows`
+            : `${budget.total} rows in this workbook; this reader renders ${XLSX_MAX_TEXT_BYTES} bytes of cell text`,
         ),
       );
     }
+    if (unread) capped.push(new Omission(OMIT_SIZE_CAP, unread, 0, [], why));
     return new Document('xlsx', parts, [...capped, ...mediaOmission(media)]);
   } finally {
     if (opened === null) zf.close();
   }
 }
 
+const WORD_P = NS_W + 'p';
+const WORD_T = NS_W + 't';
+const WORD_TAB = NS_W + 'tab';
+const WORD_BR = NS_W + 'br';
+const WORD_CR = NS_W + 'cr';
+
+/**
+ * What one `<w:document>` may render and walk (J105-PT106). A paragraph holds the text of the paragraphs
+ * inside it, as Word nests a text box in the paragraph that anchors it, so text is rendered once per
+ * paragraph around it: 256 of them made 256 copies of one run. The bytes rendered are bounded as a
+ * workbook's are; and the elements walked in paragraphs that hold paragraphs, which empty nesting would
+ * walk in quadratic time, are bounded too, both from the first paragraph that holds one. A real document
+ * meets neither: text boxes nest two deep.
+ */
+const DOCX_MAX_TEXT_BYTES = 16 * 1024 * 1024;
+const DOCX_MAX_NESTED_WALK = 1 << 22;
+
+/** What `paragraphRows` counts: the paragraphs the document has, and those it did not render. */
+export interface ParagraphTally {
+  total: number;
+  dropped: number;
+}
+
+/**
+ * The rows of a `word/document.xml`: one per `<w:p>` in document order whose text is not blank, its
+ * `<w:t>` runs joined, `<w:tab>`, `<w:br>` and `<w:cr>` read as a space, a tab or line break in a run
+ * flattened (`clean`), the row stripped. All rows are searched for a break at once. Past
+ * `DOCX_MAX_TEXT_BYTES` of rows from the first nested paragraph on, or `DOCX_MAX_NESTED_WALK` elements walked inside nested paragraphs,
+ * the rest are counted in `tally.dropped` and not rendered.
+ */
+export function paragraphRows(root: XmlElement, tally: ParagraphTally = { total: 0, dropped: 0 }): string[] {
+  const rows: string[] = [];
+  let remaining = DOCX_MAX_TEXT_BYTES;
+  let walk = DOCX_MAX_NESTED_WALK;
+  let total = 0;
+  let dropped = 0;
+  for (const para of root.iter(WORD_P)) {
+    total += 1;
+    if (remaining <= 0 || walk <= 0) {
+      dropped += 1;
+      continue;
+    }
+    const runs: string[] = [];
+    // This paragraph itself, and each one inside it.
+    let paragraphs = 0;
+    for (const node of para.iter()) {
+      const tag = node.tag;
+      if (tag === WORD_T) runs.push(node.text);
+      else if (tag === WORD_TAB || tag === WORD_BR || tag === WORD_CR) runs.push(' ');
+      else if (tag === WORD_P) paragraphs += 1;
+    }
+    if (paragraphs > 1) {
+      for (const _node of para.iter()) walk -= 1;
+    }
+    const text = pyStrip(runs.join(''));
+    if (text !== '') {
+      // Without nesting the rows are no more than the member holds, so nothing is counted until
+      // the first paragraph that holds another, which comes before every copy it makes.
+      if (walk < DOCX_MAX_NESTED_WALK) remaining -= utf8Length(text);
+      rows.push(text);
+    }
+  }
+  tally.total += total;
+  tally.dropped += dropped;
+  return breaksRow(rows.join('')) ? rows.map((row) => clean(row)) : rows;
+}
+
 export function extractDocx(path: string, opened: ZipReader | null = null): Document {
   const zf = opened ?? openZip(path);
   // Closed as `extractXlsx` closes it (J96-P).
   try {
-    const root = parsePart(readMember(zf, 'word/document.xml', path), 'word/document.xml', path);
+    const xml = new XmlBudget();
+    const root = requiredPart(zf, 'word/document.xml', path, xml);
     const media = mediaIndex(zf);
-    const anchored = mediaOmission(anchoredMedia(zf, 'word/document.xml', media));
-    // The paragraph walk is the `paragraphRows` seam (J96-P, `docseams.ts`): one row per `<w:p>`
-    // with text, its `<w:t>` runs joined and `<w:tab>` / `<w:br>` / `<w:cr>` read as a space.
-    const rows = paragraphRows(root);
+    const anchored = mediaOmission(new MediaAnchors(zf, media, xml).anchored('word/document.xml'));
+    const tally: ParagraphTally = { total: 0, dropped: 0 };
+    const rows = paragraphRows(root, tally);
     const body = new Part('document', 0, rows, anchored);
-    return new Document('docx', [body], mediaOmission(media));
+    const capped: Omission[] = [];
+    if (tally.dropped) {
+      const what =
+        `${tally.total} paragraphs in this document; this reader renders ${DOCX_MAX_TEXT_BYTES} bytes of ` +
+        `paragraph text and walks ${DOCX_MAX_NESTED_WALK} elements of nested paragraphs`;
+      capped.push(new Omission(OMIT_SIZE_CAP, tally.dropped, 0, [], what));
+    }
+    return new Document('docx', [body], [...capped, ...mediaOmission(media)]);
   } finally {
     if (opened === null) zf.close();
   }
@@ -1245,6 +1746,7 @@ export function extractDocx(path: string, opened: ZipReader | null = null): Docu
  * and the parsers close what the file left open without inventing text for it.
  */
 function readToCeiling(path: string): [Buffer, Omission[]] {
+  if (statPath(path).isOther) throw notAFile(path);
   const size = fileSize(path);
   const raw = readPrefix(path, TEXT_MAX_BYTES + 1);
   if (raw.length <= TEXT_MAX_BYTES) return [raw, []];
@@ -1261,14 +1763,13 @@ function readToCeiling(path: string): [Buffer, Omission[]] {
  */
 function mimeLeavesOf(raw: Buffer, path: string): MimeLeaf[] {
   try {
-    return mimeLeaves(raw);
+    const leaves = mimeLeaves(raw, MIME_LIMITS);
+    if (typeof leaves !== 'string') return leaves;
+    throw new DocumentReadError(`${pyPathName(path)} is a MIME message ${leaves}, so this reader cannot read it`);
   } catch (err) {
     if (!isMimeHeaderUnparsable(err)) throw err;
-    throw refusalFrom(
-      err,
-      new DocumentReadError(
-        `${pyPathName(path)} is a MIME message but one of its headers cannot be parsed, so this reader cannot read it`,
-      ),
+    throw new DocumentReadError(
+      `${pyPathName(path)} is a MIME message but one of its headers cannot be parsed, so this reader cannot read it`,
     );
   }
 }
@@ -1293,7 +1794,7 @@ export function extractMhtml(path: string, _opened: ZipReader | null = null): Do
       skippedBytes += payload ? payload.length : 0;
       continue;
     }
-    const body = decodeLeaf(leaf);
+    const body = decodeBody(leaf.payload, leaf.charset);
     if (pyStrip(body)) bodies.push([subtype, body]);
   }
   const parts: Part[] = [];
@@ -1318,6 +1819,23 @@ export function extractMhtml(path: string, _opened: ZipReader | null = null): Do
   );
 }
 
+const HTML_TAGS: HtmlTags = {
+  block:
+    'p div br hr li tr h1 h2 h3 h4 h5 h6 table tbody thead blockquote pre section article header footer nav aside figure figcaption dt dd ul ol form fieldset title'.split(
+      ' ',
+    ),
+  field: ['td', 'th'],
+  silent: ['script', 'style', 'template', 'noscript'],
+};
+
+/**
+ * Rendered rows of one HTML fragment. Block markup ends a row and `<td>`/`<th>` separate fields with a tab, as a
+ * worksheet row is rendered, so a caller does not need to know which container a row came from.
+ */
+export function htmlRows(markup: string): string[] {
+  return parsedRows(markup, HTML_TAGS);
+}
+
 /**
  * Markup to rows, up to `TEXT_MAX_BYTES` of it, saying how much it did not read.
  *
@@ -1334,8 +1852,9 @@ export function extractHtml(path: string, _opened: ZipReader | null = null): Doc
 }
 
 function plainRows(text: string): string[] {
-  return pySplitlines(text)
-    .map((raw) => pyStrip(clean(raw)))
+  // No line holds a line break any more: a tab is all that `clean` would find.
+  return pySplitlines(text.replaceAll('\t', ' '))
+    .map((raw) => pyStrip(raw))
     .filter((line) => line);
 }
 
@@ -1378,11 +1897,37 @@ function nonempty(doc: Document, path: string, why: string): Document {
 
 // --------------------------------------------------------------- plain text, in no container
 
-// One line of the file is one row (`textRows`, a seam since J96-P: `docseams.ts`).
+/** Whether every line break of `text` is a CRLF. */
+function crlfOnly(text: string): boolean {
+  return text.split('\n').length === text.split('\r\n').length;
+}
+
+/** `text` cut at `\n` and CRLF. One split where every break is a CRLF, tried where the start says so. */
+function crlfRows(text: string): string[] {
+  if (crlfOnly(text.slice(0, 4096))) {
+    const rows = text.split('\r\n');
+    if (rows.length === text.split('\n').length) return rows;
+  }
+  return text.replaceAll('\r\n', '\n').split('\n');
+}
+
+/**
+ * One LINE of the file is one row, verbatim: a final line break ends the last row rather than
+ * opening another, and a CRLF's `\r` goes with its `\n`. The last row's `\r` goes too: that is a
+ * CRLF the read cut in half.
+ */
+export function textRows(text: string): string[] {
+  if (!text) return [];
+  const rows = text.includes('\r') ? crlfRows(text) : text.split('\n');
+  if (text.endsWith('\n')) rows.pop();
+  else if (text.endsWith('\r')) rows.push((rows.pop() as string).slice(0, -1));
+  return rows;
+}
 
 // `_opened` is never read: `extract` hands every reader the zip it opened (`EXTRACTORS`), and a
 // compiled function refuses an argument it does not declare where JS drops it.
 export function extractText(path: string, _opened: ZipReader | null = null): Document {
+  if (statPath(path).isOther) throw notAFile(path);
   const size = fileSize(path);
   let raw = readPrefix(path, TEXT_MAX_BYTES + 1);
   const capped = raw.length > TEXT_MAX_BYTES;
@@ -1395,8 +1940,6 @@ export function extractText(path: string, _opened: ZipReader | null = null): Doc
   if (decoded.invalidAt >= 0) {
     why = `byte ${decoded.invalidAt} begins a sequence that is not UTF-8 (${decoded.reason})`;
   }
-  // `binaryControl` (a seam since J96-X): the text before the first binary-framing code, and
-  // the code, so the Python half reads the `_BINARY_CONTROL` a caller may have rebound.
   const control = binaryControl(text);
   if (control !== null) {
     const [before, code] = control;
@@ -1416,18 +1959,107 @@ export function extractText(path: string, _opened: ZipReader | null = null): Doc
   throw refuse(path, sniff(path), why || 'no line in it carries a character, so this reader has no text for it');
 }
 
-// ------------------------------------------------------- pdf, doc, rtf: identified, refused
+// ------------------------------------------------------------ legacy `.doc` / `.rtf`, probed
 
 /**
- * DELIBERATE DIVERGENCE (docs/porting.md). The reference reads a PDF through `pdfread`
- * and `.doc`/`.rtf` through `/usr/bin/textutil`; this half has neither, so the three
- * kinds are identified by `sniff` and refused by name. Same `_refuse` shape as every
- * other refusal — container, size on disk, the suffix disagreement — with a remedy that
- * says which server can read it.
+ * `exe` if this host has it as an executable file, else null. Probed at call time: `textutil`
+ * is a macOS built-in and nothing else ships it.
  */
-function nodeRefusal(kind: string): string {
-  if (kind === 'pdf') return 'pdf is not readable by the Node server yet (the Python server reads it); see docs/porting.md';
-  return `${kind} is read through ${TEXTUTIL} by the Python server and not by the Node server; see docs/porting.md`;
+export function textutilPath(exe: string = TEXTUTIL): string | null {
+  try {
+    if (!fs.statSync(exe).isFile()) return null;
+    fs.accessSync(exe, X_OK);
+  } catch {
+    return null;
+  }
+  return exe;
+}
+
+/** What one `textutil` run left: `failed` is `''` when it ran; a signal is a negative status. */
+export type TextutilRun = {
+  readonly status: number;
+  readonly stdout: Buffer;
+  readonly stderr: Buffer;
+  readonly failed: string;
+};
+
+/** One `textutil` call over `path`: its stdout, or the refusal that names how it failed. */
+function textutilOutput(exe: string, path: string, args: readonly string[], timeout: number): Buffer {
+  const done = runTextutil(exe, [...args, pyPathStr(path)], timeout);
+  if (done.failed) throw new DocumentReadError(`cannot read ${pyPathName(path)}: ${exe} failed to run: ${done.failed}`);
+  if (done.status !== 0) {
+    const said = pySplitlines(pyStrip(decodeUtf8(done.stderr)));
+    const detail = said.length ? (said[said.length - 1] as string) : `exit status ${done.status}`;
+    throw new DocumentReadError(`cannot read ${pyPathName(path)}: ${exe} refused it: ${detail}`);
+  }
+  return done.stdout;
+}
+
+/** What `textutil` itself says the file is. `plain text` means it recognised nothing. */
+function textutilType(exe: string, path: string, timeout: number): string {
+  for (const line of pySplitlines(decodeUtf8(textutilOutput(exe, path, ['-info'], timeout)))) {
+    const colon = line.indexOf(':');
+    const label = colon < 0 ? line : line.slice(0, colon);
+    if (pyStrip(label) === 'Type') return colon < 0 ? '' : pyStrip(line.slice(colon + 1));
+  }
+  return '';
+}
+
+/**
+ * Convert through `textutil` and render its plain text as rows. The bytes are the HOST's, not
+ * this module's: the one place where byte-determinism does not hold.
+ *
+ * `cap` bounds what is RENDERED, not what `textutil` wrote: the whole of its stdout is
+ * captured first. Its omission names the converter's bytes, not the file's.
+ */
+export function extractTextutil(
+  path: string,
+  kind: string = 'doc',
+  exe: string = TEXTUTIL,
+  cap: number = TEXT_MAX_BYTES,
+  timeout: number = TEXTUTIL_TIMEOUT,
+): Document {
+  if (textutilPath(exe) === null) {
+    throw new DocumentReadError(
+      `cannot read ${pyPathName(path)}: it is ${lookup(WHAT, kind) ?? `a ${kind} file`}, which this reader ` +
+        `converts with ${exe} — and ${exe} is not on this host`,
+    );
+  }
+  // MEASURED, 2026-08-20. Handed an OLE2 file it cannot parse, `textutil -convert txt` exits 0
+  // and echoes the raw bytes decoded as Mac Roman. `Type: plain text` is textutil saying it did
+  // not recognise a container `sniff` has already established. That disagreement is the refusal.
+  if (textutilType(exe, path, timeout) === 'plain text') {
+    throw new DocumentReadError(
+      `cannot read ${pyPathName(path)}: its bytes are a ${kind} container, but ${exe} does ` +
+        "not recognise it and reports 'Type: plain text' — converting it would return the " +
+        "raw bytes re-encoded, not the document's text",
+    );
+  }
+  let produced = textutilOutput(exe, path, ['-convert', 'txt', '-stdout'], timeout);
+  let omissions: Omission[] = [];
+  if (produced.length > cap) {
+    const dropped = produced.length - cap;
+    const what = `${produced.length} bytes ${exe} produced; this reader reads ${cap}`;
+    omissions = [new Omission(OMIT_SIZE_CAP, dropped, dropped, [], what)];
+    produced = produced.subarray(0, cap);
+  }
+  const doc = new Document(kind, [new Part('document', 0, plainRows(decodeUtf8(produced)))], omissions);
+  return nonempty(doc, path, `${exe} converted it to no text at all`);
+}
+
+// ------------------------------------------------------------------- pdf
+
+/**
+ * One `Part` a page. The arm is `docpdf.ts`, behind the seam that loads it and the PDF reader on
+ * first use; its refusals go through `refuse` like every other.
+ */
+export function extractPdf(path: string, container: Container = sniff(path)): Document {
+  const read = readPdfFile(pyPathStr(path));
+  if (read.refusal !== '') throw refuse(path, container, read.refusal);
+  const said = (omissions: PdfOmission[]): Omission[] =>
+    omissions.map((o) => new Omission(o.subject, o.count, o.size, [], o.what, o.facts));
+  const parts = read.parts.map((part) => new Part(part.name, part.index, part.rows, said(part.omissions)));
+  return new Document('pdf', parts, said(read.omissions));
 }
 
 const EXTRACTORS: Readonly<Record<string, (path: string, opened: ZipReader | null) => Document>> = {
@@ -1437,8 +2069,6 @@ const EXTRACTORS: Readonly<Record<string, (path: string, opened: ZipReader | nul
   mhtml: extractMhtml,
   html: extractHtml,
 };
-
-const NODE_REFUSED = new Set(['pdf', 'doc', 'rtf']);
 
 /** Dispatch on what the file IS. Anything unreadable raises, naming the container. */
 export function extract(path: string): Document {
@@ -1451,11 +2081,12 @@ export function extract(path: string): Document {
   try {
     const reader = lookup(EXTRACTORS, container.kind);
     if (reader !== undefined) return reader(path, opened);
-    // The Python server's own readers for pdf, doc and rtf (`readPythonOnly`, `docseams.ts`):
-    // `null` on Node, which refuses those three by name below.
-    const own = readPythonOnly(path, container.kind);
+    // The arms the hand-written Python module dispatches itself (`readByModule`, `docseams.ts`):
+    // `null` on Node, which converts doc and rtf here.
+    const own = readByModule(path, container.kind);
     if (own !== null) return own;
-    if (NODE_REFUSED.has(container.kind)) throw refuse(path, container, nodeRefusal(container.kind));
+    if (container.kind === 'doc' || container.kind === 'rtf') return extractTextutil(path, container.kind);
+    if (container.kind === 'pdf') return extractPdf(path, container);
     throw refuse(path, container, unsupportedRemedy());
   } finally {
     if (opened !== null) opened.close();

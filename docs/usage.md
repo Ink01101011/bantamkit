@@ -13,6 +13,10 @@ other non-2xx status is not retried — it raises `APIError` immediately, carryi
 `.status_code` and a `.body` snippet. Redirects are not followed, so 1xx/3xx
 land there too.
 
+An answer has limits: 16 MiB, 100 KiB of headers, and 30 minutes for a request (twice `timeout` when
+that is longer). Past one the call fails and names the limit. `max_answer_bytes=`,
+`max_header_bytes=` and `deadline=` set your own.
+
 ```python
 from bantamkit import Message, OpenAICompatible
 
@@ -28,6 +32,8 @@ with it, or use it as a context manager — short-lived scripts and tests leak
 sockets otherwise:
 
 ```python
+from bantamkit import Message, OpenAICompatible
+
 url, model = "http://localhost:11434/v1", "qwen2.5:7b-instruct"
 
 with OpenAICompatible(base_url=url, model=model) as client:
@@ -288,10 +294,10 @@ Two things worth knowing:
 - `BantamError` covers **network and HTTP-status failures** — connection and
   timeout errors (`httpx.TransportError` subclasses) become `TransportError`, and
   every non-2xx status becomes `TransportError` or `APIError`. It is not a
-  universal catch-all: a malformed `base_url` (`httpx.InvalidURL`), a redirect
-  loop (`httpx.TooManyRedirects`), a 200 response whose body is not JSON, or a
-  call on a client you already `close()`d (`RuntimeError`) will still surface as
-  the underlying exception. Add a bare `except Exception` at
+  universal catch-all: a 200 response whose body is not JSON
+  (`json.JSONDecodeError`) or a call on a client you already `close()`d
+  (`RuntimeError`) will still surface as the underlying exception. A `base_url`
+  that cannot be used is a `BantamError`, before anything is sent. Add a bare `except Exception` at
   your top level if the process must not die.
 
 ## 7. GroundedCritiqueGate — critique that sees tool evidence
@@ -301,10 +307,12 @@ verify facts the agent got from tools. `GroundedCritiqueGate` also shows the
 critic every tool call/observation pair from the run and instructs it to
 treat that evidence as ground truth:
 
+With `client` and `tool` from section 3:
+
 ```python
 from bantamkit import Agent, GroundedCritiqueGate
 
-agent = Agent(client=client, tools=[price_lookup]).use(GroundedCritiqueGate())
+agent = Agent(client=client, tools=[tool]).use(GroundedCritiqueGate())
 ```
 
 - Default rubric is `grounded-completion`; grounded rubrics must contain

@@ -787,7 +787,7 @@ shipped a defect for the length of one build for exactly that reason: its reader
 `EAGAIN` on a terminal's non-blocking fd 0 and every seam-driven case stayed green. CPython's
 `sys.stdin.readline()` blocks, so that particular defect cannot reproduce here — but the
 route that FOUND it is the route this section takes anyway, because no case above can reach
-`_ask_at_the_terminal` at all.
+`askAtTheTerminal` at all.
 """
 
 PTY_DRIVER = r"""
@@ -866,7 +866,7 @@ def test_at_a_real_terminal_only_y_removes(tmp_path, answer, removes):
     """The same four answers, driving `--remove-hooks` at a real terminal.
 
     The seam cases above cannot see this path at all: they never reach
-    `_ask_at_the_terminal`, so nothing but a pty proves that the QUESTION the removal asks is
+    `askAtTheTerminal`, so nothing but a pty proves that the QUESTION the removal asks is
     the removal's question and that the reader honours the same four keystrokes.
     """
     root = tmp_path / "home"

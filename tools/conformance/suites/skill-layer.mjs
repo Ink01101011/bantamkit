@@ -483,7 +483,7 @@ export async function run(ctx) {
       'sys.path.insert(0, sys.argv[1])',
       'from bantamkit.memory.skills import skill_roots',
       'out = []',
-      'for store, home in json.loads(sys.stdin.read()):',
+      'for store, home in json.loads(sys.stdin.buffer.read().decode("utf-8")):',
       '    try:',
       '        out.append({"ok": [str(r) for r in skill_roots(store, home)]})',
       '    except Exception as e:',

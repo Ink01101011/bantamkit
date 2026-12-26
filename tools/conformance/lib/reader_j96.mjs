@@ -36,8 +36,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PINS = join(HERE, 'reader_j96.pins.json');
 export const UNRULED_J96 = 'UNRULED DIVERGENCE (J96-1): not ruled in docs/porting.md and not fixed; ';
 export const UNRULED_J96P = 'UNRULED DIVERGENCE (J96-P): not ruled in docs/porting.md and not fixed; ';
-export const UNRULED_J103 = 'UNRULED DIVERGENCE (J103-A4): reported by J98-2, pinned nowhere until J103-A4; ';
-export const UNRULED_J103AY = 'UNRULED DIVERGENCE (J103-AY): job E2, the table residue of the labels J103-AY routed; ';
 
 /**
  * The owner's rulings of 2026-12-10 on the shapes below (G8; landed in J98-2): the row id and
@@ -56,7 +54,7 @@ export const G8_RULINGS = {
   'j96-pi-target-XML.xlsx': { id: 'DX4', side: 'Python' },
   'j96-xml-decl-shift_jis.xlsx': { id: 'DX5', side: 'Node' },
   'j96-xml-decl-utf-7.xlsx': { id: 'DX5', side: 'Node' },
-  // Landed in J103-A4 (J102-A U1); their tables' residue is `j103-xml-decl-*-residue.xlsx`, job E.
+  // Landed in J103-A4 (J102-A U1); `j103-xml-decl-*-residue.xlsx` holds what the tables read apart.
   'j96-xml-decl-euc-jp.xlsx': { id: 'DX5', side: 'Node' },
   'j96-xml-decl-gbk.xlsx': { id: 'DX5', side: 'Node' },
   'j96-xml-decl-big5.xlsx': { id: 'DX5', side: 'Node' },
@@ -93,10 +91,12 @@ export const J103AY_RULINGS = {
   'j103ay-xml-decl-cp037.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
   'j103ay-xml-decl-x-made-up.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
   'j103ay-xml-decl-x-cp1252.xlsx': { id: 'M3', side: 'Python', by: 'J103-AY' },
+  'j103ay-xml-decl-gb18030-residue.xlsx': { id: 'M3', side: 'Python (its tables)', by: 'J103-AY' },
+  'j103ay-xml-decl-euc-kr-residue.xlsx': { id: 'M3', side: 'Python (its tables)', by: 'J103-AY' },
   'j103ay-xml-styles-unknown-encoding.xlsx': { id: 'M3', side: 'neither (an optional part)', by: 'J103-AY' },
 };
 
-/** The J103-AY shapes: `J103AY_RULINGS`' files and the residue its routing leaves (job E2). */
+/** The J103-AY shapes: `J103AY_RULINGS`' files. */
 function shapesJ103AY() {
   const enc = (label, bytes = []) => {
     const [pre, post] = `<?xml version="1.0" encoding="${label}"?>${sheet(cellRow('@'))}`.split('@');
@@ -125,11 +125,11 @@ function shapesJ103AY() {
     },
     'xml-decl-gb18030-residue.xlsx': {
       bytes: enc('GB18030', [0xd6, 0xd0, 0xce, 0xc4, 0xa6, 0xd9]),
-      why: 'M3 residue, job E2: a GB18030 sheet holding 0xA6 0xD9 after `中文`: CPython\'s `gb18030` (2005) reads U+E78D, Node\'s TextDecoder (GB18030-2022) U+FE10 (the 229 sequences of the GBK residue).',
+      why: 'a GB18030 sheet holding 0xA6 0xD9 after `中文`: CPython\'s `gb18030` (2005) reads U+E78D, Node\'s TextDecoder (GB18030-2022) read U+FE10. Both read a part with CPython\'s tables now.',
     },
     'xml-decl-euc-kr-residue.xlsx': {
       bytes: enc('EUC-KR', [0xc7, 0xcf, 0xb3, 0xaa, 0xa2, 0xe6]),
-      why: 'M3 residue, job E2: an EUC-KR sheet holding 0xA2 0xE6 after `하나`: CPython\'s `euc_kr` reads it, Node\'s TextDecoder refuses it. Over every one- and two-byte sequence the two read 8,831 of 66,048 apart (8,829 Node reading where `euc_kr` refuses, 0x80 among them; 2 the other way).',
+      why: 'an EUC-KR sheet holding 0xA2 0xE6, the euro sign, after `하나`: CPython reads it, Node\'s TextDecoder refused it. Both read a part with CPython\'s tables now.',
     },
   };
 }
@@ -141,6 +141,9 @@ function shapesJ103AY() {
  * `unruled` for `ruled`, as a `G8_RULINGS` file does.
  */
 export const J103_RULINGS = {
+  'j103-xml-decl-euc-jp-residue.xlsx': { id: 'U1', side: 'Python (its tables)', by: 'J102-A' },
+  'j103-xml-decl-gbk-residue.xlsx': { id: 'U1', side: 'Python (its tables)', by: 'J102-A' },
+  'j103-xml-decl-big5-residue.xlsx': { id: 'U1', side: 'Python (its tables)', by: 'J102-A' },
   'j103-mime-type-encoded-word.mht': { id: 'U6 (a)', side: 'Python', by: 'J102-A' },
   'j103-mime-type-8bit-bytes.mht': { id: 'U6 (a)', side: 'Python', by: 'J102-A' },
   'j103-mime-boundary-comment.mht': { id: 'U6 (b)', side: 'Python', by: 'J102-A' },
@@ -791,8 +794,8 @@ function unruledShapesJ103() {
     member('xl/worksheets/_rels/sheet1.xml.rels', drawingRels),
     member('xl/media/image1.png', 'png'),
   ]);
-  // U1's residue: one two-byte sequence the CPython codec and Node's TextDecoder both read, as
-  // different characters, after `日本` / `中文`, which the two read alike.
+  // One two-byte sequence the CPython codec and Node's TextDecoder both read, as different
+  // characters, after `日本` / `中文`, which the two read alike.
   const residue = (encoding, lead, seq) =>
     rawZip(book({}, Buffer.concat([
       Buffer.from(`<?xml version="1.0" encoding="${encoding}"?>${sheet(cellRow('@'))}`.split('@')[0], 'latin1'),
@@ -804,15 +807,15 @@ function unruledShapesJ103() {
   return {
     'xml-decl-euc-jp-residue.xlsx': {
       bytes: residue('EUC-JP', [0xc6, 0xfc, 0xcb, 0xdc], [0xa1, 0xc1]),
-      why: 'U1 residue, job E: an EUC-JP sheet holding 0xA1 0xC1 after `日本`: CPython\'s `euc_jp` reads U+301C WAVE DASH, Node\'s TextDecoder U+FF5E FULLWIDTH TILDE. Over every one- and two-byte sequence, the 0x8F three-byte row and the 0x81-0x84 four-byte rows, the two tables read 15,418 sequences apart (7 both reading, differently; 15,411 Node reading where `euc_jp` refuses). The table is job E\'s.',
+      why: 'an EUC-JP sheet holding 0xA1 0xC1 after `日本`: CPython\'s `euc_jp` reads U+301C WAVE DASH, Node\'s TextDecoder read U+FF5E FULLWIDTH TILDE. Both read a part with CPython\'s tables now.',
     },
     'xml-decl-gbk-residue.xlsx': {
       bytes: residue('GBK', [0xd6, 0xd0, 0xce, 0xc4], [0xa6, 0xd9]),
-      why: 'U1 residue, job E: a GBK sheet holding 0xA6 0xD9 after `中文`: CPython\'s `gb18030` (2005) reads U+E78D, a private-use code point, Node\'s TextDecoder (GB18030-2022) U+FE10. Over the same sequences the two tables read 229 apart (21 both reading, differently; 208 Node reading where `gb18030` refuses, 0x80 the euro sign among them). The table is job E\'s.',
+      why: 'a GBK sheet holding 0xA6 0xD9 after `中文`: CPython\'s `gb18030` (2005) reads U+E78D, a private-use code point, Node\'s TextDecoder (GB18030-2022) read U+FE10. Both read a part with CPython\'s tables now.',
     },
     'xml-decl-big5-residue.xlsx': {
       bytes: residue('Big5', [0xa4, 0xa4, 0xa4, 0xe5], [0xc6, 0xa1]),
-      why: 'U1 residue, job E: a Big5 sheet holding 0xC6 0xA1 after `中文`: CPython\'s `cp950` reads U+30FE, Node\'s TextDecoder (WHATWG Big5, HKSCS) U+F6B1. Over the same sequences the two tables read 15,510 apart (250 both reading, differently; 15,260 Node reading where `cp950` refuses). The table is job E\'s.',
+      why: 'a Big5 sheet holding 0xC6 0xA1 after `中文`: CPython\'s `cp950` reads U+30FE, Node\'s TextDecoder read U+F6B1, a private-use code point. Both read a part with CPython\'s tables now.',
     },
     'mime-type-encoded-word.mht': {
       bytes: leaf('text/=?utf-8?q?plain?=; charset=cp1252'),

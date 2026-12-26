@@ -253,7 +253,7 @@ test('gitOnPath is a stat walk', () => {
   chmodSync(join(exe, 'git'), 0o755);
   writeFileSync(join(plain, 'git'), 'x');
   chmodSync(join(plain, 'git'), 0o644);
-  writeFileSync(join(win, 'git.exe'), 'x');
+  writeFileSync(join(win, 'git.EXE'), 'x'); // as PATHEXT spells it: this disk may tell the two apart
   assert.equal(gitOnPath(exe, '', false), true);
   assert.equal(gitOnPath(plain, '', false), false); // no execute bit
   assert.equal(gitOnPath(`::${plain}:${exe}`, '', false), true);
@@ -269,7 +269,7 @@ test('gitOnPath never counts a batch file (208 item 6)', () => {
   for (const x of [cmd, both]) mkdirSync(x);
   writeFileSync(join(cmd, 'git.cmd'), 'x');
   writeFileSync(join(cmd, 'git.BAT'), 'x');
-  writeFileSync(join(both, 'git.exe'), 'x');
+  writeFileSync(join(both, 'git.EXE'), 'x');
   assert.equal(gitOnPath(cmd, '', true), false);
   assert.equal(gitOnPath(cmd, '.CMD;.BAT', true), false);
   assert.equal(gitOnPath(`${cmd};${both}`, '', true), true); // the .exe further on is found

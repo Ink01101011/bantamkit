@@ -1,7 +1,7 @@
 """The one O_EXCL lock every storage writer takes (#204; was hookadapter's, #167).
 
 **Generated, not hand-written (#316 G4, J90-2).** Every rule is `bantamkit/_generated/lock.py`,
-compiled from `runtime-ts/src/storage/lock.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/storage/lock.ts` by crabpot (`docs/porting.md`, *Generated
 modules*). This module is the SHIM: `exclusive` stays the context manager its seven callers enter
 (`with exclusive(path) as held:`), over the generated `acquireLock` / `releaseLock` (the two
 halves of the TypeScript's `exclusive`, which takes a callback instead), and the three values
@@ -24,6 +24,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from bantamkit._generated import lock as _g
+
+__all__ = [
+    "LOCK_POLL_MS",
+    "LOCK_STALE_MS",
+    "LOCK_WAIT_MS",
+    "exclusive",
+]
 
 LOCK_WAIT_MS = _g.LOCK_WAIT_MS
 LOCK_STALE_MS = _g.LOCK_STALE_MS

@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"c3ecbc5ecce63e6c0f37a63898222298a17f0b7e5d8febad2376b2b07eeab747","functions":[
+{"qualname":"_class_ranges","line":57,"text":null,"name":"classRanges","length":1},
+{"qualname":"py_caseless","line":77,"text":null,"name":"pyCaseless","length":1},
+{"qualname":"py_caseless.<locals>._js_fn1","line":80,"text":null,"name":"","length":1}
+]}

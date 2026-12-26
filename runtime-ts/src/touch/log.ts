@@ -20,11 +20,11 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { randomBytes } from 'node:crypto';
 
 import { cmpCodepoint } from '../pysem.js';
 import { exclusive } from '../storage/lock.js';
 import { LogSegment, dumpsLine, rewriteHeld, type Row } from '../storage/logsegment.js';
+import { replaceFile } from '../storage/tempfile.js';
 
 export const TOUCH_OPS: ReadonlyMap<string, string> = new Map([
   ['Read', 'read'],
@@ -269,18 +269,7 @@ export function nextSeq(stateDir: string, session: string): number {
   fs.mkdirSync(stateDir, { recursive: true });
   return exclusive(p, () => {
     const n = currentSeq(stateDir, session) + 1;
-    const tmp = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    try {
-      fs.writeFileSync(tmp, JSON.stringify({ seq: n }), 'utf8');
-      fs.renameSync(tmp, p);
-    } catch (e) {
-      try {
-        fs.rmSync(tmp, { force: true });
-      } catch {
-        /* nothing to clean */
-      }
-      throw e;
-    }
+    replaceFile(p, JSON.stringify({ seq: n }));
     return n;
   });
 }

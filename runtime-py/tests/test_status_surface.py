@@ -173,7 +173,7 @@ def test_the_status_tool_is_served_and_answers_active_on_a_healthy_server(tmp_pa
     assert lines[1].startswith("version ") and ", build sha256:" in lines[1]
     # AMENDED job73 A6 (#205 Task 6): 1 prompt -> 2, `skill_audit` joined `bantamkit_status`.
     # AMENDED job73 C12 (#206 Task 11): 2 prompts -> 3, `skill_propose` listed third.
-    assert lines[2] == "serving 16 tools, 3 prompts, 2 resource templates"
+    assert lines[2] == "serving 22 tools, 3 prompts, 2 resource templates"
     # AMENDED job65/#142: line 4 names the store it counts, by path. WAS: no path, so a store
     # the walk bound ABOVE the project was invisible on the one surface that reports binding.
     assert lines[3] == (
@@ -340,7 +340,7 @@ def test_the_prompt_is_the_person_facing_half_and_carries_the_report_itself(tmp_
     # AMENDED job73 C12 (#206 Task 11): `skill_propose` is the third, listed after the audit.
     assert [p.name for p in listed] == [
         STATUS_NAME,
-        skillreport.SKILL_AUDIT_NAME,
+        "skill_audit",
         skillpropose.SKILL_PROPOSE_NAME,
     ]
     assert len(listed) == SERVED_PROMPTS
@@ -366,7 +366,7 @@ def test_the_skill_audit_prompt_on_a_home_with_no_claude_is_the_could_not_run_re
 
     async def scenario():
         async with Client(server) as c:
-            got = await c.get_prompt(skillreport.SKILL_AUDIT_NAME, {})
+            got = await c.get_prompt("skill_audit", {})
             try:
                 await c.get_prompt("nope", {})
                 refused = None
@@ -604,7 +604,9 @@ def test_an_unreadable_memory_layer_is_observed_and_named_by_kind_not_by_name(tm
     assert report.split("\n")[3].endswith(f"; bound to {memory.store.root}")
 
 
-def test_a_granted_layer_is_reported_by_its_kind_and_never_by_its_grant_name(tmp_path):
+def test_a_granted_layer_is_reported_by_its_kind_and_never_by_its_grant_name(
+    tmp_path, monkeypatch
+):
     """The sharp case for the metadata rule: `extra:<name>` carries the operator's words."""
     grant = tmp_path / "teamdocs" / ".bantamkit" / "memory"
     # Built here rather than by `Memory(store=grant)` for the reason `make_memory` gives:
@@ -617,6 +619,13 @@ def test_a_granted_layer_is_reported_by_its_kind_and_never_by_its_grant_name(tmp
     (project_root / ".bantamkit" / "config.yaml").write_text(
         f"extra_stores:\n  - {grant}\n", encoding="utf-8"
     )
+    home = tmp_path / "home"
+    (home / ".bantamkit").mkdir(parents=True)
+    (home / ".bantamkit" / "config.yaml").write_text(
+        f"extra_stores:\n  - {grant}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     memory = Memory.layered(start=project_root)
     conditions = degraded_conditions(memory, EventLog(None))
     assert [c.key for c in conditions] == ["memory-layer-unreadable"]
@@ -890,15 +899,15 @@ def test_an_install_whose_origin_path_is_gone_is_observed_and_named(tmp_path, mo
     count moves to 2 — which is the behaviour that would break first if the order were
     changed by hand.
     """
-    from bantamkit import mcpserver
+    from bantamkit import _mcp_identity
 
     archive = tmp_path / "scratchpad" / "bantamkit-mcp-0.25.0.tgz"
     archive.parent.mkdir()
     archive.write_bytes(b"a tarball that will not be here for long")
     monkeypatch.setattr(
-        mcpserver,
+        _mcp_identity,
         "_install_once",
-        lambda: (mcpserver.Install("local-file", str(archive)), None),
+        lambda: (_mcp_identity.Install("local-file", str(archive)), None),
     )
     memory = make_memory(tmp_path)
     server = build_server(memory)
@@ -928,7 +937,7 @@ def test_an_install_whose_origin_path_is_gone_is_observed_and_named(tmp_path, mo
 def test_a_disabled_event_log_is_never_a_degraded_condition(tmp_path):
     """OFF is the default, so a default deployment must not wear a warning.
 
-    RED FIRST, by mutation: dropping `log.enabled` from `_event_log_condition`'s guard
+    RED FIRST, by mutation: dropping `enabled` from `eventLogFound`'s guard
     fails here. That mutation is not hypothetical — it is what the first draft of that
     function shipped, and this node is what found it.
     """
@@ -1082,3 +1091,37 @@ def test_the_report_counts_read_repairs_and_names_the_usage_ledger(tmp_path):
     assert lines[11] == "read-repaired: 1 this process"
     # save, recall_hit, seed, and the corrupt line.
     assert lines[12] == f"usage ledger: {ledger} (4 lines, 1 skipped)"
+
+
+def test_a_budget_past_the_doubles_is_printed_as_the_integer_it_is(tmp_path):
+    """`--index-budget` is an `int` of any size; the compiled report prints what it is handed,
+    so this side hands it the digits."""
+    memory = make_memory(tmp_path, index_budget=10**22)
+    report = status_of(build_server(memory))
+    assert f"index 0 of {10**22} bytes; bound to " in report
+
+
+def test_the_report_names_hooks_an_older_version_wrote_and_the_footer_does_not(
+    tmp_path, record_home
+):
+    from bantamkit.mcpserver import _report_conditions, degraded_conditions
+
+    (record_home / ".claude").mkdir()
+    entry = {"type": "command", "command": "/p/python -m bantamkit.mcpserver --hook"}
+    (record_home / ".claude" / "settings.json").write_text(
+        json.dumps({"hooks": {"Stop": [{"hooks": [entry]}]}}), encoding="utf-8"
+    )
+    memory, log = make_memory(tmp_path), EventLog(None)
+    footer = [condition.key for condition in degraded_conditions(memory, log)]
+    assert "hooks-older" not in footer
+    assert [c.key for c in _report_conditions(memory, log)] == [*footer, "hooks-older"]
+
+
+def test_an_index_that_is_absent_is_empty_and_one_that_cannot_be_read_is_unknown(tmp_path):
+    from bantamkit._generated.statusread import index_size
+
+    assert index_size(str(tmp_path)) == 0
+    (tmp_path / "index.md").write_text("four", encoding="utf-8")
+    assert index_size(str(tmp_path)) == 4
+    # The store is a file, so asking for anything inside it is refused.
+    assert index_size(str(tmp_path / "index.md")) is None

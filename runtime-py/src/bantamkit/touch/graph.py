@@ -1,7 +1,7 @@
 """The touch graph (#200): file -> facts, a #204 derived index; delete it and a load rebuilds it.
 
 Generated since #316 G7 (J95-5): the body is `bantamkit._generated.graph`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/graph.ts`, whose header holds the rules. This module is
+crabpot from `runtime-ts/src/touch/graph.ts`, whose header holds the rules. This module is
 the Python surface its Python callers (the tests, the conformance reference and the recall eval;
 the generated hook dispatch calls the generated module directly since J95-7B) import: `TouchGraph`
 over a `Repo` and a home `Path`, `load` taking the reference's `(label, store)` / `(label, store,
@@ -36,13 +36,24 @@ import os
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JsMap, _JsObject
+
 from bantamkit._generated import graph as _generated
-from bantamkit._generated._ts2py_runtime import _JsMap, _JsObject
 from bantamkit.storage.hotindex import HotIndex
 
 from .log import TouchLog
 from .refs import FileSet
 from .repo import Repo, _plain
+
+__all__ = [
+    "GRAPH_VERSION",
+    "TouchGraph",
+    "WEAK_SPAN",
+    "WEAK_TS_MAX",
+    "build_strong",
+    "build_weak",
+    "sha16_text",
+]
 
 GRAPH_VERSION = int(_generated.GRAPH_VERSION)
 WEAK_SPAN = int(_generated.WEAK_SPAN)

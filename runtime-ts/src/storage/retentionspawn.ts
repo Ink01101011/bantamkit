@@ -2,7 +2,7 @@
  * Retention's detached child, started (#204, S4; job69 J69-6).
  *
  * Moved out of `retention.ts`'s `maybeSpawn` unchanged (#316 G4, J90-3) so that module can be
- * compiled by `tools/ts2py` while this one stays an ADAPTER onto CPython: the reference starts
+ * compiled by `crabpot` while this one stays an ADAPTER onto CPython: the reference starts
  * `python -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen`, detached and
  * silent (`bantamkit.storage.retention.maybe_spawn`), as this starts `retention-child.js`.
  *
@@ -10,7 +10,7 @@
  * script is not there (the caller answers `failed`); a spawn that throws throws.
  */
 import { spawn } from 'node:child_process';
-import * as fs from 'node:fs';
+import * as fs from '../osfs.js';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 

@@ -1,48 +1,42 @@
-"""Layer 4 — named tunable profiles: policy numbers live in the asset pack, not in code."""
+"""Layer 4 — named tunable profiles: policy numbers live in the asset pack, not in code.
+
+#316 J105-PT33: compiled from `runtime-ts/src/profile.ts` by crabpot (`_generated/profile.py`). A
+profile is read by the pack's YAML reader (`runtime-ts/src/contractdoc.ts`, `parseAssetDocument`),
+not by PyYAML: YAML outside its subset raises `ContractParseError`, a `BantamError` naming the line.
+This module keeps the public names and their Python types.
+"""
 
 from __future__ import annotations
 
-import yaml
+from ._generated import profile as _profile
+from ._generated._crabpot_adapters import PyUnicodeDecodeError
+from ._generated.errors import BantamError as BantamError
 
-from bantamkit.assets import AssetNotFound, assets_root
-from bantamkit.client import BantamError
+__all__ = ["REQUIRED", "BantamError", "default", "default_float", "load_profile"]
 
-from . import stdlib312 as _stdlib312
-
-REQUIRED = {
-    "agent": ("max_turns", "observation_budget"),
-    "structured": ("max_retries",),
-    "schema_gate": ("max_attempts",),
-    "json_answer": ("max_attempts",),
-    "critique": ("max_rounds", "evidence_budget"),
-    "token_budget": ("ceiling", "optional_cutoff"),
-    "loop_guard": ("inject_at", "warn_at"),
-}
+#: The keys every profile must hold, section by section.
+REQUIRED = {section: tuple(keys) for section, keys in _profile.REQUIRED.items()}
 
 
 def load_profile(name: str = "default") -> dict:
-    path = assets_root() / "profiles" / f"{name}.yaml"
-    if not _stdlib312.path_exists(path):
-        raise AssetNotFound(f"profile asset not found: {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    for section, keys in REQUIRED.items():
-        missing = [k for k in keys if k not in data.get(section, {})]
-        if missing:
-            raise BantamError(
-                f"profile '{name}' section '{section}' missing key(s): {', '.join(missing)}"
-            )
-    return data
+    """The profile asset `profiles/<name>.yaml`, read on every call."""
+    try:
+        return _profile.load_profile(name)
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None
 
 
 def default(section: str, key: str) -> int:
-    return int(load_profile()[section][key])
+    """The default profile's count at `section`, `key`."""
+    try:
+        return _profile.profile_default(section, key)
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None
 
 
 def default_float(section: str, key: str) -> float:
-    """Same lookup for the numbers that are fractions, not counts.
-
-    Separate from `default` rather than loosening its return type: every existing
-    caller wants an int and an accidental 0.75 -> 0 truncation is exactly the kind
-    of silent policy change this layer exists to prevent.
-    """
-    return float(load_profile()[section][key])
+    """The same lookup for the numbers that are fractions, not counts."""
+    try:
+        return float(_profile.profile_default_float(section, key))
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None

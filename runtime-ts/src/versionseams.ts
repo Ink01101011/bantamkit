@@ -1,9 +1,8 @@
 /**
- * The seams of `versioncmp.ts` (#316 G9, J97-2): the two primitives of the dotted-version order
- * where each runtime answers from its own number and string semantics, cut out so that
- * `versioncmp.ts` can be compiled to Python (`_generated/versioncmp.py`). This file is NOT
- * compiled: each export is an `[[adapter]]` row in `tools/ts2py-bantamkit/ts2py.toml` whose
- * Python half spells the same rule in Python.
+ * The primitives of the dotted-version order (`versioncmp.ts`), and what the update check and
+ * `--update` share: the trim of a version or a stamp, and the filling of a sentence. COMPILED to
+ * Python (`_generated/versionseams.py`) since #316 J105-PT19: each rule is written here once. The file keeps the name it had while each
+ * export was an adapter row with a hand-written Python half.
  *
  * RULED 2026-12-10 (the owner, J97-1's V1-V4; J97-L landed it), one rule on both runtimes:
  *
@@ -79,4 +78,47 @@ export function compareKeys(left: readonly Part[], right: readonly Part[]): numb
     if (order !== 0) return order;
   }
   return 0;
+}
+
+/**
+ * Whether the code unit `c` is whitespace to both `String.prototype.trim` and CPython's
+ * `str.strip()`: U+001C-001F and U+0085 (only Python strips them) are not (U2 as Node), nor is
+ * U+FEFF (only JS trims it; U3 as Python).
+ */
+function bothStrip(c: number): boolean {
+  return (
+    (c >= 0x09 && c <= 0x0d) ||
+    c === 0x20 ||
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000
+  );
+}
+
+/** The whitespace a record's strings are trimmed of before their shape is checked (`bothStrip`). */
+export function trimText(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && bothStrip(text.charCodeAt(start))) start += 1;
+  while (end > start && bothStrip(text.charCodeAt(end - 1))) end -= 1;
+  return start === 0 && end === text.length ? text : text.slice(start, end);
+}
+
+/**
+ * `str.format` over the one substitution shape the sentences of the update check and of `--update`
+ * use: `{name}` and nothing else.
+ *
+ * A missing key THROWS rather than leaving `{name}` in the text: a placeholder that reaches the
+ * operator is a defect, and a silent passthrough is how one ships.
+ */
+export function fill(template: string, values: Readonly<Record<string, string | number>>): string {
+  return template.replace(/\{(\w+)\}/g, (_whole, key: string) => {
+    if (!Object.hasOwn(values, key)) throw new Error(`no value for {${key}} in an update sentence`);
+    return String(values[key]);
+  });
 }

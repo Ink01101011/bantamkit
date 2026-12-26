@@ -454,7 +454,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -583,7 +583,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -651,7 +651,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -787,7 +787,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -931,7 +931,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -1031,7 +1031,7 @@
      "file": "<BED>/host/memory/lesson-one.md",
      "nativeBranch": "transcript",
      "name": "lesson-one",
-     "reason": "[Errno 21] Is a directory: '<BED>/Proj/.bantamkit/memory/index.md.<PID>.<RAND>.tmp' -> '<BED>/Proj/.bantamkit/memory/index.md'"
+     "reason": "[Errno 21] Is a directory: '<BED>/Proj/.bantamkit/memory/index.md'"
     }
    ],
    "files": {
@@ -1157,7 +1157,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -1214,7 +1214,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -1277,7 +1277,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -1334,7 +1334,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],
@@ -1390,7 +1390,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "<RULED>",
+     "updateProbe": "off",
      "updateBytes": 0
     }
    ],

@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { LOCK_POLL_MS, LOCK_STALE_MS, LOCK_WAIT_MS, LogSegment, ROTATE_BYTES, exclusive } from '../dist/storage/index.js';
+import { SEGMENT_MAX_BYTES } from '../dist/storage/logsegment.js';
 import { inflight } from './_inflight.mjs';
 
 const tmp = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-storage-log-')));
@@ -186,6 +187,32 @@ test('a corrupt gz segment is one skip and the rest still reads', () => {
   const seg = new LogSegment(join(d, 'x.jsonl'));
   assert.deepEqual(seg.read(), [{ i: 2 }, { i: 3 }]);
   assert.equal(seg.skipped, 1);
+});
+
+test('a segment that is or unpacks to more than the limit is one skip, and the rest still reads', () => {
+  const d = tmp();
+  const row = '{"i":1}\n';
+  const padded = (n) => gzipSync(Buffer.from(row.padStart(n, ' ')));
+  writeFileSync(join(d, 'x.jsonl.1.gz'), padded(SEGMENT_MAX_BYTES));
+  writeFileSync(join(d, 'x.jsonl.2.gz'), padded(SEGMENT_MAX_BYTES + 1));
+  // a small line behind a file name (RFC 1952) that is as long as the limit
+  const plain = gzipSync(Buffer.from('{"i":3}\n'));
+  const head = Buffer.from(plain.subarray(0, 10));
+  head[3] = 8;
+  const named = Buffer.concat([head, Buffer.alloc(SEGMENT_MAX_BYTES, 'a'), Buffer.from([0]), plain.subarray(10)]);
+  assert.equal(gunzipSync(named).toString(), '{"i":3}\n');
+  writeFileSync(join(d, 'x.jsonl.3.gz'), named);
+  writeFileSync(join(d, 'x.jsonl'), '{"i":4}\n');
+  const seg = new LogSegment(join(d, 'x.jsonl'));
+  assert.deepEqual(seg.read(), [{ i: 1 }, { i: 4 }]);
+  assert.equal(seg.skipped, 2);
+});
+
+test('a log of many short lines reads whole', () => {
+  const d = tmp();
+  writeFileSync(join(d, 'x.jsonl.1.gz'), gzipSync(Buffer.from('{}\n'.repeat(300_000))));
+  writeFileSync(join(d, 'x.jsonl'), '{}\n'.repeat(300_000));
+  assert.equal(new LogSegment(join(d, 'x.jsonl')).read().length, 600_000);
 });
 
 test('exclusive waits out a held lock, then goes ahead', () => {

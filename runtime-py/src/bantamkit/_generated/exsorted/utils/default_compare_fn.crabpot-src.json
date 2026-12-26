@@ -1,0 +1,7 @@
+{"crabpot_function_sources":1,"source_sha256":"e80a419d0f817b18c452827d05ebfa8d3cbe333fff808ac1366ae6f8fc7f61ed","functions":[
+{"qualname":"default_compare_fn","line":42,"text":null,"name":"defaultCompareFn","length":2},
+{"qualname":"_get_type_rank","line":82,"text":null,"name":"getTypeRank","length":1},
+{"qualname":"_normalize_complex_value","line":110,"text":null,"name":"normalizeComplexValue","length":1},
+{"qualname":"_walk","line":122,"text":null,"name":"_walk","length":2},
+{"qualname":"_stable_serialize","line":142,"text":null,"name":"stableSerialize","length":1}
+]}

@@ -8,7 +8,7 @@ bytes that release's `MemoryStore.save` (and, for releases that stamp, `recall`)
 Each call is fed only what that release's `save` accepts (`outcome`/`status` from 0.36,
 `keywords` from 0.37), so a release that refuses a value records the refusal in
 `written.json` instead of a file. `today` is pinned so the dates are reproducible; the file
-mtimes are not part of the fixture. ts2py-codec.mjs reads the result; it never runs this.
+mtimes are not part of the fixture. crabpot-codec.mjs reads the result; it never runs this.
 """
 
 from __future__ import annotations

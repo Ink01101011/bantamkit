@@ -67,6 +67,8 @@ const status =
       BANTAMKIT_RETENTION: 'off',
       // #205 Amendment A3: the daily skill audit wakes the same child on its own switch.
       BANTAMKIT_SKILL_AUDIT: 'off',
+      // #316 PT28: no test's SessionStart starts the detached registry probe.
+      BANTAMKIT_UPDATE_CHECK: 'off',
       // #206 Task 8: that child now mines, drafts and installs; no test installs or reaches an
       // endpoint unless it sets these itself.
       BANTAMKIT_SKILL_AUTO: 'off',

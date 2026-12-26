@@ -1,35 +1,48 @@
 """The checks behind tools/release/compiled-gate.sh (#316 G4, J90-RF2), one subcommand each.
 
     compiled_gate.py unpack WHEEL SRC     put the wheel's extensions into SRC (a runtime-py/src)
-    compiled_gate.py probe SRC            the compile set imports from extension files under SRC
+    compiled_gate.py probe SRC            the compile set imports from extension files under SRC,
+                                          and every class still has the bases its `.py` names
+    compiled_gate.py hook                 run this venv's `bantamkit-mcp --hook` for real
     compiled_gate.py logger LOG           install the load logger in this interpreter's site
     compiled_gate.py loads LOG SRC        judge the load log written during pytest and --all
 
 Each exits 0 when its property holds and 1 with the reason otherwise. Run them with the gate's
 venv interpreter: the extension suffix that must match is that interpreter's.
-`runtime-py/tests/test_compiled_gate.py` drives `unpack` and `loads` on made-up inputs, so a
+`runtime-py/tests/test_compiled_gate.py` drives them on made-up inputs, so a
 check that stopped refusing would be red without a compiled build.
 """
 
 from __future__ import annotations
 
+import ast
 import importlib
 import json
+import os
+import subprocess
 import sys
 import sysconfig
+import tempfile
 import zipfile
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
+from types import ModuleType
 
-# The modules hatch_build.py never compiles (`NOT_COMPILED`): the package marker and the adapters.
-NOT_COMPILED = ("__init__", "_ts2py_adapters")
+# The flat modules hatch_build.py never compiles (`NOT_COMPILED`): the package marker and the
+# adapters. Its sub-folders are never compiled either; `compile_set` does not look into them.
+NOT_COMPILED = ("__init__", "_crabpot_adapters")
 GENERATED = "bantamkit._generated."
+RUNTIME = "crabpot_runtime"
 
 
 def compile_set(src: Path) -> list[str]:
     """The stems mypyc compiles, from the `.py` files under `src` (what hatch_build.py compiles)."""
     gen = src / "bantamkit" / "_generated"
     return sorted(p.stem for p in gen.glob("*.py") if p.stem not in NOT_COMPILED)
+
+
+#: The most the extensions of a wheel may say they unpack to.
+MAX_UNPACKED = 512_000_000
 
 
 def unpack(wheel: Path, src: Path) -> str:
@@ -41,6 +54,8 @@ def unpack(wheel: Path, src: Path) -> str:
         wrong = [n for n in exts if not n.endswith(suffix)]
         if wrong:
             raise SystemExit(f"extensions built for another interpreter (this one loads *{suffix}): {wrong[:3]}")
+        if sum(z.getinfo(n).file_size for n in exts) > MAX_UNPACKED:
+            raise SystemExit(f"{wheel} unpacks to more than {MAX_UNPACKED:,} bytes")
         groups = [n for n in exts if "/" not in n and "__mypyc." in n]
         mods = sorted(
             n.rsplit("/", 1)[1].split(".", 1)[0]
@@ -58,8 +73,30 @@ def unpack(wheel: Path, src: Path) -> str:
     return f"unpacked {len(mods)} module extensions and {groups[0]}"
 
 
+def class_bases(source: str, module: ModuleType) -> tuple[list[str], int]:
+    """Compare each class `source` declares with the one `module` holds.
+
+    Returns the bases the source names and the class does not have, and how many of the bases it
+    does have are the runtime's. When mypy does not see the runtime, mypyc drops those bases
+    without a word (F-HP2-1): the module imports, and its classes are plain objects.
+    """
+    lost, from_runtime = [], 0
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        cls = getattr(module, node.name)
+        for named in node.bases:
+            base = getattr(module, ast.unparse(named), None)
+            if not isinstance(base, type) or base not in cls.__mro__:
+                lost.append(f"{module.__name__}.{node.name}({ast.unparse(named)})")
+            elif base.__module__.split(".")[0] == RUNTIME:
+                from_runtime += 1
+    return lost, from_runtime
+
+
 def probe(src: Path) -> str:
-    """Import the compile set the way the suites do; every module must be an extension under src."""
+    """Import the compile set the way the suites do; every module must be an extension under src,
+    and every class must have the bases its source names."""
     src = src.resolve()
     import bantamkit
     import bantamkit.mcpserver as server
@@ -68,20 +105,69 @@ def probe(src: Path) -> str:
     if not where.is_relative_to(src):
         raise SystemExit(f"bantamkit imported from {where}, not from {src}")
     want = compile_set(src)
-    pure = []
+    pure, lost, from_runtime = [], [], 0
     for stem in want:
-        f = importlib.import_module(GENERATED + stem).__file__ or ""
+        module = importlib.import_module(GENERATED + stem)
+        source = src / "bantamkit" / "_generated" / f"{stem}.py"
+        gone, kept = class_bases(source.read_text(encoding="utf-8"), module)
+        lost += gone
+        from_runtime += kept
+        f = module.__file__ or ""
         if not (f.endswith(tuple(EXTENSION_SUFFIXES)) and Path(f).resolve().is_relative_to(src)):
             pure.append(f"{stem}: {f}")
     if pure:
         raise SystemExit("loaded from source, not an extension: " + "; ".join(pure))
+    if lost or not from_runtime:
+        raise SystemExit(
+            f"{len(lost)} class bases were lost in the compile ({from_runtime} bases from "
+            f"{RUNTIME} kept); mypy did not see {RUNTIME}? {'; '.join(lost[:5])}"
+        )
     groups = [m.__file__ for n, m in list(sys.modules.items()) if n.endswith("__mypyc")]
     if len(groups) != 1 or Path(groups[0]).resolve().parent != src:
         raise SystemExit(f"mypyc's group library was not loaded from {src}: {groups}")
     field = server.build_identity()["compiled"]
     if field != f"mypyc ({len(want)} compiled, 1 interpreted)":
         raise SystemExit(f"build_identity's compiled field is {field!r}")
-    return f"{len(want)} of {len(want)} compile-set modules from extensions; compiled = {field}"
+    return (
+        f"{len(want)} of {len(want)} compile-set modules from extensions; {from_runtime} classes "
+        f"with a base from {RUNTIME}; compiled = {field}"
+    )
+
+
+HOOK_EVENTS = (
+    {},
+    {"hook_event_name": "SessionStart", "session_id": "gate", "source": "startup"},
+    {"hook_event_name": "UserPromptSubmit", "session_id": "gate", "prompt": "fix the store budget"},
+)
+
+
+def hook(command: Path) -> str:
+    """Give the installed `bantamkit-mcp --hook` real events; each must exit 0 without a traceback.
+
+    A module that imports is not one that runs: J105-S20's compiled wheel built, imported and
+    raised on its first hook. HOME and the project are empty temporary directories.
+    """
+    failed = []
+    with tempfile.TemporaryDirectory(prefix="bk-gate-hook-") as scratch:
+        home, project = Path(scratch, "home"), Path(scratch, "project")
+        home.mkdir()
+        project.mkdir()
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        # No registry probe: this gate asks nobody, and the probe outlives the temporary home.
+        env |= {"HOME": str(home), "USERPROFILE": str(home), "BANTAMKIT_UPDATE_CHECK": "off"}
+        for event in HOOK_EVENTS:
+            payload = json.dumps({**event, "cwd": str(project)} if event else event)
+            done = subprocess.run(
+                [str(command), "--hook"], input=payload, cwd=project, env=env,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            if done.returncode != 0 or "Traceback" in done.stderr:
+                last = (done.stderr.strip().splitlines() or ["(nothing on stderr)"])[-1]
+                name = event.get("hook_event_name", "{}")
+                failed.append(f"{name}: exit {done.returncode}: {last}")
+    if failed:
+        raise SystemExit(f"{command} --hook does not run:\n   " + "\n   ".join(failed))
+    return f"{len(HOOK_EVENTS)} hook events answered by {command}"
 
 
 LOGGER = '''\
@@ -130,7 +216,8 @@ def logger(log: Path) -> str:
 def loads(log: Path, src: Path) -> str:
     """Fail on any compile-set module loaded from a `.py` under `src`, or on no compiled load."""
     src = src.resolve()
-    skip = {GENERATED + stem for stem in NOT_COMPILED}
+    # Only the compile set is judged: the adapters and every sub-package load from `.py` by design.
+    want = {GENERATED + stem for stem in compile_set(src)}
     procs = touching = compiled = 0
     pure_in_tree: list[str] = []
     elsewhere = {"compiled": 0, "pure": 0}
@@ -139,7 +226,7 @@ def loads(log: Path, src: Path) -> str:
         procs += 1
         touched = False
         for name, f in rec["modules"].items():
-            if name in skip or not f:
+            if name not in want or not f:
                 continue
             ext = f.endswith(tuple(EXTENSION_SUFFIXES))
             if Path(f).resolve().is_relative_to(src):
@@ -168,6 +255,8 @@ def main(argv: list[str]) -> int:
     commands = {
         "unpack": lambda a: unpack(Path(a[0]), Path(a[1])),
         "probe": lambda a: probe(Path(a[0])),
+        # Beside the interpreter as it was called, not resolved: a venv's python is a link.
+        "hook": lambda a: hook(Path(sys.executable).parent / "bantamkit-mcp"),
         "logger": lambda a: logger(Path(a[0])),
         "loads": lambda a: loads(Path(a[0]), Path(a[1])),
     }

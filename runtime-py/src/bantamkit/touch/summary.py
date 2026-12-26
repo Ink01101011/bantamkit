@@ -1,7 +1,7 @@
 """The B summaries (#200, E1-B): one short line about what was edited, read off the touch log.
 
 Generated since #316 G7 (J95-1C): the body is `bantamkit._generated.summary`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/summary.ts`. This module is the Python surface its Python
+crabpot from `runtime-ts/src/touch/summary.ts`. This module is the Python surface its Python
 callers (the `bantamkit.touch` package, the tests) import; the generated hook dispatch calls the
 generated module directly since J95-7B.
 
@@ -36,6 +36,22 @@ from typing import Any
 
 from bantamkit._generated import summary as _generated
 from bantamkit.memory.usage import _parse as _parse_ts
+
+__all__ = [
+    "COMPACT_FILES",
+    "SUMMARY_COMMITS",
+    "SUMMARY_COMMIT_GRACE_S",
+    "SUMMARY_FILES",
+    "SUMMARY_MAX",
+    "SUMMARY_SUBJECT_MAX",
+    "age_text",
+    "cap_bytes",
+    "compact_line",
+    "last_session_line",
+    "previous_session",
+    "shift_ts",
+    "uncommitted_count",
+]
 
 SUMMARY_MAX = int(_generated.SUMMARY_MAX)
 SUMMARY_COMMIT_GRACE_S = int(_generated.SUMMARY_COMMIT_GRACE_S)

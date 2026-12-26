@@ -8,15 +8,21 @@
  * Every count here is in CODE POINTS (`[...s].length`), never UTF-16 units or bytes, and
  * every sort is by code point (`cmpCodepoint`), because Python's `len` and `sorted` are.
  */
+import { oneLine } from './textutil.js';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { FactParseError, isTextKey, parseFrontmatterFlat, wellFormed } from './memory/factfile.js';
+import { isInside } from './memory/atomicwrite.js';
+import { FactParseError, isTextKey, MAX_FRONTMATTER, parseFrontmatterFlat, wellFormed } from './memory/factfile.js';
+import { pyHome, pyRealpath } from './memory/pyfs.js';
 import { PyScalar } from './memory/pyyaml.js';
+import { isOsError } from './oserror.js';
+import { renameSync } from './osfs.js';
 import { dumpJsonJs, parseJsonJs, type PyJsDocument } from './pyjson.js';
-import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
-import { exclusive } from './storage/lock.js';
+import { cmpCodepoint, pyRepr, pyRstripChars, pyStrip } from './pysem.js';
+import { readRegular } from './regularfile.js';
+import { exclusive, removeDeadTemp } from './storage/lock.js';
 import { parseNow } from './storage/retention.js';
 
 export const NAME_MAX = 64;
@@ -81,6 +87,9 @@ export function parseSkill(text: string): SkillDoc {
   const parts = splitFront(text);
   if (parts === null || parts[0] !== '') {
     throw new SkillFileError('SKILL.md has no frontmatter at the top of the file');
+  }
+  if (parts[1].length > MAX_FRONTMATTER) {
+    throw new SkillFileError(`SKILL.md frontmatter has ${parts[1].length} characters, and at most ${MAX_FRONTMATTER} are read`);
   }
   // #316 G6 (J94-2, owner ruling 2026-11-29, items 1-9: Node as Python): what PyYAML refuses
   // in a frontmatter is refused here with the reference's sentence, before the codec reads it.
@@ -232,7 +241,34 @@ interface BreakAt {
 
 /** Rule 3: whether a YAML 1.1 line break in `front` makes PyYAML refuse it (the codec read it). */
 function breakRefused(front: string): boolean {
-  return breaksOf(front).some((x) => judge(front, x[0], x[1]));
+  const found = breaksOf(front);
+  for (let i = 0; i < found.length; i += 1) {
+    const [p, at] = found[i]!;
+    if (at.kind === 'quoted') {
+      if (marksDocument(front, p + 1)) return true;
+      continue;
+    }
+    // `:` and a break is a value indicator to PyYAML: `mapping values are not allowed here`
+    if (at.kind === 'plain' && !at.seq && front[p - 1] === ':') return true;
+    // Breaks with nothing but spaces between them are followed by the same line: judged once.
+    const next = found[i + 1];
+    if (next !== undefined && next[1] === at && spacesFrom(front, p + 1) === next[0]) continue;
+    if (judge(front, p, at)) return true;
+  }
+  return false;
+}
+
+/** Whether `---` or `...` and a blank stand at `s`. */
+function marksDocument(front: string, s: number): boolean {
+  const mark = front.slice(s, s + 3);
+  return (mark === '---' || mark === '...') && (s + 3 >= front.length || ' \t\n'.includes(front[s + 3]!) || isBreak(front[s + 3]));
+}
+
+/** The index after the spaces that start at `s`. */
+function spacesFrom(front: string, s: number): number {
+  let at = s;
+  while (front[at] === ' ') at += 1;
+  return at;
 }
 
 /**
@@ -410,8 +446,8 @@ function breaksOf(front: string): Array<[number, BreakAt]> {
 }
 
 /**
- * Whether PyYAML refuses the line a break at `p` starts. `quoted`: only a document marker at
- * column 0 (`---` or `...` and a blank) is refused. Otherwise PyYAML reads the text after the
+ * Whether PyYAML refuses the line a break at `p` starts, outside a quoted scalar (inside one only
+ * a document marker at column 0 is refused: `breakRefused`). PyYAML reads the text after the
  * break (blank lines stepped over) as a new line at column `n`, and refuses it unless it is:
  * a plain scalar's continuation (deeper than its mapping), a block scalar's content (at its
  * indent), a comment (not cutting a plain scalar the codec wraps on), the next sequence item, a
@@ -424,21 +460,13 @@ function judge(front: string, p: number, at: BreakAt): boolean {
   let s = p + 1;
   let n = 0;
   for (;;) {
-    if (at.kind === 'quoted') {
-      const mark = front.slice(s, s + 3);
-      if ((mark === '---' || mark === '...') && (s + 3 >= front.length || ' \t\n'.includes(front[s + 3]!) || isBreak(front[s + 3]))) return true;
-    }
-    n = 0;
-    while (front[s + n] === ' ' || (at.kind === 'quoted' && front[s + n] === '\t')) n += 1;
+    n = spacesFrom(front, s) - s;
     if (isBreak(front[s + n])) {
       s = s + n + 1;
       continue;
     }
     break;
   }
-  if (at.kind === 'quoted') return false;
-  // `:` and a break is a value indicator to PyYAML: `mapping values are not allowed here`
-  if (at.kind === 'plain' && !at.seq && front[p - 1] === ':') return true;
   const t = front[s + n];
   if (t === undefined || t === '\n') return false;
   if (t === '#') return at.kind === 'plain' && at.wraps;
@@ -468,7 +496,7 @@ function judge(front: string, p: number, at: BreakAt): boolean {
   // a complex key (`? x`): refused when the key is empty or no `str`, as a `key:` is
   const complex = /^\?(?:[ \t]+(.*))?$/.exec(r);
   if (complex !== null) {
-    const k = (complex[1] ?? '').replace(/[ \t]+$/, '');
+    const k = pyRstripChars(complex[1] ?? '', ' \t');
     return n === 0 && (k === '' || nonText(k));
   }
   if (at.seq && n === 0 && /^-(?= |$)/.test(r)) return false;
@@ -529,7 +557,7 @@ export function hasSteps(body: string): boolean {
   let inSteps = false;
   for (const line of body.split('\n')) {
     if (!inSteps) {
-      inSteps = line.replace(/[ \t]+$/, '') === '## Steps';
+      inSteps = line.startsWith('## Steps') && line.slice(8).replace(/^[ \t]+/, '') === '';
       continue;
     }
     if (line.startsWith('#') && HEADING_BREAK.test(line)) return false;
@@ -669,6 +697,34 @@ export function render(doc: SkillDoc): string {
   return `${lines.join('\n')}\n${doc.body}\n`;
 }
 
+// ------------------------------------------------------------------- a step that failed
+
+/** The errno name of an OS error (`EEXIST`), `EUNKNOWN` without one: Python's `_code`. */
+export const codeOf = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === 'string' && c !== '' ? c : 'EUNKNOWN';
+};
+
+/** What stopped a step, in a reply: a refusal's own words, an OS error's name (`ENOSPC`). */
+export const whyOf = (e: unknown): string => (e instanceof SkillFileError ? e.message : codeOf(e));
+
+/** A step that failed and could not be undone: the first error's words, then what is left and why. */
+export class BackOutError extends SkillFileError {
+  override name = 'BackOutError';
+  /** The error the step failed with. */
+  readonly first: unknown;
+
+  constructor(first: unknown, left: string) {
+    super(`${whyOf(first)}; ${left}`);
+    this.first = first;
+  }
+}
+
+/** The error to hand on after a back-out: `first` itself when nothing is `left`, or when it is a bug's. */
+export function backedOut(first: unknown, left: string | null): unknown {
+  return left === null || !(isOsError(first) || first instanceof SkillFileError) ? first : new BackOutError(first, left);
+}
+
 // ------------------------------------------------------------------------ the writes
 
 function fsyncSeam(fd: number): void {
@@ -695,7 +751,7 @@ function writeSeam(file: string, data: Uint8Array): void {
 }
 
 function renameSeam(src: string, dst: string): void {
-  fs.renameSync(src, dst);
+  renameSync(src, dst);
 }
 
 function tempSeam(target: string, kind: string): string {
@@ -705,7 +761,7 @@ function tempSeam(target: string, kind: string): string {
 
 /**
  * The seams tests and the conformance suite replace to inject a failure at a step. Each is a
- * named function so ts2py compiles the object (#316 G6, J94-4: a call `seams.f(...)` of a
+ * named function so crabpot compiles the object (#316 G6, J94-4: a call `seams.f(...)` of a
  * module object of functions is `seams["f"](...)`, which the Python shim's `_write`,
  * `_rename`, `_fsync` and `_temp` replace as these are replaced here).
  */
@@ -808,7 +864,25 @@ function build(target: string, files: Record<string, Uint8Array>): string {
   return tmp;
 }
 
+/**
+ * Why the skill directory `<base>/<.bantamkit or .claude>/skills/<name>` takes no writes, or null: its
+ * `skills` folder really is outside `base`, and a project's link must not carry a write out of the
+ * project. In the home folder the links are the user's own, and are followed.
+ */
+export function leadsOut(target: string): string | null {
+  const skills = path.dirname(target);
+  const base = path.dirname(path.dirname(skills));
+  if (isInside(skills, base) || pyRealpath(base) === pyRealpath(pyHome())) return null;
+  return oneLine(`${skills} leads out of its project, to ${pyRealpath(skills)}, so nothing was written; replace the link with a folder`);
+}
+
+export function stayInProject(target: string): void {
+  const why = leadsOut(target);
+  if (why !== null) throw new SkillFileError(why);
+}
+
 export function writeDirAtomic(target: string, files: Record<string, Uint8Array>): void {
+  stayInProject(target);
   if (lexists(target)) throw new SkillFileError(`a skill already exists at ${target}`);
   const tmp = build(target, files);
   try {
@@ -859,7 +933,12 @@ function swapIn(tmp: string, target: string): void {
   try {
     seams.rename(tmp, target);
   } catch (e) {
-    seams.rename(moved, target);
+    try {
+      seams.rename(moved, target);
+    } catch (e2) {
+      // the old skill stays where it is now, and the error says where that is
+      throw backedOut(e, `${path.basename(target)} is no longer at ${target}, its files are in ${moved}: ${whyOf(e2)}`);
+    }
     rmTree(old);
     throw e;
   }
@@ -913,6 +992,7 @@ export function replaceDirAtomic(
   root: string,
   now: string,
 ): string {
+  stayInProject(target);
   let st: fs.Stats | null = null;
   try {
     st = fs.lstatSync(target);
@@ -930,7 +1010,8 @@ export function replaceDirAtomic(
       throw e;
     }
   } catch (e) {
-    rmTree(backup);
+    // kept when the skill is not back in place: `undo` restores it from here
+    if (!(e instanceof BackOutError)) rmTree(backup);
     throw e;
   }
   return backup;
@@ -942,6 +1023,7 @@ export function replaceDirAtomic(
  * into another (#250), and on any failure the old directory is back in place.
  */
 export function rewriteDirAtomic(target: string, files: Record<string, Uint8Array>): void {
+  stayInProject(target);
   let st: fs.Stats | null = null;
   try {
     st = fs.lstatSync(target);
@@ -984,6 +1066,7 @@ function backups(root: string, name: string): string[] {
 export function undo(root: string, name: string, target: string): string {
   const found = backups(root, name);
   if (found.length === 0) throw new SkillFileError(`no backup of ${name} to undo`);
+  stayInProject(target);
   const entry = found[found.length - 1]!;
   const backup = path.join(root, name, entry);
   let absent = false;
@@ -1011,7 +1094,7 @@ export function undo(root: string, name: string, target: string): string {
 }
 
 /** J94-8: `undo` under the name `skillinstall.ts` calls it by, since that module exports an `undo`
- * of its own (ts2py compiles no renamed import). */
+ * of its own (crabpot compiles no renamed import). */
 export function undoDir(root: string, name: string, target: string): string {
   return undo(root, name, target);
 }
@@ -1020,7 +1103,7 @@ export function historyAdd(skillDir: string, version: number): void {
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     throw new SkillFileError(`version must be a whole number from 1, not ${version}`);
   }
-  const data = fs.readFileSync(path.join(skillDir, SKILL_FILE));
+  const data = readRegular(path.join(skillDir, SKILL_FILE));
   const dst = path.join(skillDir, 'references', 'history', `v${version}.md`);
   if (lexists(dst)) throw new SkillFileError(`history already holds v${version} of ${path.basename(skillDir)}`);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -1091,11 +1174,36 @@ export function stateBytes(state: Record<string, unknown>): Buffer {
   return Buffer.from(`${dumpJsonJs(doc, { indent: 2, sortKeys: true, ensureAscii: false })}\n`, 'utf8');
 }
 
+const STATE_TEMP = /^([0-9]+)-[0-9]+$/;
+
+/** The state's temps that killed writers left beside it (`tempSeam` names them), removed. */
+function sweepStateTemps(file: string): void {
+  const dir = path.dirname(file);
+  const head = `${path.basename(file)}.tmp-`;
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(head)) continue;
+    const m = STATE_TEMP.exec(name.slice(head.length));
+    if (m !== null) removeDeadTemp(path.join(dir, name), Number(m[1]));
+  }
+}
+
+/** The state's file replaced, with its lock held. */
+function putState(file: string, data: Uint8Array): void {
+  sweepStateTemps(file);
+  writeFileAtomic(file, data);
+}
+
 export function writeState(home: string, state: Record<string, unknown>): void {
   const file = statePath(home);
   const data = stateBytes(state);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  exclusive(file, () => writeFileAtomic(file, data));
+  exclusive(file, () => putState(file, data));
 }
 
 export function updateState(
@@ -1108,7 +1216,7 @@ export function updateState(
     let state = readState(home);
     const changed = change(state);
     if (changed) state = changed;
-    writeFileAtomic(file, stateBytes(state));
+    putState(file, stateBytes(state));
     return { ...state, version: STATE_VERSION };
   });
 }

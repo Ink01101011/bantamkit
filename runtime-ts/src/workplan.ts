@@ -2,8 +2,7 @@
  * Layer 1 — the work-plan planner: `depends_on` turned into batches that may run in parallel.
  *
  * A pure function. No filesystem, no clock, no `mcp` import, no dependency: `docs/architecture.md`
- * puts a deterministic graph planner in Core, and `shiftwork.ts` — which is Layer 5 — is the thing
- * that will call it, not the thing it lives in.
+ * puts a deterministic graph planner in Core; its callers are Layer 5.
  *
  * WHERE THE SEMANTICS COME FROM. `docs/superpowers/specs/2026-09-18-workplan-dag-design.md`. The
  * user's own `ex-flow@1.1.0` measured the numbers in that spec, and it is deliberately NOT an

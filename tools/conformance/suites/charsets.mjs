@@ -34,7 +34,12 @@
  *      tables are not CPython's. Roadmap row 8 (o) has said so in prose since 2026-08-29
  *      with ten per-codec counts beside it, and until 2026-09-06 NOTHING compared them — the
  *      port could have changed in either direction and no run would have gone red.
- *      See `CJK_RULING` and `PINNED` below for the shape and for what each case holds.
+ *      See `PINNED` below for what each case holds.
+ *
+ *   5. THE SAME CODECS, AS `cjkseams.ts` DECODES THEM (#316 J105-PT48). Node only: CPython's
+ *      tables written by `charsets-table.py --cjk`, held equal to the reference on every one-
+ *      and two-byte string, the longer sequences and the 300 seeded inputs. The reader still
+ *      goes through ICU until it is switched over, so comparison 4's literals stay.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -45,200 +50,57 @@ import { j96CharsetCases } from '../lib/charsets_j96.mjs';
 
 export const name = 'charsets';
 export const summary =
-  'src/charsets.ts against the live CPython codec registry: the generator\'s output, every single-byte table, and the ten CJK codecs ICU decodes instead';
+  'the port\'s codecs against the live CPython registry: the generator\'s output, every single-byte table, and the CJK and stateful decoders';
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const REF = join(here, 'ref', 'charsets_ref.py');
 const CJK_REF = join(here, 'ref', 'cjk_ref.py');
+const TABLES_REF = join(here, 'ref', 'cjk_tables_ref.py');
+const STATEFUL_REF = join(here, 'ref', 'stateful_ref.py');
 const GENERATED_REF = join(here, 'ref', 'generated_tables_ref.py');
 
 const ASCII = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i)).join('');
 const HEADER = /^\/\/ Registry: CPython .*\n/m;
+/** The expat the generating interpreter links, named in a comment: it moves with a patch release. */
+const EXPAT = /\(expat_\d+\.\d+\.\d+\)/;
 
 // --------------------------------------------------------------------------- the CJK half
 
 /**
- * The ten codecs `docread.ts` decodes through ICU rather than through `charsets.ts`, in the
- * order roadmap row 8 (o) lists them. `iso2022_jp` is measured separately below, because it
- * is a STATEFUL codec and a corpus of random bytes says almost nothing about one.
+ * The ten codecs `cjkseams.ts` carries, in the order roadmap row 8 (o) lists them. `iso2022_jp` is
+ * measured separately below, because it is a STATEFUL codec and a corpus of random bytes says
+ * almost nothing about one.
  */
 const CJK = ['euc_jp', 'euc_kr', 'cp932', 'gb18030', 'gbk', 'shift_jis', 'big5', 'big5hkscs', 'cp949', 'gb2312'];
 
-const CJK_RULING =
-  'the reference decodes through CPython\'s own multi-byte codec tables and the port through ICU\'s ' +
-  '(`docread.ts` MULTI_BYTE_LABELS -> TextDecoder), and the two tables are not the same table. ' +
-  'Five of the ten labels are not even the same codec on the WHATWG side — `gb2312` and `gbk` are ' +
-  'decoded as gb18030 (#270: the label map names it, so every Node major answers alike), `big5` carries HKSCS, `euc-kr` is cp949, `shift_jis` is cp932 — so a byte pair only ' +
-  'one of the two knows parts them. Lifting this means writing CPython\'s CJK tables out into ' +
-  'TypeScript the way `charsets.ts` does for single-byte codecs, which is 79 tables of 256 entries ' +
-  'there against tens of thousands of multi-byte mappings here, for a difference that lands on ' +
-  'MALFORMED input. See `docs/porting.md`, "the ten CJK codecs on Node".';
-
-const ISO_RULING =
-  'the same cause under a stateful codec: `iso2022_jp` goes to ICU\'s `iso-2022-jp` decoder whole ' +
-  '(`docread.ts` ESCAPE_LABELS), and ICU maps six JIS X 0208 code points the way Windows-31J does ' +
-  'where CPython maps them the way JIS X 0208 does — the wave dash U+301C against U+FF5E being the ' +
-  'one roadmap row 8 (o) names — and rejects the SO/SI controls CPython passes through. Unlike the ' +
-  'ten above, this one bites on VALID text. See `docs/porting.md`, "ISO-2022-JP\'s eight characters on Node".';
+/** The six `bytecodecseams.ts` carries (J105-PT51). */
+const BYTE = ['johab', 'cp950', 'euc_jis_2004', 'euc_jisx0213', 'shift_jis_2004', 'shift_jisx0213'];
 
 /**
- * WHAT THE LITERALS BELOW ARE FOR, AND WHY A `ruling:` ALONE WOULD HAVE BEEN A LIE.
- *
- * A ruling asserts the two sides DIFFER and stops there. Ten rulings over these codecs would
- * stay green if ICU and CPython both changed in the same direction, if the port stopped
- * decoding CJK at all and answered UTF-8 mojibake (still different!), or if the corpus itself
- * silently became a different corpus. So every ruling here sits beside FOUR non-ruled cases
- * that are literals in this file:
- *
- *   `matched`      — how many of the 300 seeded inputs the two sides answer alike. This is
- *                    the number roadmap row 8 (o) quotes, and pinning it is what makes
- *                    `gb2312` moving from 141 to 150 a failure instead of a re-measurement.
- *   `reference`    — a digest of CPython's own 300 answers. Anchors the REFERENCE half: it
- *                    goes red on a CPython whose tables moved, with the ruling still green.
- *   `port`         — a digest of ICU's own 300 answers. Anchors the PORT half, and this is
- *                    the case that catches a symmetric regression: both sides drifting
- *                    together keeps `matched` and the ruling exactly as they are.
- *   `first`        — the FIRST input the two disagree on, with both answers spelled out.
- *                    A digest tells you something moved; this tells you what, on one line.
- *
- * MEASURED 2026-09-06 on CPython 3.12.13 and Node v25.2.1 (ICU 77.1). These numbers are
- * ICU-version-dependent BY CONSTRUCTION — that is the point of anchoring the port's half —
- * so a Node whose ICU differs turns them red, and the suite's note names both versions so a
- * reader can tell an ICU upgrade from a regression in one glance.
- *
- * THEY ARE NOT ROADMAP ROW 8 (o)'s NUMBERS, and that is a finding, not a discrepancy to be
- * smoothed over. That row's recipe was never checked in; ninety-odd reconstructions of its
- * sentence were tried on 2026-09-06 and none reproduces its ten counts together — its own
- * profile rules a single corpus out. `tools/conformance/ref/cjk_ref.py`'s header carries the
- * measurement and the reasoning; `docs/porting.md` carries the diff. What is pinned here is
- * what a rerun of a recipe that EXISTS measures.
+ * The reader was on ICU until J105-PT51 and differed here; it is compared with CPython now. The
+ * literals anchor the REFERENCE half, so a corpus or a CPython table that moves is told apart
+ * from a port that moved (CPython 3.12.13).
  */
 const CORPUS_DIGEST = '369de783e62618e2';
 const PINNED = {
-  euc_jp: {
-    matched: 295,
-    reference: '7289cdfec3e912e5',
-    port: '9f6331b2f12ec61e',
-    first: { index: 11, input: 'd654af4dfad7', reference: '\uFFFDT\uFFFDM\uFFFD\uFFFD', port: '\uFFFDT\uFFFDM\u6A7E' },
-  },
-  euc_kr: {
-    matched: 298,
-    reference: '978b7b1da534813c',
-    port: 'ca9ed18124709b68',
-    first: { index: 7, input: '1e69fedaa0ee', reference: '\u001Ei\uFFFD\uFFFD\uFFFD\uFFFD', port: '\u001Ei\uE097\uFFFD\uFFFD' },
-  },
-  cp932: {
-    matched: 285,
-    reference: '875dda57133db1db',
-    port: 'fdc8c99597f7326f',
-    first: { index: 8, input: 'e8b9997f5c7c', reference: '\u96F9\uFFFD\u007F\\|', port: '\u96F9\uFFFD\u001A\\|' },
-  },
-  gb18030: {
-    matched: 293,
-    reference: '33e4579b6744ffa4',
-    port: '3782257c09f83754',
-    first: { index: 6, input: '5c3460be3120', reference: '\\4`\uFFFD', port: '\\4`\uFFFD1 ' },
-  },
-  gbk: {
-    matched: 277,
-    reference: '003ef6a4ae74990d',
-    // AMENDED 2026-11-06 (#270): was '7d0fc728ce734f23', measured on Node 25.2.1. The port now sends
-    // `gbk` and `gb2312` to the `gb18030` label (WHATWG: all three are one decoder), so the
-    // answer no longer depends on the Node major (Node 20's own gbk decoder differs from
-    // gb18030 on 1702 inputs). Equal to the gb18030 digest above BY CONSTRUCTION. `matched` and
-    // `first` did not move.
-    port: '3782257c09f83754',
-    first: { index: 7, input: '1e69fedaa0ee', reference: '\u001Ei\uFFFD\u8DD4\uFFFD', port: '\u001Ei\uE4A1\u72C0' },
-  },
-  shift_jis: {
-    matched: 247,
-    reference: '42b377a0bd9e135f',
-    port: 'ed65853b27708249',
-    first: { index: 8, input: 'e8b9997f5c7c', reference: '\u96F9\uFFFD\u007F\\|', port: '\u96F9\uFFFD\u001A\\|' },
-  },
-  big5: {
-    matched: 210,
-    reference: 'bd0b21f9e13d241d',
-    port: 'f4be57355366b6f8',
-    first: { index: 5, input: '4494d6493c9d', reference: 'D\uFFFD\u710D<\uFFFD', port: 'D\uE733I<\uFFFD' },
-  },
-  big5hkscs: {
-    matched: 211,
-    reference: '31c933aa6e444f4f',
-    // NOT A COPY-PASTE OF `big5`'s: `big5` and `big5hkscs` are ONE decoder on the port, ICU's
-    // `big5`, which carries HKSCS. The reference has two. The two `port` digests being equal
-    // and the two `reference` digests differing IS the divergence, spelled as data.
-    port: 'f4be57355366b6f8',
-    first: { index: 5, input: '4494d6493c9d', reference: 'D\u{20D4C}I<\uFFFD', port: 'D\uE733I<\uFFFD' },
-  },
-  cp949: {
-    matched: 205,
-    reference: 'b9ce92c20bc1f46d',
-    port: 'ca9ed18124709b68', // likewise: `euc_kr` and `cp949` are both ICU's `euc-kr`.
-    first: { index: 5, input: '4494d6493c9d', reference: 'D\uBDA7I<\uFFFD', port: 'D\uFFFD\uFFFDI<\uFFFD' },
-  },
-  gb2312: {
-    matched: 141,
-    reference: '9ef56d61450232a1',
-    // AMENDED 2026-11-06 (#270): was '7d0fc728ce734f23'; `gb2312`, `gbk` and `gb18030` are now ONE
-    // decoder on the port (the `gb18030` label), see `gbk` above. `matched` and `first` did not move.
-    port: '3782257c09f83754',
-    first: { index: 5, input: '4494d6493c9d', reference: 'D\uFFFD\uFFFDI<\uFFFD', port: 'D\u65A8I<\uFFFD' },
-  },
+  euc_jp: '7289cdfec3e912e5',
+  euc_kr: '978b7b1da534813c',
+  cp932: '875dda57133db1db',
+  gb18030: '33e4579b6744ffa4',
+  gbk: '003ef6a4ae74990d',
+  shift_jis: '42b377a0bd9e135f',
+  big5: 'bd0b21f9e13d241d',
+  big5hkscs: '31c933aa6e444f4f',
+  cp949: 'b9ce92c20bc1f46d',
+  gb2312: '9ef56d61450232a1',
 };
 
-/**
- * ISO-2022-JP, PINNED BY CHARACTER AND NOT BY COUNT.
- *
- * Roadmap row 8 (o) says the residual is "12 of 900 valid-text inputs, and every one of the
- * 12 is the WAVE DASH". A count of 12 that stays 12 while the differing characters change is
- * a gate that missed something, so `characters` is the case that matters: a CENSUS of every
- * one of the 7,008 characters CPython's `iso2022_jp` round-trips, decoded one at a time
- * through both sides, keyed by `U+xxxx -> U+xxxx`.
- *
- * IT REFUTES THE "EVERY ONE" HALF. EIGHT characters differ, not one:
- *
- *   U+00A2 -> U+FFE0   CENT SIGN            -> FULLWIDTH CENT SIGN
- *   U+00A3 -> U+FFE1   POUND SIGN           -> FULLWIDTH POUND SIGN
- *   U+00AC -> U+FFE2   NOT SIGN             -> FULLWIDTH NOT SIGN
- *   U+2016 -> U+2225   DOUBLE VERTICAL LINE -> PARALLEL TO
- *   U+2212 -> U+FF0D   MINUS SIGN           -> FULLWIDTH HYPHEN-MINUS
- *   U+301C -> U+FF5E   WAVE DASH            -> FULLWIDTH TILDE      <- the one the row names
- *   U+000E -> U+FFFD   SHIFT OUT   } CPython passes the SO/SI controls through; ICU refuses
- *   U+000F -> U+FFFD   SHIFT IN    } them, so these two are a REFUSAL and not a remapping.
- *
- * The first six are the well-known JIS X 0208 against Windows-31J disagreement; the wave dash
- * is simply its most-cited member, and the register generalised from a sample that happened
- * to contain only it. `textCharacters` is the SAMPLE shape re-run (900 seeded strings) and it
- * finds 7 differing inputs against the row's 12, over five of the eight characters — which is
- * the same point from the other side: a sample cannot settle a claim about which characters.
- */
 const ISO = {
   module: 'iso2022_jp',
   census: 7008,
   censusReference: 'd44d3ac621d7e088',
-  censusPort: '5fbb6ca70bd6fa7a',
-  characters: {
-    'U+000E -> U+FFFD': 1,
-    'U+000F -> U+FFFD': 1,
-    'U+00A2 -> U+FFE0': 1,
-    'U+00A3 -> U+FFE1': 1,
-    'U+00AC -> U+FFE2': 1,
-    'U+2016 -> U+2225': 1,
-    'U+2212 -> U+FF0D': 1,
-    'U+301C -> U+FF5E': 1,
-  },
   textInputs: 900,
-  textDiffering: 7,
   textReference: '128027bf5203f722',
-  textPort: 'ccef63f05206ada8',
-  textCharacters: {
-    'U+000E -> U+FFFD': 1,
-    'U+000F -> U+FFFD': 2,
-    'U+00A2 -> U+FFE0': 1,
-    'U+2016 -> U+2225': 1,
-    'U+301C -> U+FF5E': 2,
-  },
 };
 
 /**
@@ -250,23 +112,6 @@ const SEP = String.fromCharCode(31);
 
 /** 64 bits of SHA-256 over the joined list — enough that a changed answer cannot collide. */
 const digest = (parts) => createHash('sha256').update(parts.join(SEP), 'utf8').digest('hex').slice(0, 16);
-
-const codepoint = (c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
-
-/** `U+xxxx -> U+xxxx` counted, so the KEY names the characters and the value names how many. */
-function characterDiff(reference, port) {
-  const map = {};
-  for (let i = 0; i < reference.length; i += 1) {
-    const a = [...reference[i]];
-    const b = [...port[i]];
-    for (let k = 0; k < Math.max(a.length, b.length); k += 1) {
-      if (a[k] === b[k]) continue;
-      const key = `${a[k] === undefined ? '<end>' : codepoint(a[k])} -> ${b[k] === undefined ? '<end>' : codepoint(b[k])}`;
-      map[key] = (map[key] ?? 0) + 1;
-    }
-  }
-  return map;
-}
 
 /**
  * The KEY SET the generator writes for one of its two tables, read out of the generator's own
@@ -300,6 +145,82 @@ function generatedKeys(generated, constName) {
     return Object.keys(JSON.parse(generated.slice(open, close + 2))).sort();
   } catch (e) {
     return `<${constName} did not parse: ${e.message}>`;
+  }
+}
+
+/** The corpus of one codec, `inputs` of `ref/cjk_tables_ref.py` in the same order. */
+function* cjkInputs(codec) {
+  for (let a = 0; a < 256; a += 1) yield Buffer.from([a]);
+  for (let a = 0; a < 256; a += 1) for (let b = 0; b < 256; b += 1) yield Buffer.from([a, b]);
+  let state = 48n;
+  const rnd = (n) => {
+    state = (state * 1103515245n + 12345n) % 2147483648n;
+    return Number((state >> 16n) % BigInt(n));
+  };
+  const alphabet = [0x30, 0x35, 0x39, 0x41, 0x81, 0x84, 0x8e, 0x8f, 0x90, 0xa1, 0xa4, 0xb0, 0xd4, 0xe3, 0xfe, 0xff];
+  for (let k = 0; k < 20000; k += 1) {
+    const length = 1 + rnd(12);
+    const bytes = [];
+    for (let j = 0; j < length; j += 1) bytes.push(rnd(3) ? alphabet[rnd(16)] : rnd(256));
+    yield Buffer.from(bytes);
+  }
+  if (codec === 'euc_jp' || codec.startsWith('euc_jis')) for (let a = 0; a < 256; a += 1) for (let b = 0; b < 256; b += 1) yield Buffer.from([0x8f, a, b]);
+  if (codec === 'gb18030') {
+    for (let k = 0; k < 126 * 10 * 126 * 10; k += 7) {
+      yield Buffer.from([0x81 + Math.floor(k / 12600), 0x30 + (Math.floor(k / 1260) % 10), 0x81 + (Math.floor(k / 10) % 126), 0x30 + (k % 10)]);
+    }
+  }
+  if (codec === 'euc_kr') {
+    for (let k = 0; k < 20000; k += 1) {
+      const x0 = 0xa0 + rnd(33);
+      const x1 = 0xbe + rnd(23);
+      const x2 = rnd(4) === 0 ? 0xd4 : 0xa0 + rnd(33);
+      const s = [0xa4, 0xd4, 0xa4, x0, 0xa4, x1, 0xa4, x2];
+      if (rnd(8) === 0) {
+        const value = rnd(256); // drawn before the place, as Python evaluates the assignment
+        s[rnd(8)] = value;
+      }
+      yield Buffer.from(s.slice(0, rnd(8) ? 8 : rnd(8)));
+    }
+  }
+}
+
+const DESIGNATIONS = {
+  iso2022_jp: ['$B', '$@', '(J'],
+  iso2022_jp_1: ['$B', '$@', '$(D', '(J'],
+  iso2022_jp_2: ['$B', '$@', '$(D', '$A', '$(C', '(J'],
+  iso2022_jp_2004: ['$(Q', '$(P', '$B'],
+  iso2022_jp_3: ['$(O', '$(P', '$B'],
+  iso2022_jp_ext: ['$B', '$@', '$(D', '(J', '(I'],
+};
+
+/** `every` of `ref/stateful_ref.py` in the same order. */
+function* everyInput(codec) {
+  const bytes = (text, ...more) => Buffer.from([...Buffer.from(text, 'latin1'), ...more]);
+  const head = { hz: ['~{'], utf_7: ['+', '+2AA'], iso2022_kr: ['\x1b$)C\x0e'] }[codec] ?? [''];
+  for (const prefix of head) for (let a = 0; a < 256; a += 1) for (let b = 0; b < 256; b += 1) yield bytes(prefix, a, b);
+  for (const mark of DESIGNATIONS[codec] ?? []) {
+    for (let a = 0x20; a < 0x80; a += 1) for (let b = 0x20; b < 0x80; b += 1) yield bytes(`\x1b${mark}`, a, b);
+  }
+  if (codec.startsWith('iso2022')) {
+    for (const first of '()$.&') {
+      for (let b = 0x20; b < 0x80; b += 1) for (let c = 0x20; c < 0x80; c += 1) yield bytes(`\x1b${first}`, b, c);
+    }
+    for (const g2 of ['', '\x1b.A', '\x1b.F', '\x1b.B']) for (let a = 0; a < 256; a += 1) yield bytes(`${g2}\x1bN`, a);
+  }
+}
+
+/** The port's answer in `answer`'s shape (`ref/stateful_ref.py`). */
+function statefulAnswer(stateful, bytes, codec) {
+  let first = [];
+  try {
+    const text = stateful.decodeStateful(bytes, codec, (start, end, reason) => {
+      if (first.length === 0) first = [start, end, reason];
+    });
+    return [Buffer.from(text, 'utf16le').toString('hex'), ...first];
+  } catch (e) {
+    if (e?.name !== 'RuntimeError') throw e;
+    return ['raise'];
   }
 }
 
@@ -351,10 +272,10 @@ export async function run(ctx) {
         "which the product pins; run the reference on 3.12 to arm it",
     );
   } else cases.push({
-    name: 'src/charsets.ts is what scripts/charsets-table.py writes for the live registry (header line excluded)',
+    name: 'src/charsets.ts is what scripts/charsets-table.py writes for the live registry (header line and expat version excluded)',
     kind: 'bytes',
-    expected: python.generated.replace(HEADER, ''),
-    actual: source.replace(HEADER, ''),
+    expected: python.generated.replace(HEADER, '').replace(EXPAT, '(expat)'),
+    actual: source.replace(HEADER, '').replace(EXPAT, '(expat)'),
   });
   cases.push({
     name: 'src/charsets.ts carries the generator\'s header',
@@ -410,6 +331,49 @@ export async function run(ctx) {
   // bundle is a port that is wrong for every user of it.
   const docread = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'docread.js')).href);
   const cjk = ctx.runPython(CJK_REF, { codecs: CJK });
+  const cjkseams = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'cjkseams.js')).href);
+  const bytecodecs = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'bytecodecseams.js')).href);
+  const tables = ctx.runPython(TABLES_REF, { codecs: [...CJK, ...BYTE] });
+  cases.push({ name: 'cjk tables: the codecs cjkseams.ts carries', kind: 'json', expected: [...CJK].sort(), actual: [...cjkseams.CJK_CODECS].sort() });
+  // From 3.13 the live codecs are not the registry the file was written from: asked of 3.11/3.12.
+  if (/^3\.1[12]\./.test(tables.version)) {
+    cases.push({
+      name: 'src/cjkseams.ts is what scripts/charsets-table.py --cjk writes (header lines excluded)',
+      kind: 'bytes',
+      expected: (tables.generated ?? '<the generator failed>').replace(HEADER, ''),
+      actual: readFileSync(join(ctx.runtimeTs, 'src', 'cjkseams.ts'), 'utf8').replace(HEADER, ''),
+    });
+  }
+  for (const codec of CJK) {
+    const hash = createHash('sha256');
+    let count = 0;
+    for (const bytes of cjkInputs(codec)) {
+      hash.update(`${cjkseams.decodeCjk(bytes, codec)}\x1f`, 'utf8');
+      count += 1;
+    }
+    cases.push({
+      name: `cjk tables ${codec}: every one- and two-byte string and the longer sequences, ${count} decodes as CPython's`,
+      kind: 'json',
+      expected: tables.answers[codec],
+      actual: [count, hash.digest('hex')],
+    });
+  }
+
+  cases.push({ name: 'byte codecs: the codecs bytecodecseams.ts carries', kind: 'json', expected: [...BYTE].sort(), actual: [...bytecodecs.BYTE_CODECS].sort() });
+  for (const codec of BYTE) {
+    const hash = createHash('sha256');
+    let count = 0;
+    for (const bytes of cjkInputs(codec)) {
+      hash.update(`${bytecodecs.decodeByteCodec(bytes, codec)}\x1f`, 'utf8');
+      count += 1;
+    }
+    cases.push({
+      name: `byte codec ${codec}: every one- and two-byte string and the longer sequences, ${count} decodes as CPython's`,
+      kind: 'json',
+      expected: tables.answers[codec],
+      actual: [count, hash.digest('hex')],
+    });
+  }
 
   cases.push({
     name: 'cjk: the seeded corpus is the same 300 inputs the counts below were measured over',
@@ -429,76 +393,54 @@ export async function run(ctx) {
       });
       continue;
     }
-    const port = cjk.inputs.map((hex) => docread.decodeCharset(Buffer.from(hex, 'hex'), codec));
-    let matched = 0;
-    let firstIndex = -1;
-    for (let i = 0; i < reference.length; i += 1) {
-      if (reference[i] === port[i]) matched += 1;
-      else if (firstIndex < 0) firstIndex = i;
-    }
-    const pin = PINNED[codec];
-
-    // THE RULING. It is the only case here allowed to differ, and it goes red BY ITSELF if
-    // the two sides ever agree on all 300 — which is what would happen if someone wrote
-    // CPython's tables into the port and forgot to delete the divergence row.
     cases.push({
-      name: `ruling: cjk ${codec}: ICU's table against CPython's over 300 seeded byte strings`,
+      name: `cjk ${codec}: the reader answers the 300 as CPython does`,
       kind: 'string',
       expected: reference.join(SEP),
-      actual: port.join(SEP),
-      ruling: CJK_RULING,
-    });
-    // THE FOUR COMPANIONS. Every one compares a LITERAL in this file against a measurement,
-    // so none of them can be satisfied by the two runtimes moving together.
-    cases.push({
-      name: `cjk ${codec}: how many of the 300 the two sides answer alike`,
-      kind: 'json',
-      expected: pin.matched,
-      actual: matched,
+      actual: cjk.inputs.map((hex) => docread.decodeCharset(Buffer.from(hex, 'hex'), codec)).join(SEP),
     });
     cases.push({
-      name: `cjk ${codec}: the reference's own 300 answers, anchored (a ruling cannot see CPython move)`,
+      name: `cjk ${codec}: the reference's own 300 answers, anchored`,
       kind: 'string',
-      expected: pin.reference,
+      expected: PINNED[codec],
       actual: digest(reference),
     });
+  }
+
+  // ------------------------------------------------------- the stateful codecs (J105-PT49)
+  const stateful = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'statefulcharsets.js')).href);
+  const statefulRef = ctx.runPython(STATEFUL_REF, { codecs: [...stateful.STATEFUL_CODECS], count: 2000 });
+  for (const codec of stateful.STATEFUL_CODECS) {
+    const reference = statefulRef[codec];
     cases.push({
-      name: `cjk ${codec}: the port's own 300 answers, anchored (a ruling cannot see ICU move)`,
-      kind: 'string',
-      expected: pin.port,
-      actual: digest(port),
-    });
-    cases.push({
-      name: `cjk ${codec}: the first input the two sides answer differently, both answers spelled out`,
+      name: `stateful ${codec}: 2000 valid, cut and flipped strings; text, and where strict stops and why`,
       kind: 'json',
-      expected: pin.first,
-      actual: {
-        index: firstIndex,
-        input: cjk.inputs[firstIndex] ?? '<the two sides agreed on all 300>',
-        reference: reference[firstIndex] ?? '',
-        port: port[firstIndex] ?? '',
-      },
+      expected: reference.answers,
+      actual: reference.inputs.map((hex) => statefulAnswer(stateful, Buffer.from(hex, 'hex'), codec)),
+    });
+    const hash = createHash('sha256');
+    let count = 0;
+    for (const bytes of everyInput(codec)) {
+      hash.update(`${JSON.stringify(statefulAnswer(stateful, bytes, codec))}\n`);
+      count += 1;
+    }
+    cases.push({
+      name: `stateful ${codec}: every pair of each character set and every short escape, ${count} decodes as CPython's`,
+      kind: 'json',
+      expected: reference.every,
+      actual: [count, hash.digest('hex')],
     });
   }
 
   // ---------------------------------------------------- iso-2022-jp, by character not count
   const isoChars = cjk.iso.chars;
-  const isoCensus = cjk.iso.hex.map((hex) => docread.decodeCharset(Buffer.from(hex, 'hex'), cjk.iso.module));
   const isoText = cjk.iso.text;
-  const isoTextPort = cjk.iso.text_hex.map((hex) => docread.decodeCharset(Buffer.from(hex, 'hex'), cjk.iso.module));
-
+  const isoReader = (hex) => docread.decodeCharset(Buffer.from(hex, 'hex'), cjk.iso.module);
   cases.push({
-    name: `ruling: cjk ${ISO.module}: ICU's JIS X 0208 mapping against CPython's, over every character CPython round-trips`,
+    name: `cjk ${ISO.module}: every character CPython round-trips, decoded by the reader as CPython does`,
     kind: 'string',
     expected: isoChars.join(SEP),
-    actual: isoCensus.join(SEP),
-    ruling: ISO_RULING,
-  });
-  cases.push({
-    name: `cjk ${ISO.module}: WHICH characters the port answers differently, by code point — the case a count cannot be`,
-    kind: 'json',
-    expected: ISO.characters,
-    actual: characterDiff(isoChars, isoCensus),
+    actual: cjk.iso.hex.map(isoReader).join(SEP),
   });
   cases.push({
     name: `cjk ${ISO.module}: how many characters the reference round-trips at all`,
@@ -513,27 +455,16 @@ export async function run(ctx) {
     actual: digest(isoChars),
   });
   cases.push({
-    name: `cjk ${ISO.module}: the port's own census answers, anchored`,
-    kind: 'string',
-    expected: ISO.censusPort,
-    actual: digest(isoCensus),
-  });
-  cases.push({
-    name: `ruling: cjk ${ISO.module}: the same difference in the shape roadmap row 8 (o) sampled — 900 seeded strings of valid text`,
+    name: `cjk ${ISO.module}: the 900 seeded strings of valid text, decoded by the reader as CPython does`,
     kind: 'string',
     expected: isoText.join(SEP),
-    actual: isoTextPort.join(SEP),
-    ruling: ISO_RULING,
+    actual: cjk.iso.text_hex.map(isoReader).join(SEP),
   });
   cases.push({
-    name: `cjk ${ISO.module}: how many of the 900 valid-text inputs differ, and over which characters`,
+    name: `cjk ${ISO.module}: how many valid-text inputs the reference was asked`,
     kind: 'json',
-    expected: { inputs: ISO.textInputs, differing: ISO.textDiffering, characters: ISO.textCharacters },
-    actual: {
-      inputs: isoText.length,
-      differing: isoText.reduce((n, s, i) => n + (s === isoTextPort[i] ? 0 : 1), 0),
-      characters: characterDiff(isoText, isoTextPort),
-    },
+    expected: ISO.textInputs,
+    actual: isoText.length,
   });
   cases.push({
     name: `cjk ${ISO.module}: the reference's own 900 answers, anchored`,
@@ -541,15 +472,9 @@ export async function run(ctx) {
     expected: ISO.textReference,
     actual: digest(isoText),
   });
-  cases.push({
-    name: `cjk ${ISO.module}: the port's own 900 answers, anchored`,
-    kind: 'string',
-    expected: ISO.textPort,
-    actual: digest(isoTextPort),
-  });
 
   // J96-2 (#316 G8): the generated Python tables. `charsets.ts` and `htmlentities.ts` are compiled
-  // by ts2py to `bantamkit/_generated/`; each export there must be the port's, entry for entry in
+  // by crabpot to `bantamkit/_generated/`; each export there must be the port's, entry for entry in
   // the order JS enumerates it (comparisons 1-3 above hold the port to CPython, so these hold the
   // generated Python to CPython too). The product reads the registry through `_codecs312`, a
   // literal kept for its import cost (J96-2) and held equal to the generated one here; and the entity map is held to `html.entities.html5`,

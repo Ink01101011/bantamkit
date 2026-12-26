@@ -1,0 +1,352 @@
+// The right to delete lies outside the job file: only what a call on this machine declared goes.
+// These tests delete files, so each works in a temp folder of its own, with a home folder in it.
+import './_sandbox.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
+  statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+const load = (name) => import(new URL(`../dist/workflow/${name}.js`, import.meta.url));
+const { cleanUp, sweepTrash } = await load('cleanup');
+const { workflowChange } = await load('change');
+const { workflowComplete } = await load('complete');
+const { workflowDraft } = await load('draft');
+const { workflowNext } = await load('next');
+const { workflowStatus } = await load('status');
+const { REPORT_MAX_BYTES } = await load('store');
+const { RECORD_MAX_BYTES } = await load('rights');
+const { JOB_MAX_BYTES } = await import(new URL('../dist/workflowread.js', import.meta.url));
+
+const here = { skip: process.platform === 'win32' };
+const measure = (_config, { now }) => ({ facts: { now, freeDiskBytes: 1e12, freeMemoryBytes: 1e11, idleCpuPercent: 90 }, missing: [] });
+const real = { cleanUp, sweepTrash };
+
+const put = (p, text = 'x') => {
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, text);
+};
+const git = (cwd, ...args) => {
+  const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+};
+const read = (p) => JSON.parse(readFileSync(p, 'utf8'));
+
+/** A repository, a place for workspaces and a home folder, which is this process's for the test. */
+function world(t) {
+  const top = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-rights-')));
+  const before = process.env.HOME;
+  process.env.HOME = `${top}/home/me`;
+  t.after(() => {
+    process.env.HOME = before;
+    rmSync(top, { recursive: true, force: true });
+  });
+  mkdirSync(process.env.HOME, { recursive: true });
+  assert.ok(homedir().startsWith(top));
+  const repo = `${top}/repo`;
+  put(`${repo}/kept.txt`);
+  put(`${repo}/.gitignore`, '.workflow/\n');
+  git(top, 'init', '-q', '-b', 'main', 'repo');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'one');
+  return { top, repo, home: process.env.HOME, ws: `${top}/space`, records: `${process.env.HOME}/.bantamkit/workflow` };
+}
+
+const unit = (id, paths = {}, more = {}) => ({ id, title: id, workspace: Object.entries(paths).map(([kind, path]) => ({ kind, path })), ...more });
+const draft = (w, units, root = w.ws, id = 'j') =>
+  workflowDraft({ repo: w.repo, job: { id, goal: 'g', workspace_root: root }, units, write: true }, { totalMemoryBytes: 16e9, platform: 'linux' }, measure);
+function open(w, units, root, id) {
+  const out = draft(w, units, root, id);
+  assert.equal(out.result, 'written', JSON.stringify(out));
+  assert.deepEqual(out.notes, []);
+  return out.state;
+}
+const next = (state) => {
+  const out = workflowNext({ state }, measure, real);
+  assert.notEqual(out.result, 'error', out.reason);
+  return out;
+};
+const finish = (state, id = 'A', handoff = {}) => {
+  const out = workflowComplete({ state, unit: id, verdict: 'done', handoff: { notes: 'n', ...handoff }, usage: { model: 'm', basis: 'unknown' } }, measure, real);
+  assert.equal(out.result, 'recorded', JSON.stringify(out));
+  return out;
+};
+const change = (state, op, args = {}) => workflowChange({ state, op, args }, measure);
+const edit = (state, make) => {
+  const value = read(state);
+  make(value.ext.drive, value);
+  writeFileSync(state, JSON.stringify(value));
+};
+const recordsOf = (w) => (existsSync(w.records) ? readdirSync(w.records).filter((n) => n.endsWith('.json')).map((n) => `${w.records}/${n}`) : []);
+const reasons = (out) => out.kept.map((k) => k.reason);
+
+/** Job `j`, whose unit A ran and made `<ws>/a/f`; B waits, so the job stays open. */
+function made(w, more = []) {
+  const state = open(w, [unit('A', { temp: `${w.ws}/a` }), unit('B', {}, { depends_on: ['A'] }), ...more]);
+  next(state);
+  put(`${w.ws}/a/f`);
+  return state;
+}
+const NO_RECORD = /^this machine has no record that a call here declared it; look at it, then delete it yourself, or, .* args\.paths of the op cleanup$/;
+
+test('what a call on this machine declared goes, and its record with the job', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  const [file, ...others] = recordsOf(w);
+  assert.equal(others.length, 0);
+  assert.equal(statSync(w.records).mode & 0o777, 0o700);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(readFileSync(`${w.records}/.gitignore`, 'utf8'), '*\n');
+  const { version, state: at, root, ran, paths } = read(file);
+  assert.deepEqual([version, at, root, ran, paths], [1, state, w.ws, ['A'], { [`${w.ws}/a`]: { as: 'folder', was: '' } }]);
+  assert.deepEqual(finish(state).removed.map((r) => r.path), [`${w.ws}/a`]);
+  assert.equal(change(state, 'close', { cancel: true, reason: 'r' }).result, 'changed');
+  assert.deepEqual(readdirSync(w.records), ['.gitignore']);
+});
+
+test('a job file names a path of its own: every tool keeps it, writes nothing there and sweeps nothing', here, (t) => {
+  const w = world(t);
+  const mine = `${w.top}/mine`;
+  const state = made(w);
+  finish(state);
+  put(`${mine}/photos/1`);
+  put(`${mine}/.workflow-trash/old/f`);
+  // what a stopped clean-up would have moved: it is not put back either
+  const held = (path) => `held-${createHash('sha256').update(`${state}\0${path}`).digest('hex').slice(0, 32)}`;
+  put(`${mine}/.workflow-trash/${held(`${mine}/gone`)}/gone/f`);
+  edit(state, (drive, all) => {
+    drive.job.workspace_root = mine;
+    drive.units.A.workspace = [{ kind: 'temp', path: `${mine}/photos` }, { kind: 'temp', path: `${mine}/gone` }];
+    delete drive.cleanup;
+    delete all.ext.bantamkit;
+  });
+  const same = () => assert.deepEqual([readdirSync(mine).sort(), existsSync(`${mine}/photos/1`), existsSync(`${mine}/.workflow-trash/old/f`)], [['.workflow-trash', 'photos'], true, true]);
+  assert.match(reasons(next(state))[0], NO_RECORD);
+  same();
+  assert.deepEqual(finish(state, 'B').removed, []);
+  same();
+  assert.match(reasons(change(state, 'cleanup'))[0], NO_RECORD);
+  same();
+  const status = workflowStatus({ state });
+  assert.deepEqual(status.leftovers, [{ unit: 'A', path: `${mine}/photos` }], 'nor is it measured');
+  assert.match(reasons(change(state, 'close', { cancel: true, reason: 'r' }))[0], NO_RECORD);
+  same();
+});
+
+test('a path that is gone already sweeps nothing in a folder that only the file names', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  finish(state);
+  put(`${w.top}/mine/.workflow-trash/old/f`);
+  edit(state, (drive) => {
+    drive.job.workspace_root = `${w.top}/mine`;
+    drive.units.A.workspace = [{ kind: 'temp', path: `${w.top}/mine/gone` }];
+    delete drive.cleanup;
+  });
+  next(state);
+  assert.ok(existsSync(`${w.top}/mine/.workflow-trash/old/f`));
+});
+
+test('what stood there first stays, whatever the job file says, also when a person names it', here, (t) => {
+  const w = world(t);
+  put(`${w.ws}/a/photo`);
+  const state = open(w, [unit('A', { temp: `${w.ws}/a` }), unit('B', {}, { depends_on: ['A'] })]);
+  next(state);
+  edit(state, (_drive, all) => delete all.ext.bantamkit);
+  // declared a second time by the unit that ran: the first time counts
+  assert.equal(change(state, 'update', { units: { A: { workspace: [{ kind: 'temp', path: `${w.ws}/a` }] } } }).result, 'changed');
+  edit(state, (_drive, all) => delete all.ext.bantamkit);
+  assert.deepEqual(reasons(finish(state)), ['is a path that was there before the job named it']);
+  assert.deepEqual(reasons(change(state, 'cleanup', { paths: [`${w.ws}/a`] })), ['is a path that was there before the job named it']);
+  assert.ok(existsSync(`${w.ws}/a/photo`));
+});
+
+test('a repository that was moved or copied keeps its paths, until a person names them', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  cpSync(w.repo, `${w.top}/copy`, { recursive: true });
+  const copy = state.replace(`${w.top}/repo/`, `${w.top}/copy/`);
+  assert.match(reasons(finish(copy))[0], NO_RECORD);
+  renameSync(w.repo, `${w.top}/moved`);
+  const moved = state.replace(`${w.top}/repo/`, `${w.top}/moved/`);
+  assert.match(reasons(finish(moved))[0], NO_RECORD);
+  assert.ok(existsSync(`${w.ws}/a/f`));
+  const other = change(moved, 'cleanup', { paths: [`${w.ws}/b`] });
+  assert.match(other.reason, /cleanup\.paths names .*\/b, which no ended unit declares as its own; name a path as kept gives it/);
+  assert.match(change(moved, 'cleanup', { paths: `${w.ws}/a` }).reason, /cleanup\.paths must be a list of paths/);
+  assert.deepEqual(change(moved, 'cleanup', { paths: [`${w.ws}/a`] }).removed.map((r) => r.path), [`${w.ws}/a`]);
+  assert.equal(existsSync(`${w.ws}/a`), false);
+  assert.equal(existsSync(`${w.ws}/.workflow-trash`), false);
+});
+
+test('a missing or damaged record: the path stays, and the answer says why', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  const [file] = recordsOf(w);
+  const good = read(file);
+  const text = JSON.stringify(good);
+  finish(state, 'A');
+  put(`${w.ws}/a/f`);
+  edit(state, (drive) => delete drive.cleanup);
+  const damaged = [
+    '', '{', '[]', '{}', JSON.stringify({ ...good, version: 2 }), JSON.stringify({ ...good, ran: [1] }), JSON.stringify({ ...good, paths: [] }),
+    JSON.stringify({ ...good, paths: { [`${w.ws}/a`]: { as: 'any', was: '' } } }), text + ' '.repeat(RECORD_MAX_BYTES), Buffer.from([0xff]),
+  ];
+  for (const bad of damaged) {
+    writeFileSync(file, bad);
+    assert.match(reasons(change(state, 'cleanup'))[0], /^the record on this machine, .*\.json, cannot be read; look at it, then delete it yourself/);
+  }
+  for (const [key, value] of [['state', `${state}x`], ['root', `${w.ws}x`], ['place', w.top], ['paths', {}], ['paths', { [`${w.ws}/a`]: { as: 'worktree', was: '' } }]]) {
+    writeFileSync(file, JSON.stringify({ ...good, [key]: value }));
+    assert.match(reasons(change(state, 'cleanup'))[0], NO_RECORD, key);
+  }
+  rmSync(file);
+  assert.match(reasons(change(state, 'cleanup'))[0], NO_RECORD);
+  writeFileSync(file, text);
+  assert.deepEqual(change(state, 'cleanup').removed.map((r) => r.path), [`${w.ws}/a`]);
+});
+
+test('a workspace that became a link to another folder: nothing in that folder goes', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  put(`${w.top}/mine/a/f`);
+  renameSync(w.ws, `${w.ws}-old`);
+  symlinkSync(`${w.top}/mine`, w.ws);
+  assert.match(reasons(finish(state))[0], NO_RECORD);
+  assert.ok(existsSync(`${w.top}/mine/a/f`));
+});
+
+test('a worktree goes when it is the one that stood there, or came later', here, (t) => {
+  const w = world(t);
+  mkdirSync(w.ws);
+  for (const name of ['old', 'swapped']) git(w.repo, 'worktree', 'add', '-q', '-b', name, `${w.ws}/${name}`);
+  const state = open(w, [unit('A', { worktree: `${w.ws}/old` }), unit('B', { worktree: `${w.ws}/swapped` }), unit('C', { worktree: `${w.ws}/new` }), unit('D', {}, { depends_on: ['A', 'B', 'C'] })]);
+  next(state);
+  renameSync(`${w.ws}/swapped`, `${w.top}/away`);
+  mkdirSync(`${w.ws}/swapped`);
+  cpSync(`${w.top}/away`, `${w.ws}/swapped`, { recursive: true });
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'new', `${w.ws}/new`);
+  assert.deepEqual(finish(state, 'A').removed.map((r) => r.path), [`${w.ws}/old`]);
+  next(state);
+  assert.deepEqual(reasons(finish(state, 'B')), ['is not the worktree that stood there when the job named it; delete it yourself']);
+  next(state);
+  assert.deepEqual(finish(state, 'C').removed.map((r) => r.path), [`${w.ws}/new`]);
+  assert.ok(existsSync(`${w.ws}/swapped/kept.txt`));
+});
+
+test('add, update and a follow-up declare too; a file that came from elsewhere gets no right by it', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  assert.equal(change(state, 'add', { units: [unit('C', { temp: `${w.ws}/c` })] }).result, 'changed');
+  assert.equal(change(state, 'update', { units: { B: { workspace: [{ kind: 'temp', path: `${w.ws}/b` }] } } }).result, 'changed');
+  finish(state, 'A', { follow_ups: [unit('F', { temp: `${w.ws}/f` })] });
+  assert.deepEqual(Object.keys(read(recordsOf(w)[0]).paths).sort(), ['a', 'b', 'c', 'f'].map((n) => `${w.ws}/${n}`));
+  // another machine: the call declares one path, not those the file has already
+  rmSync(w.records, { recursive: true });
+  put(`${w.ws}/a/f`);
+  edit(state, (drive) => delete drive.cleanup);
+  assert.equal(change(state, 'add', { units: [unit('G', { temp: `${w.ws}/g` })] }).result, 'changed');
+  assert.deepEqual(Object.keys(read(recordsOf(w)[0]).paths), [`${w.ws}/g`]);
+  assert.match(reasons(next(state))[0], NO_RECORD);
+});
+
+const refusedRoots = {
+  'the root of a disk': [() => '/', /workspace_root/],
+  'a home folder': [(w) => w.home, /is a home folder or holds one/],
+  'a folder with home folders': [(w) => `${w.top}/home`, /is a home folder or holds one/],
+  'the home folder of somebody else': [() => '/Users/somebody', /is a home folder or holds one/],
+  'a link to the home folder': [(w) => (symlinkSync(w.home, `${w.top}/alias`), `${w.top}/alias`), /is a home folder or holds one/],
+  'a folder that holds the repository': [(w) => (renameSync(w.repo, `${w.top}/deep`), mkdirSync(`${w.top}/p`), renameSync(`${w.top}/deep`, `${w.top}/p/repo`), (w.repo = `${w.top}/p/repo`), `${w.top}/p`), /holds the repository/],
+  'a folder with something else in it': [(w) => (put(`${w.ws}/photos/1`), w.ws), /holds .*\/space\/photos, which is not of this job; use a new folder for this job alone, such as .*\/space\/j/],
+  'something else beside what a unit names': [(w) => (put(`${w.ws}/d/a/f`), put(`${w.ws}/d/photo`), w.ws), /holds .*\/space\/d\/photo, which/],
+  'a file': [(w) => (put(w.ws), w.ws), /is not a folder/],
+};
+for (const [name, [root, says]] of Object.entries(refusedRoots)) {
+  test(`workspace_root is refused: ${name}`, here, (t) => {
+    const w = world(t);
+    const at = root(w);
+    const out = draft(w, [unit('A', { temp: `${at}/d/a` })], at);
+    assert.equal(out.result, 'error');
+    assert.match(out.refused.join('\n'), says);
+    assert.equal(existsSync(`${w.repo}/.workflow/jobs/j.json`), false);
+    const state = open(w, [unit('A')], `${w.repo}/w`);
+    const text = readFileSync(state, 'utf8');
+    const update = change(state, 'update', { job: { workspace_root: at } });
+    assert.equal(update.result, 'error');
+    assert.equal(readFileSync(state, 'utf8'), text);
+  });
+}
+
+test('workspace_root may be the repository, a folder in it, a new or empty one, and one that jobs share', here, (t) => {
+  const w = world(t);
+  put(`${w.repo}/.claude/worktrees/other/f`);
+  mkdirSync(`${w.top}/empty`);
+  put(`${w.top}/mine/.DS_Store`);
+  put(`${w.top}/mine/b/A.md`);
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'x', `${w.top}/mine/wt`);
+  const roots = [w.repo, `${w.repo}/.claude/worktrees`, w.ws, `${w.top}/empty`, `${w.top}/mine`];
+  for (const [n, root] of roots.entries()) open(w, [unit('A', { temp: `${root}/t${n}` }, { brief_path: `${w.top}/mine/b/A.md` })], root, `j${n}`);
+  next(`${w.repo}/.workflow/jobs/j2.json`);
+  put(`${w.ws}/t2/f`);
+  open(w, [unit('A', { temp: `${w.ws}/u` })], w.ws, 'shared');
+});
+
+test('a record in a home folder that cannot be written: the job opens, and a note says what follows', { skip: here.skip || process.getuid?.() === 0 }, (t) => {
+  const w = world(t);
+  put(`${w.home}/.bantamkit`);
+  const out = draft(w, [unit('A', { temp: `${w.ws}/a` })]);
+  assert.equal(out.result, 'written');
+  assert.match(out.notes[0], /will be kept, not deleted, because this machine has no record of it: .* cannot be made a folder of yours alone/);
+  next(out.state);
+  put(`${w.ws}/a/f`);
+  assert.match(reasons(finish(out.state))[0], NO_RECORD);
+});
+
+test('records whose job file is gone are taken away; those of open jobs stay', { skip: process.platform === 'win32' }, (t) => {
+  const w = world(t);
+  const one = open(w, [unit('A')], w.ws, 'one');
+  open(w, [unit('A')], w.ws, 'two');
+  assert.equal(recordsOf(w).length, 2);
+  rmSync(one);
+  chmodSync(w.records, 0o755);
+  open(w, [unit('A')], w.ws, 'three');
+  assert.deepEqual(recordsOf(w).map((f) => read(f).state.split('/').at(-1)).sort(), ['three.json', 'two.json']);
+  assert.equal(statSync(w.records).mode & 0o777, 0o700);
+});
+
+test('git runs in the repository of the file, not in one that the file names', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  const other = `${w.top}/other`;
+  cpSync(w.repo, other, { recursive: true });
+  git(other, 'worktree', 'add', '-q', '-b', 'x', `${w.ws}/wt`);
+  finish(state);
+  edit(state, (drive) => {
+    drive.job.repo = other;
+    drive.units.A.workspace = [{ kind: 'worktree', path: `${w.ws}/wt` }];
+    delete drive.cleanup;
+  });
+  const out = change(state, 'cleanup', { paths: [`${w.ws}/wt`] });
+  assert.deepEqual(out.removed, []);
+  assert.ok(existsSync(`${w.ws}/wt/kept.txt`));
+});
+
+test('status does not read a job file over the limit of the other readers, nor a device', here, (t) => {
+  const w = world(t);
+  assert.equal(REPORT_MAX_BYTES, JOB_MAX_BYTES);
+  const state = made(w);
+  writeFileSync(state, readFileSync(state, 'utf8') + ' '.repeat(JOB_MAX_BYTES));
+  const says = /j\.json is over 4 MB, so it is not read; nothing was changed; close the job and open a new one for what is left$/;
+  assert.match(workflowStatus({ state }).reason, says);
+  assert.match(workflowStatus({ repo: w.repo }).jobs[0].reason, says);
+  assert.equal(change(state, 'close', { cancel: true, reason: 'r' }).result, 'error', 'A runs');
+  rmSync(state);
+  symlinkSync('/dev/zero', state);
+  assert.match(workflowStatus({ state }).reason, /it is not a file/);
+  assert.match(change(state, 'cleanup').reason, /it is not a file/);
+});

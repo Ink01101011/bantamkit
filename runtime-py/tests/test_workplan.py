@@ -1,7 +1,7 @@
 """W1 — the Layer 1 planner, pinned against the shared expected answers (#314).
 
 `bantamkit.workplan` is served by `bantamkit/_generated/workplan.py`, compiled from
-`runtime-ts/src/workplan.ts` by `tools/ts2py`. The cases are NOT restated here: every
+`runtime-ts/src/workplan.ts` by crabpot. The cases are NOT restated here: every
 input this file used to type out (the job41/44/46 graphs, the refusal sentences, the
 #127 shape sentences) is a case in `tools/conformance/fixtures/workplan-cases.json`,
 together with the 21 real graphs, the TypeScript tests' inputs and the adversarial

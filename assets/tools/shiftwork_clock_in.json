@@ -1,119 +1,36 @@
 {
   "name": "shiftwork_clock_in",
-  "title": "Shift work: clock in",
-  "description": "Shift-work clock-in: validate the checkpoint against the checkpoint schema and return the brief of ONE unit — {unit, role, invariants, handoff, do_not, files} — to hand to the agent you spawn, verbatim. Call it once per unit, right before spawning; use shiftwork_plan first to see the `ready` batch when several units are to run at once, and shiftwork_clock_out, not this tool, when a unit finishes. The unit briefed is plan.cursor, or `unit_id` when given; either way it must be in shiftwork_plan's `ready` — a done or dropped cursor, a cursor whose dependencies have not run, or a `unit_id` naming no unit answers {\"result\": \"error\", \"reason\": \"unit <id> is not ready; ready is <a, b>\"}, and the batch view's own refusals (cycle, unknown dependency, unreadable checkpoint) pass through verbatim. A ready unit whose `touches` shares a path with a unit briefed and not yet clocked out is refused too, before any brief: `unit <id> touches <path>, which <other> holds until its clock-out`. A checkpoint whose `reviews` break review independence is refused with shiftwork_plan's sentence. With job.budget declared, a brief that does not fit is refused: `budget <dim> spent: <n> of <limit>; raise job.budget or stop the job`. The other outcomes: `escalate` when handoff.open_questions is non-empty (stop and ask) or when the cursor names no unit, `success` when every unit is done or dropped, `error` when the checkpoint fails validation. It never moves plan.cursor; clock_out does. What it WRITES: on result=brief, and only then, one line {event: brief, ts, unit, role} appended to <checkpoint>.log.jsonl — best-effort, so a log it cannot write costs the brief nothing. That line lets clock_out accept the unit while the cursor is elsewhere and sets `briefed`. The checkpoint file itself is never modified. A brief always carries `hints` {repair, review}, null when none (#310). See docs/shiftwork.md.",
+  "title": "Renamed: workflow_next",
+  "description": "Renamed to workflow_next. Takes any arguments, writes nothing, answers an error that says so.",
   "surfaces": [
     "mcp"
   ],
   "parameters": {
-    "properties": {
-      "checkpoint": {
-        "title": "Checkpoint",
-        "type": "string",
-        "description": "Path to the shift-work checkpoint JSON file (by convention .shiftwork/checkpoint.json in the repo the job works on), absolute or relative to the server's working directory. The same file shiftwork_plan, shiftwork_clock_in and shiftwork_clock_out take; it must validate against assets/schemas/shiftwork-checkpoint.json."
-      },
-      "unit_id": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "title": "Unit Id",
-        "description": "The unit to brief instead of plan.cursor; it must be in shiftwork_plan's `ready` for this checkpoint. Omit it, or pass null, to brief the cursor unit."
-      }
-    },
-    "required": [
-      "checkpoint"
-    ],
     "type": "object",
-    "title": "shiftwork_clock_inArguments",
-    "additionalProperties": false
+    "properties": {},
+    "additionalProperties": true,
+    "title": "shiftwork_clock_inArguments"
   },
   "output_schema": {
     "type": "object",
     "properties": {
       "result": {
         "type": "string",
-        "description": "`brief` (the unit is yours to spawn), `escalate` (stop and ask: see `reason` and `open_questions`), `success` (every unit done or dropped), or `error` with `reason`."
-      },
-      "unit": {
-        "type": "object",
-        "description": "The plan.units entry briefed: id, role, status, depends_on and its own fields."
-      },
-      "role": {
-        "type": "string",
-        "description": "The unit's role, the key job.roles may bind models to."
-      },
-      "invariants": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "job.constraints: what every unit must keep true."
-      },
-      "handoff": {
-        "type": "object",
-        "description": "The checkpoint's handoff block: next_action, open_questions, do_not, notes."
-      },
-      "do_not": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "handoff.do_not: near-mistakes past sessions made."
-      },
-      "files": {
-        "type": "array",
-        "description": "state.artifacts: the files the job has produced so far."
-      },
-      "upstream": {
-        "type": "array",
-        "description": "One {unit, title, status, last} per depends_on id, in depends_on order: last is that unit's newest attempt (status, outcome, notes?, produced?) or null. Always present with a brief."
-      },
-      "prior_attempts": {
-        "type": "array",
-        "description": "This unit's own attempts, oldest first, at most 3; [] when none. A unit clocked out todo and briefed again is a rework, and this is what it found."
-      },
-      "hints": {
-        "type": "object",
-        "description": "Always present with a brief: {repair, review}. `repair` is null or {lever, owned, fast_check, use_when, call, write, fallback, skip_when, log}, set for an implementer unit with touches that a blocked reviewer rejected. `review` is null or {lever, thread, resumes_so_far, resume_allowed, members, turn, fresh_when, log}, set for a reviewer unit that has clocked out before; each member is {unit, changed, revision, fast_check, paths}. Advice only: nothing refuses ignoring it."
-      },
-      "agreements": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "job.agreements: the working agreements adopted so far through clock_out, carried on every brief; [] when none."
-      },
-      "open_questions": {
-        "type": "array",
-        "items": {
-          "anyOf": [
-            {"type": "string", "description": "A decision question."},
-            {"type": "object", "description": "A question with a kind (#225): {q, kind: relay|decision, probe}. Escalation happens only for a decision or a relay whose probe did not exit 0; an answered relay is logged as a `resolved` ledger event."}
-          ]
-        },
-        "description": "With result `escalate`: the questions the orchestrator must put to the user before any unit runs. An irreversible unit whose verb job.authorized does not grant also escalates (#225), with no open_questions."
+        "enum": [
+          "error"
+        ]
       },
       "reason": {
-        "type": "string",
-        "description": "With result `escalate`, `success` or `error`: one sentence saying why."
+        "type": "string"
       }
     },
     "required": [
       "result"
     ],
-    "additionalProperties": true,
-    "title": "shiftwork_clock_inDictOutput"
+    "additionalProperties": true
   },
   "annotations": {
-    "readOnlyHint": false,
-    "destructiveHint": false,
-    "idempotentHint": false,
+    "readOnlyHint": true,
     "openWorldHint": false
   }
 }

@@ -7,7 +7,7 @@ body is read only when the skill is invoked. The descriptions are therefore a st
 and this tool is what reads it: how many skills are counted, how many bytes they cost, which
 of them collide, and which have never fired.
 
-Served eleventh by both runtimes. `catalogue_bytes` is the UTF-8 byte count of the counted
+Served tenth by both runtimes. `catalogue_bytes` is the UTF-8 byte count of the counted
 skills' `description:` values — not their names, and bytes rather than characters, which on a
 catalogue containing Thai trigger literals differ by 76.
 

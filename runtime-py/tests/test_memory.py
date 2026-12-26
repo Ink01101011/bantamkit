@@ -44,6 +44,14 @@ def _uses(store):
     ]
 
 
+def test_the_store_module_still_offers_the_error_its_callers_catch():
+    """`from bantamkit.memory.store import BantamError` worked until J105-PT57 (J105-PT87)."""
+    from bantamkit.client import BantamError
+    from bantamkit.memory import store
+
+    assert store.BantamError is BantamError
+
+
 def test_save_writes_fact_file_and_index(store):
     result = store.save(
         "project", "deploy-command", "how we deploy to prod", "Deploy with `make ship-prod`."
@@ -2343,14 +2351,9 @@ def test_the_injected_rename_really_does_refuse(tmp_path, monkeypatch):
     assert free.read_text(encoding="utf-8") == "x"
 
 
-def test_compact_re_archives_over_an_existing_entry_on_every_platform(tmp_path, monkeypatch):
-    """The state the fix is about, and nothing in this repository had ever reached it.
-
-    `restore` cannot produce it -- it moves the archived copy OUT -- so `compact` over a
-    hand-placed `archive/<name>.md` is the only route in. On POSIX both calls replace and
-    this node is green either way; under the injected Windows semantics `os.rename` refuses
-    and `os.replace` does not, which is the whole of the difference.
-    """
+def test_compact_keeps_an_archived_copy_it_finds_in_its_way(tmp_path, monkeypatch):
+    """`restore` moves the archived copy OUT, so a fact archived, saved again and archived again
+    is the way in: the later copy gets a name of its own, and `restore` takes the latest."""
     store = MemoryStore(tmp_path / "mem", index_budget=100_000, today=lambda: "2026-01-05")
     store.save("project", "gone-fact", "an alpha subject nobody wants", "body one")
     store.save("user", "kept-fact", "a beta topic still in use", "body two")
@@ -2369,8 +2372,13 @@ def test_compact_re_archives_over_an_existing_entry_on_every_platform(tmp_path, 
 
     assert result.names == ["gone-fact"]
     assert not (store.root / "facts" / "gone-fact.md").exists()
-    assert stale.read_text(encoding="utf-8") == live, "the live fact is what is in archive/ now"
+    assert stale.read_text(encoding="utf-8") == "an older archived copy of gone-fact"
+    later = store.root / "archive" / "gone-fact.2.md"
+    assert later.read_text(encoding="utf-8") == live
     assert store.archived() == ["gone-fact"]
+    store.restore("gone-fact")
+    assert (store.root / "facts" / "gone-fact.md").read_text(encoding="utf-8") == live
+    assert not later.exists()
 
 
 def test_archive_replaces_a_dangling_symlink_destination_on_every_platform(tmp_path, monkeypatch):
@@ -3185,16 +3193,16 @@ def _raising(err):
 
 
 def _refuse_writes_under(monkeypatch, directory, err=13):
-    """Make every `Path.open("x")` and `Path.mkdir` under `directory` fail with errno `err`."""
+    """Make every exclusive open and `Path.mkdir` under `directory` fail with errno `err`."""
     import errno as errno_mod
 
-    real_open, real_mkdir = Path.open, Path.mkdir
+    real_open, real_mkdir = os.open, Path.mkdir
     directory = Path(directory)
 
-    def guarded_open(self, mode="r", *args, **kwargs):
-        if "x" in mode and directory in self.parents:
-            raise OSError(err, os.strerror(err), str(self))
-        return real_open(self, mode, *args, **kwargs)
+    def guarded_open(path, flags, *args, **kwargs):
+        if flags & os.O_EXCL and directory in Path(path).parents:
+            raise OSError(err, os.strerror(err), path)
+        return real_open(path, flags, *args, **kwargs)
 
     def guarded_mkdir(self, *args, **kwargs):
         if self == directory or directory in self.parents:
@@ -3202,7 +3210,7 @@ def _refuse_writes_under(monkeypatch, directory, err=13):
                 raise OSError(err, os.strerror(err), str(self))
         return real_mkdir(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", guarded_open)
+    monkeypatch.setattr(os, "open", guarded_open)
     monkeypatch.setattr(Path, "mkdir", guarded_mkdir)
     return errno_mod
 
@@ -3235,14 +3243,7 @@ def test_save_into_a_store_that_exists_but_refuses_writes_says_not_writable(
         " exists but cannot be written to, so nothing was written"
     )
     # Write arm: every directory is there, the fact's temp is what the mode refuses.
-    real_open = Path.open
-
-    def refuse_exclusive(self, mode="r", *a, **k):
-        if "x" in mode:
-            raise OSError(err, os.strerror(err), str(self))
-        return real_open(self, mode, *a, **k)
-
-    monkeypatch.setattr(Path, "open", refuse_exclusive)
+    _refuse_writes_under(monkeypatch, store.root / "facts", err)
     with pytest.raises(MemoryValidationError) as e:
         store.save("project", "new-one", "an unrelated subject line", "b")
     assert str(e.value) == expected
@@ -3295,9 +3296,9 @@ def test_a_save_never_touches_a_sibling_named_like_the_old_temp(tmp_path):
 def test_a_write_that_fails_leaves_no_temp_behind(tmp_path, monkeypatch):
     """#161: a rename that fails (stand-in for EFBIG/ENOSPC mid-write) removes its temp.
 
-    Mutation: drop the `tmp.unlink()` in `_write_fact` -> 1 red."""
+    Mutation: drop `discard(tmp)` in `memory/atomicwrite.ts` -> 1 red."""
     store = _three_facts(tmp_path)
-    monkeypatch.setattr(Path, "replace", _raising(28))
+    monkeypatch.setattr(os, "replace", _raising(28))
     with pytest.raises(OSError):
         store.save("project", "fresh", "an unrelated subject line", "b")
     monkeypatch.undo()
@@ -3505,6 +3506,45 @@ def test_old_fact_is_repaired_once(tmp_path):
     assert [e for e in _uses(s) if e[1] == "seed"] == [("old", "seed")]
 
 
+def test_repair_writes_under_the_store_lock(tmp_path, monkeypatch):
+    """#316 J105-PT112."""
+    from bantamkit.memory.usage import UsageLedger
+
+    s = MemoryStore(tmp_path / "store", create=True)
+    _old(s)
+    f = s.lookup("old", stamp=False)
+    lock, held, real = s.root / "store.lock", [], os.replace
+
+    def replaced(source, target, *rest, **named):
+        if str(target).startswith(str(s.root)):
+            held.append(lock.exists())
+        return real(source, target, *rest, **named)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replaced)
+        assert s.repair(f, UsageLedger(Path.home(), s.root), "2026-10-15T00:00:00Z") is True
+    assert held and all(held)
+    assert not lock.exists()
+
+
+def test_repair_does_not_put_a_fact_back_over_what_landed_after_it_was_read(tmp_path):
+    """#316 J105-PT112."""
+    from bantamkit.memory.usage import UsageLedger
+
+    s = MemoryStore(tmp_path / "store", create=True)
+    p = _old(s)
+    led = UsageLedger(Path.home(), s.root)
+    f = s.lookup("old", stamp=False)
+    s.save("project", "old", "an old fact called old", "a newer body")
+    newer = p.read_bytes()
+    assert s.repair(f, led, "2026-10-15T00:00:00Z") is False
+    assert p.read_bytes() == newer
+    s.archive("old")
+    assert s.repair(f, led, "2026-10-15T00:00:00Z") is False
+    assert not p.exists()
+    assert [e for e in _uses(s) if e[1] == "seed"] == []
+
+
 def test_keywords_stripped_by_old_runtime_are_restored(tmp_path):
     from bantamkit.memory.usage import UsageLedger
 
@@ -3677,3 +3717,55 @@ def test_valid_types_is_the_sorted_tuple_under_any_hash_seed():
             env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
         ).stdout
         assert out.strip() == "('feedback', 'project', 'reference', 'user')", (seed, out)
+
+
+# ---- #316 PT57: the pin and the batch scope are store.ts's and component.ts's ----
+
+
+def _body_of(memory):
+    return memory.recall("database port", k=1).splitlines()[-1]
+
+
+def test_batch_recall_save_recall_nesting_and_a_throw(tmp_path):
+    memory = Memory(tmp_path / "mem")
+    memory.save("project", "db-port", "port the database listens on", "5432")
+    with pytest.raises(RuntimeError):
+        with memory.batch():
+            before = _body_of(memory)
+            memory.save("project", "db-port", "port the database listens on", "6543")
+            with memory.batch():
+                assert _body_of(memory) == before == "5432"
+            assert _body_of(memory) == "5432"
+            raise RuntimeError("boom")
+    assert _body_of(memory) == "6543"
+
+
+def test_batch_leaves_a_read_only_layer_live(tmp_path):
+    profile = MemoryStore(tmp_path / "profile")
+    profile.save("user", "editor", "which editor the user prefers", "vim")
+    memory = Memory.layered_for_eval(tmp_path / "project", tmp_path / "profile")
+    with memory.batch():
+        profile.save("user", "editor", "which editor the user prefers", "emacs")
+        assert "emacs" in memory.recall("preferred editor")
+
+
+def test_a_recall_in_a_batch_does_not_repair_the_pin_over_the_save(tmp_path):
+    """An old-format fact (a `last_recalled` date) is repaired by the recall that hits it. From a
+    pin, the repair wrote the pinned body over the one saved earlier in the same batch."""
+    memory = Memory(tmp_path / "mem")
+    memory.save("project", "db-port", "port the database listens on", "5432")
+    path = tmp_path / "mem" / "facts" / "db-port.md"
+    old = path.read_text(encoding="utf-8")
+    path.write_text(
+        old.replace("last_recalled: null", "last_recalled: '2026-01-01'"), encoding="utf-8"
+    )
+    with memory.batch():
+        memory.save("project", "db-port", "port the database listens on", "6543")
+        assert _body_of(memory) == "5432"
+    assert "6543" in path.read_text(encoding="utf-8")
+    assert _body_of(memory) == "6543"
+
+
+def test_layered_for_eval_refuses_an_unknown_engine(tmp_path):
+    with pytest.raises(ValueError, match=r"^unknown engine: 'v9'$"):
+        Memory.layered_for_eval(tmp_path / "p", tmp_path / "q", engine="v9")

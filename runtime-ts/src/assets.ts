@@ -1,7 +1,7 @@
 /**
  * Locate and load the language-agnostic asset pack.
  *
- * #316 G11 (J103-D3): written once here and compiled to Python by `tools/ts2py`
+ * #316 G11 (J103-D3): written once here and compiled to Python by `crabpot`
  * (`runtime-py/src/bantamkit/_generated/assets.py`; `bantamkit/assets.py` is its shim). The one
  * per-runtime fact, where each runtime's own installed package keeps its pack, is the seam
  * `assetsseams.ts` (FORCED: each registry installs its own package). Every answer is the one the
@@ -19,11 +19,10 @@
 import { dirname, resolve } from 'node:path';
 
 import { packagedAssetsDir, repoAssetsDir } from './assetsseams.js';
-import { PyBuiltinValueError } from './contractseams.js';
 import { BantamError } from './errors.js';
 import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyExists, pyJoin, pyReadText } from './memory/pyfs.js';
-import { parseJsonHostDepth, parseJsonPlainHostDepth } from './pyjson.js';
+import { parseJsonHostDepth, parseJsonPlainHostDepth, PyBuiltinValueError } from './pyjson.js';
 import { PyKeyError, PyTypeError } from './pysem.js';
 
 export class AssetNotFound extends BantamError {}
@@ -114,8 +113,7 @@ function readAssetAt(kind: string, path: string): string {
  * on the large schema).
  *
  * A text that is not JSON is `pyjson`'s `PyJSONDecodeError`: CPython's sentence and CPython's class
- * name, `JSONDecodeError` (#316 G11 A3, J103-DM; it was renamed `SyntaxError` here, the name
- * `JSON.parse`'s refusal had, until `shiftwork.ts`'s `accountingSchema` held `PyJSONDecodeError`).
+ * name, `JSONDecodeError` (#316 G11 A3, J103-DM).
  *
  * A document nested deeper than `PARSE_JSON_DEPTH` is refused before it is parsed, as the
  * `ValueError` (`PyBuiltinValueError`) `nestedTooDeeply` words with `what` (`<kind> asset <path>`),

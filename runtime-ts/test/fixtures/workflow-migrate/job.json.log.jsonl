@@ -1,0 +1,11 @@
+{"event": "brief", "role": "implementer", "ts": "2026-12-01T08:00:00Z", "unit": "A"}
+{"agent_id": "a1", "briefed": true, "duration_ms": 1800000, "model": "model-m", "role": "implementer", "status": "todo", "tokens": 1000, "tool_uses": 12, "ts": "2026-12-01T08:30:00Z", "unit": "A"}
+{"event": "brief", "role": "implementer", "ts": "2026-12-01T09:00:00Z", "unit": "A"}
+{"agent_id": "a1", "briefed": true, "duration_ms": 1200000, "model": "model-m", "note": "second try", "role": "implementer", "status": "done", "tokens": 2000, "ts": "2026-12-01T09:20:00Z", "unit": "A"}
+{"event": "brief", "role": "implementer", "ts": "2026-12-01T09:30:00Z", "unit": "R"}
+{"agent_id": "a2", "briefed": true, "duration_ms": 600000, "estimate": true, "model": "model-l", "role": "reviewer", "status": "done", "tokens": 500, "ts": "2026-12-01T09:40:00Z", "unit": "R"}
+{"briefed": true, "duration_ms": 5, "model": "model-m", "role": "implementer", "status": "done", "tokens": 77, "ts": "2026-12-01T09:50:00Z", "unit": "GONE"}
+{"event": "brief", "role": "implementer", "ts": "2026-12-01T10:00:00Z", "unit": "D"}
+{"agent_id": "a3", "briefed": true, "duration_ms": 60000, "model": "model-m", "role": "implementer", "status": "blocked", "tokens": 300, "ts": "2026-12-01T10:10:00Z", "unit": "D"}
+{"event": "brief", "role": "implementer", "ts": "2026-12-01T10:20:00Z", "unit": "C"}
+not json

@@ -10,6 +10,7 @@
 import { parseTs } from '../memory/usage.js';
 import { cmpCodepoint } from '../pysem.js';
 import type { Row } from '../storage/logsegment.js';
+import { oneLine } from '../textutil.js';
 
 export const SUMMARY_MAX = 600;
 export const SUMMARY_COMMIT_GRACE_S = 1800;
@@ -30,7 +31,7 @@ export function capBytes(text: string, max: number): string {
   const buf = Buffer.from(String(text), 'utf8');
   if (buf.length <= max) return String(text);
   let end = max;
-  // Back off a continuation byte (10xxxxxx, 0x80-0xBF; spelled as a range: ts2py lowers no `&`).
+  // Back off a continuation byte (10xxxxxx, 0x80-0xBF; spelled as a range: crabpot lowers no `&`).
   while (end > 0 && isContinuation(buf[end] ?? 0)) end -= 1;
   return buf.subarray(0, end).toString('utf8');
 }
@@ -139,14 +140,14 @@ export function lastSessionLine(
     body += `; commits: ${subjects}${more(commits.length - SUMMARY_COMMITS)}`;
   }
   if (uncommitted > 0) body += `; uncommitted: ${files(uncommitted)}`;
-  return capBytes(head + body, SUMMARY_MAX);
+  return capBytes(oneLine(head + body), SUMMARY_MAX);
 }
 
 export function compactLine(rows: readonly Row[], session: string, display: (p: string) => string): string {
   const ed = edited(touches(rows).filter((r) => r.session === session));
   if (ed.length === 0) return '';
   const names = ed.slice(0, COMPACT_FILES).map((p) => display(p)).join(', ');
-  return capBytes(`${HEAD} edited in this session before compaction: ${names}${more(ed.length - COMPACT_FILES)}`, SUMMARY_MAX);
+  return capBytes(oneLine(`${HEAD} edited in this session before compaction: ${names}${more(ed.length - COMPACT_FILES)}`), SUMMARY_MAX);
 }
 
 /**

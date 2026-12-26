@@ -1,6 +1,6 @@
 """The generated Python tables, as JS would enumerate them (#316 G8, J96-2).
 
-`runtime-ts/src/charsets.ts` and `runtime-ts/src/htmlentities.ts` are compiled by ts2py to
+`runtime-ts/src/charsets.ts` and `runtime-ts/src/htmlentities.ts` are compiled by crabpot to
 `bantamkit/_generated/charsets.py` and `htmlentities.py`. The `charsets` suite compares each export
 here with the same export of the port's `dist/`, in the order JS enumerates it, so a generated
 table that lost, gained, reordered or changed one entry is red. It also hands back what the
@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO / "runtime-py" / "src"))
 
 from bantamkit import _codecs312  # noqa: E402
 from bantamkit._generated import charsets, htmlentities  # noqa: E402
-from bantamkit._generated._ts2py_runtime import _js_m_entries, _js_object_keys  # noqa: E402
+from crabpot_runtime import _js_m_entries, _js_object_keys  # noqa: E402
 
 
 def _entries(obj):

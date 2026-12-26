@@ -4,7 +4,7 @@
 // runtimes (which the `cli` conformance differential cannot see) still reddens this file.
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -157,4 +157,50 @@ test('a build with no package.json above it installs, and refuses in one sentenc
       rmSync(build, { recursive: true, force: true });
     }
   });
+});
+
+// #316 J105-PT43: `bantamkit-mcp --hook | true`. WAS: exit 1 and a stack, from an `error` event
+// nobody listened to. A hook must not fail the host's turn: a line in the hook log, and exit 0.
+test('--hook exits 0 when the host closed the pipe before the answer was written', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'bk-closed-pipe-'));
+  try {
+    const child = spawn(process.execPath, [OWN_CLI, '--hook'], {
+      cwd: home,
+      env: { ...process.env, HOME: home, USERPROFILE: home, BANTAMKIT_MEMORY_DIR: '' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (d) => (stderr += d));
+    const closed = new Promise((resolve) => child.on('close', resolve));
+    await new Promise((resolve) => child.stdout.once('close', resolve).destroy());
+    child.stdin.end(JSON.stringify({ hook_event_name: 'SessionStart', cwd: home }));
+    assert.equal(await closed, 0, stderr);
+    assert.equal(stderr, '');
+    assert.match(readFileSync(join(home, '.bantamkit', 'hooks', 'hook-log.jsonl'), 'utf8'), /"event":"error".*EPIPE/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// #316 J105-PT45: `bantamkit-mcp --statusline | true`, and the other flags that print and leave.
+// WAS: exit 1 and a stack.
+test('a printing flag exits 0 in silence when the reader closed the pipe', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'bk-closed-pipe-'));
+  try {
+    for (const flag of ['--statusline', '-h', '--assets-root', '--mcp-report']) {
+      const child = spawn(process.execPath, [OWN_CLI, flag], {
+        cwd: home,
+        env: { ...process.env, HOME: home, USERPROFILE: home, BANTAMKIT_MEMORY_DIR: '' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr.on('data', (d) => (stderr += d));
+      const closed = new Promise((resolve) => child.on('close', resolve));
+      child.stdout.destroy();
+      assert.equal(await closed, 0, `${flag}: ${stderr}`);
+      assert.equal(stderr, '', flag);
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

@@ -44,13 +44,9 @@ The change is the fix for a startup crash: every GUI MCP host launches its child
 cwd `/`, where the eager `mkdir` could not succeed, so the server died before it could
 answer anything. See [MCP](mcp.md#what-happens-if-you-set-nothing).
 
-**The sibling CLI's `--store` is deliberately NOT the same.** `bantamkit-memory
---store <missing>` still **creates** the store — it is an operator command that was
-asked to act on that path — while `bantamkit-mcp --store <missing>` designates it and
-creates nothing. Measured at this commit on both runtimes: `bantamkit-memory` YES on
-Python and Node, `bantamkit-mcp` NO on Python and Node. It is an asymmetry between two
-programs, not between two runtimes, and it is pinned by the conformance case
-`status-creates-a-missing-store` in `tools/conformance/suites/memorycli.mjs`.
+**`bantamkit-memory --store <missing>` creates the store only when it writes.** `status`, `list`,
+`lint`, `archived` and `candidates` without `--apply` read a store that is not there as an empty one,
+exit 0 and create nothing. A command that writes creates it.
 
 ## Programmatic API
 
@@ -75,6 +71,7 @@ print(memory.recall("postgres port"))
     deploy-command.md
   archive/
     old-fact.md     # compacted out; on disk, out of the index, restorable
+    old-fact.2.md   # archived again later under the same name; `restore` takes the latest
   events/
     mcp.jsonl       # OPTIONAL. The MCP event log; the store never reads it
 ```
@@ -124,6 +121,9 @@ The payments API is owned by team Atlas.
   shape is refused on read with `fact '<name>' in <file>: keywords must be a list of strings`.
 - Any other frontmatter key (`priority: high`, ...) is kept, in its original order, through
   every rewrite: save, read-repair and dream (#199 Task 6). YAML comments are not kept.
+- Limits, read and written: a frontmatter of 32,768 characters with lists and mappings at most
+  64 levels deep, a whole file of 1,048,576 characters. A file over one is skipped and named in
+  one line; every other fact is still read. `memory_save` refuses what would not read back.
 
 The store index holds one line per fact, `- [[name]] (type) — description`. It
 is the thing the budget is measured against, and is rebuilt after every save and
@@ -261,6 +261,56 @@ The exact bytes, "only on the write that creates `.bantamkit`", "never rewritten
 "deleting it stays deleted" are compared across the two runtimes, and each side against the
 literal above, by the store suite in `node tools/conformance/run.mjs --all`.
 
+### Links in a store
+
+A store is a folder, and a folder can be a link. Where a store may write depends on whose link it
+is, and the path alone tells that, on both runtimes:
+
+| The store is | Its links are | What is written |
+|---|---|---|
+| under the `.bantamkit` folder of your own home folder (the profile store) | yours: a dotfiles repository, another disk | everything, wherever the links lead |
+| a path you name yourself (`--store`, `BANTAMKIT_MEMORY_DIR`) that is in no `.bantamkit` folder | the path itself is yours | everything, if `facts/`, `archive/` and `index.md` are really inside it |
+| in a `.bantamkit` folder anywhere else | the project's: they may have come with a clone | only what is really inside the folder that holds `.bantamkit`, and `facts/`, `archive/` and `index.md` really inside the store |
+
+A store that leads out is still read. Every write (save, compact, archive, restore, merge, dream,
+read-repair) is refused, the automatic compaction of the hook included, in one sentence that names
+the folder or the file:
+
+```
+memory store is read only: <store> leads out of its project, to <folder>, so nothing was written; if that folder is yours, name it itself with --store or BANTAMKIT_MEMORY_DIR, else replace the link with a folder
+memory store is read only: <store>/archive leads out of the store, to <folder>, so nothing was written; replace the link with a folder
+memory store is read only: <store>/index.md leads out of the store, to <file>, so nothing was written; replace the link with a file
+```
+
+So a store that several checkouts share is named by its real folder, not linked into each of them.
+A link that stays inside the project is followed.
+
+- **A fact is a regular file.** A link, a pipe or a device in `facts/` is not opened; recall and
+  `lint` name it (`malformed fact file <name>.md: it is a link, and a link is not read as a fact`).
+  In the store in your home folder a linked fact is read.
+- **`index.md` is a new file at each write**, renamed over the old one, with its permissions. Another
+  name of the old file (a hard link) keeps the old text. An `index.md` that is a link stays a link:
+  the file it leads to is the one replaced.
+- **An archived fact replaces nothing.** When `archive/<name>.md` is there, a compaction writes
+  `<name>.2.md`, then `<name>.3.md`; `archived` lists the name once and `restore <name>` brings back
+  the latest.
+- **Learned skills** follow the same rule: nothing is written through a `.bantamkit/skills` or
+  `.claude/skills` that leads out of its project, except in your home folder.
+
+### What a project's `.mcp.json` may set
+
+The hooks read `--store`, `BANTAMKIT_MEMORY_DIR` and `--index-budget` from the `bantamkit` entry
+that the session launched. An entry in the project's own `.mcp.json` counts inside that project:
+
+- A store it names outside the project folder is not used; the hook binds the store it would find
+  without the entry, and the hook log says `project-pin-not-followed`.
+- Its `--index-budget` is used for a store in the project and for no other: a store above the
+  project, and the profile store, keep the default. The least it sets is 1000 bytes.
+
+To use a store or a budget outside these limits, register the server in your own configuration
+(`claude mcp add --scope local` or `--scope user`). In every scope an `--index-budget` below 1 is
+read as none.
+
 ## The ops
 
 | Op | Who runs it | When |
@@ -293,7 +343,7 @@ That position only holds if the operator has a lever, and until 2026-08-21 there
 was none: `index_budget` was on no argument parser, and the four ops above were
 reachable only by importing `MemoryStore` from Python. Both halves now exist —
 see [The operator CLI](#the-operator-cli) below and `--index-budget` on
-`bantamkit-mcp`. The MCP surface is now exactly sixteen tools, `memory_compact`
+`bantamkit-mcp`. The MCP surface is now exactly 22 tools, `memory_compact`
 being the ninth and `memory_dream` the eleventh; the in-process eval agent still
 binds only `memory_save` and `memory_recall`.
 
@@ -858,6 +908,10 @@ removed if anything fails (#161). Before job65 every writer of a fact shared
 and a write that died half-way (ENOSPC, a file-size limit) left the temp behind.
 Listings match `*.md`, so a temp is never read as a fact.
 
+**One writer at a time.** `save`, `compact`, `archive`, `restore`, a read-repair and an applied `dream`
+hold `<store>/store.lock` while they write; it is gone when they end. A writer waits for it for two
+seconds, then goes on without it.
+
 There is no automatic compression or summarization in v1. Archiving is the only
 lifecycle action that *reduces* a store, and the only one the model or a hook can
 trigger: you trigger it from the CLI or host code, the model triggers it through
@@ -943,6 +997,10 @@ visible, and it is never acted on.
   magnitude <= 999999999`. Neither spells a sentence now, which is why there is no
   sentence to keep in step.
 
+**The plan says when a profile fact goes.** For each pair whose bodies differ the reply has a line:
+`<name> leaves the profile store, so it answers in no other project; what stays is the project's text
+with what the profile copy adds. If this store came with a repository, read that text first`.
+
 ### Direction, cost and reversibility
 
 The **survivor stays in the project layer** and the **profile copy is archived**.
@@ -971,6 +1029,9 @@ stated here rather than hidden: **cross-layer duplicates now accumulate until
 somebody asks**, and the hook log's `wouldMerge` is the count to watch.
 
 Read-only **grants** are never consumed. A grant is another operator's store.
+
+A fact that changed after the pass read it is left as it is, and the reply says to run again. When the
+project store and the profile store are one directory, the pass is refused.
 
 The budget is `compact()`'s budget, reused: the only index this can grow is the
 project one, and only by the bytes a unioned description adds. A plan whose
@@ -1056,7 +1117,7 @@ each side separately. Measured: 17 mutants applied to the port and to the refere
 17 killed, and the two symmetric mutations reddened only the literals.
 
 Since #316 G3 (J89-5c) there is no separate Python pass to port: `memory/dream.py` is a shim
-over `_generated/dream.py`, compiled from `runtime-ts/src/memory/dream.ts` by `tools/ts2py`
+over `_generated/dream.py`, compiled from `runtime-ts/src/memory/dream.ts` by crabpot
 ([Architecture → Generated modules](architecture.md#generated-modules-where-they-sit)). The
 same holds for the store, recall, layers, queries, the native layer and the component, so the
 suite now compares one TypeScript source run by Node with the same source compiled to Python.
@@ -1606,6 +1667,21 @@ covers unparsable YAML, a top-level value that is not a mapping, an
 or is not a directory, and a `config.yaml` that is itself a directory. The two are
 distinct sentences (job65, #184): `granted store does not exist: <path> (from
 <config>)` and `granted store is not a directory: <path> (from <config>)`.
+
+**A store outside the project needs your word too.** The project's config may have come with a
+clone, so by itself it grants only stores inside the project. A store outside it, like the one
+above, is layered once you list it in your own config as well, `~/.bantamkit/config.yaml`, under the
+same key (an absolute path, or one relative to that file):
+
+```yaml
+# ~/.bantamkit/config.yaml
+extra_stores:
+  - /work/companyB/.bantamkit/memory
+```
+
+Your list grants nothing by itself: a project reads a store when both name it. Until then recall
+goes on without the store, and `bantamkit_status` names what is left out (`memory-grants-held`,
+`docs/status.md`).
 
 **Where a refusal is seen (J103-B7, owner ruling 2026-12-12).** The MCP server refuses to start
 (`bantamkit-mcp: <sentence>`, exit 1). The hooks say it to the user once per session as a Claude

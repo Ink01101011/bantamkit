@@ -36,8 +36,10 @@ the `.py` files, tagged for the interpreter and platform that built it. Unset (t
 default), nothing below runs and the build is the pure `py3-none-any` wheel it always was:
 `pip install -e`, the sdist and every packaging test are untouched. The compile runs in a
 temporary COPY of `src/`, so no `.so` and no mypy cache ever lands in the source tree --
-another checkout sharing this tree would otherwise import them. `docs/install.md`,
-*Compiled wheels*, says what is built where.
+another checkout sharing this tree would otherwise import them. The compiled build also
+needs `crabpot-runtime` where mypy can see it, and refuses to compile without it (#375,
+`require_runtime`): the classes of the generated modules subclass the runtime's. `docs/install.md`,
+*The wheel and the compiled build*, says what is built where.
 """
 
 from __future__ import annotations
@@ -47,7 +49,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as installed_version
 from pathlib import Path
 from typing import Any
 
@@ -92,14 +97,44 @@ MYPY_REQUIREMENT = "mypy==2.4.1"
 SETUPTOOLS_REQUIREMENT = "setuptools>=70"
 
 GENERATED_DIR = "bantamkit/_generated"
-# J90-P7's compile set is `_ts2py_runtime` plus every generated module. These two stay
-# interpreted: the package marker has nothing to compile, and the adapter module segfaulted
-# when compiled (exit 139 on the first hot-index build, docs/porting.md, J90-P7).
-NOT_COMPILED = frozenset({"__init__", "_ts2py_adapters"})
+# THE ONE TABLE OF WHAT IS NOT COMPILED, and why. The compile set is every module directly in
+# `_generated/` whose name is not here; a name ending in `/` is a sub-folder, a package that ships
+# whole as `.py`. `tests/test_packaging.py` fails a sub-folder that is missing from this table.
+# The runtime is the package `crabpot-runtime` since #375, not a file here.
+_WORKFLOW_WHY = (
+    "serves the workflow tools, which read and write a job file on each call; "
+    "not built with mypyc and not measured (#375)"
+)
+NOT_COMPILED = {
+    "__init__": "the package marker: nothing to compile",
+    "_crabpot_adapters": (
+        "segfaulted when compiled (exit 139 on the first hot-index build, docs/porting.md, J90-P7)"
+    ),
+    "workflow/": _WORKFLOW_WHY,
+    "ex_workflow/": _WORKFLOW_WHY,
+    "ex_flow/": _WORKFLOW_WHY,
+    "exsorted/": _WORKFLOW_WHY,
+}
 
-# J90-P7's mypy configuration, verbatim: the generated modules import names mypy cannot see
-# through the adapters, and mypyc only needs the types of what it compiles.
-MYPY_INI = "[mypy]\nignore_missing_imports = True\nfollow_imports = silent\n"
+RUNTIME_DIST = "crabpot-runtime"
+RUNTIME_PACKAGE = "crabpot_runtime"
+# What `require_runtime` has mypy check: the runtime resolves, and its classes are classes.
+RUNTIME_PROBE = f"from {RUNTIME_PACKAGE} import _JsObject\nclass _Probe(_JsObject): ..."
+
+# J90-P7's mypy configuration: the generated modules import names mypy cannot see through the
+# adapters, and mypyc only needs the types of what it compiles. The runtime is the exception
+# (F-HP2-1): a class whose base mypy cannot see compiles to a class WITHOUT that base, and the
+# build says nothing. Its own section makes a runtime mypy cannot see an error, and
+# `disallow_subclassing_any` one whose classes are `Any` to it (a stub on MYPYPATH hides them so).
+MYPY_INI = f"""\
+[mypy]
+ignore_missing_imports = True
+disallow_subclassing_any = True
+follow_imports = silent
+
+[mypy-{RUNTIME_PACKAGE}.*]
+ignore_missing_imports = False
+"""
 
 # What `mypyc` itself writes for `mypyc a.py b.py` (mypyc/__main__.py in mypy 2.4.1), with
 # J90-P7's levels: -O3, and debug level 0 (no DWARF; with `strip -x` below, ~8.4 MB per ABI
@@ -142,6 +177,48 @@ def compile_set(src: Path) -> list[str]:
         msg = f"no generated modules to compile under {generated}"
         raise FileNotFoundError(msg)
     return paths
+
+
+def runtime_requirement(root: Path) -> str:
+    """The exact `crabpot-runtime==X` that `pyproject.toml` under `root` declares."""
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    found = [d for d in project["dependencies"] if d.startswith(f"{RUNTIME_DIST}==")]
+    if len(found) != 1:
+        msg = f"pyproject.toml must pin {RUNTIME_DIST} exactly once with `==`, found {found}"
+        raise ValueError(msg)
+    return found[0]
+
+
+def require_runtime(requirement: str) -> None:
+    """Refuse to compile unless mypy, as the compile runs it, sees the pinned runtime.
+
+    An `import` in this interpreter would not do as the check: a runtime without its `py.typed`
+    imports, and mypy still treats it as missing.
+    """
+    wanted = requirement.partition("==")[2]
+    try:
+        found = installed_version(RUNTIME_DIST)
+    except PackageNotFoundError:
+        found = "none"
+    options = ["--config-file", "mypy.ini", "--cache-dir", os.devnull]
+    with tempfile.TemporaryDirectory(prefix="bantamkit-mypy-") as empty:
+        Path(empty, "mypy.ini").write_text(MYPY_INI, encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-m", "mypy", *options, "-c", RUNTIME_PROBE],
+            cwd=empty,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    if found != wanted or proc.returncode != 0:
+        msg = (
+            f"refusing to compile: the build environment needs {requirement} where mypy sees it "
+            f"(installed: {found}); without it every generated class loses its base class.\n"
+            f"{proc.stdout[-2000:]}{proc.stderr[-2000:]}"
+        )
+        raise RuntimeError(msg)
 
 
 def _is_extension(path: Path) -> bool:
@@ -221,7 +298,10 @@ class AssetPackBuildHook(BuildHookInterface):
         # Asked for by hatchling's `get_requires_for_build_wheel`, so an isolated build
         # (`python -m build`, `pip wheel`, cibuildwheel) installs the compiler first. The
         # pure build asks for nothing beyond hatchling.
-        return [MYPY_REQUIREMENT, SETUPTOOLS_REQUIREMENT] if self._compiling() else []
+        if not self._compiling():
+            return []
+        runtime = runtime_requirement(Path(self.root))
+        return [MYPY_REQUIREMENT, SETUPTOOLS_REQUIREMENT, runtime]
 
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
         pack = locate_asset_pack(Path(self.root))
@@ -230,6 +310,7 @@ class AssetPackBuildHook(BuildHookInterface):
         # An editable install imports the checkout itself, so there is nothing to compile.
         if not self._compiling() or version == "editable":
             return
+        require_runtime(runtime_requirement(Path(self.root)))
         self._work = Path(tempfile.mkdtemp(prefix="bantamkit-mypyc-"))
         build_data["force_include"].update(compile_into(Path(self.root) / "src", self._work))
         build_data["pure_python"] = False

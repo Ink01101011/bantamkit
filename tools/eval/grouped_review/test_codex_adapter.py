@@ -81,7 +81,7 @@ def test_non_json_agent_answer_is_refused():
         )
 
 
-def test_adapter_clocks_real_mcp_receipts_with_fake_model_process(tmp_path):
+def test_adapter_records_real_mcp_receipts_with_fake_model_process(tmp_path):
     import asyncio
     import sys
 
@@ -89,7 +89,7 @@ def test_adapter_clocks_real_mcp_receipts_with_fake_model_process(tmp_path):
     fake = tmp_path / "fake.py"
     fake.write_text(
         "import json,sys\np=sys.stdin.read()\n"
-        'assert "invariants" in p and "Use only supplied" in p\n'
+        'assert "## What holds" in p and "Use only supplied" in p\n'
         f"print({json.dumps(json.dumps(final_event()))})\n"
         'print(json.dumps({"type":"turn.completed","usage":'
         '{"input_tokens":10,"cached_input_tokens":2,"output_tokens":3}}))\n',
@@ -100,20 +100,14 @@ def test_adapter_clocks_real_mcp_receipts_with_fake_model_process(tmp_path):
             {"reviewer_context_id": "review-1"}, tmp_path / "clock", [sys.executable, str(fake)]
         )
     )
-    checkpoint = __import__("pathlib").Path(result["receipts"]["checkpoint"])
-    assert result["receipts"]["clock_out"] == "ok"
-    document = json.loads(checkpoint.read_text(encoding="utf-8"))
-    assert document["plan"]["units"][0]["status"] == "done"
-    records = [
-        json.loads(s)
-        for s in checkpoint.with_suffix(".json.log.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    assert records[0]["event"] == "brief"
-    assert records[-1]["tokens"] == 11  # input 10 + output 3 minus cache reads 2
-    assert records[-1]["cache_read_tokens"] == 2
+    assert result["receipts"]["complete"] == "recorded"
+    assert status_of(result["receipts"]) == "done"
+    run = last_run(result["receipts"])
+    assert run["tokensIn"] + run["tokensOut"] == 11  # input 10 + output 3 minus cache reads 2
+    assert "cache_read_tokens=2" in run["run"]["note"]
 
 
-def test_bad_model_json_still_clocks_out_blocked(tmp_path):
+def test_bad_model_json_is_still_recorded_as_blocked(tmp_path):
     import asyncio
     import sys
 
@@ -128,11 +122,20 @@ def test_bad_model_json_still_clocks_out_blocked(tmp_path):
         )
     assert exc.value.envelope["status"] == "blocked"
     assert exc.value.envelope["usage"] == {}  # nothing reported stays unknown, never zero
-    checkpoint = next((tmp_path / "clock").glob("*/checkpoint.json"))
-    assert (
-        json.loads(checkpoint.read_text(encoding="utf-8"))["plan"]["units"][0]["status"]
-        == "blocked"
-    )
+    assert status_of(exc.value.envelope["receipts"]) == "blocked"
+
+
+def job_of(receipts):
+    return json.loads(Path(receipts["state"]).read_text(encoding="utf-8"))
+
+
+def status_of(receipts):
+    return job_of(receipts)["items"]["QA"]["status"]
+
+
+def last_run(receipts):
+    job = job_of(receipts)
+    return {**job["accounting"][-1], "run": job["ext"]["drive"]["runs"][-1]}
 
 
 SPENT = {
@@ -178,17 +181,11 @@ def test_failed_answer_keeps_known_cost_in_envelope_and_ledger(tmp_path):
     assert envelope["error"]
     assert envelope["model"] == "gpt-6.1-sol"
     assert sum(envelope["usage"].values()) == 108
-    checkpoint = Path(envelope["receipts"]["checkpoint"])
-    assert (
-        json.loads(checkpoint.read_text(encoding="utf-8"))["plan"]["units"][0]["status"]
-        == "blocked"
-    )
-    last = json.loads(
-        checkpoint.with_suffix(".json.log.jsonl").read_text(encoding="utf-8").splitlines()[-1]
-    )
-    assert last["tokens"] == 68
-    assert last["cache_read_tokens"] == 40
-    assert last.get("estimate") is not True
+    assert status_of(envelope["receipts"]) == "blocked"
+    run = last_run(envelope["receipts"])
+    assert run["tokensIn"] + run["tokensOut"] == 68
+    assert "cache_read_tokens=40" in run["run"]["note"]
+    assert run.get("estimate") is not True
 
 
 def test_main_prints_failed_envelope_and_exits_nonzero(tmp_path, monkeypatch, capsys):

@@ -6,7 +6,7 @@ under the same rule as `_stamp` (#123): nothing here may make a recall fail, so 
 that cannot happen returns False and a read that cannot happen reads as no usage.
 
 **Generated, not hand-written (#316 G3, J89-2).** Every rule is `bantamkit/_generated/usage.py`,
-compiled from `runtime-ts/src/memory/usage.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
+compiled from `runtime-ts/src/memory/usage.ts` by crabpot (`docs/porting.md`, *Generated
 modules*; do not edit it, regenerate it), so the two runtimes run one source and
 `tools/conformance/suites/recall-usage.mjs` compares them, ledger bytes included. The TypeScript's
 header is the documentation of the format. The file is a `storage.LogSegment` (#204), locked with
@@ -40,9 +40,10 @@ import types
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JS_UNDEFINED
+
 from bantamkit._generated import usage as _generated
-from bantamkit._generated._ts2py_adapters import py_realpath as _py_realpath
-from bantamkit._generated._ts2py_runtime import _JS_UNDEFINED
+from bantamkit._generated._crabpot_adapters import py_realpath as _py_realpath
 from bantamkit.storage import logsegment as _logsegment
 
 __all__ = [

@@ -3,7 +3,7 @@
 J96-1 (#316 G8 prep). The suite's other comparisons pin the port's TABLES (the single-byte
 codecs) and ICU's CJK residual (ten modules). Neither one asks the question a MIME part asks:
 handed bytes and a `charset` label, what text does the reader produce? This answers it for
-EVERY module `encodings` ships, through `docread._decoded_body` itself — the function the
+EVERY module `encodings` ships, through the reader's own `decodeBody` — the function the
 reference reads a `text/*` part with, fallback and all — so a module the port has no decoder
 for and quietly reads as UTF-8 is a case and not a docstring.
 
@@ -14,7 +14,7 @@ Protocol: one JSON request on stdin, one JSON response on stdout.
           "samples": {<module>: <hex>|null},       the sample text encoded by the module
           "answers": {<module>: [str, ...]}}       one answer per input, sample last
 
-Each answer is the decoded text, or `{"raise": <class name>}` when `_decoded_body` raises.
+Each answer is the decoded text, or `{"raise": <class name>}` when it raises.
 Strings travel as JSON with `ensure_ascii`, so a lone surrogate (which `unicode_escape` can
 produce) survives the pipe as `\\udxxx` on both sides.
 """
@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
-from bantamkit import docread
+from bantamkit._generated import docread
 
 # Every script family the reader meets, one short run each, so a codec that can encode ANY of
 # it yields a sample the decoder must give back.
@@ -50,7 +50,7 @@ def _read(raw: bytes, label: str) -> object:
     part["Content-Transfer-Encoding"] = "base64"
     part.set_payload(base64.b64encode(raw).decode("ascii"))
     try:
-        return docread._decoded_body(part)
+        return docread.decode_body(part.get_payload(decode=True), part.get_content_charset())
     except Exception as exc:  # noqa: BLE001 - every exception is a comparable answer here
         return {"raise": type(exc).__name__}
 

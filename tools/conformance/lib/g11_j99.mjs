@@ -1,12 +1,11 @@
 /**
- * J99-1 (#316 G11 prep): the public answers of `client`, `contract`, `assets`, `experiment` and
+ * J99-1 (#316 G11 prep): the public answers of `client`, `contract`, `assets` and
  * `errors` that no suite compared one by one, and the divergences a sweep of the hand-written
  * Python against Node found with odd inputs. Each owning suite calls `j99Suite(ctx, '<suite>')`:
  *   - validate:   direct calls. `contract` (`load_contract` over a pack holding an odd
  *                 `contracts/default.yaml`, every renderer, `extract_json`, `schema_error`),
- *                 `assets` (`assets_root`, every loader over odd pack files), `experiment`
- *                 (`full_sha`, `score_value`, `rank`, `spent`), the error classes and the client's
- *                 constants and constructor fields. Python through `ref/g11_j99_ref.py`, Node
+ *                 `assets` (`assets_root`, every loader over odd pack files), the error classes and
+ *                 the client's constants and constructor fields. Python through `ref/g11_j99_ref.py`, Node
  *                 in-process over `runtime-ts/dist`.
  *   - llm-client: `OpenAICompatible.chat` against a loopback stub of this file's own, BOTH sides
  *                 as processes with an environment built from nothing (the proxy specs set
@@ -32,6 +31,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { peerCases } from './clientpeers.mjs';
+import { proxyCases } from './g11_j99_proxy.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REF = join(HERE, '..', 'ref', 'g11_j99_ref.py');
@@ -467,51 +469,6 @@ function directSpecs(dirs) {
   for (const name of ['', '.', ' ', 'a\u2028b', 'CON', 'trail.', '-', 'ไทย', 'a\tb', '..x', 'x..', '%2e%2e', 'a\u0000b', 'a:b', 'a/b', 'a\\b']) {
     add(`load_skill/name ${JSON.stringify(name)}`, 'load_skill', [name], 'loaders', ['CON', 'trail.', ' ', 'a\tb', 'a\u2028b'].includes(name));
   }
-  // ---- experiment
-  for (const v of ['a'.repeat(40), 'a'.repeat(64), 'A'.repeat(40), 'a'.repeat(41), `${'a'.repeat(40)}\n`, 'g'.repeat(40), '', 40, null, ['a'.repeat(40)], '٠'.repeat(40)]) {
-    add(`full_sha/${JSON.stringify(v).slice(0, 50)}`, 'full_sha', [v]);
-  }
-  for (const v of ['0', '-0', '1', '1.5', '-1.5e3', '1E5', '1e400', '-1e400', '1e-400', '00', '01', '.5', '5.', '+1', ' 1', '1 ', '1\n', '١', '１', '0x10', 'NaN', 'Infinity', '1_0', '', '9007199254740993', '0.1', 5, null, true]) {
-    add(`score_value/${JSON.stringify(v)}`, 'score_value', [v]);
-  }
-  const E = (id, score) => ({ id, score, sha: 'a'.repeat(40) });
-  for (const [n, entries, dir] of [
-    ['minimize', [E('b', '2'), E('a', '1'), E('c', '3')], 'minimize'],
-    ['maximize', [E('b', '2'), E('a', '1'), E('c', '3')], 'maximize'],
-    ['ties fall to the id by code point', [E('\uffff', '1'), E('😀', '1'), E('B', '1'), E('a', '1')], 'minimize'],
-    ['an unparseable score counts 0', [E('a', 'x'), E('b', '-1'), E('c', '1')], 'minimize'],
-    ['-0 ties 0', [E('b', '-0'), E('a', '0')], 'maximize'],
-    ['an infinite score', [E('a', '1e400'), E('b', '-1e400'), E('c', '0')], 'maximize'],
-    ['an unknown direction minimizes', [E('b', '2'), E('a', '1')], 'sideways'],
-    ['an empty list', [], 'minimize'],
-    ['an entry without score', [{ id: 'a', sha: 'x' }, E('b', '-1')], 'minimize'],
-    ['an entry without id', [{ score: '1', sha: 'x' }, E('b', '1')], 'minimize'],
-    ['a numeric score', [E('a', 2), E('b', 1)], 'minimize'],
-    ['a numeric id', [E(2, '1'), E(1, '1')], 'minimize'],
-    // J103-D2 (X1 enforced): an entry that is not a mapping, and a str id tied with an int id.
-    ['a list entry', [[1], E('b', '1')], 'minimize'],
-    ['a null entry', [E('b', '1'), null], 'minimize'],
-    ['a str id tied with an int id', [E('a', '1'), E(1, '1')], 'minimize'],
-  ]) {
-    add(`rank/${n}`, 'rank', [entries, dir]);
-  }
-  const line = (o) => ({ unit: 'u', tokens: 10, duration_ms: 5, ...o });
-  for (const [n, lines] of [
-    ['two lines', [line(), line({ tokens: 3 })]],
-    ['uncommitted annuls the line above', [line(), line({ tokens: 3 }), { unit: 'u', event: 'uncommitted' }]],
-    ['uncommitted first', [{ unit: 'u', event: 'uncommitted' }, line()]],
-    ['other units and events', [line({ unit: 'v' }), line({ event: 'clock_in' }), line({ event: null }), line({ event: false }), line({ event: '' })]],
-    ['floats are truncated', [line({ tokens: 2.9, duration_ms: 0.5 })]],
-    ['negatives and strings count 0', [line({ tokens: -1, duration_ms: '7' }), line({ tokens: true, duration_ms: null })]],
-    ['a negative zero', [line({ tokens: -0.0 })]],
-    ['a big float', [line({ tokens: 1e20 })]],
-    ['not lines', [null, 1, 'x', [line()], line()]],
-    ['a missing figure', [{ unit: 'u' }]],
-    ['no lines', []],
-  ]) {
-    add(`spent/${n}`, 'spent', [lines, 'u']);
-  }
-  add('CANDIDATE_DIMENSIONS', 'candidate_dimensions', []);
   // ---- the error classes
   for (const args of [['BantamError', 'x'], ['TransportError', 'y'], ['AssetNotFound', 'z'], ['APIError', 404, 'b'.repeat(300)], ['APIError', 500, 'it\'s "q" 🐔'], ['APIError', 418, ''], ['BantamError', '']]) {
     add(`error/${args.join(' ').slice(0, 40)}`, 'error', args);
@@ -548,7 +505,7 @@ async function observeDirect(ctx, specs, dirs, home) {
   const packOf = (s) => (s.pack === null ? null : s.pack.startsWith('raw:') ? s.pack.slice(4) : dirs[s.pack]);
   const answer = runRef(ctx, { calls: specs.map((s) => ({ fn: s.fn, args: s.args, assets: packOf(s) })) }, home);
   const dist = (m) => import(pathToFileURL(join(ctx.runtimeTs, 'dist', m)).href);
-  const [c, a, x, cl, er, pj, cd, cs] = await Promise.all([dist('contract.js'), dist('assets.js'), dist('experiment.js'), dist('client.js'), dist('errors.js'), dist('pyjson.js'), dist('contractdoc.js'), dist('contractseams.js')]);
+  const [c, a, cl, er, pj, cd, cs] = await Promise.all([dist('contract.js'), dist('assets.js'), dist('client.js'), dist('errors.js'), dist('pyjson.js'), dist('contractdoc.js'), dist('contractseams.js')]);
   const saved = process.env.BANTAMKIT_ASSETS;
   delete process.env.BANTAMKIT_ASSETS;
   const shipped = c.loadContract();
@@ -573,17 +530,12 @@ async function observeDirect(ctx, specs, dirs, home) {
     if (f === 'load_schema') return a.loadSchema(...s.args);
     if (f === 'load_skill') return a.loadSkill(...s.args);
     if (f === 'load_lang') return a.loadLang(...s.args);
-    if (f === 'full_sha') return x.fullSha(...s.args);
-    if (f === 'score_value') return x.scoreValue(...s.args);
-    if (f === 'rank') return x.rank(...s.args);
-    if (f === 'spent') return x.spent(...s.args);
-    if (f === 'candidate_dimensions') return [...x.CANDIDATE_DIMENSIONS];
     if (f === 'error') {
       const [name, ...rest] = s.args;
       const cls = { BantamError: er.BantamError, TransportError: cl.TransportError, APIError: cl.APIError, AssetNotFound: a.AssetNotFound }[name];
       const e = new cls(...rest);
       const o = { name: e.name, message: e.message, bantam: e instanceof er.BantamError };
-      if (e instanceof cl.APIError) Object.assign(o, { status: e.statusCode, body: e.body });
+      if (e instanceof cl.APIError) Object.assign(o, { status: e.status_code, body: e.body });
       return o;
     }
     if (f === 'client_constants') return { BODY_SNIPPET: cl.BODY_SNIPPET, MEASURED: cl.MEASURED, UNREPORTED: cl.UNREPORTED, UNCHECKED: cl.UNCHECKED };
@@ -595,7 +547,7 @@ async function observeDirect(ctx, specs, dirs, home) {
       if ('max_retries' in kw) o.maxRetries = kw.max_retries;
       if ('seed' in kw) o.seed = kw.seed;
       const k = new cl.OpenAICompatible(base, model, o);
-      return { baseUrl: k.baseUrl, model: k.model, apiKey: k.apiKey, maxRetries: k.maxRetries, timeoutMs: k.timeoutMs, seed: k.seed, responseFormatUnsupported: k.responseFormatUnsupported };
+      return { baseUrl: k.base_url, model: k.model, apiKey: k.api_key, maxRetries: k.max_retries, timeoutMs: k.http.timeoutMs, seed: k.seed, responseFormatUnsupported: k._response_format_unsupported };
     }
     throw new Error(`g11_j99: unknown fn ${f}`);
   };
@@ -707,7 +659,7 @@ process.on('SIGTERM', () => process.exit(0));
 const NODE_DRIVER = `
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const { OpenAICompatible, APIError } = await import(pathToFileURL(process.argv[2]).href);
+const { OpenAICompatible, APIError, Message } = await import(pathToFileURL(process.argv[2]).href);
 ${tag.toString()}
 const cases = JSON.parse(readFileSync(0, 'utf8'));
 const out = [];
@@ -722,11 +674,11 @@ for (const c of cases) {
   try {
     const cl = new OpenAICompatible(c.base, c.model ?? 'm', opts);
     try {
-      const r = await cl.chat(c.messages, c.rf == null ? {} : { responseFormat: c.rf });
-      o = { ok: tag({ role: r.message.role, content: r.message.content, promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens, finishReason: r.usage.finishReason, verdict: r.usage.promptTokensVerdict, memo: cl.responseFormatUnsupported }) };
+      const r = await cl.chat(c.messages.map((m) => new Message(m.role, m.content)), { response_format: c.rf });
+      o = { ok: tag({ role: r.message.role, content: r.message.content, promptTokens: r.usage.prompt_tokens, completionTokens: r.usage.completion_tokens, finishReason: r.usage.finish_reason, verdict: r.usage.prompt_tokens_verdict, memo: cl._response_format_unsupported }) };
     } catch (e) {
       o = { threw: e.name && e.name !== 'Error' ? e.name : e.constructor.name, message: e.message };
-      if (e instanceof APIError) Object.assign(o, { status: e.statusCode, body: e.body });
+      if (e instanceof APIError) Object.assign(o, { status: e.status_code, body: e.body });
     }
   } catch (e) {
     o = { threw: e.name && e.name !== 'Error' ? e.name : e.constructor.name, message: e.message };
@@ -770,8 +722,7 @@ function clientSpecs() {
   add('an empty key', 'ok', { kw: { api_key: '' } });
   add('a key with spaces at both ends', 'ok', { kw: { api_key: ' sk ' } });
   add('a key holding a tab', 'ok', { kw: { api_key: 'a\tb' } });
-  // httpx's words for a zero timeout are the platform's (EINPROGRESS here, a timeout elsewhere).
-  add('a zero timeout', 'ok', { kw: { timeout: 0 }, wholeTail: true });
+  add('a zero timeout', 'ok', { kw: { timeout: 0 } });
   add('a negative attempt count', 'ok', { kw: { max_retries: -1 } });
   add('a seed of 0', 'ok', { kw: { seed: 0 } });
   add('a negative seed', 'ok', { kw: { seed: -3 } });
@@ -788,15 +739,9 @@ function clientSpecs() {
   return specs;
 }
 
-/** A transport failure's tail is the OS's or the library's words: kept only as their kind. */
-function maskClient(o, ports, whole) {
-  const s = JSON.stringify(o).split(`:${ports.port}`).join(':<PORT>').split(`:${ports.closed}`).join(':<CLOSED>');
-  const v = JSON.parse(s);
-  if (typeof v.message === 'string') {
-    v.message = v.message.replace(/^(chat failed after -?\d+ attempts: )(\[(?:Errno|WinError) -?\d+\].*|(?:connect|read|write) E[A-Z]+.*)$/s, '$1<the OS words>');
-    if (whole) v.message = v.message.replace(/^(chat failed after -?\d+ attempts: ).*$/s, '$1<the library or OS words>');
-  }
-  return v;
+/** The two ports differ per run. */
+function maskClient(o, ports) {
+  return JSON.parse(JSON.stringify(o).split(`:${ports.port}`).join(':<PORT>').split(`:${ports.closed}`).join(':<CLOSED>'));
 }
 
 async function startStub(root) {
@@ -862,7 +807,7 @@ async function observeClient(ctx, specs, root) {
       const view = s.headers
         ? reqs.map((r) => ({ names: r.names, connection: r.connection, acceptEncoding: r.acceptEncoding, userAgent: r.userAgent }))
         : reqs.map((r) => ({ viaProxy: r.viaProxy, method: r.method, path: r.path.replace(`/k${i}`, '/<k>'), authorization: r.authorization, contentType: r.contentType, contentLength: r.contentLength, body: r.body }));
-      o[side] = { answer: maskClient(answers[side][i], ports, s.wholeTail), requests: view };
+      o[side] = { answer: maskClient(answers[side][i], ports), requests: view };
     }
     return o;
   });
@@ -922,38 +867,21 @@ const FAMILIES = {
   // J103-DM: the class is named `JSONDecodeError` on both (F4 (i)), and every JSON loader refuses
   // an asset nested past `PARSE_JSON_DEPTH` as `ValueError: <kind> asset <path> is nested too
   // deeply ...`.
-  // X1 (`rank` over an entry without `score` or `id`, or with a numeric id) is enforced since
-  // J103-D2: experiment.ts is generated and answers as Python (KeyError, ids compared as Python).
-  L1: ['llm-client', 'a 200 body that is not UTF-8: Python lets UnicodeDecodeError escape `chat` (the drafter says unreachable), Node decodes with U+FFFD and answers (the drafter drafts with U+FFFD); recommended: Python (refuse), the sentence to be the landing unit\'s', [
-    'a response: nonutf8', 'a response: latin1charset']],
-  L2: ['llm-client', 'a UTF-16 or UTF-32 JSON body: Python (`json.loads(bytes)` detects the encoding) answers, Node raises JSONDecodeError; recommended: Python (port the detection into pyjson)', [
-    'a response: utf16', 'a response: utf16nobom', 'a response: utf32']],
-  L3: ['llm-client', 'a gzip body: httpx asked for gzip and decodes it, Node asked for nothing and raises JSONDecodeError; only a server compressing unasked would show it to Node; recommended: ruled-different with the header set (L7)', [
-    'a response: gzipped']],
-  L4: ['llm-client', '`usage` counts past 2**53: Python keeps the exact int, Node rounds to a double; recommended: Python', [
-    'a response: bigint']],
+  // L1 (a 200 body that is not UTF-8), L2 (UTF-16 and UTF-32 JSON), L3 (a gzip body), L4 (`usage`
+  // counts past 2**53), L6 (an error body in a declared charset), L8 (a base URL that is not http(s)),
+  // L9 (a backslash in its path), L10 (credentials in it) and L12 (a zero timeout) are enforced since
+  // J105-PT30: `client.ts` is generated and `clienthttp.ts` answers as httpx and `json.loads` do.
   // L5 (a response nested 100,000 levels: Python RecursionError, Node RangeError) is enforced since
   // J103-DM: J103-AY's `chat response is nested too deeply (more than 512 levels), so this refuses
   // to read it` (`BantamError`) on both runtimes, measured after the merge. The client itself is
   // job G's (J103-G1 / G2).
-  L6: ['llm-client', 'an error body in a declared charset (latin-1, UTF-16): Python decodes with the charset, Node always as UTF-8 (U+FFFD, NULs); recommended: Python', [
-    'a response: e500latin1', 'a response: e404latin1', 'a response: e404utf16']],
-  L7: ['llm-client', 'the request header set: httpx adds Accept, Accept-Encoding: gzip, deflate, User-Agent python-httpx and keep-alive; Node sends Connection: close and none of those; the endpoint sees it; recommended: ruled-different (each HTTP library\'s defaults)', [
-    'the request header set']],
-  L8: ['llm-client', 'a base URL that is not http(s) (no scheme, a host read as a scheme, empty, ftp, a leading space): Python retries and raises TransportError with httpx\'s sentence after N attempts and N-1 waits, Node throws TypeError at once (or trims the space and sends); BANTAMKIT_LLM_URL without http:// is a plausible mistake; recommended: neither: one BantamError before the first attempt', [
-    'a base URL with no scheme', 'a base URL whose host reads as a scheme', 'an empty base URL', 'an ftp base URL', 'a base URL led by a space']],
-  L9: ['llm-client', 'a backslash in the base URL\'s path is sent as is by Python and turned into `/` by Node\'s WHATWG URL; recommended: Python', [
-    'a base URL holding a backslash']],
-  L10: ['llm-client', 'credentials in the base URL: Python sends `Authorization: Basic <user:password>` (replacing the Bearer key), Node sends `Bearer <key>` and drops them; the skill drafter sends no key, so BANTAMKIT_LLM_URL is where a user would put them; recommended: Python', [
-    'a user and password in the base URL', 'a user alone in the base URL']],
+  // L7 (the request header set, the connection kept) and L13 (the proxy variables) are enforced since
+  // J105-PT99: neither side sends Accept, Accept-Encoding or User-Agent, and `clientroutes.ts` reads
+  // the variables as httpx does (`g11_j99_proxy.mjs`).
   // L11 (an API key no header can carry: Python quoted it in a TransportError or raised
   // UnicodeEncodeError, Node sent it or threw TypeError) is enforced since J103-DM: J103-A3's
   // security fix refuses it before sending, in one `BantamError` that quotes no character of the
   // key, on both runtimes (its own cases: `L11:` in `suites/llm-client.mjs`).
-  L12: ['llm-client', 'a zero timeout: Python fails every attempt (no time to connect), Node reads 0 as no timeout and answers; recommended: Python (0 is no time)', [
-    'a zero timeout']],
-  L13: ['llm-client', 'HTTP_PROXY / http_proxy / ALL_PROXY: httpx (trust_env) sends through the proxy, Node ignores them (also with NODE_USE_ENV_PROXY=1, the client passes `agent: false`); a user behind a proxy, or with a proxy and a local endpoint not in NO_PROXY, would see one runtime reach the endpoint and the other not; recommended: Python (honour the standard variables and NO_PROXY), the owner to confirm', [
-    'HTTP_PROXY names a proxy, the base a closed port', 'http_proxy names a proxy, the base a closed port', 'ALL_PROXY names a proxy, the base a closed port', 'HTTP_PROXY with NODE_USE_ENV_PROXY=1 names a proxy, the base a closed port']],
 };
 const WHY = {};
 for (const [id, [suite, sentence, names]] of Object.entries(FAMILIES)) for (const n of names) WHY[`${suite}::${n}`] = `${id}: ${sentence}`;
@@ -998,6 +926,14 @@ export async function j99Suite(ctx, suite) {
     const sorted = Object.fromEntries(Object.keys(pinsAll).sort().map((k) => [k, pinsAll[k]]));
     writeFileSync(PINS, `${JSON.stringify(sorted, null, 1)}\n`);
     notes.push(`J99-1: recorded ${Object.keys(record).length} ${suite} pins into ${PINS}`);
+  }
+  if (suite === 'llm-client') {
+    const proxies = await proxyCases(ctx, join(root, 'proxy'), bareEnv);
+    cases.push(...proxies.cases);
+    notes.push(...proxies.notes);
+    const peers = await peerCases(ctx, join(root, 'peers'), bareEnv);
+    cases.push(...peers.cases);
+    notes.push(...peers.notes);
   }
   return { cases, notes };
 }

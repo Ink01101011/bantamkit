@@ -1,0 +1,5 @@
+{"crabpot_function_sources":1,"source_sha256":"92261d16e01e468068382ce67464537f25176b820b23eec946a174712a215b5f","functions":[
+{"qualname":"_is_obj","line":62,"text":null,"name":"isObj","length":1},
+{"qualname":"parse_lesson_input","line":99,"text":null,"name":"parseLessonInput","length":3},
+{"qualname":"apply_lesson_input","line":177,"text":null,"name":"applyLessonInput","length":5}
+]}

@@ -19,6 +19,7 @@ import pkgutil
 import sys
 from collections import Counter
 
+import crabpot_runtime
 import pytest
 
 import bantamkit
@@ -35,17 +36,23 @@ def _subclasses(root: type) -> set[type]:
     return seen
 
 
-_HOME = os.path.dirname(os.path.abspath(bantamkit.__file__))
+# bantamkit and the runtime its generated modules import: both are "ours" to the sweep below
+# (the runtime was a module of bantamkit, and every JS error class inherits its functions).
+_OURS = ("bantamkit", "crabpot_runtime")
+_HOMES = tuple(
+    os.path.dirname(os.path.abspath(package.__file__)) + os.sep
+    for package in (bantamkit, crabpot_runtime)
+)
 
 
 def _foreign(cls: type) -> bool:
-    """Whether `cls` is provably not bantamkit's: a function of it or of a class in its MRO was
-    defined in a file outside the package, as pytest's `Failed` inherits `OutcomeException`'s
-    (a class with no such function, or a compiled one, is kept)."""
+    """Whether `cls` is provably neither bantamkit's nor the runtime's: a function of it or of a
+    class in its MRO was defined in a file outside both packages, as pytest's `Failed` inherits
+    `OutcomeException`'s (a class with no such function, or a compiled one, is kept)."""
     for klass in cls.__mro__:
         for value in vars(klass).values():
             code = getattr(getattr(value, "__func__", value), "__code__", None)
-            if code is not None and not os.path.abspath(code.co_filename).startswith(_HOME):
+            if code is not None and not os.path.abspath(code.co_filename).startswith(_HOMES):
                 return True
     return False
 
@@ -56,7 +63,7 @@ def _builtin_faced() -> list[type]:
     # JS Error, whose `__module__` says `builtins` but which is not the builtin of that name.
     # (pytest's own outcome classes also say `builtins`; they are not bantamkit's, so the
     # candidates are drawn from bantamkit's namespaces, not from every loaded class.)
-    from bantamkit._generated._ts2py_runtime import _JsError
+    from crabpot_runtime import _JsError
 
     candidates = _subclasses(_JsError)
     for info in pkgutil.walk_packages(bantamkit.__path__, "bantamkit."):
@@ -68,11 +75,11 @@ def _builtin_faced() -> list[type]:
         candidates |= {value for value in vars(module).values() if isinstance(value, type)}
     # J103-UX (review F6): an exception class no module holds by name (made in a factory, kept only
     # in a dict) is still a live subclass of `BaseException`; every one that is not provably
-    # foreign (held by name in a module outside bantamkit, as pytest's `Interrupted` is, or with a
-    # function defined outside bantamkit's files) is checked.
+    # foreign (held by name in a module outside bantamkit and the runtime, as pytest's
+    # `Interrupted` is, or with a function defined outside their files) is checked.
     held_elsewhere = set()
     for name, module in list(sys.modules.items()):
-        if name == "bantamkit" or name.startswith("bantamkit.") or module is None:
+        if name.partition(".")[0] in _OURS or module is None:
             continue
         try:
             held_elsewhere |= {v for v in vars(module).values() if isinstance(v, type)}
@@ -100,6 +107,15 @@ def test_the_adapters_builtin_faced_classes_are_found() -> None:
     # `ValueError`s (`PyBuiltinValueError` and `_PyResolveValueError`).
     names = Counter(cls.__qualname__ for cls in FACED)
     assert Counter(["RuntimeError", "ValueError", "ValueError", "KeyError", "TypeError"]) <= names
+
+
+def test_the_runtimes_error_classes_are_not_taken_for_foreign() -> None:
+    # The premise of the sweep over `BaseException`: a class built on the runtime's JS Error
+    # inherits functions from the runtime's files, and that alone must not exclude it.
+    made = type("Made", (crabpot_runtime._JsTypeError,), {})
+    assert not _foreign(crabpot_runtime._JsTypeError)
+    assert not _foreign(made)
+    assert _foreign(pytest.fail.Exception)
 
 
 @pytest.mark.parametrize("cls", FACED, ids=lambda cls: f"{cls.__name__}:{cls.__qualname__}")

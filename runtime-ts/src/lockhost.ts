@@ -1,8 +1,8 @@
 /**
  * #351 (J101-1): what the checkpoint lock asks of the host, an ADAPTER onto CPython as
- * `storage/retentionfs.ts` is: `shiftwork.ts` is compiled by `tools/ts2py`, this module is not,
- * and each function here is declared in `tools/ts2py-bantamkit/ts2py.toml` with the CPython body
- * `tools/ts2py-bantamkit/adapters.py` gives it.
+ * `storage/retentionspawn.ts` is: `shiftwork.ts` is compiled by `crabpot`, this module is not,
+ * and each function here is declared in `tools/crabpot-bantamkit/crabpot.toml` with the CPython body
+ * `tools/crabpot-bantamkit/adapters.py` gives it.
  *
  *   * `lockHostName` — `os.hostname()` (`socket.gethostname()`), the name a lock records so a
  *     waiter knows whether the holder's pid is one it can ask about;

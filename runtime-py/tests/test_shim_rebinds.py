@@ -1,21 +1,15 @@
-"""A name rebound on the `docread` / `repomap` shims reaches the read as it reached the
-hand-written modules (#316 G8, J96-X).
+"""What the `docread` and `repomap` shims answer, and their public names (#316 G8, R3).
 
-Every module-level name of the hand-written `bantamkit/docread.py` and `bantamkit/repomap.py`
-(f32caa4a, the last commit before G8) that one of their functions read at call time, and that
-the shims still define, is rebound here one at a time, and a fixed workload is read under it.
-The answers are held to what f32caa4a answered under the same rebinding
-(`data/rebinds/f32caa4a.json`: the workload's answers, and for each name only the entries the
-rebinding changed there).
-A name the generated reader no longer read (the shim copied a constant once, or the generated
-code called its own function) fails here, as 35 docread and 22 repomap rebindings did at 72839ee7.
+Until R3 a name rebound on either shim reached the compiled code, and this file rebound them one at
+a time. Neither hands a rebound name on now; what is left is the record of behaviour: a fixed
+workload, held to what the hand-written modules of f32caa4a (the last commit before G8) answered
+(`data/rebinds/f32caa4a.json`), and their public names.
 
 The JSON is recorded from the f32caa4a tree, not from this one:
 
     PYTHONPATH=<f32caa4a checkout>/runtime-py/src python runtime-py/tests/test_shim_rebinds.py OUT
 
-and the record is checked by hand against the rebinding before it is committed. Recording is a
-separate command and never a mode of this test.
+Recording is a separate command and never a mode of this test.
 """
 
 # ruff: noqa: E501  (fixture XML and one rebinding per line, kept whole to be read as a table)
@@ -23,7 +17,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import re
 import sys
 import tempfile
 import zipfile
@@ -162,223 +155,37 @@ def rm_workload(root: Path) -> dict[str, object]:
     }
 
 
-def _wrap(mod, name, fn):  # type: ignore[no-untyped-def]
-    original = getattr(mod, name)
-    return lambda *a, **k: fn(original, *a, **k)
-
-
-def _raise(message: str):  # type: ignore[no-untyped-def]
-    def raises(*_: object, **__: object) -> object:
-        raise RuntimeError(message)
-
-    return raises
-
-
-def _setter(mod, name, make):  # type: ignore[no-untyped-def]
-    return lambda: setattr(mod, name, make())
-
-
-def _louder(mod, name):  # type: ignore[no-untyped-def]
-    return _setter(mod, name, lambda: getattr(mod, name).upper() + "!")
-
-
-_DOC_OMITS = (
-    "OMIT_MEDIA", "OMIT_BLANK_ROWS", "OMIT_NUMBER_FORMAT", "OMIT_UNREAD_PAGE", "OMIT_UNMAPPED",
-    "OMIT_UNREAD_TAIL", "OMIT_SIZE_CAP", "OMIT_UNPLACED_CELL", "OMIT_DUPLICATE_CELL",
-)
-
-DOC_REBINDS = {
-    "NS_S": _setter(D, "NS_S", lambda: "{urn:none}"),
-    "NS_W": _setter(D, "NS_W", lambda: "{urn:none}"),
-    "NS_R": _setter(D, "NS_R", lambda: "{urn:none}"),
-    "SUPPORTED": _setter(D, "SUPPORTED", lambda: ("text", "html", "zzz")),
-    "TEXTUTIL_SUPPORTED": _setter(D, "TEXTUTIL_SUPPORTED", lambda: ("doc", "rtf", "qq")),
-    "TEXTUTIL": _setter(D, "TEXTUTIL", lambda: "/nonexistent/textutil"),
-    "TEXT_MAX_BYTES": _setter(D, "TEXT_MAX_BYTES", lambda: 20),
-    "XLSX_MAX_TEXT_BYTES": _setter(D, "XLSX_MAX_TEXT_BYTES", lambda: 5),
-    "ZIP_MEMBER_MAX_BYTES": _setter(D, "ZIP_MEMBER_MAX_BYTES", lambda: 100),
-    "_HEAD_BYTES": _setter(D, "_HEAD_BYTES", lambda: 4),
-    "XLSX_MAX_COLUMNS": _setter(D, "XLSX_MAX_COLUMNS", lambda: 2),
-    "UNPLACED_SHAPE": _setter(D, "UNPLACED_SHAPE", lambda: "SHAPE!"),
-    "UNPLACED_RANGE": _setter(D, "UNPLACED_RANGE", lambda: "RANGE!"),
-    "DUPLICATE_CELL": _setter(D, "DUPLICATE_CELL", lambda: "DUP!"),
-    **{name: _louder(D, name) for name in _DOC_OMITS},
-    "OMIT_SIZE_CAP+TEXT_MAX_BYTES": lambda: (
-        setattr(D, "OMIT_SIZE_CAP", "CAP!"),
-        setattr(D, "TEXT_MAX_BYTES", 20),
-    ),
-    "SUFFIX_KINDS(rebind)": _setter(D, "SUFFIX_KINDS", lambda: {**D.SUFFIX_KINDS, "txt": "pdf", "xlsx": "png"}),
-    "SUFFIX_KINDS(mutate)": lambda: D.SUFFIX_KINDS.update({"txt": "pdf", "xlsx": "png"}),
-    "_WHAT(rebind)": _setter(D, "_WHAT", lambda: {**D._WHAT, "sqlite": "A DATABASE"}),
-    "_WHAT(mutate)": lambda: D._WHAT.update({"sqlite": "A DATABASE"}),
-    "DocumentReadError": _setter(D, "DocumentReadError", lambda: type("XDocumentReadError", (D.DocumentReadError,), {"__module__": "rebinds"})),
-    "sniff": _setter(D, "sniff", lambda: _wrap(D, "sniff", lambda o, p: D.Container("html", "forced html", o(p).named) if str(p).endswith("plain.txt") else o(p))),
-    "_refuse": _setter(D, "_refuse", lambda: _wrap(D, "_refuse", lambda o, p, c, r: o(p, c, "REMEDY:" + r))),
-    "_nonempty": _setter(D, "_nonempty", lambda: _wrap(D, "_nonempty", lambda o, d, p, w: o(d, p, "WHY:" + w))),
-    "_plain_rows": _setter(D, "_plain_rows", lambda: _wrap(D, "_plain_rows", lambda o, t: tuple(r.upper() for r in o(t)))),
-    "_clean": _setter(D, "_clean", lambda: lambda t: t.replace("\t", "<T>").replace("\n", "<N>").replace("\r", "<R>")),
-    "_column": _setter(D, "_column", lambda: lambda ref, fallback: (fallback + 1, "")),
-    "_letter": _setter(D, "_letter", lambda: lambda index: f"col{index}"),
-    "_decoded_body": _setter(D, "_decoded_body", lambda: lambda part: "BODY " + part.get_content_type()),
-    "html_rows": _setter(D, "html_rows", lambda: lambda markup: ("HTML", str(len(markup)))),
-    "_HTML_HEAD": _setter(D, "_HTML_HEAD", lambda: re.compile("NEVER-MATCHES")),
-    "_is_binary_control": _setter(D, "_is_binary_control", lambda: lambda ch: ch == "o"),
-    "_TEXT_CONTROLS": _setter(D, "_TEXT_CONTROLS", lambda: frozenset({0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1B, 0x01})),
-    "_BINARY_CONTROL": _setter(D, "_BINARY_CONTROL", lambda: re.compile("[\x0b]")),
-    "Container": _setter(D, "Container", lambda: type("XContainer", (D.Container,), {"__module__": "rebinds"})),
-    "Document": _setter(D, "Document", lambda: type("XDocument", (D.Document,), {"__module__": "rebinds"})),
-    "Part": _setter(D, "Part", lambda: type("XPart", (D.Part,), {"__module__": "rebinds"})),
-    "Omission": _setter(D, "Omission", lambda: type("XOmission", (D.Omission,), {"__module__": "rebinds"})),
-    "Page": _setter(D, "Page", lambda: type("XPage", (D.Page,), {"__module__": "rebinds"})),
-    "_EXTRACTORS(entry)": lambda: D._EXTRACTORS.__setitem__("html", D._EXTRACTORS["text"]),
-    "_EXTRACTORS(rebind)": _setter(D, "_EXTRACTORS", lambda: {k: v for k, v in D._EXTRACTORS.items() if k != "docx"}),
-    "extract_pdf": _setter(D, "extract_pdf", lambda: _raise("pdf rebound")),
-    "extract_textutil": _setter(D, "extract_textutil", lambda: _raise("textutil rebound")),
-    "_cap_charrefs": _setter(D, "_cap_charrefs", lambda: lambda text: text + " CAPPED"),
-}
-
-_RM_OMITS = (
-    "OMIT_UNKNOWN_LANGUAGE", "OMIT_UNREADABLE", "OMIT_SIZE_CAP", "OMIT_NO_DEFINITIONS",
-    "OMIT_UNREACHABLE", "OMIT_PER_FILE_CAP", "OMIT_BUDGET",
-)
-
-RM_REBINDS = {
-    "MAX_FILE_BYTES": _setter(R, "MAX_FILE_BYTES", lambda: 100),
-    "MIN_REFERENCE_LENGTH": _setter(R, "MIN_REFERENCE_LENGTH", lambda: 9),
-    "REFERENCE_DF_MAX_NUM+DEN": lambda: (
-        setattr(R, "REFERENCE_DF_MAX_NUM", 0),
-        setattr(R, "REFERENCE_DF_MAX_DEN", 1),
-    ),
-    "SCORE_SCALE": _setter(R, "SCORE_SCALE", lambda: 10),
-    "SKIP_DIRS": _setter(R, "SKIP_DIRS", lambda: ("sub",)),
-    "LANGUAGES(rebind)": _setter(R, "LANGUAGES", lambda: {**R.LANGUAGES, ".md": "python"}),
-    "LANGUAGES(mutate)": lambda: R.LANGUAGES.update({".md": "python"}),
-    **{name: _louder(R, name) for name in _RM_OMITS},
-    "OMIT_SIZE_CAP+MAX_FILE_BYTES": lambda: (
-        setattr(R, "OMIT_SIZE_CAP", "CAP!"),
-        setattr(R, "MAX_FILE_BYTES", 100),
-    ),
-    "OMISSION_ORDER": _setter(R, "OMISSION_ORDER", lambda: tuple(reversed(R.OMISSION_ORDER))),
-    "Definition": _setter(R, "Definition", lambda: type("XDefinition", (R.Definition,), {"__module__": "rebinds"})),
-    "Omission": _setter(R, "Omission", lambda: type("XOmission", (R.Omission,), {"__module__": "rebinds"})),
-    "RankedFile": _setter(R, "RankedFile", lambda: type("XRankedFile", (R.RankedFile,), {"__module__": "rebinds"})),
-    "RepoMap": _setter(R, "RepoMap", lambda: type("XRepoMap", (R.RepoMap,), {"__module__": "rebinds"})),
-    "_by_code_point": _setter(R, "_by_code_point", lambda: lambda v: tuple(-ord(c) for c in v)),
-    "language_of": _setter(R, "language_of", lambda: _wrap(R, "language_of", lambda o, p: "python" if p.endswith(".md") else o(p))),
-    "strip_noncode": _setter(R, "strip_noncode", lambda: lambda t, lang: t.replace("\r\n", "\n").split("\n")),
-    "scan_definitions": _setter(R, "scan_definitions", lambda: _wrap(R, "scan_definitions", lambda o, t, lang, p="": o(t, lang, p)[1:])),
-    "reference_names": _setter(R, "reference_names", lambda: _wrap(R, "reference_names", lambda o, t, lang: o(t, lang) | {"accent_fn"})),
-    "walk_sources": _setter(R, "walk_sources", lambda: _wrap(R, "walk_sources", lambda o, r: [p for p in o(r) if not p.startswith("sub")])),
-    "build_graph": _setter(R, "build_graph", lambda: _wrap(R, "build_graph", lambda o, d, r: {**o(d, r), "big.py": {"a.py": 5}})),
-    "pagerank": _setter(R, "pagerank", lambda: lambda n, e, p, d=0.2, i=30: [1.0 / (k + 1) for k in range(len(n))]),
-    "select_definitions": _setter(R, "select_definitions", lambda: lambda d, r, limit: tuple(d)[:1]),
-}
-
-
-class _Restored:
-    """Every global of `module`, and the dicts named, as they were on entry."""
-
-    def __init__(self, module, dicts: tuple[str, ...]) -> None:  # type: ignore[no-untyped-def]
-        self.module = module
-        self.dicts = dicts
-
-    def __enter__(self) -> None:
-        self.names = dict(vars(self.module))
-        self.held = {name: dict(getattr(self.module, name)) for name in self.dicts}
-
-    def __exit__(self, *_: object) -> None:
-        for name in list(vars(self.module)):
-            if name not in self.names:
-                delattr(self.module, name)
-        for name, value in self.names.items():
-            if vars(self.module).get(name) is not value:
-                setattr(self.module, name, value)
-        for name, saved in self.held.items():
-            held = getattr(self.module, name)
-            held.clear()
-            held.update(saved)
-
-
 def _scrub(value: object, root: Path) -> object:
     return json.loads(json.dumps(value, ensure_ascii=False).replace(str(root), "<ROOT>"))
 
 
-def answers(kind: str) -> dict[str, dict[str, object]]:
-    """Each rebinding's workload answers, and `(none)` and `(restored)`'s."""
+def docread_answers() -> object:
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch).resolve()
-        if kind == "docread":
-            names = documents(root)
-            module, rebinds, dicts = D, DOC_REBINDS, ("SUFFIX_KINDS", "_WHAT")
-            workload = lambda: doc_workload(root, names)  # noqa: E731
-            if hasattr(D, "_EXTRACTORS"):
-                dicts += ("_EXTRACTORS",)
-        else:
-            tree(root)
-            module, rebinds, dicts = R, RM_REBINDS, ("LANGUAGES",)
-            workload = lambda: rm_workload(root)  # noqa: E731
-        out = {"(none)": _scrub(workload(), root)}
-        for name, rebind in rebinds.items():
-            with _Restored(module, dicts):
-                try:
-                    rebind()
-                except Exception as exc:  # noqa: BLE001
-                    out[name] = {"(rebind)": shape(exc)}
-                    continue
-                out[name] = _scrub(workload(), root)
-        out["(restored)"] = _scrub(workload(), root)
-        return out
+        names = documents(root)
+        return _scrub(doc_workload(root, names), root)
 
 
-def _changed(record: dict[str, dict[str, object]], name: str) -> dict[str, object]:
-    plain = record["(none)"]
-    return {key: value for key, value in record[name].items() if plain.get(key) != value}
+def test_the_docread_workload_is_answered_as_at_f32caa4a() -> None:
+    record = json.loads(RECORD.read_text(encoding="utf-8"))["docread"]["(none)"]
+    answers = docread_answers()
+    if D.textutil_path() is None:  # macOS alone converts an RTF document; elsewhere it is refused
+        refused = answers["x.rtf"].pop("extract")  # type: ignore[index]
+        assert refused["raise"] == "DocumentReadError" and "/usr/bin/textutil is not on this host" in refused["msg"]
+        del record["x.rtf"]["extract"]
+    assert answers == record
 
 
-def _check(kind: str) -> None:
-    record = json.loads(RECORD.read_text(encoding="utf-8"))[kind]
-    got = answers(kind)
-    assert got["(restored)"] == got["(none)"], "a rebinding outlived its restore"
-    wrong = {}
-    for name in record:
-        if name == "(none)":
-            continue
-        want = record[name]
-        have = {key: got[name].get(key) for key in want}
-        if have != want:
-            wrong[name] = sorted(key for key in want if have[key] != want[key])
-    assert not wrong, f"rebinding no longer reaches the read as at f32caa4a: {wrong}"
+def repomap_answers() -> dict[str, object]:
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        tree(root)
+        return _scrub(rm_workload(root), root)  # type: ignore[return-value]
 
 
-def test_every_docread_rebinding_reaches_the_read_as_at_f32caa4a() -> None:
-    _check("docread")
-
-
-def test_every_repomap_rebinding_reaches_the_read_as_at_f32caa4a() -> None:
-    _check("repomap")
-
-
-def test_the_record_holds_a_change_for_each_reaching_name() -> None:
-    """What the record proves: each name below changed f32caa4a's answers (so this file would
-    see it ignored), and each name it lists as inert there changes nothing here either."""
-    record = json.loads(RECORD.read_text(encoding="utf-8"))
-    inert = {
-        kind: sorted(name for name in record[kind] if name != "(none)" and not record[kind][name])
-        for kind in record
-    }
-    # The names whose rebinding changed nothing at f32caa4a: `NS_R`, `OMIT_UNMAPPED` and
-    # `OMIT_UNREAD_PAGE` this workload has no reader for (a sheet's `r:id` resolves by position,
-    # no pdf page is read), `OMIT_SIZE_CAP` alone (no read here meets a ceiling; the pair with
-    # the ceiling is a case of its own), and `extract_pdf`, which `_EXTRACTORS` held as bound
-    # at import, so a rebinding never reached `extract` there and must not here.
-    assert inert == {
-        "docread": ["NS_R", "OMIT_SIZE_CAP", "OMIT_UNMAPPED", "OMIT_UNREAD_PAGE", "extract_pdf"],
-        "repomap": ["OMIT_BUDGET", "OMIT_NO_DEFINITIONS", "OMIT_SIZE_CAP"],
-    }
-    for kind in record:
-        got = answers(kind)
-        for name in inert[kind]:
-            assert got[name] == got["(none)"], (kind, name)
+def test_the_repomap_workload_is_answered_as_at_f32caa4a() -> None:
+    record = json.loads(RECORD.read_text(encoding="utf-8"))["repomap"]["(none)"]
+    assert repomap_answers() == record
 
 
 # The public names (no leading underscore, not a module) each hand-written module had at f32caa4a,
@@ -401,16 +208,8 @@ def test_every_public_name_of_the_hand_written_module_is_still_there(module):
 
 
 def record() -> dict[str, dict[str, object]]:
-    """What the JSON holds: `(none)`'s answers whole, and for each rebinding only the entries it
-    changed (an empty dict: it changed none)."""
-    out = {}
-    for kind in ("docread", "repomap"):
-        got = answers(kind)
-        out[kind] = {"(none)": got["(none)"]}
-        for name in got:
-            if name not in ("(none)", "(restored)"):
-                out[kind][name] = _changed(got, name)
-    return out
+    """What the JSON holds: each workload's answers, under `(none)`."""
+    return {"docread": {"(none)": docread_answers()}, "repomap": {"(none)": repomap_answers()}}
 
 
 if __name__ == "__main__":

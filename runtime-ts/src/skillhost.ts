@@ -22,6 +22,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { cmpCodepoint } from './pysem.js';
+import { readRegular } from './regularfile.js';
+import { PLUGIN_PATH_SEGMENTS, SKILL_FILE, SKILLS_SEGMENT } from './skillaudit.js';
 import { parseNow } from './storage/retention.js';
 import { settingsPaths } from './storage/tiers.js';
 
@@ -30,10 +32,7 @@ export const HOST_NONE = 'none';
 export const USAGE_DAYS = 30;
 export const DAY_MS = 86_400_000;
 export const SKILL_TOOL = 'Skill';
-export const SKILL_FILE = 'SKILL.md';
-/** `<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md`, as `skillaudit` reads it. */
-const PLUGIN_PATH_SEGMENTS = 6;
-const SKILLS_SEGMENT = 'skills';
+export { SKILL_FILE };
 const NEEDLE = Buffer.from('"Skill"', 'utf8');
 const TOOL_USE = Buffer.from('"tool_use"', 'utf8');
 const COMMAND = Buffer.from('<command-name>', 'utf8');
@@ -49,7 +48,7 @@ const STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 /** `JSON.parse` over strict UTF-8; `null` on any failure (Python `_read_json`). */
 function readJson(p: string): unknown {
   try {
-    return JSON.parse(STRICT.decode(fs.readFileSync(p)));
+    return JSON.parse(STRICT.decode(readRegular(p)));
   } catch {
     return null;
   }

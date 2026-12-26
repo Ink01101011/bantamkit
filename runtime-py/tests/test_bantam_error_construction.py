@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import importlib
 import pickle
+from pathlib import PurePosixPath
 
+import crabpot_runtime as R
 import pytest
 
-from bantamkit._generated import _ts2py_runtime as R
 from bantamkit._generated import errors as generated_errors
 from bantamkit._generated import store as generated_store
 
@@ -94,8 +95,8 @@ def test_compiled_code_reads_the_js_face(cls):
 
 
 def test_the_js_message_of_a_value_js_cannot_hold_is_its_str():
-    messages = [client.Message(role="user", content="x")]
-    assert B(messages).message == str(messages)
+    held = [PurePosixPath("x")]  # not a `Message`: compiled code can hold one (J105-PT30)
+    assert B(held).message == str(held)
     assert B(None).message == "null" and str(B(None)) == "None"
     assert B().message == "" and B().args == ()
 

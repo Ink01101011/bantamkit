@@ -6,14 +6,14 @@
       "kind": "behaviour",
       "claim": "CALIBRATION, positive control: a run whose guard fired reports the guard status, and MUST come back caught",
       "where": "exit_status, the guard arm",
-      "path": "runtime-py/src/bantamkit/criticreplay.py",
+      "path": "runtime-py/src/bantamkit/_generated/critictable.py",
       "pins": [
         "test_a_violating_run_exits_three_and_still_writes_every_artifact",
         "test_exit_status_is_the_guard_status_when_a_replayed_pair_violated"
       ],
       "expect": "pinned",
-      "anchor": "    return GUARD_VIOLATION_EXIT if any(row.guard_violations for row in result.rows) else 0",
-      "replacement": "    return 0  # calibration: the guard status stops being reported",
+      "anchor": "    return GUARD_VIOLATION_EXIT if any(cr_bool(_js_get(row, \"guard_violations\")) for row in _js_bounded(_js_array(\"some\", _js_get(result, \"rows\")))) else 0\n",
+      "replacement": "    return 0  # calibration: the guard status stops being reported\n",
       "note": "A detector that cannot see this sees nothing: the status is read from a real shell's $? by one of the two nodes named. It mutates the BEHAVIOUR and not the constant on purpose -- measured 2026-08-14, changing `GUARD_VIOLATION_EXIT = 3` to 7 reads FALSE-PINNED, because every node that names the status names the CONSTANT and moves with it. That is a real finding about this contract's nodes and it is filed, not papered over; it is the wrong mutation for a calibration because a control has to be one whose answer is known."
     },
     {

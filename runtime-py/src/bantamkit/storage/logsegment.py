@@ -5,7 +5,7 @@ in that order before the live file. Every write takes `storage.lock.exclusive(<p
 
 **Generated, not hand-written (#316 G2, J88-2).** Every rule is
 `bantamkit/_generated/logsegment.py`, compiled from `runtime-ts/src/storage/logsegment.ts` by
-`tools/ts2py` (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so the two
+crabpot (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so the two
 runtimes run one source and `tools/conformance/suites/storage-log.mjs` compares them. The
 TypeScript's header is the documentation of the format: `JSON.stringify` plus `\\n` as UTF-8 (a
 lone surrogate escaped, a non-finite number REFUSED), lines split on `\\n` alone, bytes decoded
@@ -21,9 +21,10 @@ integer-like key moves first (`{"b":1,"1":2}` -> `{"1":2,"b":1}`), in both runti
 This module keeps the public surface the hand-written one had (shim conveniences, listed in
 `docs/porting.md`):
 
-- `LogSegment(path, *, wait_ms=None, stale_ms=None, poll_ms=None)`: `path` may be a `Path` or a
-  string and `.path` is a `Path`; the three keyword lock options become the TypeScript's
-  `{waitMs, staleMs, pollMs}` (one left as `None` takes `storage.lock`'s default).
+- `LogSegment(path, *, wait_ms=None, stale_ms=None, poll_ms=None, lock=None)`: `path` may be a
+  `Path` or a string and `.path` is a `Path`; the three keyword lock options become the
+  TypeScript's `{waitMs, staleMs, pollMs}` (one left as `None` takes `storage.lock`'s default).
+  `lock` is what holds the file for a write (a test watches it); `None` is `storage.lock`'s.
 - `segments()` answers `Path`s; `fold_lines` hands the reducer `(row, line)` TUPLES, as before.
 - `rotate(max_bytes=None)` reads `ROTATE_BYTES` from THIS module when it is called, so a caller
   (or a test) that sets `logsegment.ROTATE_BYTES` moves the default.
@@ -38,8 +39,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from crabpot_runtime import _JS_UNDEFINED
+
 from bantamkit._generated import logsegment as _generated
-from bantamkit._generated._ts2py_runtime import _JS_UNDEFINED
 
 __all__ = ["ROTATE_BYTES", "LogSegment", "dumps_line", "rewrite_held", "write_over"]
 
@@ -147,6 +149,7 @@ class LogSegment:
         wait_ms: int | None = None,
         stale_ms: int | None = None,
         poll_ms: int | None = None,
+        lock: Callable[..., Any] | None = None,
     ) -> None:
         self.path = Path(path)
         options = {
@@ -154,7 +157,9 @@ class LogSegment:
             for js, value in (("waitMs", wait_ms), ("staleMs", stale_ms), ("pollMs", poll_ms))
             if value is not None
         }
-        self._segment = _generated.LogSegment(str(path), options)
+        self._segment = _generated.LogSegment(
+            str(path), options, _JS_UNDEFINED if lock is None else lock
+        )
 
     @property
     def skipped(self) -> int:
