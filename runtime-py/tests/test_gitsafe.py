@@ -195,6 +195,8 @@ def test_a_filter_of_the_users_own_keeps_working(bed, monkeypatch):
     text = f'[filter "lfs"]\n\tclean = {bed.program}\n\trequired = true\n'
     own.write_text(text, encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
+    # a machine with Git LFS for every user has a filter of this name too
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     bed.attributes("* filter=lfs\n")
     g(bed.repo, "config", "lfs.repositoryformatversion", "0")
     assert ask(bed.repo) == PLAIN

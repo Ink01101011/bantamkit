@@ -51,6 +51,8 @@ def bed(tmp_path):
             env = {**os.environ, "HOME": home, "USERPROFILE": home, "MARK": str(self.mark)}
             env.update({"PYTHONPATH": str(SRC), "BANTAMKIT_UPDATE_CHECK": "off", **more})
             env.pop("PYTHONSAFEPATH", None)
+            # Python 3.11 warns, and imports what a warning needs, before this package is reached
+            env.pop("PYTHONWARNDEFAULTENCODING", None)
             given = {"cwd": self.folder, "env": env, "input": text.encode()}
             return subprocess.run(argv, **given, capture_output=True, timeout=120)
 

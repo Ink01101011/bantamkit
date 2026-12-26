@@ -185,9 +185,12 @@ test("a filter of the user's own keeps working, until the folder tells it what t
   const global = join(b.d, 'global');
   writeFileSync(global, `[filter "lfs"]\n\tclean = ${b.program}\n\trequired = true\n`);
   attributes(b.r, '* filter=lfs\n');
-  const before = process.env.GIT_CONFIG_GLOBAL;
-  after(() => (before === undefined ? delete process.env.GIT_CONFIG_GLOBAL : (process.env.GIT_CONFIG_GLOBAL = before)));
-  process.env.GIT_CONFIG_GLOBAL = global;
+  // NOSYSTEM: a machine with Git LFS for every user has a filter of this name too
+  for (const [name, value] of [['GIT_CONFIG_GLOBAL', global], ['GIT_CONFIG_NOSYSTEM', '1']]) {
+    const before = process.env[name];
+    after(() => (before === undefined ? delete process.env[name] : (process.env[name] = before)));
+    process.env[name] = value;
+  }
   g(b.r, 'config', 'lfs.repositoryformatversion', '0');
   assert.deepEqual(ask(b.r), PLAIN);
   assert.equal(existsSync(b.mark), true);
