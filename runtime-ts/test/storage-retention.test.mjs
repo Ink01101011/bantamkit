@@ -421,3 +421,25 @@ test('the child is spawned when either switch is on', (t) => {
     assert.equal(retention.maybeSpawn(home, home), word, `${sweep} ${audit}`);
   }
 });
+
+test('a job is not archived through an archive folder that is a link', (t) => {
+  const base = bed(t);
+  const archive = path.join(base, 'b/.shiftwork/archive');
+  fs.rmSync(archive);
+  fs.mkdirSync(path.join(base, 'out'));
+  fs.symlinkSync(path.join(base, 'out'), archive, 'junction');
+  const report = run(base);
+  assert.deepEqual(fs.readdirSync(path.join(base, 'out')), []);
+  assert.ok(fs.existsSync(path.join(base, 'b/.shiftwork/checkpoint-blocked.json')));
+  assert.deepEqual(report.refused.at(-1), { path: path.join(archive, 'blocked.json.gz'), reason: 'archive folder is a link' });
+});
+
+test('an archive is not written through an entry at its temp name', { skip: process.platform === 'win32' }, (t) => {
+  const base = bed(t);
+  const target = path.join(base, 'n', 'j.json.gz');
+  fs.mkdirSync(path.dirname(target));
+  fs.writeFileSync(path.join(base, 'out'), 'theirs');
+  fs.symlinkSync(path.join(base, 'out'), `${target}.${process.pid}.tmp`);
+  assert.throws(() => retention.retentionFs.writeArchive(target, B('{}')), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(path.join(base, 'out'), 'utf8'), 'theirs');
+});

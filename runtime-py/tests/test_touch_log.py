@@ -319,7 +319,9 @@ def test_git_spawns_hide_the_console_window_on_windows(monkeypatch):
     are read, with `sys.platform` set to each value in turn.
     """
     import bantamkit.touch.repo as repo_mod
+    from bantamkit import gitsafe
 
+    monkeypatch.setattr(repo_mod, "git_start", lambda folder: ([], {}))
     seen: list[dict] = []
 
     def fake_run(argv, **kw):
@@ -328,12 +330,12 @@ def test_git_spawns_hide_the_console_window_on_windows(monkeypatch):
 
     monkeypatch.setattr(repo_mod.subprocess, "run", fake_run)
     r = repo_mod.Repo("/nowhere", "/nowhere/.git", "0" * 16)
-    monkeypatch.setattr(repo_mod.sys, "platform", "win32")
+    monkeypatch.setattr(gitsafe.sys, "platform", "win32")
     assert repo_mod._git_runs("/x/git") is True
     assert repo_mod.git(r, ["status"]) == ""
     assert [k.get("creationflags") for k in seen] == [0x08000000, 0x08000000]
     seen.clear()
-    monkeypatch.setattr(repo_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(gitsafe.sys, "platform", "darwin")
     repo_mod._git_runs("/x/git")
     repo_mod.git(r, ["status"])
     assert ["creationflags" in k for k in seen] == [False, False]

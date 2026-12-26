@@ -89,6 +89,7 @@ import {
   VALID_OUTCOMES,
   VALID_STATUSES,
   VALID_TYPES,
+  oneLine,
 } from './store.js';
 
 /** The Node operator's spelling of the reference's `python -m bantamkit.memory`. */
@@ -501,11 +502,11 @@ function cmdCompact(store: MemoryStore, args: Args): number {
   }
   // `archive/` is on disk and nothing reads it back on its own, so the names have to land
   // here or the operator never learns what left.
-  out(`archived -> ${result.archiveDir}`);
+  out(`archived -> ${oneLine(result.archiveDir)}`);
   for (const fact of result.archived) {
-    out(`  ${pyText(fact.name)} (${pyText(fact.type)}, ${fact.indexBytes} bytes)`);
+    out(oneLine(`  ${pyText(fact.name)} (${pyText(fact.type)}, ${fact.indexBytes} bytes)`));
   }
-  out(`restore one with: ${PROG} restore <name> --store ${store.root}`);
+  out(`restore one with: ${PROG} restore <name> --store ${oneLine(store.root)}`);
   return 0;
 }
 

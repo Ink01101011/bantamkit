@@ -937,7 +937,7 @@ function splitOnCommand(text, command) {
  * anchor is what makes the mask fail loudly if the command ever stops going through it.
  */
 function pipCommandOf(rendered) {
-  const at = (rendered ?? '').indexOf(' -m pip ');
+  const at = (rendered ?? '').indexOf(' -P -m pip ');
   return at < 0 ? String(rendered) : `<sys.executable>${rendered.slice(at)}`;
 }
 
@@ -951,7 +951,7 @@ function pipCommandOf(rendered) {
 const pipLinesOf = (text) =>
   String(text)
     .split('\n')
-    .map((line) => line.replace(/(?:'[^']*'|\S+) -m pip /, '<sys.executable> -m pip '))
+    .map((line) => line.replace(/(?:'[^']*'|\S+) -P -m pip /, '<sys.executable> -P -m pip '))
     .join('\n');
 
 /** A NO_ROUTE refusal, split at the sentence that hands over to the per-shape route. */
@@ -1493,7 +1493,7 @@ function updateRegistryCases(spec, py, node) {
       name: `${spec.label}/PINNED PER SIDE: the refusal names what the tree reports, not what the index said`,
       kind: 'json',
       expected: {
-        python: { stdout: '', stderr: refusal(`<sys.executable> -m pip install --upgrade bantamkit==${STUB_LATEST}`) },
+        python: { stdout: '', stderr: refusal(`<sys.executable> -P -m pip install --upgrade bantamkit==${STUB_LATEST}`) },
         node: { stdout: '', stderr: refusal(`npm install --prefix <ROOT> --save-exact bantamkit-mcp@${STUB_LATEST}`) },
       },
       actual: {
@@ -1512,7 +1512,7 @@ function updateRegistryCases(spec, py, node) {
       name: `${spec.label}/PINNED PER SIDE: the success report, against this file`,
       kind: 'json',
       expected: {
-        python: { stdout: report(`<sys.executable> -m pip install --upgrade bantamkit==${STUB_LATEST}`), stderr: '' },
+        python: { stdout: report(`<sys.executable> -P -m pip install --upgrade bantamkit==${STUB_LATEST}`), stderr: '' },
         node: { stdout: report(`npm install --prefix <ROOT> --save-exact bantamkit-mcp@${STUB_LATEST}`), stderr: '' },
       },
       actual: {
@@ -1526,7 +1526,7 @@ function updateRegistryCases(spec, py, node) {
 
 /**
  * The `  command: ` line with the three machine facts in it named: this node, this python as
- * `Path(sys.executable).resolve()` spells it, and the side's HOME. Everything else is the record.
+ * `sys.executable` spells it, and the side's HOME. Everything else is the record.
  */
 function maskedCommandLine(buf, home, python) {
   const line = dec(buf).split('\n').find((l) => l.startsWith('  command: ')) ?? '';
@@ -1570,7 +1570,7 @@ function undeterminedInstallCases(spec, py, node, python, origin) {
       name: `${spec.label}/PINNED PER SIDE: what each process printed, against this file`,
       kind: 'json',
       expected: {
-        python: { exit: 0, stderr: '', command: '  command: <PYTHON> -m bantamkit.mcpserver' },
+        python: { exit: 0, stderr: '', command: '  command: <PYTHON> -E -P -m bantamkit.mcpserver' },
         node: { exit: 1, stdout: '', sentence: true, namesTheOrigin: true, oneLine: true },
       },
       actual: {
@@ -2105,10 +2105,10 @@ export async function run(ctx) {
 
   const vendoring = vendorThePack();
 
-  // How the reference spells its own interpreter in `  command: `: `Path(sys.executable).resolve()`,
-  // and `cli_ref.py` launches the child with the harness's python. Resolved here so a literal
-  // can name `<PYTHON>` without pinning this laptop's interpreter path into the file.
-  const pythonResolved = realpathSync(ctx.python);
+  // How the reference spells its own interpreter in `  command: `: `sys.executable`, and
+  // `cli_ref.py` launches the child with the harness's python. Named here so a literal can say
+  // `<PYTHON>` without pinning this laptop's interpreter path into the file.
+  const pythonNamed = String(ctx.python);
 
   const specs = matrix(ctx.scratch);
 
@@ -2159,12 +2159,12 @@ export async function run(ctx) {
           name: 'install-cursor/PINNED PER SIDE: each runtime records itself by absolute path, against this file',
           kind: 'json',
           expected: {
-            python: '  command: <PYTHON> -m bantamkit.mcpserver',
+            python: '  command: <PYTHON> -E -P -m bantamkit.mcpserver',
             node: `  command: <NODE> ${CLI}`,
           },
           actual: {
-            python: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved),
-            node: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved),
+            python: maskedCommandLine(py.stdout, spec.homes.py, pythonNamed),
+            node: maskedCommandLine(node.stdout, spec.homes.node, pythonNamed),
           },
         });
       }
@@ -2198,12 +2198,12 @@ export async function run(ctx) {
         name: `${spec.label}/PINNED PER SIDE: the port records the KEPT install, the reference itself, against this file`,
         kind: 'json',
         expected: {
-          python: '  command: <PYTHON> -m bantamkit.mcpserver',
+          python: '  command: <PYTHON> -E -P -m bantamkit.mcpserver',
           node: `  command: <NODE> ${join('<HOME>', '.bantamkit', 'mcp', 'node_modules', 'bantamkit-mcp', 'dist', 'cli.js')}`,
         },
         actual: {
-          python: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved),
-          node: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved),
+          python: maskedCommandLine(py.stdout, spec.homes.py, pythonNamed),
+          node: maskedCommandLine(node.stdout, spec.homes.node, pythonNamed),
         },
       });
       // npm did not run: the kept `cli.js` still carries the harness's marker on both sides, and
@@ -2262,7 +2262,7 @@ export async function run(ctx) {
         ),
       });
     } else if (spec.shape === 'install-undetermined') {
-      cases.push(...undeterminedInstallCases(spec, py, node, pythonResolved, spec.origin));
+      cases.push(...undeterminedInstallCases(spec, py, node, pythonNamed, spec.origin));
     } else if (spec.shape === 'update-registry') {
       cases.push(...updateRegistryCases(spec, py, node));
     } else cases.push(...streamCases(spec.label, py, node));
@@ -3252,7 +3252,7 @@ export async function run(ctx) {
     kind: 'json',
     expected: {
       python: {
-        command: '<sys.executable> -m pip install --dry-run --no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit',
+        command: '<sys.executable> -P -m pip install --dry-run --no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit',
         document: '{"install": [{"metadata": {"version": "0.31.0"}}]}',
         timeout: 10,
       },
@@ -3353,9 +3353,9 @@ export async function run(ctx) {
     // literal here rather than a differential.
     expected: {
       python: {
-        prefix: '<sys.executable> -m pip install --upgrade bantamkit==0.31.0',
-        global: '<sys.executable> -m pip install --upgrade bantamkit==0.31.0',
-        exactPrefix: '<sys.executable> -m pip install --upgrade bantamkit==0.31.0',
+        prefix: '<sys.executable> -P -m pip install --upgrade bantamkit==0.31.0',
+        global: '<sys.executable> -P -m pip install --upgrade bantamkit==0.31.0',
+        exactPrefix: '<sys.executable> -P -m pip install --upgrade bantamkit==0.31.0',
       },
       node: {
         prefix: 'npm install --prefix /opt/x bantamkit-mcp@0.31.0',
@@ -3385,7 +3385,7 @@ export async function run(ctx) {
     name: 'update/PINNED PER SIDE: the exit-0-but-not-installed refusal, against this file',
     kind: 'json',
     expected: {
-      python: { refused: true, text: NOT_INSTALLED_REST('<sys.executable> -m pip install --upgrade bantamkit==0.31.0') },
+      python: { refused: true, text: NOT_INSTALLED_REST('<sys.executable> -P -m pip install --upgrade bantamkit==0.31.0') },
       node: { refused: true, text: NOT_INSTALLED_REST('npm install --prefix /opt/x bantamkit-mcp@0.31.0') },
     },
     actual: {

@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { git, type Repo } from './repo.js';
+import { workStatus, type Repo } from './repo.js';
 
 export type Entry = [string, string, number];
 export type Snapshot = Map<string, Entry>;
@@ -21,7 +21,7 @@ export type Snapshot = Map<string, Entry>;
 const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookadapter
 
 export function snapshot(repo: Repo): Snapshot | null {
-  const out = git(repo, ['status', '--porcelain=v1', '-z', '-uall']);
+  const out = workStatus(repo);
   if (out === null) return null;
   const fields = out.split('\0');
   const snap: Snapshot = new Map();

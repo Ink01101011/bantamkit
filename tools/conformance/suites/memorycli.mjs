@@ -177,12 +177,8 @@
  *    silently on POSIX; the port replaced on both. `d239480` moved the reference onto
  *    `path.replace`, so the two now agree on both operating systems.
  *
- *    `compact re-archives over an existing archive entry` below STAYS, because it is the only
- *    fixture here that reaches an occupied `archive/<name>.md` during compaction — `restore`
- *    moves the archived copy OUT and so cannot build that state. But note what it can and
- *    cannot see: on POSIX `rename` and `replace` are indistinguishable over an occupied
- *    destination, so a regression back to `rename` would leave this case GREEN on this
- *    platform and redden only on a Windows cell. It is a Windows-only regression guard.
+ *    `compact re-archives over an existing archive entry` below holds the rule since: the
+ *    archived copy that is there stays, and the later one is `archive/<name>.2.md`.
  *
  *
  * NOTHING TOUCHES A REAL STORE. `BANTAMKIT_MEMORY_DIR` outranks `--start` and the cwd walk in
@@ -668,6 +664,11 @@ const ARGV_SHAPES = [
 /** The tail every `merge` row that writes `zeta-pattern` shares. */
 const MERGE_TAIL = ['--type', 'feedback', '--description', 'the zeta pattern', '--body', 'always zeta'];
 
+/** The files of a fixture, moved under `dir`. */
+const under = (dir, files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [`${dir}/${path}`, text]));
+/** A store's fixture as the store of the project `p`, without its `archive`. */
+const inProject = (spec) => ({ files: under('p/.bantamkit/memory', spec.files) });
+
 function scenarios(symlinksWork) {
   const brokenFacts = (content) => ({ dirs: ['facts', 'archive'], files: { 'facts/bad.md': content } });
   const archived = (names) => ({
@@ -749,13 +750,34 @@ function scenarios(symlinksWork) {
       { remediation: 'restore one with: ', archived: ['seven'], exits: [0] }],
     ['lint-names-a-file-whose-name-is-not-the-facts', MISNAMED_FILE, [['lint', '--store', '{BED}']],
       { exits: [1], stderr: ["lint: FAIL — fact 'fresh-one' in stale.md: the file name does not match the fact name; rename the file to fresh-one.md or the fact to stale\n"] }],
-    // The occupied-destination reach: `archive/alpha.md` is already there when `compact` moves
-    // `facts/alpha.md` on top of it, and nothing else here builds that state. Both sides now
-    // `replace`, so this is a REGRESSION GUARD rather than a live difference — and only on
-    // Windows, where `rename` and `replace` part company. See the header.
+    // `archive/alpha.md` is already there when `compact` archives `facts/alpha.md`: the copy that
+    // is there stays, the later one gets a name of its own, and `restore` takes the later one.
     ['compact-re-archives-over-an-existing-entry',
       { ...FOUR_FACTS, files: { ...FOUR_FACTS.files, 'archive/alpha.md': factFile('alpha', { description: 'a STALE archived copy' }) } },
-      [['compact', '--store', '{BED}', '--budget', '200']]],
+      [['compact', '--store', '{BED}', '--budget', '200'], ['archived', '--store', '{BED}'], ['restore', 'alpha', '--store', '{BED}']],
+      { exits: [0, 0, 0], archived: ['alpha', 'beta', 'gamma'], archivedAt: { 2: ['alpha', 'beta', 'gamma'] } }],
+    // Links in a store (`docs/memory.md`): `{BED}/p` is a project, so what its `.bantamkit` links to
+    // must be inside it; `{BED}/named` is a path the user names, so its own place is not asked.
+    ...(symlinksWork
+      ? [
+          ['compact-in-a-store-whose-archive-leads-out',
+            { ...inProject(FOUR_FACTS), links: { 'p/.bantamkit/memory/archive': '../../../elsewhere' }, dirs: ['elsewhere'] },
+            [['compact', '--store', '{BED}/p/.bantamkit/memory', '--budget', '200'], ['archive', 'alpha', '--store', '{BED}/p/.bantamkit/memory'], ['status', '--store', '{BED}/p/.bantamkit/memory']],
+            { treeUnchanged: true, exits: [1, 1, 0] }],
+          ['compact-in-a-store-whose-index-leads-out',
+            { ...inProject(FOUR_FACTS), links: { 'p/.bantamkit/memory/index.md': '../../../elsewhere/index.md' }, dirs: ['elsewhere'] },
+            [['compact', '--store', '{BED}/p/.bantamkit/memory', '--budget', '200']],
+            { treeUnchanged: true, exits: [1] }],
+          ['compact-in-a-project-store-that-is-a-link-out',
+            { dirs: [...FOUR_FACTS.dirs.map((d) => `elsewhere/${d}`), 'p/.bantamkit'], files: under('elsewhere', FOUR_FACTS.files), links: { 'p/.bantamkit/memory': '../../elsewhere' } },
+            [['compact', '--store', '{BED}/p/.bantamkit/memory', '--budget', '200'], ['archive', 'alpha', '--store', '{BED}/p/.bantamkit/memory'], ['list', '--store', '{BED}/p/.bantamkit/memory']],
+            { treeUnchanged: true, exits: [1, 1, 0] }],
+          ['compact-in-a-store-named-through-a-link',
+            { dirs: FOUR_FACTS.dirs.map((d) => `real/${d}`), files: under('real', FOUR_FACTS.files), links: { named: 'real' } },
+            [['compact', '--store', '{BED}/named', '--budget', '200']],
+            { exits: [0] }],
+        ]
+      : []),
     // A `feedback` fact is a standing instruction from the user: it holds until revoked and its
     // worth does not decay with time-since-last-recall, so the temporal key ranks that class
     // exactly backwards — the better an instruction is internalised, the less anything recalls
@@ -1720,20 +1742,6 @@ export async function run(ctx) {
       'design (a store is judged the same number on every machine that opens it) and the ' +
       'sibling store suite\'s notes carry the full argument. this suite still does NOT ' +
       'normalise newlines: ref/cli_ref.py states that rule for this directory.',
-  );
-  notes.push(
-    'HANDED BACK, FIXED, AND NOW A WINDOWS-ONLY GUARD (3/3): compact no longer moves an ' +
-      'archived fact with os.rename. d239480 moved it onto path.replace — the call ' +
-      'runtime-ts already made as pyReplace — so both runtimes now replace on both operating ' +
-      'systems and the difference is closed. `compact-re-archives-over-an-existing-entry` ' +
-      'STAYS, and this is what it still distinguishes: it is the only fixture in this ' +
-      'repository that reaches an occupied archive/<name>.md during compaction, because ' +
-      'restore moves the archived copy OUT and so cannot build that state. but it ' +
-      'distinguishes it ONLY ON WINDOWS. measured on this platform: Path.rename and ' +
-      'Path.replace over an occupied destination both replace silently and both leave no ' +
-      'source, so a regression from replace back to rename would keep this case GREEN here ' +
-      'and redden only on a Windows cell. it is a Windows-only regression guard, and the ' +
-      'suite says so rather than going quiet about it.',
   );
   notes.push(
     `${list.length} store scenarios, each materialised twice and compared on three things: the ` +

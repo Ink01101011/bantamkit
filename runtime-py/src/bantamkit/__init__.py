@@ -1,3 +1,4 @@
+from bantamkit import _launch  # noqa: F401 - first: it settles where modules come from
 from bantamkit.agent import Agent, AgentResult, MaxTurnsExceeded, ToolDef
 from bantamkit.client import (
     APIError,
@@ -29,4 +30,4 @@ from bantamkit.structured import StructuredOutputError, extract_json, structured
 # file as its dynamic version source, so the wheel's metadata and the string the MCP
 # server advertises are the same committed bytes, and neither is a function of when
 # someone last ran `pip`.
-__version__ = "0.40.1"
+__version__ = "0.40.2"

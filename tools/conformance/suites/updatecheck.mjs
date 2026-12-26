@@ -673,7 +673,7 @@ export async function run(ctx) {
     {
       name: 'updatecheck: the update command against a literal — the reference (#171)',
       kind: 'string',
-      expected: `"${py.constants.EXECUTABLE}" -m bantamkit.mcpserver --update`,
+      expected: `"${py.constants.EXECUTABLE}" -P -m bantamkit.mcpserver --update`,
       actual: commands.py,
     },
     {
@@ -695,7 +695,7 @@ export async function run(ctx) {
       actual: commands.node,
       ruling:
         'RULED DIFFERENT BY DESIGN — `docs/porting.md`, *the update command names each ' +
-        "runtime's own interpreter* (job66/#171). The reference prints `\"<sys.executable>\" -m " +
+        "runtime's own interpreter* (job66/#171). The reference prints `\"<sys.executable>\" -P -m " +
         'bantamkit.mcpserver --update` and the port `"<process.execPath>" "<dist/cli.js>" ' +
         '--update`: the command must run the install that answered, and that install is a ' +
         'different program on each side. The sentence around it is byte-identical and is ' +

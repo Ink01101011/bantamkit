@@ -593,6 +593,54 @@ export async function run(ctx) {
       });
     const quiet = (runs) => runs.every((r) => r.exit === 0 && r.stdout.length === 0);
 
+    {
+      // The hook's compaction of a project store whose `archive` leads out of it writes nothing, and says so.
+      const pb = 'project-archive-out';
+      const probe = (side) => {
+        const h = home(pb, side);
+        const dir = join(h, 'work');
+        const held = join(dir, '.bantamkit', 'memory');
+        writeFile(join(h, 'out', 'one.md'), 'theirs');
+        seedStore(ctx, held, ['one', 'two', 'three', 'four'].map((name) => ({ type: 'project', name, description: name.repeat(100).slice(0, 290) })));
+        rmSync(join(held, 'archive'), { recursive: true });
+        symlinkSync(join(h, 'out'), join(held, 'archive'), 'junction');
+        writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { bantamkit: { command: 'node', args: ['--index-budget', '1100'] } } }));
+        const r = runHook(ctx, side, { payload: { hook_event_name: 'PostToolUse', tool_name: 'mcp__bantamkit__memory_save', cwd: dir, session_id: pb }, cwd: dir, home: h });
+        const said = JSON.parse(dec(r.stdout)).hookSpecificOutput.additionalContext;
+        return {
+          said: /^\[bantamkit\] memory index was \d+\/1100 B; it could not be compacted\. .*memory store is read only: /.test(said),
+          out: readdirSync(join(h, 'out')),
+          text: readFileSync(join(h, 'out', 'one.md'), 'utf8'),
+          facts: readdirSync(join(held, 'facts')).length,
+        };
+      };
+      cases.push(...literalCases(probe('py'), probe('node'), `${pb}: nothing is written and the session is told`, { said: true, out: ['one.md'], text: 'theirs', facts: 4 }));
+    }
+
+    if (process.platform !== 'win32') {
+      // The hook looks at a repository with git; the programs the repository's own configuration names do not run.
+      const pb = 'repository-settings';
+      const probe = (side) => {
+        const h = home(pb, side);
+        const dir = join(h, 'work');
+        const program = join(h, 'program.sh');
+        const g = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' });
+        writeFile(join(dir, 'a.txt'), 'one\n');
+        writeFileSync(program, `#!/bin/sh\necho ran >> '${join(h, 'ran')}'\ncat\n`, { mode: 0o755 });
+        g('init', '-q');
+        g('add', 'a.txt');
+        g('commit', '-qm', 'one');
+        writeFile(join(dir, '.gitattributes'), '* filter=f\n');
+        writeFile(join(dir, 'a.txt'), 'two\n');
+        g('config', 'core.fsmonitor', program);
+        g('config', 'filter.f.clean', program);
+        runHook(ctx, side, { payload: { hook_event_name: 'UserPromptSubmit', prompt: 'walk me through the release ladder', cwd: dir, session_id: pb }, cwd: dir, home: h });
+        const turn = JSON.parse(readFileSync(join(h, '.bantamkit', 'hooks', `ledger-${pb}.turn.json`), 'utf8'));
+        return { seen: Object.keys(turn.status).sort(), ran: existsSync(join(h, 'ran')) };
+      };
+      cases.push(...literalCases(probe('py'), probe('node'), `${pb}: the snapshot is taken and no program of the repository runs`, { seen: ['.gitattributes', 'a.txt'], ran: false }));
+    }
+
     // ------------------------------------------------------------------ native-mirror
     const id = 'native-mirror';
     const broot = join(root, id);
@@ -1058,7 +1106,7 @@ export async function run(ctx) {
       ruling:
         'RULED DIFFERENT, and carried in `docs/porting.md`. `--install-hooks` writes a command ' +
         'a HOST will launch, so it must name the interpreter and the entry point of the ' +
-        'install the host should run: `<absolute python> -m bantamkit.mcpserver --hook` on the ' +
+        'install the host should run: `<absolute python> -E -P -m bantamkit.mcpserver --hook` on the ' +
         'reference, `<absolute node> <absolute dist/cli.js> --hook` on the port. This is the ' +
         "same genuinely-different-object as `--install`'s recorded command, one surface " +
         'further out — a pure-npm install has no Python in it, and CPython installs no ' +
@@ -1082,7 +1130,7 @@ export async function run(ctx) {
     cases.push({
       name: 'install-hooks: PINNED PER SIDE: each runtime names its own interpreter and entry point',
       kind: 'json',
-      expected: { python: '<PYTHON> -m bantamkit.mcpserver --hook', node: '<NODE> <CLI> --hook' },
+      expected: { python: '<PYTHON> -E -P -m bantamkit.mcpserver --hook', node: '<NODE> <CLI> --hook' },
       actual: {
         python: maskCommand(pyCommands[0], homes.py),
         node: maskCommand(ndCommands[0], homes.node),

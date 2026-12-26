@@ -39,7 +39,7 @@
  * caller here. Everything else about both functions is the reference's.
  */
 import { randomBytes } from 'node:crypto';
-import { statSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, lstatSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename } from 'node:path';
 
@@ -91,6 +91,8 @@ import {
   pyParents,
   pyReadText,
   pyReplace,
+  pyResolve,
+  PyRuntimeError,
   pyScandirNames,
   pyScandirProbe,
   pySuffix,
@@ -506,6 +508,8 @@ export interface StoreInternals {
   factPath(name: FactValue): string;
   indexLine(fact: Fact): string;
   writeFact(fact: Fact): void;
+  /** Raises when this store takes no writes (`leavesItsPlace`). */
+  stayInPlace(): void;
   rebuildIndex(): void;
   afterWrite(): void;
 }
@@ -1128,6 +1132,43 @@ export interface RepairLedger {
   append(fact: string, kind: 'seed', ts: string): boolean;
 }
 
+/** `os.path.realpath`: every link followed, a loop left as it is written. */
+function realPath(path: string): string {
+  try {
+    return pyResolve(path);
+  } catch (e) {
+    if (!(e instanceof PyRuntimeError)) throw e;
+    return path;
+  }
+}
+
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether both name one folder that is there, however each is spelled. */
+function sameFolder(a: string, b: string): boolean {
+  try {
+    const [x, y] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** What `moveToArchive` adds to the stem of a second copy. */
+const LATER_COPY = /\.[0-9]+$/;
+
+/** The name of the fact in the archived file `file`, of which it may be a later copy. */
+function archivedName(file: string): string {
+  const suffix = pySuffix(file);
+  return (suffix === '' ? file : file.slice(0, file.length - suffix.length)).replace(LATER_COPY, '');
+}
+
 export class MemoryStore {
   readonly root: string;
   readonly indexBudget: number;
@@ -1144,7 +1185,8 @@ export class MemoryStore {
     this.k = options.k ?? 3;
     this.today = options.today ?? ((): string => todayLocal());
     this.now = options.now ?? utcNow;
-    if (options.create ?? true) this.ensureDirs();
+    // A store that takes no writes (`leavesItsPlace`) is still read, so opening one is no error.
+    if ((options.create ?? true) && this.leavesItsPlace() === null) this.ensureDirs();
   }
 
   /**
@@ -1184,6 +1226,7 @@ export class MemoryStore {
    * measured above is about a root that is NOT there, so it never reaches this arm.
    */
   private ensureDirs(): void {
+    this.stayInPlace();
     // Checked BEFORE the mkdir below, per user ruling #2: this is the one moment that can
     // tell whether `.bantamkit` already existed. After the mkdir it unconditionally exists
     // either way, so the answer has to be captured now or not at all.
@@ -1206,6 +1249,46 @@ export class MemoryStore {
       );
     }
     if (bantamkitDir !== null) ensureBantamkitGitignore(bantamkitDir, !bantamkitDirExistedBefore);
+  }
+
+  /**
+   * Why this store takes no writes, or `null` when it does. Port of `_leaves_its_place`. WHOSE LINK
+   * IT IS decides (`docs/memory.md`, *Links in a store*): a store under `~/.bantamkit` is the
+   * user's and may lead anywhere; so may a path the user names that is in no `.bantamkit` folder. A
+   * `.bantamkit` folder anywhere else came with a project, so the store must really be inside the
+   * folder that holds it. `facts/`, `archive/` and `index.md` must really be inside the store.
+   * Reads never ask. The sentence is one line, whatever a path in it holds.
+   */
+  private leavesItsPlace(): string | null {
+    if (this.root.includes('\0')) return null; // no folder has such a name: making it says so
+    const directory = bantamkitDirFor(this.root);
+    if (directory !== null && sameFolder(pyParent(directory), homedir())) return null;
+    const real = realPath(this.root);
+    if (directory !== null && !pyParents(real).includes(realPath(pyParent(directory)))) {
+      return oneLine(
+        `memory store is read only: ${this.root} leads out of its project, to ${real}, ` +
+          'so nothing was written; if that folder is yours, name it itself with --store or ' +
+          'BANTAMKIT_MEMORY_DIR, else replace the link with a folder',
+      );
+    }
+    for (const [part, kind] of [['facts', 'folder'], ['archive', 'folder'], ['index.md', 'file']] as const) {
+      const path = pyJoin(this.root, part);
+      // Nearly always no link, so it is where the store is; a junction may not look like one.
+      if (process.platform !== 'win32' && !isLink(path)) continue;
+      const target = realPath(path);
+      if (!pyParents(target).includes(real)) {
+        return oneLine(
+          `memory store is read only: ${path} leads out of the store, to ${target}, ` +
+            `so nothing was written; replace the link with a ${kind}`,
+        );
+      }
+    }
+    return null;
+  }
+
+  private stayInPlace(): void {
+    const why = this.leavesItsPlace();
+    if (why !== null) throw new MemoryValidationError(why);
   }
 
   /** `_present`: is `this.root` a directory that is there? "Not allowed to look" is "there". */
@@ -1451,6 +1534,7 @@ export class MemoryStore {
       last_recalled: null,
       keywords: [...(restore !== null && restore.length > 0 ? restore : (fact.keywords ?? []))],
     };
+    if (this.leavesItsPlace() !== null) return false;
     try {
       this.writeFact(repaired);
     } catch (e) {
@@ -1824,13 +1908,15 @@ export class MemoryStore {
 
   /**
    * The cold index with every `archive/*.md` it has not seen at this `(mtime_ns, size)` added,
-   * as one new segment; the first call indexes the whole existing `archive/`. A file that left
+   * as one new segment; the first call indexes the whole existing `archive/`. Of a fact archived
+   * more than once it is the file `restore` would bring back (`archivedPath`). A file that left
    * `archive/` stays in a segment and is dropped at read. An index this module cannot read is
    * reset and rebuilt from the files. An unlistable `archive/` throws the store's own sentence.
    */
   private coldSynced(): ColdIndex {
     const archive = pyJoin(this.root, 'archive');
-    const listing = this.listing(archive, ARCHIVE_UNREADABLE).sort(cmpCodepoint);
+    const listed = new Set(this.listing(archive, ARCHIVE_UNREADABLE));
+    const latest = new Set([...listed].map((file) => basename(this.archivedPath(archivedName(file), archive, listed))));
     const cold = this.cold();
     let held: IndexDoc[];
     try {
@@ -1840,22 +1926,30 @@ export class MemoryStore {
       cold.reset();
       held = [];
     }
-    const seen = new Set(held.map((d) => JSON.stringify([d.file, d.mtime_ns, d.size])));
-    const fresh = new Map<string, IndexDoc>();
-    for (const file of listing) {
+    const now = new Map<string, { mtimeNs: string; size: number }>();
+    for (const file of [...latest].filter((f) => listed.has(f)).sort(cmpCodepoint)) {
       const p = pyJoin(archive, file);
-      let mtimeNs: string;
-      let size: number;
       try {
         const st = statSync(p, { bigint: true });
-        mtimeNs = st.mtimeNs.toString();
-        size = Number(st.size);
+        now.set(file, { mtimeNs: st.mtimeNs.toString(), size: Number(st.size) });
       } catch {
         continue;
       }
-      if (seen.has(JSON.stringify([file, mtimeNs, size]))) continue;
-      const doc = this.index().parseFile(p, mtimeNs, size);
-      if (typeof doc !== 'string' && !fresh.has(doc.name)) fresh.set(doc.name, doc);
+    }
+    const seen = new Map(held.map((d) => [JSON.stringify([d.file, d.mtime_ns, d.size]), d.name]));
+    // The names whose newest doc is of a file as it is now: the index answers for these.
+    const newest = new Map(held.map((d) => [d.name, d]));
+    const good = new Set<string>();
+    for (const [name, d] of newest) {
+      const at = now.get(d.file);
+      if (at !== undefined && at.mtimeNs === d.mtime_ns && at.size === d.size) good.add(name);
+    }
+    const fresh = new Map<string, IndexDoc>();
+    for (const [file, { mtimeNs, size }] of now) {
+      const known = seen.get(JSON.stringify([file, mtimeNs, size]));
+      if (known !== undefined && good.has(known)) continue;
+      const doc = this.index().parseFile(pyJoin(archive, file), mtimeNs, size);
+      if (typeof doc !== 'string' && !fresh.has(doc.name) && !good.has(doc.name)) fresh.set(doc.name, doc);
     }
     if (fresh.size > 0) {
       try {
@@ -2072,7 +2166,7 @@ export class MemoryStore {
       // — the newest fact, under the name of the stalest — or raised for a name no file
       // carries. `lint` names the mismatch.
       const path = fact.source ?? this.factPath(fact.name);
-      pyReplace(path, pyJoin(this.root, 'archive', pyName(path)));
+      this.moveToArchive(path);
       const bytes = sizes.get(fact)!;
       size -= bytes;
       archived.push({
@@ -2109,12 +2203,50 @@ export class MemoryStore {
    */
   archived(): string[] {
     const archive = pyJoin(this.root, 'archive');
-    return this.listing(archive, ARCHIVE_UNREADABLE)
-      .map((name) => {
-        const suffix = pySuffix(name);
-        return suffix === '' ? name : name.slice(0, name.length - suffix.length);
-      })
-      .sort(cmpCodepoint);
+    const names = this.listing(archive, ARCHIVE_UNREADABLE).map(archivedName);
+    return [...new Set(names)].sort(cmpCodepoint);
+  }
+
+  /**
+   * Move the fact file `path` into `archive/`, never over a file that is there: an archived fact of
+   * that file name keeps it, and this one becomes `<stem>.2.md`, `.3`, ... No fact name holds a dot
+   * (`NAME_RE`), so the later name is no other fact's.
+   *
+   * The name is taken with an exclusive create, which a file or a link of that name refuses, and
+   * the move then replaces the empty file this call made.
+   */
+  private moveToArchive(path: string): void {
+    const file = pyName(path);
+    const stem = file.slice(0, file.length - pySuffix(file).length);
+    let destination = '';
+    for (let n = 1; destination === ''; n += 1) {
+      const candidate = pyJoin(this.root, 'archive', n === 1 ? file : `${stem}.${n}.md`);
+      try {
+        writeFileSync(candidate, '', { flag: 'wx' });
+        destination = candidate;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw asPyOSError(e, candidate, undefined, 'crt');
+      }
+    }
+    try {
+      pyReplace(path, destination);
+    } catch (e) {
+      if (e instanceof PyOSError) pyUnlink(destination);
+      throw e;
+    }
+  }
+
+  /**
+   * The file of the archived fact `name`: the last one `moveToArchive` made of it. `listed`, the
+   * names in `archive/`, answers in place of the disk.
+   */
+  private archivedPath(name: string, archive: string, listed?: ReadonlySet<string>): string {
+    let last = pyJoin(archive, `${name}.md`);
+    for (let n = 2; ; n += 1) {
+      const later = pyJoin(archive, `${name}.${n}.md`);
+      if (!(listed?.has(`${name}.${n}.md`) ?? this.reachable(later, archive, ARCHIVE_UNREACHABLE))) return last;
+      last = later;
+    }
   }
 
   /**
@@ -2175,6 +2307,7 @@ export class MemoryStore {
     if (!NAME_RE.test(name || '')) {
       throw new MemoryValidationError(`invalid name '${name}'; must match ${NAME_PATTERN}`);
     }
+    this.stayInPlace();
     const facts = pyJoin(this.root, 'facts');
     const source = this.factPath(name);
     if (!this.reachable(source, facts, FACT_UNREACHABLE)) {
@@ -2246,7 +2379,8 @@ export class MemoryStore {
       throw new MemoryValidationError(`invalid name '${name}'; must match ${NAME_PATTERN}`);
     }
     const archive = pyJoin(this.root, 'archive');
-    const source = pyJoin(archive, `${name}.md`);
+    this.stayInPlace();
+    const source = this.archivedPath(name, archive);
     if (!this.reachable(source, archive, ARCHIVE_UNREACHABLE)) {
       throw new MemoryValidationError(`no archived fact '${name}' under ${archive}`);
     }
@@ -2339,6 +2473,7 @@ export class MemoryStore {
       factPath: (name) => this.factPath(name),
       indexLine: (fact) => this.indexLine(fact),
       writeFact: (fact) => this.writeFact(fact),
+      stayInPlace: () => this.stayInPlace(),
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
     };
@@ -2689,11 +2824,16 @@ export class MemoryStore {
    * never see it.
    */
   private writeFact(fact: Fact): void {
-    const path = this.factPath(fact.name);
+    this.put(this.factPath(fact.name), formatFact(fact));
+  }
+
+  /** `text` as a new file at `path`, with the permissions `mode` when they are given. */
+  private put(path: string, text: string, mode?: number): void {
     const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
     try {
       try {
-        writeFileSync(tmp, pyNewlineOut(formatFact(fact)), { encoding: 'utf8', flag: 'wx' });
+        writeFileSync(tmp, pyNewlineOut(text), { encoding: 'utf8', flag: 'wx' });
+        if (mode !== undefined) chmodSync(tmp, mode);
       } catch (e) {
         throw asPyOSError(e, tmp, undefined, 'crt');
       }
@@ -2714,9 +2854,30 @@ export class MemoryStore {
    * Note what is deliberately NOT here: a guard refusing to shrink the index. It could not
    * tell a wipe from a legitimate `compact()`, and it would leave every reader still being
    * lied to. The read was wrong and the read is where it is fixed.
+   *
+   * A NEW FILE EACH TIME, renamed over the old one, so a second name of the old file (a hard link)
+   * keeps its bytes. A link stays a link: the file it leads to is the one replaced.
    */
   private rebuildIndex(tolerant = false): void {
-    pyWriteText(pyJoin(this.root, 'index.md'), this.indexTextOf(tolerant));
+    const text = this.indexTextOf(tolerant);
+    const index = pyJoin(this.root, 'index.md');
+    const real = realPath(index);
+    let mode: number | undefined;
+    try {
+      mode = statSync(real).mode;
+    } catch {
+      mode = undefined;
+    }
+    if (mode !== undefined && (mode & constants.S_IFMT) === constants.S_IFDIR) {
+      pyWriteText(index, text); // the system's own refusal
+    }
+    try {
+      this.put(real, text, mode === undefined ? undefined : mode & 0o7777);
+    } catch (e) {
+      if (!(e instanceof PyOSError)) throw e;
+      // not the temp file's name
+      throw new PyOSError(e.errno, e.code, e.strerror, index, null, e.winerror);
+    }
     // Every writer of a fact file ends here (save, its rollback, compact, archive, restore),
     // so this is where the hot index follows the files (#204).
     this.afterWrite();

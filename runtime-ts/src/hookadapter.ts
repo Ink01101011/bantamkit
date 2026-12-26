@@ -53,7 +53,8 @@ import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
 import { parseFrontmatter, pySplit, pyTruthy as pyTruthyValue } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { pyStrip } from './pysem.js';
-import { DURABLE_TYPES, MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyEqualValue, pyText, tokens, utcNow } from './memory/store.js';
+import { oneEvent } from './gitsafe.js';
+import { DURABLE_TYPES, MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, oneLine, pyEqualValue, pyText, tokens, utcNow } from './memory/store.js';
 import type { Fact } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
 import { keptCli, keptManifest, keptPrefix } from './npminstall.js';
@@ -70,7 +71,7 @@ import { W_CONTEXT } from './memory/retrieval.js';
 import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
-import { findRepo, git, gitOnPath, lsFiles, relPath } from './touch/repo.js';
+import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
 import { SUMMARY_COMMIT_GRACE_S, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import {
   decide as decideUpdate,
@@ -1366,7 +1367,7 @@ function touchSummary(run: HookRun, input: HookInput): string {
     }
     const until = shiftTs(last, SUMMARY_COMMIT_GRACE_S);
     const out = git(repo, ['log', '--format=%s', `--since=${first}`, `--until=${until}`, 'HEAD']);
-    const status = git(repo, ['status', '--porcelain=v1', '-z', '-uall']) ?? '';
+    const status = workStatus(repo) ?? '';
     const commits = (out ?? '').split('\n').filter((s) => s);
     return lastSessionLine(mine, utcNow(), display, commits, uncommittedCount(status));
   } catch {
@@ -2384,7 +2385,9 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
     ],
     { encoding: 'utf8', timeout: 8000 },
   );
-  const out = `${r.stdout || ''}${r.stderr || ''}`.trim();
+  const said = `${r.stdout || ''}${r.stderr || ''}`.trim();
+  // An error names paths, and a path can hold a line break.
+  const out = r.status === 0 ? said : oneLine(said);
   log(run, {
     event: 'PostToolUse',
     action: 'auto-compact',
@@ -2400,7 +2403,7 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   emit({
     hookSpecificOutput: {
       hookEventName: 'PostToolUse',
-      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${out.slice(0, 600)}`,
+      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; ${r.status === 0 ? `auto-compacted to ≤${target} B` : 'it could not be compacted'}. ${out.slice(0, 600)}`,
     },
   });
 }
@@ -3217,6 +3220,10 @@ async function readStdin(): Promise<string> {
  * stderr is rendered by the host as an error on the user's screen.
  */
 export async function runHook(): Promise<void> {
+  return oneEvent(hookEvent);
+}
+
+async function hookEvent(): Promise<void> {
   const run = newRun();
   const raw = await readStdin();
   let input: HookInput = {};

@@ -77,11 +77,21 @@ from typing import Any
 import yaml
 
 from . import replynative
+from ._launch import child_env, interpreter
 from .client import BantamError
+from .gitsafe import one_event
 from .memory import retrieval
 from .memory.component import Memory
 from .memory.layers import discover_project_store, resolve_project_store
-from .memory.store import DURABLE_TYPES, NAME_MAX_CHARS, Fact, MemoryStore, tokens, utc_now
+from .memory.store import (
+    DURABLE_TYPES,
+    NAME_MAX_CHARS,
+    Fact,
+    MemoryStore,
+    one_line,
+    tokens,
+    utc_now,
+)
 from .storage import logsegment as _logsegment
 from .storage import retention as _retention
 from .storage.lock import exclusive
@@ -91,7 +101,7 @@ from .touch.context import TOUCH_WINDOW, TouchContext, context_weights, via_enab
 from .touch.graph import TouchGraph
 from .touch.log import TOUCH_OPS, TouchLog, agent_of, current_seq, next_seq, use_names
 from .touch.refs import FileSet, shortest_suffix
-from .touch.repo import find_repo, git, git_on_path, ls_files, relpath
+from .touch.repo import find_repo, git, git_on_path, ls_files, relpath, work_status
 from .touch.summary import (
     SUMMARY_COMMIT_GRACE_S,
     compact_line,
@@ -1276,7 +1286,7 @@ def _touch_summary(run: HookRun, payload: dict[str, Any]) -> str:
         until = shift_ts(max(stamps), SUMMARY_COMMIT_GRACE_S)
         since = f"--since={min(stamps)}"
         out = git(repo, ["log", "--format=%s", since, f"--until={until}", "HEAD"])
-        status = git(repo, ["status", "--porcelain=v1", "-z", "-uall"]) or ""
+        status = work_status(repo) or ""
         commits = [s for s in (out or "").split("\n") if s]
         return last_session_line(mine, utc_now(), display, commits, uncommitted_count(status))
     except Exception:  # noqa: BLE001 - the summary is an enhancement; no line is its failure
@@ -2290,7 +2300,7 @@ def _compact_if_needed(
     # `memory` conformance suite compares, the same printed lines -- which is what keeps the
     # sentence this arm emits byte-identical across the two runtimes.
     command = [
-        sys.executable,
+        *interpreter(),  # no module comes from the session's folder
         "-m",
         "bantamkit.memory",
         "compact",
@@ -2315,6 +2325,7 @@ def _compact_if_needed(
             errors="replace",
             timeout=8.0,
             check=False,
+            env=child_env(),
         )
         status: int | None = done.returncode
         out = f"{done.stdout or ''}{done.stderr or ''}".strip()
@@ -2339,13 +2350,16 @@ def _compact_if_needed(
             "out": out[:400],
         },
     )
+    did = f"auto-compacted to ≤{target} B"
+    if status != 0:
+        did = "it could not be compacted"
+        out = one_line(out)  # an error names paths, and a path can hold a line break
     _emit(
         {
             "hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
                 "additionalContext": (
-                    f"[bantamkit] memory index was {size}/{budget} B; auto-compacted to "
-                    f"≤{target} B. {out[:600]}"
+                    f"[bantamkit] memory index was {size}/{budget} B; {did}. {out[:600]}"
                 ),
             }
         }
@@ -2732,13 +2746,14 @@ def _maybe_dream(run: HookRun, payload: dict[str, Any]) -> None:
     stderr = ""
     try:
         done = subprocess.run(  # noqa: S603 - argv list, no shell, the script is ours
-            [sys.executable, "-c", _DREAM_CHILD, cwd],
+            [*interpreter(), "-c", _DREAM_CHILD, cwd],
             capture_output=True,
             text=True,
             encoding="utf-8",  # never the locale; see `_post_save` for why it is named
             errors="replace",
             timeout=_dream_timeout_ms() / 1000.0,
             check=False,
+            env=child_env(),
         )
         status = done.returncode
         stdout, stderr = done.stdout or "", done.stderr or ""
@@ -3001,6 +3016,7 @@ def _stop(run: HookRun, payload: dict[str, Any]) -> None:
 #: (`test_an_arm_this_unit_did_not_port_is_recognised_and_degrades_visibly`) was SHRUNK to
 #: assert the empty set rather than deleted -- it still goes red if an arm is quietly moved
 #: back out of dispatch.
+@one_event()
 def run_hook(stdin: Any = None) -> None:
     """`bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out.
 

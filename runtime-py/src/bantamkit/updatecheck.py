@@ -119,11 +119,11 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from bantamkit._launch import interpreter
 from bantamkit.selfupdate import PROGRAM, compare_versions
 
 __all__ = [
@@ -365,7 +365,8 @@ def update_command() -> str:
     quotes hold a home directory with a space in it. The port fills in `process.execPath`
     and its own `cli.js` instead.
     """
-    return f'"{sys.executable}" -m bantamkit.mcpserver --update'
+    python, *flags = interpreter()
+    return f'"{python}" {" ".join(flags)} -m bantamkit.mcpserver --update'
 
 
 def decide(

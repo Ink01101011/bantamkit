@@ -497,3 +497,28 @@ def test_the_child_is_spawned_when_either_switch_is_on(tmp_path, monkeypatch):
             else:
                 monkeypatch.setenv(env, value)
         assert retention.maybe_spawn(tmp_path, str(tmp_path)) == word, (sweep, audit)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="directory links need a privilege there")
+def test_a_job_is_not_archived_through_an_archive_folder_that_is_a_link(bed):
+    (bed / "b/.shiftwork/archive").unlink()
+    (bed / "out").mkdir()
+    (bed / "b/.shiftwork/archive").symlink_to(bed / "out")
+    report = retention.run_retention(bed / "home", [bed / "a", bed / "b"], NOW)
+    assert list((bed / "out").iterdir()) == []
+    assert (bed / "b/.shiftwork/checkpoint-blocked.json").exists()
+    assert report["refused"][-1] == {
+        "path": str(bed / "b/.shiftwork/archive/blocked.json.gz"),
+        "reason": "archive folder is a link",
+    }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="file links need a privilege there")
+def test_an_archive_is_not_written_through_an_entry_at_its_temp_name(tmp_path):
+    (tmp_path / "out").write_text("theirs", encoding="utf-8")
+    target = tmp_path / "a" / "j.json.gz"
+    target.parent.mkdir()
+    (target.parent / f"j.json.gz.{os.getpid()}.tmp").symlink_to(tmp_path / "out")
+    with pytest.raises(FileExistsError):
+        retention._write_archive(target, b"{}")
+    assert (tmp_path / "out").read_text(encoding="utf-8") == "theirs"

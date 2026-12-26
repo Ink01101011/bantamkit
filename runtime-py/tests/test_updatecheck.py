@@ -136,7 +136,7 @@ def test_running_behind_the_index_says_run_update_and_reconnect(home):
     assert status.state == STATE_AVAILABLE
     assert status.line == (
         "update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run "
-        f"`\"{sys.executable}\" -m bantamkit.mcpserver --update`, then reconnect the host."
+        f"`\"{sys.executable}\" -P -m bantamkit.mcpserver --update`, then reconnect the host."
     )
 
 
@@ -147,7 +147,7 @@ def test_the_update_command_is_this_interpreter_quoted():
     `PATH=/usr/bin:/bin`; an explicit `command` replaces it, which is how the conformance suite
     compares the two runtimes' sentences.
     """
-    assert updatecheck.update_command() == f'"{sys.executable}" -m bantamkit.mcpserver --update'
+    assert updatecheck.update_command() == f'"{sys.executable}" -P -m bantamkit.mcpserver --update'
     assert Path(sys.executable).is_absolute()
     status = updatecheck.decide(
         "0.35.1",
@@ -297,7 +297,7 @@ def write_bytes_record(home: Path, raw: bytes) -> Path:
             "0.36.0",
             STATE_AVAILABLE,
             "update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run "
-            f"`\"{sys.executable}\" -m bantamkit.mcpserver --update`, then reconnect the host.",
+            f"`\"{sys.executable}\" -P -m bantamkit.mcpserver --update`, then reconnect the host.",
         ),
         (
             "0.35.1",
@@ -622,9 +622,9 @@ def test_the_source_writes_nothing_and_reaches_no_network():
     network = {"urllib", "urllib.request", "urllib.error", "http", "http.client", "socket",
                "ssl", "requests", "httpx", "subprocess"}
     assert not (imported & network), imported & network
-    # `sys` since job66/#171: `update_command()` reads `sys.executable`. Not a network module.
-    assert imported == {"__future__", "json", "re", "sys", "dataclasses", "pathlib", "typing",
-                        "bantamkit.selfupdate"}
+    # `bantamkit._launch`: `update_command()` names this Python. Not a network module.
+    assert imported == {"__future__", "json", "re", "dataclasses", "pathlib", "typing",
+                        "bantamkit._launch", "bantamkit.selfupdate"}
 
     called: set[str] = set()
     for node in ast.walk(tree):

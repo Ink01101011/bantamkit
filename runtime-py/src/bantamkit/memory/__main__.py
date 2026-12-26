@@ -43,6 +43,7 @@ from bantamkit.memory.store import (
     MemoryBudgetExceeded,
     MemoryStore,
     MemoryValidationError,
+    one_line,
 )
 
 #: The one place this CLI's own name is spelled, and `runtime-ts` has the same constant
@@ -269,10 +270,10 @@ def _cmd_compact(store: MemoryStore, args: argparse.Namespace) -> int:
         return 0
     # `archive/` is on disk and nothing reads it back on its own, so the names have to
     # land here or the operator never learns what left.
-    print(f"archived -> {result.archive_dir}")
+    print(f"archived -> {one_line(result.archive_dir)}")
     for fact in result.archived:
-        print(f"  {fact.name} ({fact.type}, {fact.index_bytes} bytes)")
-    print(f"restore one with: {_PROG} restore <name> --store {store.root}")
+        print(one_line(f"  {fact.name} ({fact.type}, {fact.index_bytes} bytes)"))
+    print(f"restore one with: {_PROG} restore <name> --store {one_line(str(store.root))}")
     return 0
 
 
