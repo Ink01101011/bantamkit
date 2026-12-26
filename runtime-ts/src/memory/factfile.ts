@@ -113,6 +113,8 @@ export const OWNED_KEYS: readonly string[] = [
   'status',
 ];
 
+const OWNED: ReadonlySet<string> = new Set(OWNED_KEYS);
+
 /**
  * Whether PyYAML reads `key` as a `str`. The reference keeps `isinstance(k, str)` keys only:
  * `on:` is `True` and `null:` is `None` there, and this codec reads every key as text, so the
@@ -124,9 +126,9 @@ export function isTextKey(key: string): boolean {
 
 /** `Fact.extra` from a parsed frontmatter: the text keys `OWNED_KEYS` does not name, in order. */
 export function extraOf(meta: Record<string, unknown>): Array<[string, FactValue | FactValue[]]> {
-  return Object.keys(meta)
-    .filter((k) => !OWNED_KEYS.includes(k) && isTextKey(k))
-    .map((k): [string, FactValue | FactValue[]] => [k, meta[k] as FactValue | FactValue[]]);
+  const out: Array<[string, FactValue | FactValue[]]> = [];
+  for (const k of Object.keys(meta)) if (!OWNED.has(k) && isTextKey(k)) out.push([k, meta[k] as FactValue | FactValue[]]);
+  return out;
 }
 
 /** The two outcomes a lesson can carry; the enum `memory_save` accepts (#219). */
@@ -506,6 +508,8 @@ export function parseFrontmatterCodec(front: string): FactMeta {
   refuseLong(front);
   // J103-B6: the whole block language the writer emits, for a hand-written key; the nine keys
   // the store owns keep the #120 language (see `readMapping`).
+  const usual = readUsual(front);
+  if (usual !== null) return usual;
   const meta = readMapping(front, true, 0);
   // #212: only a `\u`/`\U` escape can put a surrogate into a strict-UTF-8 file's frontmatter,
   // so without one there is nothing to normalise and the walk is skipped (the reference's
@@ -527,6 +531,49 @@ export function parseFrontmatterFlat(front: string): FactMeta {
 }
 
 type Read = FactValue | FactValue[];
+
+/**
+ * One entry as the writer writes nearly every one: `key: text` (wrapped or not), `key: 'text'` with no
+ * quote inside, `key: []`, or `key:` and its `- text` lines, through the line's end. A plain text starts
+ * with a letter or a character past ASCII, and no `:` in it has a blank after it. The groups: key, plain
+ * text, quoted text, items. An entry starts a line, so a long line is tried once.
+ */
+const USUAL_ENTRY =
+  /(?<![^\n])([A-Za-z_][A-Za-z0-9_-]*):(?: ([^\x00-@[-`{-\x7f][^\n\t:]*(?::(?=[^ \n])[^\n\t:]*)*(?:\n +[^ \n\t:][^\n\t:]*(?::(?=[^ \n])[^\n\t:]*)*)*)| '([^'\n]*)'| \[\]|((?:\n- [^\x00-@[-`{-\x7f][^\n\t:]*(?::(?=[^ \n])[^\n\t:]*)*)+))\n/;
+
+/** Blanks and line breaks other than the space, the tab and `\n`: they end a key as those do. */
+const OTHER_BLANKS = ['\r', '\x85', '\u2028', '\u2029'];
+
+/** The plain texts that start with a letter and are not text to YAML 1.1. */
+const NOT_TEXT: ReadonlySet<string> = new Set(
+  ['yes', 'no', 'true', 'false', 'on', 'off', 'null'].flatMap((w) => [w, w[0]!.toUpperCase() + w.slice(1), w.toUpperCase()]),
+);
+
+const usualText = (text: string): FactValue => (NOT_TEXT.has(text) ? constructPlain(text) : text);
+
+/**
+ * What `readMapping` answers for a frontmatter whose every entry is a `USUAL_ENTRY`, with a match for
+ * each entry and not a step for each token; null for any other, which `readMapping` reads.
+ */
+function readUsual(front: string): FactMeta | null {
+  if (front.includes(' #') || front.includes(' \n') || OTHER_BLANKS.some((c) => front.includes(c))) return null;
+  const parts = front.split(USUAL_ENTRY) as Array<string | undefined>;
+  const last = parts.length - 1;
+  if (last === 0 || parts[last] !== '') return null;
+  const entries: Array<[string, Read]> = [];
+  for (let i = 0; i < last; i += 5) {
+    if (parts[i] !== '') return null;
+    const plain = parts[i + 2];
+    const quoted = parts[i + 3];
+    const items = parts[i + 4];
+    let value: Read;
+    if (plain !== undefined) value = usualText(plain.includes('\n') ? plain.replace(/\n +/g, ' ') : plain);
+    else if (quoted !== undefined) value = quoted;
+    else value = items === undefined ? [] : items.slice(3).split('\n- ').map(usualText);
+    entries.push([parts[i + 1]!, value]);
+  }
+  return Object.fromEntries(entries);
+}
 
 /**
  * The index after the blank and comment lines that start at `pos`: `/^(?: *(?:#[^\n]*)?\n)*\/` from

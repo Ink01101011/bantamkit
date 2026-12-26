@@ -1,4 +1,5 @@
-{"crabpot_function_sources":1,"source_sha256":"bf08f6879694787c18cefec0e1e794dfadc779a0cba84c1c0a3e0a4fd4d93e45","functions":[
-{"qualname":"XmlBudget","line":75,"text":null},
-{"qualname":"_names_too_much","line":97,"text":null,"name":"namesTooMuch","length":1}
+{"crabpot_function_sources":1,"source_sha256":"ae4c70e8009a276192351ce383c542133c4201c263e0790201297f91c758953e","functions":[
+{"qualname":"_count_elements","line":78,"text":null,"name":"countElements","length":1},
+{"qualname":"XmlBudget","line":82,"text":null},
+{"qualname":"_names_too_much","line":113,"text":null,"name":"namesTooMuch","length":1}
 ]}

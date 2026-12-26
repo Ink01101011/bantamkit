@@ -362,3 +362,13 @@ def test_a_folded_line_dated_far_past_now_weighs_infinity(tmp_path):
     assert py_pow(0.5, 2.0) == 0.25 and py_pow(2.0, 0.5) == 2.0**0.5
     with pytest.raises(ZeroDivisionError):
         py_pow(0.0, -1.0)
+
+def test_the_facts_one_recall_used_are_one_line_each(tmp_path):
+    from bantamkit._generated.usage import UsageLedger as Generated
+
+    ts = "2026-10-15T00:00:00Z"
+    led, one = (Generated(str(tmp_path), str(tmp_path / name)) for name in ("store", "other"))
+    assert led.appendUses(["a", "b", "a"], "recall_hit", ts) is True
+    for fact in ("a", "b", "a"):
+        one.append(fact, "recall_hit", ts)
+    assert Path(led.path).read_bytes() == Path(one.path).read_bytes()

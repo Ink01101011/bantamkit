@@ -391,12 +391,10 @@ const descriptionBytes = (s: Skill): number => Buffer.byteLength(s.description, 
 
 // ------------------------------------------------------------------------------ the scan
 
-/** `path.join(root, ...parts)`, one part at a time (each a plain entry name the walk read). */
-function joinAll(root: string, parts: readonly string[]): string {
-  let out = join(root);
-  for (const part of parts) out = join(out, part);
-  return out;
-}
+/** `root` and the entry names the walk read under it. */
+const joinAll = (root: string, parts: readonly string[]): string => join(root, ...parts);
+
+const WINDOWS = process.platform === 'win32';
 
 /** `os.path.realpath`: the real path, or the path as given when it cannot be resolved. */
 function realOf(path: string): string {
@@ -438,8 +436,9 @@ function scanTree(root: string): { files: string[][]; versions: string[][]; link
   const versions: string[][] = [];
   const linked = new Set<string>();
   const entered = new Set<string>();
-  const visit = (rel: string[], chain: ReadonlySet<string>, viaLink: boolean): void => {
-    const here = joinAll(root, rel);
+  // `hereReal` is `realOf(here)`: a directory in it that is no link has that path and its own name, so
+  // only a link is resolved. Windows has directories that are neither (a junction), so each one is there.
+  const visit = (rel: string[], here: string, hereReal: string, chain: ReadonlySet<string>, viaLink: boolean): void => {
     let entries;
     try {
       entries = readdirSync(here, { withFileTypes: true });
@@ -469,19 +468,21 @@ function scanTree(root: string): { files: string[][]; versions: string[][]; link
         }
         continue;
       }
-      const real = realOf(join(here, entry.name));
+      const path = join(here, entry.name);
+      const real = link || WINDOWS ? realOf(path) : join(hereReal, entry.name);
       if (chain.has(real)) continue;
       const next = new Set(chain).add(real);
       if (link) {
         if (entered.has(real)) continue;
         entered.add(real);
-        visit([...rel, entry.name], next, true);
+        visit([...rel, entry.name], path, real, next, true);
       } else {
-        visit([...rel, entry.name], next, viaLink);
+        visit([...rel, entry.name], path, real, next, viaLink);
       }
     }
   };
-  visit([], new Set([realOf(root)]), false);
+  const rootReal = realOf(root);
+  visit([], join(root), rootReal, new Set([rootReal]), false);
   found.sort(cmpParts);
   versions.sort(cmpParts);
   return { files: found, versions, linked };

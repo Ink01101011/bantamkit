@@ -180,17 +180,26 @@ function valid(e: unknown): e is UsageEvent {
 function weightsOf(events: UsageEvent[], now: string): Map<string, number> {
   const tNow = mustParse(now);
   const w = new Map<string, number>();
+  // One recall writes its events with one stamp, so the weight of the last stamp is kept.
+  let heldTs = '';
+  let heldFolded = false;
+  let decay = 0.0;
   for (const e of events) {
     // Each field read once (#316 G3, J89-2: every read is a call in the generated Python).
     const kind = e.kind;
-    const fact = e.fact;
-    if (kind === 'folded') {
-      const age = (tNow - parseTs(e.ts)) / 1000 / 86400.0;
-      w.set(fact, (w.get(fact) ?? 0.0) + clamp(e.weight as number) * pyPow(0.5, age / USAGE_HALF_LIFE_DAYS));
-    } else if (USE.includes(kind)) {
-      const age = Math.max(0.0, (tNow - parseTs(e.ts)) / 1000 / 86400.0);
-      w.set(fact, (w.get(fact) ?? 0.0) + pyPow(0.5, age / USAGE_HALF_LIFE_DAYS));
+    const folded = kind === 'folded';
+    if (!folded && kind !== 'recall_hit' && kind !== 'body_read' && kind !== 'seed') continue;
+    const ts = e.ts;
+    if (ts !== heldTs || folded !== heldFolded) {
+      const age = (tNow - parseTs(ts)) / 1000 / 86400.0;
+      decay = pyPow(0.5, (folded ? age : Math.max(0.0, age)) / USAGE_HALF_LIFE_DAYS);
+      heldTs = ts;
+      heldFolded = folded;
     }
+    const fact = e.fact;
+    const weight = folded ? clamp(e.weight as number) * decay : decay;
+    const held = w.get(fact);
+    w.set(fact, held === undefined ? weight : held + weight);
   }
   return w;
 }
@@ -308,9 +317,18 @@ export class UsageLedger {
   append(fact: string, kind: UsageKind, ts: string, keywords?: readonly string[] | null): boolean {
     const obj: Record<string, unknown> = { ts, fact, kind };
     if (keywords !== undefined && keywords !== null) obj.keywords = [...keywords];
+    return this.appendRows([obj], ts);
+  }
+
+  /** `append` of one `kind` event for each of `facts`, in one write: what one recall used. */
+  appendUses(facts: readonly string[], kind: UsageKind, ts: string): boolean {
+    return facts.length === 0 || this.appendRows(facts.map((fact) => ({ ts, fact, kind })), ts);
+  }
+
+  private appendRows(rows: ReadonlyArray<Record<string, unknown>>, ts: string): boolean {
     const seg = this.segment();
-    if (!seg.append(obj)) {
-      MISSED.set(this.path, missedWrites(this.path) + 1);
+    if (!seg.appendAll(rows)) {
+      MISSED.set(this.path, missedWrites(this.path) + rows.length);
       return false;
     }
     let lines = 0;

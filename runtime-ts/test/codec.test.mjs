@@ -485,3 +485,28 @@ test('blanks are stripped from the ends alone, however many stand inside', () =>
   assert.equal(pyStrip(' \t'), '');
   assert.equal(pyStrip('\ufeffa'), '\ufeffa');
 });
+
+test('an entry just past the usual shape is read and written as every other', async () => {
+  const { formatFact, parseFrontmatter } = await import('../dist/memory/factfile.js');
+  const read = [
+    ['k: word\n', 'word'], ['k: ข้อมูล text\n', 'ข้อมูล text'], ['k: a:b #c\n', 'a:b'], ['k: a#b\n', 'a#b'],
+    ['k: a\n  b\n', 'a b'], ['k: a\n  # c\n', 'a'], ["k: 'it''s'\n", "it's"], ["k: ' x '\n", ' x '],
+    ['k: null\n', null], ['k: nullx\n', 'nullx'], ['k: []\n', []], ['k:\n- a\n- null\n- b\n', ['a', null, 'b']],
+    ['k:\n- a\n\n- b\n', ['a', 'b']], ['k: word', 'word'], ['k: end \n', 'end'],
+  ];
+  for (const [front, value] of read) assert.deepEqual(parseFrontmatter(front).k, value, front);
+  assert.deepEqual(Object.keys(parseFrontmatter('b: x\na: y\nb: z\n')), ['b', 'a']);
+  assert.equal(parseFrontmatter('b: x\na: y\nb: z\n').b, 'z');
+  for (const bad of ['k: a: b\n', 'k: a\tb\n', 'k: a:\n']) assert.throws(() => parseFrontmatter(bad), bad);
+
+  const long = 'word '.repeat(12);
+  const written = [
+    ['plain text', 'plain text'], ['a:b#c', 'a:b#c'], ['a: b', "'a: b'"], ['a #b', "'a #b'"], ['a:', "'a:'"], ['end ', "'end '"],
+    ['yes', "'yes'"], ["it's", "it's"], ["'q", "'''q'"], ['---x', "'---x'"], ['a\tb', '"a\\tb"'], ['a\ufeffb', '"a\\uFEFFb"'],
+    [`${long}tail and more words`, `${long}tail and\n  more words`], [`${long}  tail and more words`, `${long}  tail and\n  more words`],
+  ];
+  for (const [value, line] of written) {
+    const text = formatFact({ name: 'n', description: value, type: 'project', body: 'b', links: [], created: 'c', last_recalled: null });
+    assert.ok(text.includes(`description: ${line}\ntype:`), `${JSON.stringify(value)}: ${text}`);
+  }
+});

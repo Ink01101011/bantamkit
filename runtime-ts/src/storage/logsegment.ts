@@ -285,9 +285,14 @@ export class LogSegment {
    * when the file or its folder is a link at the moment of the write.
    */
   append(obj: Row, inPlace: boolean = false): boolean {
+    return this.appendAll([obj], inPlace);
+  }
+
+  /** `append` for several lines, in one write under one lock: all of them, or `false`. */
+  appendAll(rows: readonly Row[], inPlace: boolean = false): boolean {
     let data: Buffer;
     try {
-      data = dumpsLine(obj);
+      data = rows.length === 1 ? dumpsLine(rows[0]!) : Buffer.concat(rows.map(dumpsLine));
     } catch {
       return false;
     }

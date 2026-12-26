@@ -1231,7 +1231,7 @@ export class Memory {
     const ledger = this.ledger();
     const { now: clock } = this.store;
     const now = clock();
-    for (const fact of facts) if (typeof fact.name === 'string') ledger.append(fact.name, kind, now);
+    ledger.appendUses(facts.map((fact) => fact.name).filter((name) => typeof name === 'string'), kind, now);
   }
 
   /**
@@ -1242,7 +1242,9 @@ export class Memory {
   private repair(picked: ReadonlyArray<readonly [string, Fact]>): void {
     const writable = new Map<string, MemoryStore>();
     for (const [label, store, w] of this.layers) if (w && store instanceof MemoryStore) writable.set(label, store);
-    if (!picked.some((pick) => writable.has(pick[0]))) return;
+    // The ledger is made for a fact `MemoryStore.repair` may write only: one with an old stamp, or
+    // without keywords, which the ledger may hold.
+    if (!picked.some(([label, fact]) => writable.has(label) && (fact.last_recalled !== null || !fact.keywords?.length))) return;
     const ledger = this.ledger();
     const { now: clock } = this.store;
     const now = clock();

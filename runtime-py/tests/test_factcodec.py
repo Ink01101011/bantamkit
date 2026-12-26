@@ -12,6 +12,7 @@ J103-B5: the hold J103-B1 kept is gone).
 from __future__ import annotations
 
 import math
+import os
 import random
 from datetime import UTC, date, datetime, timedelta, timezone
 
@@ -389,3 +390,25 @@ def test_the_cache_is_bounded_by_total_size_as_well_as_count(monkeypatch):
         held = sum(sys.getsizeof(text) for text in factcodec._READ)
         assert held == factcodec._READ_SIZE <= 64 << 10
     assert factcodec._READ, "nothing was kept"
+
+def test_a_fact_read_again_is_the_file_as_it_is_now(tmp_path):
+    store = MemoryStore(tmp_path)
+    store.save("project", "one", "words of the first", "body", links=["b-link"])
+    file = tmp_path / "facts" / "one.md"
+    (fact,) = store._facts()
+    fact.links.append("changed")
+    (again,) = store._facts()
+    assert again.links == ["b-link"]
+    before = file.stat()
+    file.write_text(file.read_text("utf-8").replace("the first", "the other"), "utf-8")
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+    (edited,) = store._facts()
+    assert edited.description == "words of the other"
+
+
+def test_the_first_read_and_the_next_have_lists_of_their_own(monkeypatch):
+    monkeypatch.setattr(factcodec, "_READ", {})
+    front = "name: n\nlinks:\n- a\n- b\n"
+    first = factcodec.load_frontmatter(front)
+    first["links"].append("changed")
+    assert factcodec.load_frontmatter(front) == {"name": "n", "links": ["a", "b"]}

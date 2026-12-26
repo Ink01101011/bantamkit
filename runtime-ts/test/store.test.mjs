@@ -1899,3 +1899,29 @@ test('pyWithSuffix on a path with an empty name throws CPython\'s ValueError (J1
   }
   assert.equal(pyfs.pyWithSuffix('a/.', '.t'), 'a.t');
 });
+
+test('a fact read again is the file as it is now, and nobody shares its lists', () => {
+  const root = fresh();
+  const s = store(root);
+  s.save('project', 'one', 'words of the first', 'body', ['b-link'], ['kw']);
+  const file = join(root, 'facts', 'one.md');
+  const first = s.readFact(file);
+  first.links.push('changed');
+  first.keywords.push('changed');
+  const again = s.readFact(file);
+  assert.deepEqual([again.links, again.keywords], [['b-link'], ['kw']]);
+
+  // The same size and the same times: only the text tells.
+  const { atime, mtime } = statSync(file);
+  writeFileSync(file, text(file).replace('words of the first', 'words of the other'));
+  utimesSync(file, atime, mtime);
+  assert.equal(s.readFact(file).description, 'words of the other');
+
+  // A fact without `created` takes the file's day, whatever was read before.
+  writeFileSync(file, '---\nname: one\ndescription: d\ntype: project\n---\n\nb\n');
+  for (const day of ['2026-03-04', '2026-05-06']) {
+    utimesSync(file, new Date(`${day}T12:00:00`), new Date(`${day}T12:00:00`));
+    assert.equal(s.readFact(file).created, day);
+  }
+  rmSync(root, { recursive: true, force: true });
+});

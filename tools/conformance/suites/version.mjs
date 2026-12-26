@@ -89,7 +89,7 @@ function buildFixture(ctx, fx) {
   // path, and `cli.ts` reads `new URL('../package.json', import.meta.url)`.
   cpSync(join(ctx.runtimeTs, 'dist'), join(ts, 'dist'), { recursive: true });
   dirLink(join(ctx.runtimeTs, 'node_modules'), join(ts, 'node_modules'));
-  dirLink(join(ctx.runtimeTs, 'assets'), join(ts, 'assets'));
+  dirLink(join(ctx.repoRoot, 'assets'), join(ts, 'assets')); // the package's own copy is there only after a pack
   const manifest = JSON.parse(readFileSync(join(ctx.runtimeTs, 'package.json'), 'utf8'));
   manifest.version = fx.nd;
   writeFileSync(join(ts, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);

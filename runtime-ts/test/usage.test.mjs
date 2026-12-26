@@ -349,3 +349,33 @@ test('parseTs equals the Date it replaced on every day of years 1..9999', () => 
   }
   assert.equal(checked, 3652059);
 });
+
+test('the facts one recall used are one line each, and an unwritable ledger counts them all', () => {
+  const d = tmp();
+  const led = new UsageLedger(d, join(d, 'store'));
+  const ts = '2026-10-15T00:00:00Z';
+  assert.equal(led.appendUses([], 'recall_hit', ts), true);
+  assert.equal(existsSync(led.path), false);
+  assert.equal(led.appendUses(['a', 'b', 'a'], 'recall_hit', ts), true);
+  const one = new UsageLedger(d, join(d, 'other'));
+  for (const fact of ['a', 'b', 'a']) one.append(fact, 'recall_hit', ts);
+  assert.equal(readFileSync(led.path, 'utf8'), readFileSync(one.path, 'utf8'));
+  assert.deepEqual([...led.weights(ts)], [['a', 2], ['b', 1]]);
+
+  const h = tmp();
+  mkdirSync(join(h, '.bantamkit'));
+  writeFileSync(join(h, '.bantamkit', 'usage'), 'a file, not a dir');
+  const lost = new UsageLedger(h, join(h, 'store'));
+  assert.equal(lost.appendUses(['a', 'b'], 'recall_hit', ts), false);
+  assert.equal(missedWrites(lost.path), 2);
+});
+
+test('two kinds of event at one time keep their own weights', () => {
+  const d = tmp();
+  const led = new UsageLedger(d, join(d, 'store'));
+  mkdirSync(dirname(led.path), { recursive: true });
+  const row = (o) => `${JSON.stringify({ ts: '2026-10-29T00:00:00Z', fact: 'a', ...o })}\n`;
+  writeFileSync(led.path, row({ kind: 'folded', weight: 2 }) + row({ kind: 'recall_hit' }) + row({ kind: 'folded', weight: 2 }));
+  // Read 14 days before they were written: a use is never worth more than one, a folded weight grows back.
+  close(led.weights('2026-10-15T00:00:00Z').get('a'), 9);
+});

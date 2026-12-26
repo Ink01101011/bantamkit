@@ -354,3 +354,13 @@ test('a form that is silent only inside another is drawn, and a small one costs 
   const small = { 3: page('4 0 R', named), 4: flate('/A Do '.repeat(20_000)), 7: form('BT /F 9 Tf (a) Tj ET', '') };
   assert.deepEqual(unread(extract(pdf(small)).parts[0]), [['the pages of this file run more than 4194304 bytes of content again', 1]]);
 });
+
+test('parts too small to pass a limit count once a later part could', () => {
+  const xml = (elements, blanks = 0) => Buffer.from(`${'<a/>'.repeat(elements)}${' '.repeat(blanks)}`);
+  const budget = new XmlBudget();
+  for (let i = 0; i < 3; i += 1) assert.equal(budget.refuses(xml(399_999)), '');
+  for (let i = 0; i < 3; i += 1) assert.equal(budget.refuses(xml(1_590_000)), '');
+  assert.match(budget.refuses(xml(30_004)), /past the \d+ bytes and 6000000 elements/); // one past the total
+  assert.equal(budget.refuses(xml(30_003)), '');
+  assert.match(new XmlBudget().refuses(xml(1_600_001)), /^holds 1600001 elements/);
+});

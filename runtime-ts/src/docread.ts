@@ -1085,8 +1085,6 @@ interface TextBudget {
   dropped: number;
   /** Elements walked for rows that hold more than cells. */
   walked?: number;
-  /** The length of the longest shared string. */
-  longest?: number;
 }
 
 /**
@@ -1325,8 +1323,9 @@ export function sheetTally(
   let total = 0;
   let dropped = 0;
   const nested = holdsNestedRows(root);
-  const longest = budget.longest ?? 0;
-  const wide = longest * XLSX_MAX_COLUMNS > XLSX_MAX_TEXT_BYTES;
+  // The longest shared string a cell of this sheet names, and whether a full row of it is too much.
+  let longest = 0;
+  let wide = false;
   for (const row of root.iter(SHEET_ROW)) {
     total += 1;
     if (nested && remaining > 0) {
@@ -1357,6 +1356,11 @@ export function sheetTally(
           if (typeof index === 'number' && index >= 0 && index < shared.length) text = shared[index] as string;
           else text = sharedText(cell, raw, index, shared);
           texts.set(raw, text);
+          const length = text.length;
+          if (length > longest) {
+            longest = length;
+            wide = longest * XLSX_MAX_COLUMNS > XLSX_MAX_TEXT_BYTES;
+          }
         }
       } else if (kind === undefined || kind === 'n') {
         const value = cell.first(SHEET_V);
@@ -1572,7 +1576,6 @@ export function extractXlsx(path: string, opened: ZipReader | null = null): Docu
     const budget: TextBudget = { remaining: XLSX_MAX_TEXT_BYTES, total: 0, dropped: 0 };
     const xml = new XmlBudget();
     const shared = sharedStrings(zf, path, xml);
-    for (const text of shared) if (text.length > (budget.longest ?? 0)) budget.longest = text.length;
     const dateStyles = dateFormats(zf, xml);
     const media = mediaIndex(zf);
     const anchors = new MediaAnchors(zf, media, xml);

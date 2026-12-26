@@ -41,8 +41,13 @@ const HIDDEN = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]
 const HIDDEN_IN_TEXT = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/g;
 /** Those of them that JSON writes as they are. */
 const HIDDEN_IN_JSON = /[\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
-/** The start of a line (each kind of line break counts), its blanks, then bantamkit's own mark. */
-const OWN_MARK = /(^|[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029])([ \t\xa0\u200b-\u200f\u2060\ufeff]*)(\[bantamkit)/gi;
+/**
+ * The start of a line (each kind of line break counts), its blanks, then bantamkit's own mark. Both
+ * cases of a letter are written out: Python's `re` cannot answer a pattern that ignores case and
+ * names characters past ASCII, and the matcher that can takes a step for each character.
+ */
+const OWN_MARK =
+  /(^|[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029])([ \t\xa0\u200b-\u200f\u2060\ufeff]*)(\[[bB][aA][nN][tT][aA][mM][kK][iI][tT])/g;
 
 /** `text` on one line: each run of hidden characters and line breaks is a space. */
 export function oneLine(text: string): string {
@@ -51,7 +56,7 @@ export function oneLine(text: string): string {
 
 /** A text of more than one line, as it is, but a line that starts with bantamkit's own mark is quoted with `> `. */
 export function quoted(text: string): string {
-  return text.replace(OWN_MARK, '$1$2> $3');
+  return text.includes('[') ? text.replace(OWN_MARK, '$1$2> $3') : text;
 }
 
 /** `quoted`, and each run of hidden characters but the tab and the line feed is a space. */

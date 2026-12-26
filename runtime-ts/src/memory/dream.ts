@@ -78,6 +78,7 @@ import {
 import {
   DUPLICATE_JACCARD,
   jaccard,
+  jaccardOf,
   MemoryStore,
   refusedByStore,
   pyCompareLt,
@@ -975,13 +976,13 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   }
 
   const similar: SimilarPair[] = [];
+  const tokensOf = (fact: Fact): Set<string> => tokens(`${pyText(fact.name)} ${pyText(fact.description)}`);
+  const profileTokens = profileFacts.map(tokensOf);
   for (const here of projectFacts) {
-    for (const there of profileFacts) {
+    const hereTokens = [...tokensOf(here)];
+    for (const [at, there] of profileFacts.entries()) {
       if (pyEqualValue(here.name, there.name)) continue;
-      const score = jaccard(
-        tokens(`${pyText(here.name)} ${pyText(here.description)}`),
-        tokens(`${pyText(there.name)} ${pyText(there.description)}`),
-      );
+      const score = jaccardOf(hereTokens, profileTokens[at]!);
       if (score >= DUPLICATE_JACCARD) {
         similar.push({ projectName: here.name, profileName: there.name, jaccard: score });
       }

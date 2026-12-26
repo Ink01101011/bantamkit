@@ -52,6 +52,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
+from crabpot_runtime import _js_m_clear
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
@@ -265,7 +266,12 @@ def pyyaml_only():
     those names, and the store's re-exports, at the PyYAML read and write above gives the old store
     exactly, so the `before` arm answers what runtime-py answered before the switch (0.40.x), and
     the suite can hold each move to its ruling: #315's two classes, and R5's (J103-B1).
+
+    The generated store keeps what it read of a file beside its text for as long as the process
+    runs; that is emptied on both sides, so no arm is answered with what the other parser read.
     """
+    kept = importlib.import_module("bantamkit._generated.store")._READ
+    _js_m_clear(kept)
     saved = store_module.load_frontmatter, store_module.fact_text
     saved_codec = factcodec.load_frontmatter, factcodec.fact_text
     store_module.load_frontmatter = factcodec.load_frontmatter = _pyyaml_load
@@ -275,6 +281,7 @@ def pyyaml_only():
     finally:
         store_module.load_frontmatter, store_module.fact_text = saved
         factcodec.load_frontmatter, factcodec.fact_text = saved_codec
+        _js_m_clear(kept)
 
 
 def py_arm(files, facts):

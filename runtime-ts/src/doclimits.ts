@@ -41,22 +41,36 @@ export const MIME_LIMITS: MimeLimits = {
 
 const NAMESPACE = /xmlns([^"'<>]*)("[^"<]{0,1025}|'[^'<]{0,1025})?/y;
 
+/** The elements of a part, by its start tags. */
+const countElements = (data: Buffer): number => countBytes(data, '<') - countBytes(data, '</');
+
 /** What one OOXML package has used so far. */
 export class XmlBudget {
   bytes: number = 0;
   elements: number = 0;
   steps: number = 0;
+  /** Parts whose elements are not in `elements` yet: together with those, too few bytes to hold too many. */
+  private uncounted: Buffer[] = [];
 
   /** `''`, and the part is counted; else what about it is past a limit. */
   refuses(data: Buffer): string {
-    const elements = countBytes(data, '<') - countBytes(data, '</');
+    const total = this.bytes + data.length;
+    // An element has a `<` of its own, so a part of so few bytes, after parts of so few, is within both limits.
+    if (data.length <= XML_MAX_ELEMENTS && total <= XML_MAX_TOTAL_ELEMENTS) {
+      this.uncounted.push(data);
+      this.bytes = total;
+      return namesTooMuch(data);
+    }
+    for (const part of this.uncounted) this.elements += countElements(part);
+    this.uncounted = [];
+    const elements = countElements(data);
     if (elements > XML_MAX_ELEMENTS) {
       return `holds ${elements} elements, past the ${XML_MAX_ELEMENTS} this reader parses in one part`;
     }
-    if (this.bytes + data.length > XML_MAX_TOTAL_BYTES || this.elements + elements > XML_MAX_TOTAL_ELEMENTS) {
+    if (total > XML_MAX_TOTAL_BYTES || this.elements + elements > XML_MAX_TOTAL_ELEMENTS) {
       return `brings the XML of this file past the ${XML_MAX_TOTAL_BYTES} bytes and ${XML_MAX_TOTAL_ELEMENTS} elements this reader parses`;
     }
-    this.bytes += data.length;
+    this.bytes = total;
     this.elements += elements;
     return namesTooMuch(data);
   }

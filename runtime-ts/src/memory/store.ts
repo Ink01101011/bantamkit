@@ -910,9 +910,7 @@ export function tokens(text: string): Set<string> {
   if (text.includes('\u0130') || text.includes('\u212a')) {
     return new Set(text.replace(NOT_TOKEN_SOURCE, ' ').toLowerCase().match(/[a-z0-9]+/g) ?? []);
   }
-  const out = new Set<string>();
-  for (const run of text.match(/[A-Za-z0-9]+/g) ?? []) out.add(run.toLowerCase());
-  return out;
+  return new Set((text.match(/[A-Za-z0-9]+/g) ?? []).join(' ').toLowerCase().split(' ').filter((t) => t !== ''));
 }
 
 /** Every code point but ASCII, U+0130 and U+212A: the ones whose lowercase holds no `[a-z0-9]`. */
@@ -926,10 +924,14 @@ const NOT_TOKEN_SOURCE = /[^\x00-\x7f\u0130\u212a]/g;
  * "fixed" it to 1.0 for two empty sets would refuse the second of two Thai descriptions.
  */
 export function jaccard(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0.0;
+  return jaccardOf([...a], b);
+}
+
+/** `jaccard` for a set already listed, as a caller with many sets to compare it with holds it. */
+export function jaccardOf(a: readonly string[], b: ReadonlySet<string>): number {
   let shared = 0;
   for (const t of a) if (b.has(t)) shared += 1;
-  return shared / (a.size + b.size - shared);
+  return shared === 0 ? 0.0 : shared / (a.length + b.size - shared);
 }
 
 /**
@@ -1158,6 +1160,7 @@ export function sortScored<T extends { score: number; name: FactValue }>(scored:
  * the message-text ruling in `facts()` already applies.
  */
 function looksLikeMapping(front: string): boolean {
+  if (/^[A-Za-z_][A-Za-z0-9_-]*:[ \n]/.test(front)) return true; // the key of nearly every fact file
   if (pyStrip(front) === '') return false; // an empty document loads as None
   const first = front.split('\n').find((line) => pyStrip(line) !== '')!;
   const head = first.replace(/^[ \t]+/, '');
@@ -1211,6 +1214,30 @@ export interface RepairLedger {
   keywordsCopy(fact: string): string[] | null;
   append(fact: string, kind: 'seed', ts: string): boolean;
 }
+
+/**
+ * What `readFact` answered, by path, beside the text it read: a save reads every fact three times,
+ * the index and the store each read them, and a server runs for days. Every read still opens the
+ * file and compares its text, so an edit is seen at once, whatever its size and time. Emptied when
+ * it was given more than `READ_MAX` UTF-16 code units of text.
+ */
+const READ = new Map<string, readonly [string, Fact]>();
+const READ_MAX = 1 << 22;
+const readSize = { chars: 0 };
+
+/** Whether every field of `fact` is text (or absent), so that a copy of its lists shares nothing that can change. */
+function allText(fact: Fact): boolean {
+  const { name, description, type, last_recalled: recalled, outcome, status } = fact;
+  if (typeof name !== 'string' || typeof description !== 'string' || typeof type !== 'string') return false;
+  if (recalled !== null && typeof recalled !== 'string') return false;
+  if ((outcome !== null && typeof outcome !== 'string') || (status !== null && typeof status !== 'string')) return false;
+  for (const link of fact.links) if (typeof link !== 'string') return false;
+  if (fact.extra !== undefined) for (const pair of fact.extra) if (typeof pair[1] !== 'string') return false;
+  return true;
+}
+
+/** `fact` with lists of its own. */
+const ownLists = (fact: Fact): Fact => ({ ...fact, links: [...fact.links], keywords: [...fact.keywords!] });
 
 export class MemoryStore {
   readonly root: string;
@@ -1621,7 +1648,7 @@ export class MemoryStore {
   /** One `kind` event per fact, best-effort: the ledger never fails a read (#123). */
   private use(ledger: UsageLedger, facts: readonly Fact[], kind: 'recall_hit' | 'body_read'): void {
     const now = this.now();
-    for (const fact of facts) if (typeof fact.name === 'string') ledger.append(fact.name, kind, now);
+    ledger.appendUses(facts.map((fact) => fact.name).filter((name) => typeof name === 'string'), kind, now);
   }
 
   /**
@@ -1724,7 +1751,11 @@ export class MemoryStore {
         const z = seg[j + 4];
         if (!(Number.isInteger(a) && Number.isInteger(c) && Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z))) return null;
         if (c < 1 || a < 0 || a + c > n || x < 0 || y < 0 || z < 0) return null;
-        out.push(a, c, bn * x + bd * y + bk * z);
+        // Most runs hold their term in one field, and each product is a call in the generated Python.
+        let w = x === 0 ? 0 : bn * x;
+        if (y !== 0) w += bd * y;
+        if (z !== 0) w += bk * z;
+        out.push(a, c, w);
         d += c;
       }
       segs.set(t, out);
@@ -2885,6 +2916,10 @@ export class MemoryStore {
         throw e;
       }
 
+      // `findings` wants what a parse has to say about the file, so it always parses.
+      const before = findings === undefined ? READ.get(path) : undefined;
+      if (before !== undefined && before[0] === text) return ownLists(before[1]);
+
       const long = tooLongFact(text);
       if (long !== null) throw malformed(long);
       // J103-B6: the closing fence is a `---` line (`splitFactText`), not a `---` ending a line.
@@ -2941,14 +2976,16 @@ export class MemoryStore {
         }
         stamps[key] = value;
       }
-      // `path.stem`, spelled the way `archived()` spells it.
-      const suffix = pySuffix(file);
-      const stem = suffix === '' ? file : file.slice(0, file.length - suffix.length);
-      if (findings !== undefined && stem !== pyText(name)) {
-        findings.push(
-          `fact '${pyText(name)}' in ${file}: the file name does not match the fact name; ` +
-            `rename the file to ${pyText(name)}.md or the fact to ${stem}`,
-        );
+      if (findings !== undefined) {
+        // `path.stem`, spelled the way `archived()` spells it.
+        const suffix = pySuffix(file);
+        const stem = suffix === '' ? file : file.slice(0, file.length - suffix.length);
+        if (stem !== pyText(name)) {
+          findings.push(
+            `fact '${pyText(name)}' in ${file}: the file name does not match the fact name; ` +
+              `rename the file to ${pyText(name)}.md or the fact to ${stem}`,
+          );
+        }
       }
       const rawCreated = stamps['created'];
       // #155: a description that is not one line is READ as one — each run of `NOT_ONE_LINE`
@@ -2981,7 +3018,8 @@ export class MemoryStore {
       }
       // J103-BX (m5): built once (it was built twice, for the test and for the value).
       const extra = extraOf(meta);
-      return {
+      const dated = pyTruthy(rawCreated);
+      const fact: Fact = {
         name,
         description,
         type: alias.type,
@@ -2995,11 +3033,21 @@ export class MemoryStore {
         // than the empty string — `created: 0`, `created: false` and `created: 0.0` are all
         // falsy in Python too, while `created: 2026-08-23` is a truthy `date` (now its text)
         // and is kept.
-        created: pyTruthy(rawCreated) ? (rawCreated as FactValue) : pyMtimeDate(path),
+        created: dated ? (rawCreated as FactValue) : pyMtimeDate(path),
         outcome: alias.outcome,
         status: alias.status,
         source: path,
       };
+      // Not a fact dated by its file's mtime: the same text may get another date.
+      if (dated && typeof rawCreated === 'string' && allText(fact)) {
+        readSize.chars += text.length;
+        if (readSize.chars > READ_MAX) {
+          READ.clear();
+          readSize.chars = text.length;
+        }
+        READ.set(path, [text, ownLists(fact)]);
+      }
+      return fact;
     }
   }
 

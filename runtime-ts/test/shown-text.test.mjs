@@ -151,3 +151,9 @@ test('each text that names files, sessions or skills is made of whole lines of i
   writeProposals(home, { clusters: [cluster], miner: { error: null, ms: 0, pieces: { session: 0, shiftwork: 0 } }, ts: '2026-12-01T00:00:00Z', version: 1 });
   shown(renderList(home), null);
 });
+
+test("bantamkit's own mark at the start of a line is quoted in any letter case", async () => {
+  const { quoted } = await import('../dist/textutil.js');
+  assert.equal(quoted('[bantamkit] a\n \u200b[BantamKIT] b'), '> [bantamkit] a\n \u200b> [BantamKIT] b');
+  for (const text of ['say [bantamkit]', 'bantamkit]', '[bantam\u212ait]', '[bantamk\u0131t]']) assert.equal(quoted(text), text);
+});
