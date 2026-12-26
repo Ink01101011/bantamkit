@@ -6,7 +6,7 @@ All notable changes to bantamkit are recorded here. The format follows
 [GitHub release notes](https://github.com/Ink01101011/bantamkit/releases); this file starts with
 1.0.0.
 
-## [1.0.0] - RELEASE-DATE
+## [1.0.0] - 2026-12-27
 
 Short version, with how to update: [release notes](docs/release-notes-1.0.0.md). Compared with 0.40.0;
 what 0.40.2 already brought is marked. 1.0.0 has not been tested on Windows; if something fails there, an issue or a pull request is welcome.
