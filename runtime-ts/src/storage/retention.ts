@@ -360,7 +360,8 @@ export const retentionFs = {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const tmp = path.join(path.dirname(target), `${path.basename(target)}.${process.pid}.tmp`);
     try {
-      const fd = fs.openSync(tmp, 'w');
+      // 'wx': a file or a link already at that name is refused, never written through
+      const fd = fs.openSync(tmp, 'wx');
       try {
         fs.writeSync(fd, zlib.gzipSync(data));
         fs.fsyncSync(fd);
@@ -450,6 +451,14 @@ export function jobDoc(job: string, relArchive: string, data: Uint8Array, bundle
   };
 }
 
+function isLink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<string, IndexDoc> {
   const sw = path.join(root, '.shiftwork');
   const added = new Map<string, IndexDoc>();
@@ -476,6 +485,11 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<
     const newest = stats.reduce((mx, s) => (s!.mtimeNs > mx ? s!.mtimeNs : mx), -1n);
     if (newest >= cutoff) continue;
     const archive = path.join(sw, 'archive', `${job}.json.gz`);
+    if (isLink(path.dirname(archive))) {
+      // no link is followed, as in `walk`
+      report.refused.push({ path: archive, reason: 'archive folder is a link' });
+      continue;
+    }
     const raw = new Map<string, Buffer>();
     try {
       for (const p of files) raw.set(rel(root, p), fs.readFileSync(p));

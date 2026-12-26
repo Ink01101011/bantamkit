@@ -170,6 +170,7 @@ Once a day, a detached and silent child does five things, in this order:
    days old, is bundled into `.shiftwork/archive/<job>.json.gz`. The bundle holds the checkpoint,
    its `.log.jsonl`, and every regular file under `briefs-<job>/` and `notes-<job>/`. A
    `briefs-<job>` or `notes-<job>` that is a link to another directory is not followed (J69-8).
+   With `.shiftwork/archive` a link, no job is archived: each is listed under `refused`.
 5. **Cold indexes.** Archived jobs are indexed for `shiftwork_status(search)`; every cold index is
    compacted, dropping names whose archive file is gone.
 

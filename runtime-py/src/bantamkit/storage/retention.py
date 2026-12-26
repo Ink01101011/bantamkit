@@ -54,6 +54,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from bantamkit._launch import child_env, interpreter
+
 from .coldindex import ColdIndex, ColdIndexError
 from .hotindex import INDEX_DIR_ENV, dumps
 from .lock import exclusive
@@ -415,7 +417,8 @@ def _write_archive(target: Path, data: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
-        with open(tmp, "wb") as fh:
+        # "x": a file or a link already at that name is refused, never written through
+        with open(tmp, "xb") as fh:
             fh.write(gzip.compress(data, mtime=0))
             fh.flush()
             os.fsync(fh.fileno())
@@ -505,6 +508,9 @@ def _archive_jobs(
         if max(s.st_mtime_ns for s in stats if s is not None) >= cutoff:
             continue
         archive = sw / "archive" / f"{job}.json.gz"
+        if archive.parent.is_symlink():  # no link is followed, as in `_walk`
+            report["refused"].append({"path": str(archive), "reason": "archive folder is a link"})
+            continue
         try:
             raw = {_rel(root, p): p.read_bytes() for p in files}
         except OSError:
@@ -714,7 +720,9 @@ def maybe_spawn(home: Path | str, cwd: str, *, server: bool = False) -> str:
         # judged the TTL on, never re-derive one: J69-6's first draft let the child read `~`,
         # and a test that passed a scratch home here ran the child on the operator's real one.
         subprocess.Popen(
-            [sys.executable, "-P", "-m", "bantamkit.storage.retention", cwd, str(home)], **kwargs
+            [*interpreter(), "-m", "bantamkit.storage.retention", cwd, str(home)],
+            env=child_env(),
+            **kwargs,
         )
         return "spawned"
     except Exception:  # noqa: BLE001 - a spawn this cannot make is never a failed session
