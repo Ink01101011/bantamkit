@@ -45,9 +45,11 @@ A whole Node process also counts what its module loader reads and Python's does 
 
 | name | live | archived | ledger | touch rows | usage rows | index budget |
 |---|---:|---:|---:|---:|---:|---:|
-| real | 180 | 12 | 55 | 4,300 | 525 | 24,000 |
+| real | 97 | 80 | 55 | 4,300 | 525 | 24,000 |
+| full | 180 | 12 | 55 | 4,300 | 525 | 24,000 |
 | k1 | 1,000 | 50 | 55 | 4,300 | 525 | 1,000,000 |
 | k10 | 10,000 | 200 | 55 | 4,300 | 525 | 10,000,000 |
 
-Fact file sizes follow those of a store in daily use (median about 1.3 kB, 95th percentile 2.3 kB). In `real` the
+`real` has the counts of the largest store in daily use; `full` has short lines and an index near its budget.
+Fact file sizes follow those of a store in daily use (median about 1.3 kB, 95th percentile 2.3 kB). In `full` the
 descriptions are kept short, about 68 bytes, so that 180 index lines fit 24,000 bytes; `k1` and `k10` use 150.

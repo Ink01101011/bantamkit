@@ -8,8 +8,9 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const PROFILES = {
-  // real: live lines are short so that 180 of them fit the 24,000 byte budget with room to save.
-  real: { live: 180, archived: 12, ledger: 55, touch: 4300, usage: 525, indexBudget: 24_000, desc: 68 },
+  // real: the largest store in daily use that was measured. full: short lines, 180 of them near the 24,000 byte budget.
+  real: { live: 97, archived: 80, ledger: 55, touch: 4300, usage: 525, indexBudget: 24_000, desc: 145 },
+  full: { live: 180, archived: 12, ledger: 55, touch: 4300, usage: 525, indexBudget: 24_000, desc: 68 },
   k1: { live: 1000, archived: 50, ledger: 55, touch: 4300, usage: 525, indexBudget: 1_000_000, desc: 150 },
   k10: { live: 10000, archived: 200, ledger: 55, touch: 4300, usage: 525, indexBudget: 10_000_000, desc: 150 },
 };
