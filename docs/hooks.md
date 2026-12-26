@@ -483,16 +483,12 @@ resolve hook that refuses any `@modelcontextprotocol/sdk` specifier: the serving
 (the control) and the three host-registered flags must exit 0 without touching it; with the static
 imports restored, the test goes red.
 
-**What is left.** ~17 ms above `node -e 0`. The `tools/hooks/bantamkit-hook.mjs` shim, which
-imports only the adapter, is ~33 ms, so ~5 ms is the rest of `cli.ts`'s imports and argument
-parsing (lazy-loading them measured at ≤ 3 ms of module time and was not done); the remaining
-~12 ms is the adapter's own module graph and the arm.
-
-**The Python hook is ten times the Node one**, ~410 ms against a 10 ms interpreter floor, and
-this job did not cut it: `bantamkit.mcpserver` imports the `mcp` SDK and `pydantic` at module
-level (`python -X importtime -c "import bantamkit.mcpserver"` puts `mcp` at ~70 % of the import),
-and the console script enters there. No Python figure was documented before, so no Python
-contract changed; the number is stated here so nobody quotes the Node one for it.
+**What a hook loads.** `--hook` with nothing beside it, the line a host is given, loads the adapter and its
+graph, and neither the argument parser nor the installer. On Node, `SessionStart` loads `skillreport.js` and
+`skillpropose.js` only where `~/.bantamkit` holds a record they read. On Python, `import bantamkit` loads a
+module when one of its names is asked for, and `mcp`, `pydantic`, `httpx`, `asyncio` and `jsonschema` are
+loaded by the server or the client that uses them, never by a hook. `runtime-ts/test/hookload.test.mjs` and
+`runtime-py/tests/test_start_imports.py` list the modules a run loaded and hold these lines.
 
 ## The session header counts what arrived — and did not, until J50-2E
 

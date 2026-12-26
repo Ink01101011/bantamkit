@@ -39,6 +39,7 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { foldsCase } from './platform.mjs';
 
 const REF = join(dirname(dirname(fileURLToPath(import.meta.url))), 'ref', 'skill_j94_ref.py');
 export const UNRULED = 'UNRULED DIVERGENCE (J94-1): not ruled in docs/porting.md and not fixed; ';
@@ -475,7 +476,8 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
  * class and errno), with `msgs` where the sentence is held too; `{unruled, py, nd}` for a divergent
  * one, why it differs and each side's whole compared steps; `{ruled, until, py, nd}` for one the
  * owner ruled Python as Node (J94-2), `nd` the ruled answer; `{nd}` once its generating unit has
- * flipped it. A spec with no entry fails, so a new spec is pinned before it can pass.
+ * flipped it. `exact` is the literal on a case-sensitive disk, where the variant spelling names
+ * nothing. A spec with no entry fails, so a new spec is pinned before it can pass.
  */
 const PINS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'skill_j94.pins.json'), 'utf8'));
 for (const s of SPECS) Object.assign(s, PINS[s.name] ?? { pin: '(unpinned)' });
@@ -781,9 +783,10 @@ const brief = (st) => ('raised' in st.r ? `RAISE ${st.r.raised}${st.r.errno ? ` 
  * plus, with `pin`, a literal of the step answers both sides must give; per `unruled` spec the
  * ruling case (required to differ) and a literal per side (`py`, `nd`).
  */
-export function j94Cases(specs, run, prefix) {
+export function j94Cases(specs, run, prefix, folds = true) {
   const out = [];
-  specs.forEach((s, i) => {
+  specs.forEach((spec, i) => {
+    const s = folds || spec.exact === undefined ? spec : { ...spec, [spec.pin ? 'pin' : 'nd']: spec.exact };
     const P = normal(run.py[i], run.dirs[i], run.pids.py);
     const N = normal(run.nd[i], run.dirs[i], run.pids.nd);
     const name = `J94-1 ${prefix}/${s.name}`;
@@ -823,7 +826,7 @@ export async function j94Suite(ctx, suite) {
   const specs = j94For(suite);
   if (process.platform === 'win32') return { cases: [], note: `J94-1: ${specs.length} G6 prep specs withheld on win32 (symlinks, POSIX modes)` };
   const run = await j94Run(ctx, specs, suite);
-  const cases = j94Cases(specs, run, suite);
+  const cases = j94Cases(specs, run, suite, foldsCase(ctx.scratch));
   const unruled = specs.filter((s) => s.unruled).length;
   const ruled = specs.filter((s) => s.ruled).length;
   return {

@@ -235,11 +235,11 @@ function bed(root) {
     root,
     snapshot() {
       rmSync(pristine, { recursive: true, force: true });
-      cpSync(root, pristine, { recursive: true });
+      cpSync(root, pristine, { recursive: true, preserveTimestamps: true });
     },
     restore() {
       rmSync(root, { recursive: true, force: true });
-      cpSync(pristine, root, { recursive: true });
+      cpSync(pristine, root, { recursive: true, preserveTimestamps: true });
     },
   };
 }
@@ -1135,13 +1135,15 @@ export async function run(ctx) {
     // differ from the reference and leave the ruling above green.
     // shlex quotes the backslash in every Windows path, including paths without spaces.
     const quoted = (marker, path) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(path) ? marker : "'" + marker + "'");
+    // Outside a virtual environment one of the two begins with the other (`python`, `python3.12`).
+    const [longer, shorter] = [String(ctx.python), pythonResolved(ctx)].sort((a, b) => b.length - a.length);
     const maskCommand = (s, h) =>
       eitherForm(s)
         .split(realNode())
         .join('<NODE>')
-        .split(String(ctx.python))
+        .split(longer)
         .join('<PYTHON>')
-        .split(pythonResolved(ctx))
+        .split(shorter)
         .join('<PYTHON>')
         .split(CLI)
         .join('<CLI>')

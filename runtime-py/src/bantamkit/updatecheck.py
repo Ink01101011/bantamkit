@@ -140,6 +140,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -286,15 +287,27 @@ def update_command() -> str:
 
 def _on_pythonpath() -> bool:
     """Whether this process may have found bantamkit, or a package it needs, through the
-    environment that `-E` leaves out. Read from the environment and the loaded modules: no process
-    is started, since a hook asks at every session start."""
+    environment that `-E` leaves out. Read from the environment and from where each package is or
+    would be loaded from: none is imported and no process is started, since a hook asks at every
+    session start."""
     if os.environ.get("PYTHONHOME"):
         return True
     named = os.environ.get("PYTHONPATH", "").split(os.pathsep)
     entries = {os.path.realpath(entry) for entry in named if entry}
     needs = ("bantamkit", "crabpot_runtime", "mcp", "httpx", "jsonschema", "yaml")
-    found = (getattr(sys.modules.get(name), "__file__", None) for name in needs)
+    found = (_file_of(name) for name in needs)
     return any(os.path.realpath(os.path.join(f, "..", "..")) in entries for f in found if f)
+
+
+def _file_of(name: str) -> str | None:
+    module = sys.modules.get(name)
+    if module is not None:
+        return getattr(module, "__file__", None)
+    try:
+        spec = find_spec(name)
+    except (ImportError, ValueError):
+        return None
+    return None if spec is None else spec.origin
 
 
 #: An entry the generated code reads as JS reads a JSON value; anything else is handed over as

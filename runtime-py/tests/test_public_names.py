@@ -28,6 +28,7 @@ NAMES = {
     ),
     "bantamkit._codecs312": "CODEC_ALIASES_312 CODEC_MODULES_312",
     "bantamkit._htmlparser312": "HTMLParser",
+    "bantamkit._httpx_transport": "HttpxTransport open_http",
     "bantamkit._launch": "HOSTED holds_the_folder named_by_m",
     "bantamkit._mcp_args": "bind",
     "bantamkit._mcp_command": "at_terminal build_memory err out run",
@@ -36,6 +37,7 @@ NAMES = {
         "INSTALL_SHAPES Install SERVER_NAME build_identity current_install pack_file_count"
     ),
     "bantamkit._mcp_runner": "MCP_TOOLS answer tool_host",
+    "bantamkit._mcp_server": "Server",
     "bantamkit._mcp_surface": ("get_prompt prompt_list read_resource resource_templates tool_list"),
     "bantamkit._stdstreams": "give_up open_standard_streams",
     "bantamkit.agent": (

@@ -168,7 +168,12 @@ def docread_answers() -> object:
 
 def test_the_docread_workload_is_answered_as_at_f32caa4a() -> None:
     record = json.loads(RECORD.read_text(encoding="utf-8"))["docread"]["(none)"]
-    assert docread_answers() == record
+    answers = docread_answers()
+    if D.textutil_path() is None:  # macOS alone converts an RTF document; elsewhere it is refused
+        refused = answers["x.rtf"].pop("extract")  # type: ignore[index]
+        assert refused["raise"] == "DocumentReadError" and "/usr/bin/textutil is not on this host" in refused["msg"]
+        del record["x.rtf"]["extract"]
+    assert answers == record
 
 
 def repomap_answers() -> dict[str, object]:

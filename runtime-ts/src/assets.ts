@@ -19,11 +19,10 @@
 import { dirname, resolve } from 'node:path';
 
 import { packagedAssetsDir, repoAssetsDir } from './assetsseams.js';
-import { PyBuiltinValueError } from './contractseams.js';
 import { BantamError } from './errors.js';
 import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyExists, pyJoin, pyReadText } from './memory/pyfs.js';
-import { parseJsonHostDepth, parseJsonPlainHostDepth } from './pyjson.js';
+import { parseJsonHostDepth, parseJsonPlainHostDepth, PyBuiltinValueError } from './pyjson.js';
 import { PyKeyError, PyTypeError } from './pysem.js';
 
 export class AssetNotFound extends BantamError {}

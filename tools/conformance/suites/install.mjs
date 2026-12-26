@@ -1062,15 +1062,30 @@ function olderVenvEntryCases(ctx, root) {
   const nodeOther = observe('other', 'node', '/usr/bin/python3');
   const seams = spawnSync(process.execPath, ['--input-type=module', '-e', `import(${JSON.stringify(pathToFileURL(join(ctx.runtimeTs, 'dist', 'hostinstallseams.js')).href)}).then((m) => process.stdout.write(JSON.stringify(m.olderCommands())))`], { encoding: 'utf8' });
   const pyOlderCommands = spawnSync(python, ['-B', '-c', 'import json; from bantamkit import hostinstall as h; print(json.dumps(h._older_commands()))'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', PYTHONPATH: join(ctx.repoRoot, 'runtime-py', 'src') } });
-  notes.push(`older venv entry: a real scratch venv at ${venv} whose python resolves to ${real}`);
+  // Where the base interpreter has bantamkit itself, the entry that names it works: it is nobody's
+  // stale entry, and is refused as any other.
+  const found = "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('bantamkit') else 3)";
+  const baseHasIt = spawnSync(real, ['-E', '-P', '-B', '-c', found], { env: { HOME: root } }).status === 0;
+  notes.push(`older venv entry: a real scratch venv at ${venv} whose python resolves to ${real}, which ${baseHasIt ? 'can' : 'cannot'} import bantamkit`);
   const refusal = (r) => r.stderr.split('\n').filter((l) => !l.startsWith('  proposed:')).join('\n');
   return {
     notes,
     cases: [
       {
-        name: 'install: an entry an older Python release wrote from this venv is replaced without --force (the reference, a real venv)',
+        name: baseHasIt
+          ? 'install: the entry naming a base interpreter that has bantamkit is refused without --force (the reference, a real venv)'
+          : 'install: an entry an older Python release wrote from this venv is replaced without --force (the reference, a real venv)',
         kind: 'json',
-        expected: {
+        expected: baseHasIt ? {
+          exit: 1,
+          stderr:
+            'error: cursor already has a bantamkit entry with different settings\n  file    : <H>/.cursor/mcp.json\n' +
+            '  current : {"args": ["-m", "bantamkit.mcpserver"], "command": "<BASE>"}\n' +
+            '  proposed: {"args": ["-E", "-P", "-m", "bantamkit.mcpserver"], "command": "<VENV>/bin/python"}\n' +
+            '  re-run with --force to replace it\n',
+          stdout: '',
+          file: seeded('<BASE>'),
+        } : {
           exit: 0,
           stderr: '',
           stdout:
@@ -1085,7 +1100,7 @@ function olderVenvEntryCases(ctx, root) {
       {
         name: 'install: the commands an older release of each runtime wrote for this launcher, against this file',
         kind: 'json',
-        expected: { python: [['<VENV>/bin/python', ['-m', 'bantamkit.mcpserver']], ['<VENV>/bin/python', ['-P', '-m', 'bantamkit.mcpserver']], ['<VENV>/bin/bantamkit-mcp', []], ['<BASE>', ['-m', 'bantamkit.mcpserver']]], node: [] },
+        expected: { python: [['<VENV>/bin/python', ['-m', 'bantamkit.mcpserver']], ['<VENV>/bin/python', ['-P', '-m', 'bantamkit.mcpserver']], ['<VENV>/bin/bantamkit-mcp', []], ...(baseHasIt ? [] : [['<BASE>', ['-m', 'bantamkit.mcpserver']]])], node: [] },
         actual: {
           python: JSON.parse(pyOlderCommands.stdout || 'null')?.map(([c, a]) => [c === real ? '<BASE>' : c.replace(venv, '<VENV>'), a]) ?? pyOlderCommands.stderr,
           node: JSON.parse(seams.stdout || 'null') ?? seams.stderr,

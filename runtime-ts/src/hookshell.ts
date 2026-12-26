@@ -1,9 +1,12 @@
 /**
  * `bantamkit-mcp --hook`'s async shell (#316 G7, J95-7): read stdin whole, decode it once (Q2, D3),
- * import the skills line's module on SessionStart only (#206 Task 11), then the synchronous
+ * import the modules of the two skill lines on SessionStart only (#205, #206 Task 11), then the synchronous
  * dispatch `hookadapter.ts` holds (generated into the Python). The Python twin is the hand-written
  * `run_hook` in `bantamkit/hookadapter.py`. NOT COMPILED: it awaits.
  */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { dispatchHook, hookInput, newRun } from './hookadapter.js';
 import { NODE_PLATFORM } from './hookio.js';
 
@@ -25,27 +28,49 @@ async function readStdin(): Promise<string> {
 /**
  * `bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out, and the caller
  * exits 0 whatever happens. The async shell over the sync core: stdin, decoded once, and the
- * skills line's module, imported on SessionStart only.
+ * modules of the two skill lines, imported on SessionStart only and where there is a record to read.
  *
  * NOTHING HERE THROWS PAST THE CALLER. `cli.ts` wraps this in the same `catch → log → 0` the
  * standalone script's last line was, because a hook that exits non-zero or writes a stack to
  * stderr is rendered by the host as an error on the user's screen.
  */
 export async function runHook(): Promise<void> {
-  const run = newRun({ platform: NODE_PLATFORM });
+  let auditLine: Line = noLine;
+  const run = newRun({ platform: NODE_PLATFORM, sessionLine: (home) => auditLine(home) });
   const raw = await readStdin();
   const input = hookInput(run, raw);
   if (input === null) return;
-  const proposeLine = input.hook_event_name === 'SessionStart' ? await proposeLineFn() : () => null;
+  let proposeLine: Line = noLine;
+  if (input.hook_event_name === 'SessionStart') {
+    [auditLine, proposeLine] = await Promise.all([
+      lineOf(run.home, LINE_FILES.audit, () => import('./skillreport.js')),
+      lineOf(run.home, LINE_FILES.propose, () => import('./skillpropose.js')),
+    ]);
+  }
   dispatchHook(run, input, proposeLine);
 }
 
-/** `skillpropose.sessionLine`, or a silent stand-in when the module cannot be loaded. */
-async function proposeLineFn(): Promise<(home: string) => string | null> {
+/** One line of the session header for a home, or none. */
+type Line = (home: string) => string | null;
+
+const noLine: Line = () => null;
+
+/**
+ * The records each line is made of, under `<home>/.bantamkit`: without one of them there is no line, so
+ * its module is not loaded. The names are those of `skillreport.ts`, `skillfile.ts` and
+ * `skillminecore.ts`, which are not imported here for the same reason (`test/hookload.test.mjs` compares).
+ */
+export const LINE_FILES = {
+  audit: ['skill-audit.json'],
+  propose: ['skills-state.json', 'skill-proposals.json'],
+} as const;
+
+/** A module's `sessionLine`, or no line when it has no record to read or cannot be loaded. */
+async function lineOf(home: string, files: readonly string[], load: () => Promise<{ sessionLine: Line }>): Promise<Line> {
   try {
-    return (await import('./skillpropose.js')).sessionLine;
+    if (!files.some((name) => existsSync(join(home, '.bantamkit', name)))) return noLine;
+    return (await load()).sessionLine;
   } catch {
-    return () => null;
+    return noLine;
   }
 }
-

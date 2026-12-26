@@ -15,14 +15,15 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from crabpot_runtime import _JsBigInt
 
-from bantamkit.client import Tool
-
 from ._generated import assets as _assets
 from ._generated._crabpot_adapters import PyJSONDecodeError, PyUnicodeDecodeError
+
+if TYPE_CHECKING:
+    from bantamkit.client import Tool
 
 __all__ = [
     "AssetNotFound",
@@ -94,6 +95,8 @@ def load_tool(name: str) -> Tool:
     passed the dict through would add them to every tool definition an eval-run model is
     shown, changing the agent surface every time the manifest grows.
     """
+    from bantamkit.client import Tool  # the pack is read without the wire types
+
     with _cpython_errors():
         data = _python(_assets.load_tool(name))
     return Tool(name=data["name"], description=data["description"], parameters=data["parameters"])

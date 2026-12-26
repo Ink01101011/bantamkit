@@ -184,6 +184,9 @@ because its outcome is a function of machine state, not of the diff. Run it with
 PYTHONPATH=runtime-py/src .venv/bin/python -m pytest runtime-py/tests -m realpair""",
 ]
 addopts = ["-m", "not realpair"]
+# A test that runs this many seconds has the stack of every thread printed, once, and goes on: a
+# run that a job's limit ends then says where it stood. The slowest test takes about 2 minutes.
+faulthandler_timeout = 400
 # L6, 2026-08-14 (L5's I6). Both permanent `xfail`s were NON-STRICT, so they could go
 # red neither by failing nor by passing — inert in both directions, while contributing
 # "2 xfailed" to a headline that reads as coverage. Strict makes the passing direction

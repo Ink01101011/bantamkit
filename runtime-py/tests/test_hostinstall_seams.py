@@ -711,6 +711,20 @@ def _user_site(base: str, home: Path) -> Path:
     return site
 
 
+def _has_its_own(base: str, home: Path) -> bool:
+    """Whether `base` has bantamkit installed, asked of its site-packages and not of the product."""
+    import subprocess
+
+    said = subprocess.run(
+        [base, "-E", "-P", "-B", "-c", "import bantamkit"],
+        cwd=home,
+        env={"HOME": str(home), "USERPROFILE": str(home)},
+        capture_output=True,
+        timeout=60,
+    )
+    return said.returncode == 0
+
+
 def test_the_base_probe_answers_from_the_interpreters_own_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -729,7 +743,8 @@ def test_the_base_probe_answers_from_the_interpreters_own_path(
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PYTHONPATH", str(Path(M.__file__).resolve().parent.parent))
     monkeypatch.chdir(cwd)
-    assert M._base_can_import(base) is False
+    # An interpreter bantamkit is installed into (a container's, say) finds it on its own path.
+    assert M._base_can_import(base) is _has_its_own(base, home)
     package = _user_site(base, home) / "bantamkit"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
@@ -765,9 +780,13 @@ def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Pat
     assert real != str(python)
     # J103-AX (J103-AR M1): the third run's base interpreter can import bantamkit (a user-site
     # package under that run's HOME), so the entry it names works and is refused as any other.
-    runs = ((real, 0, False), ("/usr/bin/python3", 1, False), (real, 1, True))
-    for command, want, user_site in runs:
-        home = tmp_path / f"home-{want}-{user_site}"
+    # One that has it installed is refused in the first run as well.
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    first = 1 if _has_its_own(real, bare) else 0
+    runs = ((real, first, False), ("/usr/bin/python3", 1, False), (real, 1, True))
+    for at, (command, want, user_site) in enumerate(runs):
+        home = tmp_path / f"home-{at}"
         (home / ".cursor").mkdir(parents=True)
         if user_site:
             package = _user_site(real, home) / "bantamkit"

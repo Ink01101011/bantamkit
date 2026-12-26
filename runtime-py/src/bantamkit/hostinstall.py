@@ -225,11 +225,12 @@ _NOTE = (
     "so the command has no -E and still reads PYTHONPATH"
 )
 
-#: Exit 0: the interpreter that runs this starts the bantamkit whose `__init__.py` is `argv[1]`, and
-#: finds the modules named after it.
+#: Exit 0: the interpreter that runs this starts the bantamkit whose `__init__.py` is `argv[1]`,
+#: with the packages it needs (it loads each only when it is used), and finds the modules named
+#: after it.
 _ALONE_PROBE = """
 import importlib.util, os, sys
-import bantamkit, bantamkit.mcpserver
+import bantamkit, bantamkit.mcpserver, httpx, jsonschema
 same = os.path.realpath(bantamkit.__file__) == os.path.realpath(sys.argv[1])
 found = all(importlib.util.find_spec(name) is not None for name in sys.argv[2:])
 sys.exit(0 if same and found else 3)

@@ -60,6 +60,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { adapterReads } from '../lib/adaptermembers.mjs';
+import { V8_SORTS_AS_THE_RUNTIME } from '../lib/platform.mjs';
 import { compiledSources, generatedFiles, modulesOf, regen } from '../lib/crabpotcompile.mjs';
 
 export const name = 'crabpot';
@@ -253,9 +254,15 @@ export async function run(ctx) {
       };
       const expected = [logged, ...SORTS.slice(1)].map((cmp) => [...values].sort(cmp).map(String).join(','));
       expected.push(calls.join(' '));
-      cases.push({ name: `runtime/sort agrees with node: ${items.length} items #${i}`, kind: 'json', expected, actual: got[i] });
+      // Another V8 makes other calls, and has another order where NaN makes the comparator
+      // inconsistent; what holds on every V8 is the order of a consistent one.
+      const held = V8_SORTS_AS_THE_RUNTIME ? expected.length : items.includes('NaN') ? 0 : 2;
+      if (held === 0) return;
+      cases.push({ name: `runtime/sort agrees with node: ${items.length} items #${i}`, kind: 'json', expected: expected.slice(0, held), actual: got[i].slice(0, held) });
     });
-    notes.push(`runtime sort: ${arrays.length} arrays x ${SORTS.length} comparators against node, with the calls`);
+    // Python's own answers, orders and calls, whatever V8 stands beside it.
+    cases.push({ name: 'runtime/sort LITERAL answers: the orders and the calls', kind: 'string', expected: '2b4714bed0285555e7e550482666162b71f84f26a9e0ca3d07a2ff5b341d2fc2', actual: createHash('sha256').update(JSON.stringify(got)).digest('hex') });
+    notes.push(`runtime sort: ${arrays.length} arrays x ${SORTS.length} comparators against node, ${V8_SORTS_AS_THE_RUNTIME ? 'with the calls' : 'the consistent orders without NaN only: this V8 sorts with other calls'}`);
   }
 
   // J90-P5: every member the compiled modules read off an adapter's object is one it provides.

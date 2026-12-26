@@ -30,6 +30,7 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
@@ -176,7 +177,7 @@ def run_direct(call: dict) -> dict:
 
 
 def run_client(case: dict) -> dict:
-    client.time.sleep = lambda _s: None  # the stub counts attempts; the waits are llm-client's own
+    time.sleep = lambda _s: None  # the stub counts attempts; the waits are llm-client's own
     try:
         c = client.OpenAICompatible(case["base"], case.get("model", "m"), **case.get("kw", {}))
     except Exception as e:  # noqa: BLE001

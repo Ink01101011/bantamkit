@@ -39,6 +39,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { g3Cases } from '../lib/g3pure.mjs';
+import { V8_SORTS_AS_THE_RUNTIME } from '../lib/platform.mjs';
 
 export const name = 'recall-retrieval';
 export const summary = 'tokenize v2, BM25F, gate and ranker: Python against Node (#199)';
@@ -432,9 +433,13 @@ export async function run(ctx) {
     runs: rawRuns.map((x) => ({ scores: x.scores.map(toBits), weights: x.weights.map(toBits), ratio: toBits(x.ratio), floor: x.floor === null ? null : toBits(x.floor) })),
   });
   const nodeRaw = rawRuns.map((x) => r.rankColumns(x.scores, x.weights, x.ratio, x.floor));
-  cases.push({ name: `J89-3 rankColumns on raw columns (NaN, infinities, -0, ties): node against python, ${rawRuns.length} runs`, kind: 'json', expected: pyRaw.cols, actual: nodeRaw });
+  // An order made with NaN is the V8's own: python has Node 26's, Node 20 and 22 have another. There
+  // the runs with no NaN are compared, and the literal below holds each side to its order.
+  const ordered = rawRuns.map((x) => V8_SORTS_AS_THE_RUNTIME || [...x.scores, ...x.weights].every(Number.isFinite));
+  const kept = (cols) => cols.filter((_, i) => ordered[i]);
+  cases.push({ name: `J89-3 rankColumns on raw columns (NaN, infinities, -0, ties): node against python, ${kept(rawRuns).length} runs`, kind: 'json', expected: kept(pyRaw.cols), actual: kept(nodeRaw) });
   // Per side, the two answers generation moved (a symmetric regression would leave the line above green).
-  cases.push(...literalCases(pyRaw.cols[1], nodeRaw[1], 'LITERAL: J89-3 rankColumns with NaN weights is V8\'s sort order', [0, 3, 4, 1, 2]));
+  cases.push({ name: 'LITERAL: J89-3 rankColumns with NaN weights is V8\'s sort order', kind: 'json', expected: { python: [0, 3, 4, 1, 2], node: V8_SORTS_AS_THE_RUNTIME ? [0, 3, 4, 1, 2] : [0, 1, 2, 3, 4] }, actual: { python: pyRaw.cols[1], node: nodeRaw[1] } });
   cases.push(...literalCases(pyRaw.cols[2], nodeRaw[2], 'LITERAL: J89-3 rankColumns admits nothing past an infinite score at ratio 0', []));
 
   // #316 G3 (J89-1): memory/retrieval's constants and pure functions, compared directly.

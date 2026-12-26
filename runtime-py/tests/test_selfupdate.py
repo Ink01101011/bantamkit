@@ -759,11 +759,14 @@ def test_only_the_update_flag_reaches_this_module_from_the_server():
 
     source = Path(mcpserver.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
+    # `selfupdate` is a name of the module that is imported where it is used.
+    named = {*vars(mcpserver), *mcpserver._LATE}
+    ours = {"selfupdate", "bantamkit.selfupdate"}
     reaching = sorted(
         node.name
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        if "selfupdate" in _names_reached_by(source, {node.name}, set(vars(mcpserver)))
+        if ours & _names_reached_by(source, {node.name}, named)
     )
 
     assert reaching == ["_run_update"], f"functions reaching selfupdate: {reaching}"

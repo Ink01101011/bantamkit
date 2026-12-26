@@ -417,13 +417,16 @@ whose loop nothing blocks) is the watchdog, in two steps:
   the bound plus about twelve seconds of a hung suite, with or without `CI` (measured: 14.7 s for
   a 3 s bound, J100-X).
 
+**Parts.** `--all --shard K/N` runs part K of N: every suite is in exactly one part, and the parts
+are balanced by the seconds the long suites take on a runner (`SLOW` in `run.mjs`).
+`--list --shard K/N` prints a part. CI runs three parts per Node version, each in a job of its own, beside one job for
+`npm test`.
+
 Under `CI` the whole run also has a **25-minute deadline** (`BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS`
 sets it anywhere, 0 turns it off; `CI` empty, `0` or `false` counts as unset), and the armed
-deadline is said once on stderr. The job's `timeout-minutes: 30` also pays for checkout, installs
-and `npm test`, so the margin is 5 minutes for those; a local `--all` takes 800 to 850 s (803 s at
-J100-1's final SHA), so the deadline is about 1.8 times a laptop's run. Chosen, not measured on a
-runner. Past it the launcher prints `FAIL: the run passed its deadline of <n>s inside suite <name>`
-and the run exits 1. Either way the launcher removes the runner's `bk-conformance-*` scratch dir
+deadline is said once on stderr. The job's `timeout-minutes: 30` also pays for checkout and
+installs, so the margin is 5 minutes for those. Past the deadline the launcher prints
+`FAIL: the run passed its deadline of <n>s inside suite <name>` and the run exits 1. Either way the launcher removes the runner's `bk-conformance-*` scratch dir
 (with its scratch HOME) and its own state directory, whose files carry this run's identity, so a
 file another run left behind is never read as this run's. A setting that is not a whole number of
 milliseconds (`3s`) is refused with exit 2 rather than turning the watchdog off.

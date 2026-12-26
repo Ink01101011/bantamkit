@@ -274,7 +274,7 @@
    "files": {
     "<CONFIG>": "dir 755",
     "<CONFIG>/Claude": "dir 755",
-    "<CONFIG>/Claude/claude_desktop_config.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Claude/claude_desktop_config.json": "link -> <H>/real/cfg.json",
     "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 90 b5f8cf0661d252dc"
@@ -289,7 +289,7 @@
    "files": {
     "<CONFIG>": "dir 755",
     "<CONFIG>/Claude": "dir 755",
-    "<CONFIG>/Claude/claude_desktop_config.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Claude/claude_desktop_config.json": "link -> <H>/real/cfg.json",
     "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 90 b5f8cf0661d252dc"
@@ -729,7 +729,7 @@
     "<CONFIG>": "dir 755",
     "<CONFIG>/Code": "dir 755",
     "<CONFIG>/Code/User": "dir 755",
-    "<CONFIG>/Code/User/mcp.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Code/User/mcp.json": "link -> <H>/real/cfg.json",
     "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 109 6c458e1c3f391ff9"
@@ -745,7 +745,7 @@
     "<CONFIG>": "dir 755",
     "<CONFIG>/Code": "dir 755",
     "<CONFIG>/Code/User": "dir 755",
-    "<CONFIG>/Code/User/mcp.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Code/User/mcp.json": "link -> <H>/real/cfg.json",
     "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 109 6c458e1c3f391ff9"
@@ -963,7 +963,7 @@
    "stderr": "",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "link 755 -> <H>/nowhere/cfg.json",
+    ".cursor/mcp.json": "link -> <H>/nowhere/cfg.json",
     "nowhere": "dir 755",
     "nowhere/cfg.json": "file 644 51 1b366689d0f22169"
    },
@@ -976,7 +976,7 @@
    "stderr": "",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "link 755 -> <H>/nowhere/cfg.json",
+    ".cursor/mcp.json": "link -> <H>/nowhere/cfg.json",
     "nowhere": "dir 755",
     "nowhere/cfg.json": "file 644 51 1b366689d0f22169"
    },
@@ -1726,7 +1726,7 @@
    "stdout": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/.cursor/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    ".cursor": "link 755 -> <H>/realdir",
+    ".cursor": "link -> <H>/realdir",
     "realdir": "dir 755",
     "realdir/mcp.json": "file 644 51 1b366689d0f22169",
     "realdir/mcp.json.backup-<DATE>": "file 644 19 372a7f8c1e988f58"
@@ -1739,7 +1739,7 @@
    "stdout": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/.cursor/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    ".cursor": "link 755 -> <H>/realdir",
+    ".cursor": "link -> <H>/realdir",
     "realdir": "dir 755",
     "realdir/mcp.json": "file 644 51 1b366689d0f22169",
     "realdir/mcp.json.backup-<DATE>": "file 644 19 372a7f8c1e988f58"
@@ -1755,7 +1755,7 @@
    "stderr": "",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "link 755 -> <H>/real/cfg.json",
+    ".cursor/mcp.json": "link -> <H>/real/cfg.json",
     ".cursor/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 90 b5f8cf0661d252dc"
@@ -1769,7 +1769,7 @@
    "stderr": "",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "link 755 -> <H>/real/cfg.json",
+    ".cursor/mcp.json": "link -> <H>/real/cfg.json",
     ".cursor/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 90 b5f8cf0661d252dc"
@@ -2133,7 +2133,7 @@
    "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/nowhere/cfg.json",
+    ".claude/settings.json": "link -> <H>/nowhere/cfg.json",
     "nowhere": "dir 755",
     "nowhere/cfg.json": "file 644 1677 38aeca96972b384c"
    },
@@ -2146,7 +2146,7 @@
    "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/nowhere/cfg.json",
+    ".claude/settings.json": "link -> <H>/nowhere/cfg.json",
     "nowhere": "dir 755",
     "nowhere/cfg.json": "file 644 1677 38aeca96972b384c"
    },
@@ -2535,7 +2535,7 @@
    "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\n  backup : <H>/.claude/settings.json.backup-<DATE>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/real/cfg.json",
+    ".claude/settings.json": "link -> <H>/real/cfg.json",
     ".claude/settings.json.backup-<DATE>": "file 644 14 2caa02c09946ea19",
     "real": "dir 755",
     "real/cfg.json": "file 644 1677 38aeca96972b384c"
@@ -2549,7 +2549,7 @@
    "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\n  backup : <H>/.claude/settings.json.backup-<DATE>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/real/cfg.json",
+    ".claude/settings.json": "link -> <H>/real/cfg.json",
     ".claude/settings.json.backup-<DATE>": "file 644 14 2caa02c09946ea19",
     "real": "dir 755",
     "real/cfg.json": "file 644 1677 38aeca96972b384c"
@@ -2705,7 +2705,7 @@
    "stderr": "",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/nowhere/cfg.json"
+    ".claude/settings.json": "link -> <H>/nowhere/cfg.json"
    },
    "stub": ""
   },
@@ -2716,7 +2716,7 @@
    "stderr": "",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/nowhere/cfg.json"
+    ".claude/settings.json": "link -> <H>/nowhere/cfg.json"
    },
    "stub": ""
   }
@@ -3059,7 +3059,7 @@
    "stderr": "",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/real/cfg.json",
+    ".claude/settings.json": "link -> <H>/real/cfg.json",
     "real": "dir 755",
     "real/cfg.json": "file 644 14 2caa02c09946ea19"
    },
@@ -3072,7 +3072,7 @@
    "stderr": "",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "link 755 -> <H>/real/cfg.json",
+    ".claude/settings.json": "link -> <H>/real/cfg.json",
     "real": "dir 755",
     "real/cfg.json": "file 644 14 2caa02c09946ea19"
    },

@@ -2325,6 +2325,28 @@
      "real/.git/HEAD": "eA=="
     }
    }
+  ],
+  "exact": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "real": "<dir>",
+     "real/.git": "<dir>",
+     "real/.git/HEAD": "eA=="
+    }
+   },
+   {
+    "r": {
+     "value": ""
+    },
+    "files": {
+     "real": "<dir>",
+     "real/.git": "<dir>",
+     "real/.git/HEAD": "eA=="
+    }
+   }
   ]
  },
  "paths/write-proposals-home-through-a-link-and-dot-dot": {
@@ -2358,6 +2380,10 @@
    [
     "a-b"
    ]
+  ],
+  "exact": [
+   null,
+   []
   ]
  },
  "case/gather-cwd-a-case-variant-of-the-home": {
@@ -2397,6 +2423,10 @@
     ],
     "skills": 1
    }
+  ],
+  "exact": [
+   null,
+   "RAISE SkillAuditError"
   ]
  },
  "case/own-roots-cwd-a-case-variant-of-the-home": {
@@ -2412,6 +2442,15 @@
      "<dir>/home/.bantamkit/skills"
     ]
    ]
+  ],
+  "exact": [
+   null,
+   [
+    [
+     "bantamkit-user",
+     "<dir>/home/.bantamkit/skills"
+    ]
+   ]
   ]
  },
  "case/store-of-a-case-variant-root": {
@@ -2422,6 +2461,14 @@
     "names": [
      "a-b"
     ],
+    "skipped": []
+   }
+  ],
+  "exact": [
+   null,
+   {
+    "count": 0,
+    "names": [],
     "skipped": []
    }
   ]
@@ -2440,12 +2487,20 @@
   "pin": [
    null,
    "d691a7e494cb31abbf89a9296f16173df1fd7a4dcaec53321432f1436745b5e2"
+  ],
+  "exact": [
+   null,
+   "RAISE OSError ENOENT"
   ]
  },
  "case/write-dir-over-a-case-variant": {
   "pin": [
    null,
    "RAISE SkillFileError"
+  ],
+  "exact": [
+   null,
+   null
   ]
  },
  "parse/j94-2a-cr-in-double-quotes": {

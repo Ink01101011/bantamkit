@@ -1958,6 +1958,13 @@ kind = "error-class"
 why = "Python is the reference (J103-D6, C10): CPython's builtin `ValueError`, which `extract_json` raises (`no JSON object found in output`) and `schema_error` catches; the Python half IS `ValueError`, so `except ValueError` holds what the compiled `extractJson` raises and the compiled `catch` holds every `ValueError` CPython's decoder raises. Node's class is a `PyValueError` named `ValueError` (was `PyValueError`). `--suite validate` (J99-1 C10)."
 
 [[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "PyBuiltinValueError"
+py_name = "PyBuiltinValueError"
+kind = "error-class"
+why = "The class of the row above, from the module that declares it: `assets.ts` reads it there, because `contractseams.ts` loads the JSON Schema engine, which a hook does not use. `runtime-py/tests/test_assets.py`."
+
+[[adapter]]
 module = "runtime-ts/src/contractseams.ts"
 name = "pyJsonLoads"
 py_name = "cr_json_loads"
@@ -2359,7 +2366,7 @@ module = "runtime-ts/src/clienthttp.ts"
 name = "openHttp"
 py_name = "cl_open_http"
 kind = "function"
-why = "J105-PT30: the platform's HTTP client: `node:http` / `node:https` on Node, `bantamkit.client._HttpxTransport` (httpx, its pool kept between calls) on Python. `send` answers the status and the body, or the kind of the transport failure and the library's error; what is retried and every sentence are in client.ts. J105-PT110: both sides send a request again only where not one byte of an answer came, and close a connection whose next bytes could be nobody's answer (`clientseams.ts`; `_Trace` and `_settled` in client.py). `send` is also given the limits of client.ts (`HttpLimits`: bytes of an answer, of its headers, one deadline) and answers `too-large`, `headers` or `deadline` where one is reached, the connection closed. `--suite llm-client` (`lib/clientpeers.mjs`), tests/test_client.py."
+why = "J105-PT30: the platform's HTTP client: `node:http` / `node:https` on Node, `bantamkit._httpx_transport.HttpxTransport` (httpx, its pool kept between calls) on Python. `send` answers the status and the body, or the kind of the transport failure and the library's error; what is retried and every sentence are in client.ts. J105-PT110: both sides send a request again only where not one byte of an answer came, and close a connection whose next bytes could be nobody's answer (`clientseams.ts`; `_Trace` and `_settled` in _httpx_transport.py). `send` is also given the limits of client.ts (`HttpLimits`: bytes of an answer, of its headers, one deadline) and answers `too-large`, `headers` or `deadline` where one is reached, the connection closed. `--suite llm-client` (`lib/clientpeers.mjs`), tests/test_client.py."
 
 [[adapter]]
 module = "runtime-ts/src/clienthttp.ts"

@@ -118,7 +118,7 @@ def test_context_manager_closes_even_when_the_body_raises():
 def test_no_backoff_sleep_after_the_final_failed_attempt(monkeypatch):
     """Each retry waits, but the attempt that gives up must not sleep before raising."""
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     requests: list[httpx.Request] = []
 
     def handler(request):
@@ -135,7 +135,7 @@ def test_no_backoff_sleep_after_the_final_failed_attempt(monkeypatch):
 
 def test_backoff_sleeps_between_a_failure_and_a_later_success(monkeypatch):
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     responses = [httpx.Response(503, text="down"), httpx.Response(200, json=OK_BODY)]
 
     client = make_client(httpx.MockTransport(lambda request: responses.pop(0)), max_retries=3)
@@ -213,7 +213,7 @@ def test_response_format_is_sent_verbatim_when_given():
 def test_four_hundred_retries_once_without_response_format_and_memoizes(monkeypatch):
     """The single 400-retry is the capability detection: no probe, no allowlist."""
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     bodies = []
 
     def handler(request):
@@ -281,7 +281,7 @@ def test_response_format_does_not_disturb_the_rest_of_the_payload():
 
 def test_single_attempt_client_never_sleeps(monkeypatch):
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
 
     client = make_client(
         httpx.MockTransport(lambda request: httpx.Response(500, text="boom")), max_retries=1
@@ -459,7 +459,7 @@ def test_an_api_key_a_header_cannot_carry_is_refused_unquoted_and_unsent(key, mo
     from bantamkit.client import API_KEY_REFUSAL, BantamError
 
     sleeps: list[float] = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     requests: list[httpx.Request] = []
 
     def handler(request):
@@ -538,7 +538,7 @@ def test_a_server_error_after_retries_is_one_line_and_has_no_cause():
 @pytest.mark.parametrize("base", ["", "localhost:11434/v1", "ftp://127.0.0.1", " http://127.0.0.1"])
 def test_a_base_url_that_is_not_http_is_refused_before_any_attempt(base, monkeypatch):
     waits = []
-    monkeypatch.setattr("bantamkit.client.time.sleep", waits.append)
+    monkeypatch.setattr("time.sleep", waits.append)
     sent = []
     transport = httpx.MockTransport(lambda r: sent.append(r))
     with pytest.raises(BantamError) as caught:

@@ -4,7 +4,7 @@
  * made here; those are in `client.ts`, once.
  *
  * - `openHttp`: requests over `node:http` / `node:https`, within the limits `client.ts` gives, through the proxies `clientroutes.ts` finds in
- *   the environment -> httpx (`bantamkit.client._HttpxTransport`);
+ *   the environment -> httpx (`bantamkit._httpx_transport`);
  * - `wireLoads`: `json.loads(bytes)`, which finds UTF-8, UTF-16 and UTF-32 itself -> `json.loads`;
  * - `wireRepr`, `wireInt`: `repr()` and `isinstance(v, int)` of what that read, for which this runtime
  *   needs the tagged value (a JS number does not say whether its text was `5` or `5.0`);

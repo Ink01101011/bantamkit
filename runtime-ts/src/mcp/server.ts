@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
+  type CallToolRequest,
   CallToolRequestSchema,
   GetPromptRequestSchema,
   ListPromptsRequestSchema,
@@ -39,6 +40,7 @@ import {
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
+  type RequestId,
 } from '@modelcontextprotocol/sdk/types.js';
 
 import { loadSkill } from '../assets.js';
@@ -78,7 +80,7 @@ import {
 import { answerTool, MCP_TOOLS, type ToolHost } from './toolrun.js';
 import { repoMapText } from './tools/reporttools.js';
 import type { RawStdioTransport } from './transport.js';
-import { RENAMED_TOOLS, WORKFLOW_PORT } from './workflowtools.js';
+import { RENAMED_TOOLS, type WorkflowPort } from './tools/jobtools.js';
 import { shownText } from '../textutil.js';
 
 /** The served set, for the call path: a name outside it is unknown, whatever `ARG_MODELS` says. */
@@ -174,6 +176,30 @@ function recordRaise<T>(log: EventLog, tool: string, body: () => T): T {
   }
 }
 
+/**
+ * The functions behind the six workflow tools, with the engine under them: about 10 ms of modules that
+ * the list of tools does not need, so the first call of one of the six loads them.
+ */
+let workflowPort: WorkflowPort | null = null;
+let workflowFault: unknown = null;
+let workflowLoading: Promise<void> | null = null;
+
+async function loadWorkflow(): Promise<void> {
+  try {
+    workflowPort = (await import('./workflowtools.js')).WORKFLOW_PORT;
+  } catch (e) {
+    workflowFault = e;
+  }
+  workflowLoading = null;
+}
+
+/** Runs `answer` now, or once the workflow modules are there. A call that comes in meanwhile waits too, so
+ *  calls are always answered in the order they came. */
+function inTurn<T>(name: string, answer: () => T): T | Promise<T> {
+  if (workflowPort === null && name.startsWith('workflow_')) workflowLoading ??= loadWorkflow();
+  return workflowLoading === null ? answer() : workflowLoading.then(answer);
+}
+
 /** What the compiled runner (`toolrun.ts`) gets from this runtime. */
 function toolHost(
   memory: Memory,
@@ -184,7 +210,10 @@ function toolHost(
 ): ToolHost {
   return {
     memory,
-    workflow: WORKFLOW_PORT,
+    get workflow() {
+      if (workflowPort === null) throw workflowFault;
+      return workflowPort;
+    },
     logging: log.enabled,
     state,
     guarded: (tool, call) => recordRaise(log, tool, call),
@@ -340,9 +369,9 @@ export function buildServer(
   server.setRequestHandler(ListResourceTemplatesRequestSchema, () => resourceTemplates());
   server.setRequestHandler(ReadResourceRequestSchema, (request) => unwrap(readResource(request.params.uri)));
 
-  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+  const callTool = (request: CallToolRequest, requestId: RequestId) => {
     const name = request.params.name;
-    const raw = wire.rawLineFor(extra.requestId);
+    const raw = wire.rawLineFor(requestId);
     // The whole reason the transport keeps the line: `JSON.parse` has already destroyed the
     // int/float distinction by the time `request.params` exists, and `5.0` in an accounting
     // record has to reach the `.log.jsonl` as `5.0`.
@@ -381,7 +410,7 @@ export function buildServer(
     }
 
     wire.setExactResult(
-      extra.requestId,
+      requestId,
       `{"content":[{"text":${JSON.stringify(text)},"type":"text"}],"isError":${isError}` +
         `${structured === null ? '' : `,"structuredContent":${structured}`}}`,
     );
@@ -390,7 +419,10 @@ export function buildServer(
       isError,
       ...(structuredValue === null ? {} : { structuredContent: toJs(structuredValue) as Record<string, unknown> }),
     };
-  });
+  };
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
+    inTurn(request.params.name, () => callTool(request, extra.requestId)),
+  );
 
   guardRequests(server, wire, promptArguments(promptList(statusWords)));
   return server;

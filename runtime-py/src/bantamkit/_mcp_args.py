@@ -14,6 +14,7 @@ from pydantic_core import ValidationError
 
 from ._generated import pyargs
 from ._generated._crabpot_adapters import _tagged
+from ._generated.jobtools import RENAMED_TOOLS
 
 __all__ = ["bind"]
 
@@ -28,9 +29,6 @@ def bind(name: str, arguments: dict[str, Any]) -> Any:
     """
     model = pyargs.ARG_MODELS.get(name)
     if model is None:
-        # Here, not at the top: it loads every workflow tool, and only an old name needs it.
-        from .workflowtools import RENAMED_TOOLS
-
         if name in RENAMED_TOOLS:
             return _tagged({})["v"]
         raise KeyError(name)

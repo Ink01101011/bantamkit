@@ -165,25 +165,25 @@ def _probe_options(cwd: str) -> dict:
 
 
 def _class_of(adapters, name: str):
-    """An adapter class by its name, or `client._HttpxTransport`, which lives beside its library."""
-    if not name.startswith("client."):
+    """An adapter class by its name, or `_httpx_transport.HttpxTransport`, beside its library."""
+    if not name.startswith("_httpx_transport."):
         return getattr(adapters, name)
-    from bantamkit import client
+    from bantamkit import _httpx_transport
 
-    return getattr(client, name.removeprefix("client."))
+    return getattr(_httpx_transport, name.removeprefix("_httpx_transport."))
 
 
 def _http_answers() -> list:
-    """`_HttpxTransport.send` over a mock transport: an answer, and a refused connection."""
+    """`HttpxTransport.send` over a mock transport: an answer, and a refused connection."""
     import httpx
-    from bantamkit import client
+    from bantamkit._httpx_transport import HttpxTransport
 
     def answer(request):
         if request.url.path == "/down":
             raise httpx.ConnectError("down", request=request)
         return httpx.Response(200, json={})
 
-    http = client._HttpxTransport(httpx.Client(transport=httpx.MockTransport(answer)))
+    http = HttpxTransport(httpx.Client(transport=httpx.MockTransport(answer)))
     limits = {"answerBytes": 1 << 20, "headerBytes": 1 << 16, "deadlineMs": 60_000}
     try:
         return [
@@ -300,7 +300,7 @@ def _adapters(request) -> dict:
         "wf_look_into": [adapters.wf_look_into(str(scratch))],
         "wf_git_place": [adapters.wf_git_place(str(scratch))],
         # #316: the model client's request, answered and refused, and its two readers of JSON.
-        "client._HttpxTransport.send": _http_answers(),
+        "_httpx_transport.HttpxTransport.send": _http_answers(),
         "gt_check_answer": [
             adapters.gt_check_answer(text, {"type": "object"})
             for text in ('{"a": 1}', "[1]", "no json")

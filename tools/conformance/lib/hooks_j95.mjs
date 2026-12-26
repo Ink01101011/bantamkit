@@ -31,14 +31,16 @@
  *
  * `--j95-record=<file>` (a runner option) writes the observations as a pins file instead of
  * comparing; `--j95-only=1` runs these specs and nothing else of `hooks`.
- * POSIX only (symlinks, a case-insensitive-disk probe); the case-variant specs are withheld
- * where the bed's disk is case-sensitive, since there the variant spelling does not exist.
+ * POSIX only (symlinks, a probe of the disk); a spec that reaches a folder by a variant spelling
+ * (another case, or NFC for NFD) is withheld where the bed's disk keeps the two apart, since there
+ * the variant spelling names nothing.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { foldsCase, foldsNormalForms } from './platform.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI_REF = join(HERE, '..', 'ref', 'cli_ref.py');
@@ -112,7 +114,7 @@ const SPECS = [
   // ---------------------------------------------------------------------- the divergences
   {
     name: 'post-edit/file-path-in-another-case',
-    caseInsensitive: true,
+    folds: foldsCase,
     agree: true,
     // Q1 (owner ruling 2026-12-04, landed in J95-4): both runtimes answer the on-disk spelling (Python's realpath is the `realpath_sync_native` adapter), so the touch is recorded as `Src/Main.ts` on both. Was UNRULED (J95-1): Python kept the spelling given and recorded nothing.
     bed: repo,
@@ -120,7 +122,7 @@ const SPECS = [
   },
   {
     name: 'post-edit/cwd-in-another-case',
-    caseInsensitive: true,
+    folds: foldsCase,
     agree: true,
     // Q1 (owner ruling 2026-12-04, landed in J95-4): `find_repo` answers the on-disk top `<bed>/Proj` and its canonical id on both, and records the touch there (the job94 OQ2 seam closed). Was UNRULED (J95-1): Python kept the cwd spelling `<bed>/proj`.
     bed: repo,
@@ -135,7 +137,7 @@ const SPECS = [
   },
   {
     name: 'post-edit/nfd-name-on-disk-given-nfc',
-    caseInsensitive: true,
+    folds: foldsCase,
     agree: true,
     // Q1 (owner ruling 2026-12-04, landed in J95-4): `relPath` answers NFC on both, so the row is `café/x.txt` (U+00E9), the spelling `git ls-files` lists on macOS. Was UNRULED (J95-1): Node recorded the on-disk NFD bytes.
     bed: (r) => repo(r, { 'cafe\u0301/x.txt': 'x\n' }),
@@ -371,7 +373,7 @@ const SPECS = [
   ].flatMap(([n, homeAs]) => [['', 'given'], ['cwd-on-disk/', 'disk']].flatMap(([sub, cwdAs]) => ['SessionStart', 'Stop'].map((event) => ({
     name: `realdir/${n}/${sub}${event}`,
     agree: true,
-    caseInsensitive: n === 'home-in-another-case',
+    folds: n === 'home-in-another-case' ? foldsCase : foldsNormalForms,
     homeAs,
     cwd: (r, h) => h,
     home: (h) => {
@@ -494,13 +496,6 @@ function observe(ctx, side, spec, bedRoot, given, home = given) {
   return JSON.parse(text.replaceAll(bedRoot, '<BED>').replaceAll(slug, '<BED-SLUG>'));
 }
 
-function caseInsensitiveDisk(dir) {
-  mkdirSync(join(dir, 'CaseProbe'), { recursive: true });
-  const yes = existsSync(join(dir, 'caseprobe'));
-  rmSync(join(dir, 'CaseProbe'), { recursive: true, force: true });
-  return yes;
-}
-
 /** The cases and notes for the `hooks` suite. */
 export async function j95Suite(ctx) {
   const cases = [];
@@ -514,10 +509,9 @@ export async function j95Suite(ctx) {
   const recorded = {};
   const top = join(ctx.scratch, 'hooks-j95');
   mkdirSync(top, { recursive: true });
-  const ci = caseInsensitiveDisk(top);
   let withheld = 0;
   for (const spec of SPECS) {
-    if (spec.caseInsensitive && !ci) {
+    if (spec.folds && !spec.folds(top)) {
       withheld += 1;
       continue;
     }
@@ -563,7 +557,7 @@ export async function j95Suite(ctx) {
   if (recordTo) writeFileSync(recordTo, `${JSON.stringify(recorded, null, 1)}\n`);
   notes.push(
     `J95-1: ${SPECS.filter((s) => s.agree).length} agreeing and ${SPECS.filter((s) => !s.agree).length} UNRULED DIVERGENCE hook-process specs` +
-      ` (${cases.length} cases${withheld ? `, ${withheld} case-variant specs withheld: case-sensitive disk` : ''})`,
+      ` (${cases.length} cases${withheld ? `, ${withheld} specs withheld: this disk keeps the two spellings apart` : ''})`,
   );
   return { cases, notes };
 }

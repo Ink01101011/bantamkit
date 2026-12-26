@@ -2147,7 +2147,8 @@ export async function run(ctx) {
   // How the reference spells its own interpreter in `  command: `: `Path(sys.executable).resolve()`,
   // and `cli_ref.py` launches the child with the harness's python. Resolved here so a literal
   // can name `<PYTHON>` without pinning this laptop's interpreter path into the file.
-  const pythonResolved = [ctx.python, realpathSync(ctx.python)];
+  // The longer first: outside a virtual environment one begins with the other (`python3.12`).
+  const pythonResolved = [ctx.python, realpathSync(ctx.python)].sort((a, b) => b.length - a.length);
 
   const specs = matrix(ctx.scratch);
 

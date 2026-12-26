@@ -97,7 +97,8 @@ function gitBeds(root) {
   const dangling = d('dangling');
   symlinkSync(join(root, 'nowhere', 'git'), join(dangling, 'git'));
   const winexe = d('winexe');
-  writeFileSync(join(winexe, 'git.exe'), 'x');
+  // As PATHEXT spells it: on Windows the two cases are one name, on this disk they may be two.
+  writeFileSync(join(winexe, 'git.EXE'), 'x');
   const wincmd = d('wincmd');
   writeFileSync(join(wincmd, 'git.CMD'), 'x');
   const fails = d('fails');

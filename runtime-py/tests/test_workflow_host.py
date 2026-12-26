@@ -1078,20 +1078,21 @@ def test_a_tree_is_deleted_and_no_link_is_followed(twice):
 
 
 @pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs a folder this user cannot change")
-def test_what_cannot_be_deleted_stays(twice, top):
-    made = []
-
-    def make(base):
-        put(f"{base}/shut/t/f")
-        os.chmod(f"{base}/shut", 0o500)  # `t` is emptied, and cannot itself go
-        made.append(f"{base}/shut")
-
-    try:
-        answer, after = twice(make, "removeTree", "shut/t")
-        assert answer is False and "shut/t" in after
-    finally:
-        for p in made:
-            os.chmod(p, 0o700)
+def test_what_cannot_be_deleted_stays(node, top):
+    """Both halves say so and the folder is there. Whether it was emptied first is not held: Node
+    20 and 22 ask Linux to remove the folder before they look inside it, and stop at that answer."""
+    asks = {
+        "n": lambda p: node.ask("removeTree", p)["value"],
+        "p": lambda p: py("removeTree", p),
+    }
+    for half, ask in asks.items():
+        put(f"{top}/{half}/shut/t/f")
+        os.chmod(f"{top}/{half}/shut", 0o500)  # `t` cannot go
+        try:
+            assert ask(f"{top}/{half}/shut/t") is False
+            assert os.path.isdir(f"{top}/{half}/shut/t")
+        finally:
+            os.chmod(f"{top}/{half}/shut", 0o700)
 
 
 def test_a_tree_too_deep_for_python_stays(top, monkeypatch):

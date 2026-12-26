@@ -79,7 +79,6 @@ import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { maybeSpawn } from './storage/retention.js';
 import { replaceFile } from './storage/tempfile.js';
-import { sessionLine } from './skillreport.js';
 import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
 import { TouchGraph } from './touch/graph.js';
@@ -214,7 +213,8 @@ type LogRecord = Record<string, unknown>;
 
 /** What the arms call that a test, or the Python shell, may replace (#316 PT22). */
 export interface HookHost {
-  /** #205's skill-audit line at SessionStart. */
+  /** #205's skill-audit line at SessionStart (`skillreport.sessionLine`), handed in by each entry, which
+   *  loads that module for this event alone; without it there is no line. */
   sessionLine?: (home: string) => string | null;
   /** The random part of an exclusive temp name. */
   randomBytes?: (size: number) => Buffer;
@@ -256,7 +256,7 @@ export function newRun(host: HookHost = {}): HookRun {
     profile: path.join(home, '.bantamkit', 'memory'),
     dreamState: path.join(state, 'dream-state.json'),
     storeScope: null,
-    sessionLine: host.sessionLine ?? sessionLine,
+    sessionLine: host.sessionLine ?? ((): string | null => null),
     randomBytes: host.randomBytes ?? randomBytes,
     viaEnabled: host.viaEnabled ?? viaEnabled,
     platform: host.platform,

@@ -61,6 +61,8 @@ const GENERATED_REF = join(here, 'ref', 'generated_tables_ref.py');
 
 const ASCII = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i)).join('');
 const HEADER = /^\/\/ Registry: CPython .*\n/m;
+/** The expat the generating interpreter links, named in a comment: it moves with a patch release. */
+const EXPAT = /\(expat_\d+\.\d+\.\d+\)/;
 
 // --------------------------------------------------------------------------- the CJK half
 
@@ -270,10 +272,10 @@ export async function run(ctx) {
         "which the product pins; run the reference on 3.12 to arm it",
     );
   } else cases.push({
-    name: 'src/charsets.ts is what scripts/charsets-table.py writes for the live registry (header line excluded)',
+    name: 'src/charsets.ts is what scripts/charsets-table.py writes for the live registry (header line and expat version excluded)',
     kind: 'bytes',
-    expected: python.generated.replace(HEADER, ''),
-    actual: source.replace(HEADER, ''),
+    expected: python.generated.replace(HEADER, '').replace(EXPAT, '(expat)'),
+    actual: source.replace(HEADER, '').replace(EXPAT, '(expat)'),
   });
   cases.push({
     name: 'src/charsets.ts carries the generator\'s header',

@@ -455,7 +455,7 @@ def test_the_store_flag_outranks_the_env_pin_and_start_does_not(tmp_path, monkey
 def test_missing_extra_yields_install_hint(tmp_path, monkeypatch):
     import bantamkit.mcpserver as m
 
-    monkeypatch.setattr(m, "MCPServer", None)
+    monkeypatch.setitem(sys.modules, "mcp.server", None)  # what `import` finds without the extra
     with pytest.raises(SystemExit, match=r"bantamkit\[mcp\]"):
         m.build_server(Memory(store=tmp_path / "store"))
 

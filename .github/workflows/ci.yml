@@ -37,9 +37,9 @@ jobs:
     # ended the run: GitHub's default is 360 minutes, which is six hours of runner time
     # spent to learn nothing, per cell, per push.
     #
-    # 30 is an order of magnitude above the slowest honest reading (single-digit minutes), so this cannot fail a run
-    # that is merely slow. It is a deadline, not a budget: if it ever fires, read it as
-    # "something is stuck" and go looking for the child, not as "raise the number".
+    # A part takes 10 to 15 minutes, so 30 cannot fail a run that is merely slow. It is a deadline,
+    # not a budget: if it ever fires, read it as "something is stuck" and not as "raise the number".
+    # pytest prints the stack of a test that runs past `faulthandler_timeout` (runtime-py/pyproject.toml).
     timeout-minutes: 30
     # W1: the emitting half of the encoding gate. `EncodingWarning` is raised only when
     # the interpreter is started with this on, and it CANNOT be set from pytest's
@@ -54,6 +54,8 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.11", "3.12"]
+        # Every second test file: a whole run takes 20 minutes or more on a runner, too near the limit.
+        part: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,6 +67,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      # As a user installs it: the base interpreter has no bantamkit. The `node` job installs into
+      # the runner's own interpreter, so what the installer does in either is run.
+      - name: Make a virtual environment
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       # The exact files on PyPI, by hash: the runtime the committed modules were compiled with.
       - name: Install crabpot-runtime
         run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
@@ -87,35 +95,30 @@ jobs:
       - name: Build the port, for the both-launchers parity test
         run: npm ci && npm run build
         working-directory: runtime-ts
-      # The TypeScript sources of the packages `tools/crabpot/regen.py` compiles beside this
-      # repository's (#375): their npm packages hold none. tools/crabpot/provision.sh takes them at
-      # the commits pin.json names; ex-workflow is also built there, so its clone needs its
-      # dependencies. regen.py (test_crabpot_fresh.py, the `crabpot` suites) reads CRABPOT_SOURCES.
-      - name: Provide the pinned package sources
-        shell: bash
-        run: |
-          pin() { python -c 'import json,sys; sys.stdout.write(json.load(open("tools/crabpot/pin.json"))["packages"]["ex-workflow"][sys.argv[1]])' "$1"; }
-          git -c core.autocrlf=false clone --quiet --no-checkout "$(pin url)" "$RUNNER_TEMP/ex-workflow"
-          git -C "$RUNNER_TEMP/ex-workflow" -c core.autocrlf=false checkout --quiet "$(pin rev)"
-          (cd "$RUNNER_TEMP/ex-workflow" && corepack enable && pnpm install --frozen-lockfile --ignore-scripts)
-          CRABPOT_PYTHON=python tools/crabpot/provision.sh --cache "$RUNNER_TEMP/offline" \
-            --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch
-          echo "CRABPOT_SOURCES=$RUNNER_TEMP/offline/sources" >> "$GITHUB_ENV"
+      # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
+      - name: Provide what the generated modules are written from
+        uses: ./.github/actions/crabpot-inputs
       - name: Lint package
         run: ruff check .
         working-directory: runtime-py
       - name: Lint examples
         run: ruff check --config runtime-py/pyproject.toml examples
       - name: Test
-        run: python -m pytest runtime-py -q
+        shell: bash
+        run: |
+          mapfile -t files < <(ls runtime-py/tests/test_*.py | awk -v k="${PART%/*}" -v n="${PART#*/}" 'NR % n == k % n')
+          echo "${#files[@]} test files"
+          python -m pytest "${files[@]}" -q
+        env:
+          PART: ${{ matrix.part }}
 
   node:
     # N9: the npm package had never been executed by anything except one laptop.
     #
     # WHY THIS IS A SECOND JOB AND NOT FOUR MORE CELLS ON `test`. The Python job's axis is
     # the Python version; this one's is the NODE version. Folding them together would
-    # multiply to eight cells to measure four things, and would tie a Node regression to a
-    # Python matrix that has nothing to say about it. Two jobs, four cells each.
+    # multiply the cells and would tie a Node regression to a Python matrix that has nothing to
+    # say about it.
     #
     # WHY THE LOW CELL IS THE FLOOR, AND WHY THE FLOOR MOVED FROM 18 TO 20.
     # `runtime-ts/package.json` declares `engines.node`. That is a promise made to a teammate
@@ -202,8 +205,8 @@ jobs:
     # versions `engines` claims -- 18/20/22 print TAP, 25 prints spec -- so
     # `scripts/run-tests.mjs` pins `--test-reporter=tap` whenever `CI` is set. That makes
     # `# pass <n>` the line to look for, on every cell, for as long as the matrix lives.
-    # Read it, and read the Conformance step's `PASS: <n> cases` line: BOTH numbers must be
-    # nonzero on every cell. A step that never ran prints no summary at all.
+    # Read it on the `unit` cells, and the Conformance step's `PASS: <n> cases` line on the others:
+    # the number must be nonzero on every cell. A step that never ran prints no summary at all.
     #
     # Windows path behaviour lives in flavour-explicit functions (`ntSplitRoot`,
     # `parseWindowsPath`, `ntJoin`, `winFormat`) driven against CPython's `ntpath` and
@@ -226,6 +229,9 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         node-version: ["20", "22"]
+        # `unit` is `npm test` and the packed tarball; `K/3` is a third of the conformance suites, which
+        # together are too long for one job. `run.mjs --list --shard K/3` prints a part.
+        part: ["unit", "1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@v4
         # Depth 1 on purpose, unlike the job above. That job needs history because the
@@ -243,20 +249,9 @@ jobs:
       # The exact files on PyPI, by hash: the runtime the committed modules were compiled with.
       - name: Install crabpot-runtime
         run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
-      # The TypeScript sources of the packages `tools/crabpot/regen.py` compiles beside this
-      # repository's (#375): their npm packages hold none. tools/crabpot/provision.sh takes them at
-      # the commits pin.json names; ex-workflow is also built there, so its clone needs its
-      # dependencies. regen.py (test_crabpot_fresh.py, the `crabpot` suites) reads CRABPOT_SOURCES.
-      - name: Provide the pinned package sources
-        shell: bash
-        run: |
-          pin() { python -c 'import json,sys; sys.stdout.write(json.load(open("tools/crabpot/pin.json"))["packages"]["ex-workflow"][sys.argv[1]])' "$1"; }
-          git -c core.autocrlf=false clone --quiet --no-checkout "$(pin url)" "$RUNNER_TEMP/ex-workflow"
-          git -C "$RUNNER_TEMP/ex-workflow" -c core.autocrlf=false checkout --quiet "$(pin rev)"
-          (cd "$RUNNER_TEMP/ex-workflow" && corepack enable && pnpm install --frozen-lockfile --ignore-scripts)
-          CRABPOT_PYTHON=python tools/crabpot/provision.sh --cache "$RUNNER_TEMP/offline" \
-            --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch
-          echo "CRABPOT_SOURCES=$RUNNER_TEMP/offline/sources" >> "$GITHUB_ENV"
+      # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
+      - name: Provide what the generated modules are written from
+        uses: ./.github/actions/crabpot-inputs
       - name: Install the reference side
         run: pip install -e "runtime-py[dev,mcp]"
       - name: Name the reference interpreter
@@ -270,27 +265,27 @@ jobs:
       - name: Install
         run: npm ci
         working-directory: runtime-ts
+      - name: Build
+        if: ${{ matrix.part != 'unit' }}
+        run: npm run build
+        working-directory: runtime-ts
       - name: Test
+        if: ${{ matrix.part == 'unit' }}
         # `pretest` builds; a type error fails here.
         run: npm test
         working-directory: runtime-ts
       - name: Conformance
-        # `!cancelled()` so this runs even when `npm test` went red. The two gates measure
-        # different things -- one is the port against its own written-down expectations,
-        # the other is the port against CPython -- and a run that reports only the first
-        # because the first failed costs a whole CI cycle to learn the second. A red here
-        # still fails the job; `if` changes what gets MEASURED, never what gets required.
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.part != 'unit' }}
         # No real fact store exists on a runner, so the corpus-backed suites fall back to
         # their adversarial sets and SAY SO in their notes ("real corpus: NOT FOUND"). Read
         # those notes: this cell measures fewer cases than a laptop does, on purpose, and
         # the alternative -- shipping the operator's own facts into CI -- is not one.
-        run: node tools/conformance/run.mjs --all
+        run: node tools/conformance/run.mjs --all --shard ${{ matrix.part }}
       - name: The packed tarball
         # A real `npm pack` rebuilds what the steps above run, so it comes last. One cell is
         # enough: the bytes do not depend on the platform. The sdist and the wheel get the same
         # check from `test_packaging.py`, in the job above.
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && matrix.node-version == '22' }}
+        if: ${{ !cancelled() && matrix.part == 'unit' && matrix.node-version == '22' }}
         shell: bash
         run: |
           mkdir "$RUNNER_TEMP/packed"

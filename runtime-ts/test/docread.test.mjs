@@ -20,6 +20,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import * as nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { after, test } from 'node:test';
@@ -1511,17 +1512,18 @@ test('pdf: the refusal says which reason, or the reader\'s own words, and names 
 test('pdf: the reader loads with the first PDF, with and without require() of an ES module', () => {
   const path = writePdf('lazy.pdf', pdfBytes([shows('Hello')]));
   const script =
-    `import { registerHooks } from 'node:module';\n` +
+    `import * as module from 'node:module';\n` +
     `const seen = [];\n` +
-    `registerHooks?.({ resolve: (s, c, next) => (seen.push(s), next(s, c)) });\n` +
+    `module.registerHooks?.({ resolve: (s, c, next) => (seen.push(s), next(s, c)) });\n` +
     `const d = await import(${JSON.stringify(new URL('docread.js', dist).href)});\n` +
-    `const before = seen.some((s) => s.includes('pdfread'));\n` +
+    `const before = module.registerHooks ? seen.some((s) => s.includes('pdfread')) : 'not seen';\n` +
     `console.log(before, d.extract(${JSON.stringify(path)}).parts[0].rows[0]);`;
   const modern = process.features.require_module;
   for (const flag of modern ? [[], ['--no-experimental-require-module']] : [[]]) {
     const out = execFileSync(process.execPath, [...flag, '--input-type=module', '-e', script], { encoding: 'utf8' });
     // Without require() of an ES module the arm loads at import, as the decoders do.
-    const early = !modern || flag.length > 0;
+    // A Node without `registerHooks` (20) cannot be asked when: there the text alone is held.
+    const early = 'registerHooks' in nodeModule ? !modern || flag.length > 0 : 'not seen';
     assert.equal(out.trim(), `${early} Hello`, flag.join(' '));
   }
 });

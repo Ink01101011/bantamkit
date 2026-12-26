@@ -6,12 +6,18 @@
  *   client is made (`urllib.request.getproxies_environment`, `httpx._utils.get_environment_proxies`);
  * - an http base is asked of the proxy with an absolute request line, an https base through CONNECT;
  * - a connection is kept for the next chat, as httpx keeps it: 5 seconds idle, then dropped.
+ *
+ * `node:http`, `node:https` and `node:tls` cost about 10 ms to load, and a hook or a server that starts
+ * reaches this module without asking a model: `wire()` loads them for the first route.
  */
-import { Agent as HttpAgent, request as httpRequest, type RequestOptions } from 'node:http';
-import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
+import type * as Http from 'node:http';
+import type { Agent as HttpAgent, RequestOptions } from 'node:http';
+import type * as Https from 'node:https';
+import { createRequire } from 'node:module';
 import { isIP, isIPv4, isIPv6 } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
+import type * as Tls from 'node:tls';
+import type { ConnectionOptions } from 'node:tls';
 import { domainToASCII, domainToUnicode } from 'node:url';
 
 import { usableAddress } from './clientaddress.js';
@@ -30,7 +36,7 @@ export class ProxyFaultError extends Error {
 
 /** The way to one URL: what to ask, with which agent, and what is added for a proxy that forwards. */
 export interface Route {
-  readonly request: typeof httpRequest;
+  readonly request: typeof Http.request;
   readonly agent: HttpAgent;
   /** The proxy that is sent the absolute request line, or null where the target itself is asked. */
   readonly forward: { readonly host: string; readonly port: number; readonly headers: Record<string, string> } | null;
@@ -167,22 +173,6 @@ function expireIdle(socket: Duplex): void {
   held.setTimeout(held.timeout ? Math.min(held.timeout, IDLE_MS) : IDLE_MS);
 }
 
-class KeptHttpAgent extends HttpAgent {
-  override keepSocketAlive(socket: Duplex): boolean {
-    const kept = super.keepSocketAlive(socket) as unknown as boolean;
-    if (kept) expireIdle(socket);
-    return kept;
-  }
-}
-
-class KeptHttpsAgent extends HttpsAgent {
-  override keepSocketAlive(socket: Duplex): boolean {
-    const kept = super.keepSocketAlive(socket) as unknown as boolean;
-    if (kept) expireIdle(socket);
-    return kept;
-  }
-}
-
 type Connected = (error: Error | null, stream: Duplex) => void;
 
 /** `host:port` with an IPv6 host in brackets. */
@@ -193,55 +183,6 @@ function hostPort(host: string, port: number): string {
 /** `until`: when the answer must be complete (`performance.now()`), the way through a proxy included. */
 export interface TunnelOptions extends RequestOptions {
   readonly until: number;
-}
-
-/** TLS inside the tunnel a proxy opens for `CONNECT host:port`. */
-class TunnelAgent extends KeptHttpsAgent {
-  private readonly proxy: Address;
-  private readonly timeoutMs: number;
-
-  constructor(proxy: Address, timeoutMs: number) {
-    super({ keepAlive: true });
-    this.proxy = proxy;
-    this.timeoutMs = timeoutMs;
-  }
-
-  override createConnection(options: RequestOptions, connected?: Connected): undefined {
-    const done = connected!;
-    // An agent reads the stream only where there is no error.
-    const fail = (error: Error): void => done(error, null as unknown as Duplex);
-    const target = hostPort(String(options.host), Number(options.port));
-    const secure = this.proxy.scheme === 'https';
-    const ask = (secure ? httpsRequest : httpRequest)({
-      host: this.proxy.host,
-      port: proxyPort(this.proxy),
-      ...(secure ? { servername: serverName(this.proxy.host) } : {}),
-      method: 'CONNECT',
-      path: target,
-      agent: false,
-      headers: { Host: target, Accept: '*/*', ...proxyHeaders(this.proxy) },
-    });
-    ask.removeHeader('Connection');
-    ask.setTimeout(this.timeoutMs, () => ask.destroy(timedOut()));
-    // The request itself has been answered by then; this ends what it asked of the proxy.
-    const late = setTimeout(() => ask.destroy(), Math.max(0, Math.min((options as TunnelOptions).until - performance.now(), LONGEST_MS)));
-    ask.on('close', () => clearTimeout(late));
-    ask.on('error', fail);
-    ask.on('connect', (res, socket, head) => {
-      const status = res.statusCode ?? 0;
-      if (status < 200 || status > 299) {
-        socket.destroy();
-        fail(new Error(`the proxy answered CONNECT with ${status} ${res.statusMessage ?? ''}`));
-        return;
-      }
-      clearTimeout(late);
-      socket.setTimeout(0);
-      if (head.length > 0) socket.unshift(head);
-      done(null, tlsConnect({ ...(options as ConnectionOptions), socket }));
-    });
-    ask.end();
-    return undefined;
-  }
 }
 
 /** The longest a Node timer waits. */
@@ -265,6 +206,101 @@ function proxyHeaders(proxy: Address): Record<string, string> {
   return { 'Proxy-Authorization': `Basic ${Buffer.from(`${proxy.user}:${proxy.password}`, 'utf8').toString('base64')}` };
 }
 
+/** Node's HTTP modules and the agents made of them. */
+interface Wire {
+  readonly http: typeof Http;
+  readonly https: typeof Https;
+  readonly plainAgent: () => HttpAgent;
+  readonly secureAgent: (servername?: string) => HttpAgent;
+  readonly tunnelAgent: (proxy: Address, timeoutMs: number) => HttpAgent;
+}
+
+const load = createRequire(import.meta.url);
+let loaded: Wire | null = null;
+
+function wire(): Wire {
+  return (loaded ??= openWire());
+}
+
+function openWire(): Wire {
+  const http = load('node:http') as typeof Http;
+  const https = load('node:https') as typeof Https;
+  const tls = load('node:tls') as typeof Tls;
+
+  class KeptHttp extends http.Agent {
+    override keepSocketAlive(socket: Duplex): boolean {
+      const kept = super.keepSocketAlive(socket) as unknown as boolean;
+      if (kept) expireIdle(socket);
+      return kept;
+    }
+  }
+
+  class KeptHttps extends https.Agent {
+    override keepSocketAlive(socket: Duplex): boolean {
+      const kept = super.keepSocketAlive(socket) as unknown as boolean;
+      if (kept) expireIdle(socket);
+      return kept;
+    }
+  }
+
+  /** TLS inside the tunnel a proxy opens for `CONNECT host:port`. */
+  class TunnelAgent extends KeptHttps {
+    private readonly proxy: Address;
+    private readonly timeoutMs: number;
+
+    constructor(proxy: Address, timeoutMs: number) {
+      super({ keepAlive: true });
+      this.proxy = proxy;
+      this.timeoutMs = timeoutMs;
+    }
+
+    override createConnection(options: RequestOptions, connected?: Connected): undefined {
+      const done = connected!;
+      // An agent reads the stream only where there is no error.
+      const fail = (error: Error): void => done(error, null as unknown as Duplex);
+      const target = hostPort(String(options.host), Number(options.port));
+      const secure = this.proxy.scheme === 'https';
+      const ask = (secure ? https.request : http.request)({
+        host: this.proxy.host,
+        port: proxyPort(this.proxy),
+        ...(secure ? { servername: serverName(this.proxy.host) } : {}),
+        method: 'CONNECT',
+        path: target,
+        agent: false,
+        headers: { Host: target, Accept: '*/*', ...proxyHeaders(this.proxy) },
+      });
+      ask.removeHeader('Connection');
+      ask.setTimeout(this.timeoutMs, () => ask.destroy(timedOut()));
+      // The request itself has been answered by then; this ends what it asked of the proxy.
+      const late = setTimeout(() => ask.destroy(), Math.max(0, Math.min((options as TunnelOptions).until - performance.now(), LONGEST_MS)));
+      ask.on('close', () => clearTimeout(late));
+      ask.on('error', fail);
+      ask.on('connect', (res, socket, head) => {
+        const status = res.statusCode ?? 0;
+        if (status < 200 || status > 299) {
+          socket.destroy();
+          fail(new Error(`the proxy answered CONNECT with ${status} ${res.statusMessage ?? ''}`));
+          return;
+        }
+        clearTimeout(late);
+        socket.setTimeout(0);
+        if (head.length > 0) socket.unshift(head);
+        done(null, tls.connect({ ...(options as ConnectionOptions), socket }));
+      });
+      ask.end();
+      return undefined;
+    }
+  }
+
+  return {
+    http,
+    https,
+    plainAgent: () => new KeptHttp({ keepAlive: true }),
+    secureAgent: (servername) => new KeptHttps(servername === undefined ? { keepAlive: true } : { keepAlive: true, servername }),
+    tunnelAgent: (proxy, timeoutMs) => new TunnelAgent(proxy, timeoutMs),
+  };
+}
+
 // ------------------------------------------------------------------------------------ the routes
 
 /** The ways one proxy (null: none) offers, each agent made when it is first needed. */
@@ -285,18 +321,19 @@ class Way {
   }
 
   private openSecure(): Route {
-    const agent = this.proxy === null ? new KeptHttpsAgent({ keepAlive: true }) : new TunnelAgent(this.proxy, this.timeoutMs);
-    return { request: httpsRequest, agent, forward: null };
+    const { https, secureAgent, tunnelAgent } = wire();
+    const agent = this.proxy === null ? secureAgent() : tunnelAgent(this.proxy, this.timeoutMs);
+    return { request: https.request, agent, forward: null };
   }
 
   private openPlain(): Route {
     const { proxy } = this;
-    if (proxy === null) return { request: httpRequest, agent: new KeptHttpAgent({ keepAlive: true }), forward: null };
+    const { http, https, plainAgent, secureAgent } = wire();
+    if (proxy === null) return { request: http.request, agent: plainAgent(), forward: null };
     const forward = { host: proxy.host, port: proxyPort(proxy), headers: proxyHeaders(proxy) };
-    if (proxy.scheme === 'http') return { request: httpRequest, agent: new KeptHttpAgent({ keepAlive: true }), forward };
+    if (proxy.scheme === 'http') return { request: http.request, agent: plainAgent(), forward };
     // The certificate is the proxy's, whatever the `Host` header says.
-    const agent = new KeptHttpsAgent({ keepAlive: true, servername: serverName(proxy.host) });
-    return { request: httpsRequest, agent, forward };
+    return { request: https.request, agent: secureAgent(serverName(proxy.host)), forward };
   }
 
   close(): void {

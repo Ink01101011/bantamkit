@@ -764,7 +764,9 @@ def test_the_source_writes_nothing_and_reaches_no_network():
     # J97-2 (#316 G9): the generated reader, its runtime and the generated comparator, in place of
     # `bantamkit.selfupdate` (the import cycle is gone); the generated modules are walked below.
     # `os`: which flags the command carries is read from `PYTHONPATH`.
+    # `importlib.util`: where a package the server needs would be loaded from (`find_spec`).
     assert imported == {"__future__", "os", "sys", "dataclasses", "pathlib", "typing",
+                        "importlib.util",
                         "bantamkit.stdlib312", "bantamkit._generated",
                         "crabpot_runtime", "bantamkit._generated.versioncmp"}
 

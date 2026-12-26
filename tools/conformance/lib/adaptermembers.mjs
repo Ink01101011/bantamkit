@@ -39,7 +39,7 @@ const CLASSES = [
   // J98-2 (G8 DZ3): a central name flagged UTF-8 that is not (`zipKind` / `openZip` read `raw`).
   { file: 'src/docseams.ts', type: 'ZipNameNotUtf8', cls: 'DocZipNameNotUtf8' },
   // #316: the model client's transport (`clienthttp.ts`, not compiled; httpx on Python).
-  { file: 'src/clienthttp.ts', type: 'HttpTransport', cls: 'client._HttpxTransport' },
+  { file: 'src/clienthttp.ts', type: 'HttpTransport', cls: '_httpx_transport.HttpxTransport' },
 ];
 
 /** Declaring file -> the adapter (or shim) that builds that object as a plain dict. */
@@ -77,7 +77,7 @@ const DICTS = [
   { file: 'src/workflow/host.ts', type: 'Contents', provider: 'wf_look_into' },
   { file: 'src/workflow/host.ts', type: 'GitPlace', provider: 'wf_git_place' },
   // #316: what one request came to (`send`), and a document read off the wire.
-  { file: 'src/clienthttp.ts', type: 'HttpAnswer', provider: 'client._HttpxTransport.send' },
+  { file: 'src/clienthttp.ts', type: 'HttpAnswer', provider: '_httpx_transport.HttpxTransport.send' },
   { file: 'src/clienthttp.ts', type: 'WireJson', provider: 'cl_wire_arguments' },
   // #316: one tool call of the agent loop, answered or raised.
   { file: 'src/agentseams.ts', type: 'Attempt', provider: 'ag_attempt_call' },

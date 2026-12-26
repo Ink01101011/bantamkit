@@ -4,10 +4,11 @@
  * parser, the checks, which flag acts, the sentences, the exit codes) is `servecommand.ts`, written
  * once for both runtimes (#316 J105-PT43); the Python host is `bantamkit/_mcp_command.py`.
  *
- * NOTHING BUT THE COMMAND IS IMPORTED STATICALLY, ON PURPOSE (job67/#172, J105-PT43). The MCP SDK
+ * NOTHING IS IMPORTED STATICALLY, ON PURPOSE (job67/#172, J105-PT43). The MCP SDK
  * and its schema library measured ~50 ms of a ~90 ms cold `--hook` (docs/hooks.md, "What one hook
  * call costs"), paid on EVERY tool call by a process that never opens a transport. Each flag imports
- * what it runs. A static import here puts that cost back on `--hook` and `--statusline`.
+ * what it runs. A static import here puts that cost back on `--hook` and `--statusline`. `--hook` alone, which
+ * is what every host is given, does not load the parser and the installer either.
  *
  * THERE IS NO `--which` HERE. `tools/bantamkit-mcp-node` has one, which reports where a CHECKOUT
  * resolved its halves; a published package has no second half to report, and `build_identity`
@@ -18,10 +19,7 @@ import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { assetsRoot } from './assets.js';
-import { packFileCount } from './mcp/identity.js';
-import { type Options, Refusal, runCommand, type ServeHost } from './servecommand.js';
-import { terminalColumns } from './terminalwidth.js';
+import type { Options, ServeHost } from './servecommand.js';
 
 /**
  * Whether stdin is a terminal.
@@ -85,9 +83,10 @@ function versionOrNull(): string | null {
   return (JSON.parse(text) as { version: string }).version;
 }
 
-function version(): string {
+async function version(): Promise<string> {
   const found = versionOrNull();
   if (found === null) {
+    const { Refusal } = await import('./servecommand.js');
     throw new Refusal(
       `bantamkit-mcp cannot tell its own version: there is no package.json at ${fileURLToPath(new URL('../package.json', import.meta.url))}, ` +
         'which every install and checkout of this package has',
@@ -129,7 +128,7 @@ async function serve(options: Options): Promise<void> {
     import('./storage/retention.js'),
   ]);
   const wire = new RawStdioTransport();
-  const server = buildServer(memory, wire, version());
+  const server = buildServer(memory, wire, await version());
   // RETENTION (#204, J69-6), for a host with no hooks: the same detached daily child the
   // SessionStart hook starts, standing down when a hook wrote its log within the TTL.
   maybeSpawn(realHome(), process.cwd(), { server: true });
@@ -154,46 +153,75 @@ function closedPipe(e: NodeJS.ErrnoException): void {
   if (e.code !== 'EPIPE') throw e;
 }
 
-const HOST: ServeHost = {
-  out: (text) => {
-    if (!process.stdout.listeners('error').includes(closedPipe)) process.stdout.on('error', closedPipe);
-    process.stdout.write(text);
-  },
-  err: (text) => {
-    if (!process.stderr.listeners('error').includes(closedPipe)) process.stderr.on('error', closedPipe);
-    process.stderr.write(text);
-  },
-  columns: terminalColumns,
-  atTerminal,
-  readLine,
-  cannotServe: () => null, // the MCP SDK is a dependency of this package, not an extra
-  assetsRoot,
-  packFileCount,
-  runHook: async () => {
-    const { logHookFailure } = await import('./hookadapter.js');
-    // A host that closes the pipe before the answer is written: `write` does not throw, the stream
-    // emits EPIPE, and an `error` nobody listens to is exit 1. A line in the log, and exit 0.
-    process.stdout.on('error', logHookFailure);
-    await (await import('./hookshell.js')).runHook();
-  },
-  hookFailed: async (e) => {
-    (await import('./hookadapter.js')).logHookFailure(e);
-  },
-  mcpReportText: async (store, start) => {
-    const { buildReport, resolveEventLogPath } = await import('./mcpreport.js');
-    return buildReport(process.env, resolveEventLogPath(process.env, store, start));
-  },
-  statusLineText: async (store, start) => (await import('./statusline.js')).statusLine(process.env, store, start),
-  runUpdate: async () => {
-    const { runUpdate } = await import('./selfupdate.js');
-    // The directory of the code being executed: `dist/` in an install, the built tree in a checkout.
-    return runUpdate(HOST.out, HOST.err, version(), dirname(fileURLToPath(import.meta.url)));
-  },
-  commandOptions: () => {
-    const found = versionOrNull();
-    return found === null ? {} : { version: found };
-  },
-  serveClient: serve,
-};
+function out(text: string): void {
+  if (!process.stdout.listeners('error').includes(closedPipe)) process.stdout.on('error', closedPipe);
+  process.stdout.write(text);
+}
 
-process.exitCode = await runCommand(process.argv.slice(2), HOST);
+function err(text: string): void {
+  if (!process.stderr.listeners('error').includes(closedPipe)) process.stderr.on('error', closedPipe);
+  process.stderr.write(text);
+}
+
+async function runHook(): Promise<void> {
+  const { logHookFailure } = await import('./hookadapter.js');
+  // A host that closes the pipe before the answer is written: `write` does not throw, the stream
+  // emits EPIPE, and an `error` nobody listens to is exit 1. A line in the log, and exit 0.
+  process.stdout.on('error', logHookFailure);
+  await (await import('./hookshell.js')).runHook();
+}
+
+async function hookFailed(e: unknown): Promise<void> {
+  (await import('./hookadapter.js')).logHookFailure(e);
+}
+
+/** Any command line but `--hook` alone. */
+async function command(argv: readonly string[]): Promise<number> {
+  const [{ assetsRoot }, { packFileCount }, { runCommand }, { terminalColumns }] = await Promise.all([
+    import('./assets.js'),
+    import('./mcp/identity.js'),
+    import('./servecommand.js'),
+    import('./terminalwidth.js'),
+  ]);
+  const host: ServeHost = {
+    out,
+    err,
+    columns: terminalColumns,
+    atTerminal,
+    readLine,
+    cannotServe: () => null, // the MCP SDK is a dependency of this package, not an extra
+    assetsRoot,
+    packFileCount,
+    runHook,
+    hookFailed,
+    mcpReportText: async (store, start) => {
+      const { buildReport, resolveEventLogPath } = await import('./mcpreport.js');
+      return buildReport(process.env, resolveEventLogPath(process.env, store, start));
+    },
+    statusLineText: async (store, start) => (await import('./statusline.js')).statusLine(process.env, store, start),
+    runUpdate: async () => {
+      const { runUpdate } = await import('./selfupdate.js');
+      // The directory of the code being executed: `dist/` in an install, the built tree in a checkout.
+      return runUpdate(out, err, await version(), dirname(fileURLToPath(import.meta.url)));
+    },
+    commandOptions: () => {
+      const found = versionOrNull();
+      return found === null ? {} : { version: found };
+    },
+    serveClient: serve,
+  };
+  return runCommand(argv, host);
+}
+
+/** `--hook` alone, as the command runs it: exit 0 always, and a failure is a line in the hook's log. */
+async function hook(): Promise<number> {
+  try {
+    await runHook();
+  } catch (e) {
+    await hookFailed(e);
+  }
+  return 0;
+}
+
+const argv = process.argv.slice(2);
+process.exitCode = argv.length === 1 && argv[0] === '--hook' ? await hook() : await command(argv);

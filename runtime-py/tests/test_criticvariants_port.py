@@ -11,6 +11,7 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
@@ -60,6 +61,25 @@ def node(script: str, payload: object, cwd: Path = ROOT) -> object:
         cwd=cwd,
     )
     return json.loads(done.stdout)
+
+
+def assert_all(ours: list, theirs: list, given: list) -> None:
+    """Equal lists, or the first case that differs. pytest explains two unequal lists with a full
+    diff when `CI` is set, which takes hours for thousands of entries."""
+    assert len(ours) == len(theirs) == len(given)
+    first = next((at for at, (a, b) in enumerate(zip(ours, theirs, strict=True)) if a != b), None)
+    if first is not None:
+        pytest.fail(f"{given[first]!r}: {ours[first]!r} is not {theirs[first]!r}")
+
+
+#: CPython 3.11 takes only an ASCII letter for a drive, and reads a share with no name (`\\server`)
+#: as a path below the root; 3.12 and Node take any character before `:` and read such a share as a
+#: drive alone. Node is compared where Python has 3.12's reading.
+READS_AS_NODE = sys.version_info >= (3, 12)
+
+
+def as_node_reads(path: str) -> bool:
+    return READS_AS_NODE or not re.search(r"^[^A-Za-z]:|[\\/]{2}", path)
 
 
 def assert_same(ours: list, theirs: list, case: object) -> None:
@@ -299,8 +319,11 @@ def rubric_args(count: int) -> list[str]:
 def test_the_shape_of_a_rubric_argument():
     args = rubric_args(300)
     theirs = [old.rubric_arg_shape_problem(arg) for arg in args]
-    assert [criticvariants.rubric_arg_shape_problem(arg) for arg in args] == theirs
-    assert node("given.map((a) => v.rubricArgShapeProblem(a))", args) == theirs
+    assert_all([criticvariants.rubric_arg_shape_problem(arg) for arg in args], theirs, args)
+    held = [at for at, arg in enumerate(args) if as_node_reads(arg)]
+    given = [args[at] for at in held]
+    there = node("given.map((a) => v.rubricArgShapeProblem(a))", given)
+    assert_all(there, [theirs[at] for at in held], given)
     said = json.dumps(theirs, ensure_ascii=False)
     for reason in ("LABEL=SPEC", "git spec wants", "`~` names", "absolute path names a machine", "`..` segment",
                    "derive spec wants derive:", "wants a git: base", "as its base"):  # fmt: skip
@@ -348,17 +371,22 @@ def test_a_windows_path_is_judged_as_text():
     want = [[PureWindowsPath(p).root, ".." in PureWindowsPath(p).parts] for p in paths]
     from bantamkit._generated._crabpot_adapters import cv_windows_shape
 
-    assert [cv_windows_shape(p) for p in paths] == want
+    assert_all([cv_windows_shape(p) for p in paths], want, paths)
     seams = json.dumps((DIST / "criticseams.js").as_uri())
-    assert node(f"await import({seams}).then((s) => given.map((a) => s.pyWindowsShape(a)))", paths) == want
+    held = [at for at, path in enumerate(paths) if as_node_reads(path)]
+    given = [paths[at] for at in held]
+    there = node(f"await import({seams}).then((s) => given.map((a) => s.pyWindowsShape(a)))", given)
+    assert_all(there, [want[at] for at in held], given)
     # The compiled rule asks `startsWith('/')` and `split('/')` for `PurePosixPath`.
     for path in paths:
         assert PurePosixPath(path).is_absolute() == path.startswith("/")
         assert (".." in PurePosixPath(path).parts) == (".." in path.split("/"))
     specs = [f"a=derive:{p}:W1:git:HEAD:good.yaml" for p in paths]
     theirs = [old.rubric_arg_shape_problem(spec) for spec in specs]
-    assert [criticvariants.rubric_arg_shape_problem(spec) for spec in specs] == theirs
-    assert node("given.map((a) => v.rubricArgShapeProblem(a))", specs) == theirs
+    assert_all([criticvariants.rubric_arg_shape_problem(spec) for spec in specs], theirs, specs)
+    given = [specs[at] for at in held]
+    there = node("given.map((a) => v.rubricArgShapeProblem(a))", given)
+    assert_all(there, [theirs[at] for at in held], given)
 
 
 def test_colliding_labels():
