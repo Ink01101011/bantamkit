@@ -4,15 +4,31 @@
  *
  * A documents part is its print, a line `[mtime_ns, size, ...]` by row, and a line per row: a `DocRow`, or `null` for a
  * free row. A part is read only when its own print is right and is the one the head names; if not, the read throws
- * `DamagedPart`.
+ * `DamagedPart`, and `sure` mends the index and reads again.
+ *
+ * A change is made under the lock of the head, its texts all made before the first is written: the parts, then the head
+ * that names them. A writer that dies between leaves parts the old head does not name: who needs one builds whole.
  */
+import * as path from 'node:path';
+
 import { pyDecodeUtf8 } from '../memory/pyfs.js';
-import { lengthOf, pyRound9, stale, tokenizeV2 } from '../memory/retrieval.js';
+import { lengthOf, pyRound9 } from '../memory/retrieval.js';
+import * as fs from '../osfs.js';
 import { cmpCodepoint } from '../pysem.js';
 import { readRegular } from '../regularfile.js';
 import { BLOCK, headOf, headText, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { SHARDS, dumpIndex, shardOf, type Field, type IndexDoc } from './indexdoc.js';
-import { CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, printed, termRun } from './rowparts.js';
+import { exclusive, removeStaleTemps } from './lock.js';
+import { CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, printed, termRun } from './rowparts.js';
+import { docOfRow, patchedIndex, readAll, rowOfDoc, rowsIn, wholeIndex, type RowSource } from './rowpatch.js';
+import { statStamp } from './statstamp.js';
+import { replaceFile } from './tempfile.js';
+
+/** An index whose last full refresh is older takes its next one full: an edit in place moves no directory. */
+const FULL_REFRESH_EVERY_MS = 600_000;
+
+/** `ms` as the index stamps it, whole seconds; as text it orders as the times do. */
+const isoAt = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19)}Z`;
 
 /** What a recall reads: columns, runs and rows of one and the same head, whatever the index holds by then. */
 export interface IndexView {
@@ -26,91 +42,20 @@ export interface IndexView {
   rowOf: (name: string) => number;
 }
 
-/** A document as its row, and term -> code. */
-export function rowOfDoc(d: IndexDoc): [DocRow, Map<string, number>] {
-  const terms = new Map<string, number>();
-  const count = (text: string, code: number): number => {
-    const tokens = tokenizeV2(text);
-    for (const t of tokens) terms.set(t, (terms.get(t) ?? 0) + code);
-    return tokens.length;
-  };
-  const a = count(d.name, CODE_NAME);
-  const b = count(d.description, CODE_DESCRIPTION);
-  const c = count(d.keywords.join(' '), CODE_KEYWORDS);
-  return [[d.file, d.name, d.description, d.type, d.keywords, d.links, d.tags, d.refs, d.mtime_ns, d.size, a, b, c], terms];
-}
-
-export function docOfRow(d: DocRow): IndexDoc {
-  return {
-    file: d[0], name: d[1], description: d[2], type: d[3], keywords: d[4], links: d[5], tags: d[6], refs: d[7],
-    mtime_ns: d[8], size: d[9],
-  };
-}
-
-/** The text of a documents part. */
-export function blockText(rows: ReadonlyArray<DocRow | null>): string {
-  const stats: Array<string | number> = [];
-  for (const d of rows) stats.push(d === null ? '' : d[8], d === null ? 0 : d[9]);
-  return printed(`${JSON.stringify(stats)}\n${rows.map((d) => `${JSON.stringify(d)}\n`).join('')}`);
-}
-
-/**
- * The index of `docs`, rows in their order, made whole: its head, and `[part, text]` for every part. No two documents
- * have one name.
- */
-export function wholeIndex(docs: readonly IndexDoc[], stamps: HeadStamps): [IndexHead, Array<[string, string]>] {
-  const cols: RowCols = { name: [], file: [], length: [], type: [], types: [], stale: [] };
-  const h: IndexHead = {
-    ...stamps, skipped: new Map(stamps.skipped), cols, apart: null, lens_total: [0, 0, 0], posts: [], blocks: [],
-  };
-  const types = new Map<string, number>();
-  const runs = new Map<string, number[]>();
-  const rows: DocRow[] = [];
-  for (const doc of docs) {
-    const [d, terms] = rowOfDoc(doc);
-    const total = h.lens_total;
-    h.lens_total = [total[0] + d[10], total[1] + d[11], total[2] + d[12]];
-    if (d[1] === '') {
-      h.apart = d;
-      h.skipped.set(d[0], [null, d[8], d[9]]);
-      continue;
-    }
-    const row = rows.length;
-    rows.push(d);
-    if (!types.has(d[3])) types.set(d[3], types.size);
-    cols.name.push(d[1]);
-    cols.file.push(d[0] === `${d[1]}.md` ? '' : d[0]);
-    cols.length.push(lengthOf([d[10], d[11], d[12]]));
-    cols.type.push(types.get(d[3])!);
-    if (stale(d[2])) cols.stale.push(row);
-    for (const [t, code] of terms) {
-      const run = runs.get(t);
-      if (run === undefined) runs.set(t, [row, 1, code]);
-      else {
-        const n = run.length;
-        const count = run[n - 2]!;
-        if (run[n - 1] === code && run[n - 3]! + count === row) run[n - 2] = count + 1;
-        else run.push(row, 1, code);
-      }
-    }
-  }
-  cols.types.push(...types.keys());
-  const bodies: string[][] = [];
-  for (let i = 0; i < SHARDS; i += 1) bodies.push([]);
-  for (const [t, run] of runs) bodies[shardOf(t)]!.push(`${t}\t${run.join(',')}\n`);
-  const texts = bodies.map((b, i): [string, string] => [`p${i}`, printed(b.join(''))]);
-  for (let at = 0; at < rows.length; at += BLOCK) texts.push([`d${at / BLOCK}`, blockText(rows.slice(at, at + BLOCK))]);
-  for (const [key, text] of texts) (key.startsWith('p') ? h.posts : h.blocks).push(text.slice(0, 16));
-  return [h, texts];
-}
-
 export class RowIndex {
   /** The path of every file of the index, less `.head`, `.p<n>` or `.d<n>`. */
   readonly stem: string;
   readonly kind: string;
   /** The real path of the source. */
   readonly source: string;
+  /** Whole builds and patches so far. */
+  builds = 0;
+  patches = 0;
+  /** What the index is made from; `null` = it is only read. */
+  private readonly files: RowSource | null;
   private head: IndexHead | null = null;
+  /** The stamp of the file `head` is in, always set with it; `null` = it is in none. */
+  private headStat: string | null = null;
   /** part -> its text, whose print is right. Used only while the head names that print. */
   private parts = new Map<string, string>();
   /** term -> [print of its part, its run]. */
@@ -120,15 +65,18 @@ export class RowIndex {
   /** What the documents were read from, and they. */
   private docTable: [string, Map<string, IndexDoc>] | null = null;
 
-  constructor(stem: string, kind: string, source: string) {
+  constructor(stem: string, kind: string, source: string, files: RowSource | null = null) {
     this.stem = stem;
     this.kind = kind;
     this.source = source;
+    this.files = files;
   }
 
   /** Take the head on disk; false = there is none, and none is held. */
   load(): boolean {
+    const stat = this.stamp(); // before the read: a head that lands between is read again, not missed
     this.head = headOf(this.onDisk('head'), this.kind, this.source);
+    this.headStat = this.head === null ? null : stat;
     return this.head !== null;
   }
 
@@ -136,14 +84,122 @@ export class RowIndex {
   build(docs: readonly IndexDoc[], stamps: HeadStamps): Array<[string, string]> {
     const [head, texts] = wholeIndex(docs, stamps);
     this.head = head;
+    this.headStat = null;
     this.parts = new Map(texts);
+    this.builds += 1;
     return [...texts, ['head', headText(head, this.kind, this.source)]];
+  }
+
+  // ----------------------------------------------------------------------- refresh
+
+  /**
+   * Bring the index up to its source. `fast` looks at the files only when their directory moved. What a term cannot be
+   * (`TypeError`) is thrown, the index left as it was: a whole build would meet the same term.
+   */
+  refresh(mode: 'fast' | 'full' = 'fast'): 'fresh' | 'patched' | 'rebuilt' {
+    const h = this.current();
+    if (h !== null && mode === 'fast' && !this.due(h) && this.files!.dirMtime() === h.dir_mtime_ns) return 'fresh';
+    return this.locked(() => this.update(mode));
+  }
+
+  /**
+   * What `read` answers, a damaged part mended: by the head on disk when it is another one, else by a whole build. After
+   * two turns `null`: there is no index to ask.
+   */
+  sure<T>(read: () => T): T | null {
+    for (let turn = 0; ; turn += 1) {
+      const h = this.head;
+      try {
+        return read();
+      } catch (e) {
+        if (!(e instanceof DamagedPart) || this.files === null) throw e;
+      }
+      if (turn === 2) return null;
+      // A head in no file could not be written: the one on disk is an old one.
+      this.locked(() => (h !== null && (this.headStat === null || this.current() === h) ? this.rebuild() : this.update('fast')));
+    }
+  }
+
+  private due(h: IndexHead): boolean {
+    return h.full_at <= isoAt(Date.now() - FULL_REFRESH_EVERY_MS);
+  }
+
+  private locked<T>(body: () => T): T {
+    try {
+      fs.mkdirSync(path.dirname(this.stem), { recursive: true });
+    } catch {
+      // The write finds the same, and the index stays in memory.
+    }
+    return exclusive(`${this.stem}.head`, body);
+  }
+
+  /** `refresh` under the lock. Another process may have done it while this one waited, so everything is asked again. */
+  private update(mode: 'fast' | 'full'): 'fresh' | 'patched' | 'rebuilt' {
+    const h = this.current();
+    if (h !== null) {
+      const dirMtime = this.files!.dirMtime(); // before the listing, as in `readAll`
+      const full = mode === 'full' || this.due(h);
+      const moved = dirMtime !== h.dir_mtime_ns;
+      if (!full && !moved) return 'fresh';
+      let got: [IndexHead, Array<[string, string]>] | null = null;
+      try {
+        got = patchedIndex(h, this.files!, (key, print) => this.part(key, print));
+      } catch (e) {
+        if (!(e instanceof DamagedPart)) throw e;
+      }
+      if (got !== null) {
+        this.head = { ...got[0], dir_mtime_ns: dirMtime, full_at: full ? isoAt(Date.now()) : h.full_at };
+        for (const [key, text] of got[1]) this.parts.set(key, text);
+        this.write([...got[1], ['head', headText(this.head, this.kind, this.source)]]);
+        if (got[0] === h && !moved) return 'fresh';
+        this.patches += 1;
+        return 'patched';
+      }
+    }
+    return this.rebuild();
+  }
+
+  private rebuild(): 'rebuilt' {
+    const [docs, stamps] = readAll(this.files!, isoAt(Date.now()));
+    this.write(this.build(docs, stamps));
+    return 'rebuilt';
+  }
+
+  /** The texts of the held head, itself last. Where they cannot be written the index is held in memory alone. */
+  private write(texts: ReadonlyArray<readonly [string, string]>): void {
+    this.headStat = null;
+    try {
+      const own = `${path.basename(this.stem)}.`;
+      removeStaleTemps(path.dirname(this.stem), (base) => base.startsWith(own));
+      for (const [key, text] of texts) replaceFile(`${this.stem}.${key}`, text);
+      this.headStat = this.stamp();
+    } catch (e) {
+      if (typeof (e as NodeJS.ErrnoException).code !== 'string') throw e;
+    }
+  }
+
+  private stamp(): string | null {
+    try {
+      return statStamp(`${this.stem}.head`);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The held head when it is the one on disk, else that one. */
+  private current(): IndexHead | null {
+    if (this.head === null || this.stamp() !== this.headStat) this.load();
+    return this.head;
   }
 
   // ------------------------------------------------------------------------- reads
 
-  /** The columns, and the runs of `terms`, of one head. */
-  view(terms: Iterable<string>): IndexView {
+  /** The columns, and the runs of `terms`, of one head; `null` = there is no index to ask (`sure`). */
+  view(terms: readonly string[]): IndexView | null {
+    return this.sure(() => this.viewOf(terms));
+  }
+
+  private viewOf(terms: readonly string[]): IndexView {
     const h = this.held();
     const runs = new Map<string, number[]>();
     for (const t of terms) {
@@ -188,10 +244,7 @@ export class RowIndex {
     if (this.docTable !== null && this.docTable[0] === key) return this.docTable[1];
     const all: DocRow[] = h.apart === null ? [] : [h.apart];
     for (let i = 0; i < h.blocks.length; i += 1) {
-      for (const line of this.part(`d${i}`, h.blocks[i]!).split('\n').slice(2, -1)) {
-        const d = JSON.parse(line) as DocRow | null;
-        if (d !== null) all.push(d);
-      }
+      for (const d of rowsIn(this.part(`d${i}`, h.blocks[i]!))) if (d !== null) all.push(d);
     }
     all.sort((a, b) => cmpCodepoint(a[1], b[1]));
     const out = new Map<string, IndexDoc>();
