@@ -55,7 +55,8 @@ with an interpreter written to the same table, and the same reducers.
 
     {"suite": "storage-index", "beds": [{"root", "source", "kind", "home", "ops"}, ...],
      "sha16": [path, ...]}
-      -> {"beds": [[result, ...], ...], "sha16": [str, ...]}
+      -> {"beds": [[result, ...], ...], "wants": [[result | null, ...], ...], "sha16": [str, ...]}
+         `wants`: the files (`[[suffix, text], ...]`) and answers `_Rows` below works out by hand
 
     {"op": "write", "rel", "b64", "mtime", "dir_mtime"?}  -> null  (bytes at root/rel; utime
                                                        the file, then its directory, in seconds)
@@ -65,18 +66,26 @@ with an interpreter written to the same table, and the same reducers.
     {"op": "postings"} / {"op": "df"} / {"op": "skipped"}  -> [[key, value], ...], same order
     {"op": "avgdl"}                                    -> repr(float)
     {"op": "persisted"}                                -> bool
-    {"op": "bytes"}                                    -> b64 | null   (the index file)
-    {"op": "set", "key", "value"}                      -> null  (one top-level key, re-dumped)
-    {"op": "corrupt", "text"}                          -> null  (the index file's whole text)
+    {"op": "bulk", "write": [[rel, b64, mtime], ...], "unlink": [rel, ...], "dir_mtime"}
+                                                       -> null  (many files, one directory stamp)
+    {"op": "files"}                                    -> {"files": [[suffix, text], ...],
+                                                       "left"}: every file of the index but its
+                                                       lock and temps; `left`, on this side alone,
+                                                       the `d` parts the head does not name
+    {"op": "set", "key", "value"}                      -> null  (one key of the head's second line,
+                                                       the head's print made right again)
+    {"op": "corrupt", "text"}                          -> null  (the head's whole text)
     {"op": "tree"}                                     -> [[rel, sha256, mtime_ns], ...] under root
-    {"op": "shardbytes"}                               -> [[file suffix, text | null], ...] for
-                                                          postings-00..15 then words-00..15
     {"op": "query", "terms"} / {"op": "query_words", "words"} -> [[term, value], ...]
-    {"op": "segments", "terms"}                        -> [[term, segments], ...]  (undecoded, v4)
-    {"op": "corrupt_tail", "text"}                     -> null  (the head's second line replaced)
+    {"op": "segments", "terms"}                        -> [[term, segments], ...]  (undecoded)
     {"op": "loose"}                                    -> [file, ...]
-    {"op": "corrupt_shard", "family", "i", "text"}     -> null  (one shard file's whole text)
-    {"op": "rm_shard", "family", "i"}                  -> null
+    {"op": "corrupt_part", "part", "text", "printed"?} -> null  (one part's whole text; "printed":
+                                                          under the print of that text)
+    {"op": "rm_part", "part"}                          -> null
+    {"op": "raw", "part"}                              -> str   (that part's whole text)
+    {"op": "sweep", "part", "query"}                   -> [places not seen, wrong answers]: one
+                                                          byte changed at every place of the file,
+                                                          each read by an index that holds nothing
     {"op": "recall", "query", "k"?, "min_ratio"?}      -> {"fast", "slow", "indexed"}: the names
                                                           `MemoryStore.recall` answers (stamp off)
                                                           as shipped and with `_indexed` forced to
@@ -90,6 +99,9 @@ with an interpreter written to the same table, and the same reducers.
     {"op": "envindex", "query"}                        -> {"files", "heads"}: what <home>/envidx
                                                           holds after a recall by a fresh store
                                                           with `INDEX_DIR_ENV` = <home>/envidx
+
+An op the script marks `"index": "rebuilt" | "patched"` moved the index on the way (a recall that
+builds, a save, a read that found a damaged part): `_Rows` follows it as it follows a `refresh`.
 
 `MemoryStore` ops run over the bed's own `HotIndex` (`store._index = hi`), so every op in a
 bed sees one index. Requests also carry "shard_of": [term, ...] -> [int, ...], and
@@ -148,13 +160,13 @@ import gzip
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
 from bantamkit.storage import LogSegment
-from crabpot_runtime import _js_json_parse
 
 
 def _sum_n(older_than: str):
@@ -306,6 +318,254 @@ def storage_log(req: dict) -> dict:
 
 
 # ------------------------------------------------------------------------- storage-index
+#
+# The files of an index, written a SECOND time by hand (#400). Both runtimes come from one
+# TypeScript source, so a fault in the format is the same on both and no comparison of the two
+# shows it; this class is what does. It is written from the format's description,
+# never from `runtime-ts/src/storage/row*.ts` or `indexhead.ts`, and it takes from
+# the product only what is not the format: `parse_file` (a file as a document) and `tokenize_v2`.
+#
+#   head   print; one JSON object, keys sorted; then by row: names ("" = free), files ("" =
+#          `<name>.md`), lengths (boost x tokens), types (a place in `types`)
+#   p<i>   print; `<term>\t<row,count,code,...>`: the terms of shard i, each with runs of
+#          neighbouring rows of one code = description + name * 2^17 + keywords * 2^34 (counts)
+#   d<i>   print; `[mtime_ns,size,...]`; then 128 rows, a JSON list each, `null` for a free one
+#   print  the first 16 hex of sha256 over all that follows its line
+#
+# It holds rows, terms and types from one step to the next, as the format's rules move them, and so
+# says the bytes of a PATCHED index too: a name that stays keeps its row, a gone one frees it, a new
+# one takes the lowest free row; a term keeps its line, a new one goes last; a type is only added.
+
+
+def _print16(body: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(body).hexdigest()[:16]
+
+
+def _printed(body: str) -> str:
+    return _print16(body.encode("utf-8")) + "\n" + body
+
+
+def _json(v) -> str:
+    return json.dumps(v, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+class _Rows:
+    BLOCK = 128
+    BOOST = (2, 1, 2)  # name, description, keywords
+    CODE = (2**17, 1, 2**34)
+
+    def __init__(self, bed: dict, scratch: Path):
+        self.kind = bed["kind"]
+        self.source = Path(bed["source"])
+        self.dir = self.source / "facts" if self.kind == "facts" else self.source
+        self.scratch = scratch
+        self.rows: list = []  # a document's row (13 fields), or None
+        self.terms: list = [[] for _ in range(16)]
+        self.types: list = []
+        self.skipped: dict = {}
+        self.loose: list = []
+        self.apart = None
+        self.dir_mtime = None
+
+    def _doc(self, hi, p: Path, st) -> tuple:
+        """`(document, reason, its name is no string)`."""
+        text = p.read_text(encoding="utf-8", errors="replace")
+        odd = re.search(r"\A---\nname: (-?\d+)\n", text) if self.kind == "facts" else None
+        if odd is None:
+            return (*hi.parse_file(p, str(st.st_mtime_ns), st.st_size), False)
+        quoted = self.scratch / p.name  # `parse_file` refuses it; the index holds it by its string
+        quoted.write_text(text.replace(f"name: {odd[1]}", f"name: '{odd[1]}'", 1), encoding="utf-8", newline="\n")
+        return (*hi.parse_file(quoted, str(st.st_mtime_ns), st.st_size), True)
+
+    def _read(self, hi) -> list:
+        self.skipped, self.loose, self.apart, self.dir_mtime = {}, [], None, None
+        if not self.dir.is_dir():
+            return []
+        self.dir_mtime = str(os.stat(self.dir).st_mtime_ns)
+        found: dict = {}
+        for name in sorted(n for n in os.listdir(self.dir) if n.endswith(".md")):
+            p = self.dir / name
+            if self.kind == "native" and (name == "MEMORY.md" or not p.is_file()):
+                continue
+            st = os.stat(p)
+            stat = [str(st.st_mtime_ns), st.st_size]
+            doc, reason, odd = self._doc(hi, p, st)
+            if doc is None:
+                self.skipped[name] = [reason, *stat]
+                continue
+            if odd:  # a duplicate too
+                self.loose.append(name)
+            holder = self.apart if doc["name"] == "" else found.get(doc["name"])
+            if holder is not None:
+                self.skipped[name] = [f"duplicate name '{doc['name']}': {holder[0]} holds it", *stat]
+                continue
+            row = [doc[k] for k in ("file", "name", "description", "type", "keywords", "links", "tags", "refs")]
+            row += [*stat, *(len(t) for t in self._tokens(row))]
+            if doc["name"] == "":
+                self.apart = row
+                self.skipped[name] = [None, *stat]
+            else:
+                found[doc["name"]] = row
+        return list(found.values())
+
+    @staticmethod
+    def _tokens(row: list) -> list:
+        from bantamkit.memory.retrieval import tokenize_v2
+
+        return [tokenize_v2(row[1]), tokenize_v2(row[2]), [t for k in row[4] for t in tokenize_v2(k)]]
+
+    @classmethod
+    def _words(cls, row: list | None) -> set:
+        return set() if row is None else {t for field in cls._tokens(row) for t in field}
+
+    @staticmethod
+    def _part_of(term: str) -> int:
+        return int(_print16(term.encode("utf-8"))[:8], 16) % 16
+
+    def _learn(self, row: list | None, terms: list) -> None:
+        """What of `row` is new, each at the end of its list: its type ("" of a free row), `terms`."""
+        kind = "" if row is None else row[3]
+        if kind not in self.types:
+            self.types.append(kind)
+        for t in terms:
+            part = self.terms[self._part_of(t)]
+            if t not in part:
+                part.append(t)
+
+    def step(self, hi, how: str) -> None:
+        docs = self._read(hi)
+        if how == "rebuilt":
+            self.rows, self.types, self.terms = docs, [], [[] for _ in range(16)]
+            for row in docs:
+                self._learn(row, [t for field in self._tokens(row) for t in field])
+            return
+        if how != "patched":
+            raise SystemExit(f"storage_ref: no such step {how!r}")
+        by_name = {d[1]: d for d in docs}
+        held = [None if r is None else r[1] for r in self.rows]
+        rows = [by_name.get(n) for n in held]
+        for d in docs:
+            if d[1] not in held:
+                if None in rows:
+                    rows[rows.index(None)] = d
+                else:
+                    rows.append(d)
+        was = self.rows + [None] * (len(rows) - len(self.rows))
+        self.rows = rows
+        live = {t for r in rows for t in self._words(r)}
+        self.terms = [[t for t in part if t in live] for part in self.terms]
+        for r, old in zip(rows, was, strict=True):
+            if r != old:
+                self._learn(r, sorted(self._words(r)))
+
+    def files(self, full_at: str) -> list:
+        runs: dict = {}
+        for i, row in enumerate(self.rows):
+            if row is None:
+                continue
+            codes: dict = {}
+            for weight, field in zip(self.CODE, self._tokens(row), strict=True):
+                for t in field:
+                    codes[t] = codes.get(t, 0) + weight
+            for t, code in codes.items():
+                run = runs.setdefault(t, [])
+                if run and run[-3] + run[-2] == i and run[-1] == code:
+                    run[-2] += 1
+                else:
+                    run += [i, 1, code]
+        out = [
+            [f"p{i}", _printed("".join(f"{t}\t{','.join(map(str, runs[t]))}\n" for t in part))]
+            for i, part in enumerate(self.terms)
+        ]
+        for at in range(0, len(self.rows), self.BLOCK):
+            block = self.rows[at : at + self.BLOCK]
+            stats = [x for r in block for x in (r[8:10] if r else ("", 0))]
+            out.append([f"d{at // self.BLOCK}", _printed("".join(_json(v) + "\n" for v in [stats, *block]))])
+        counted = [r for r in [*self.rows, self.apart] if r]
+        state = {
+            "apart": self.apart,
+            "blocks": [t[:16] for k, t in out if k[0] == "d"],
+            "boost": list(self.BOOST),
+            "dir_mtime_ns": self.dir_mtime,
+            "full_at": full_at,
+            "kind": self.kind,
+            "lens_total": [sum(r[k] for r in counted) for k in (10, 11, 12)],
+            "loose": self.loose,
+            "posts": [t[:16] for k, t in out if k[0] == "p"],
+            "skipped": self.skipped,
+            "source": os.path.realpath(self.source),
+            "stale": [
+                i for i, r in enumerate(self.rows)
+                if r and re.match(r"[ \t]*(SUPERSEDED|CLOSED|REFUTED)(?!\w)", r[2])
+            ],
+            "types": self.types,
+            "version": 6,
+        }
+        columns = [
+            ["" if r is None else r[1] for r in self.rows],
+            ["" if r is None or r[0] == f"{r[1]}.md" else r[0] for r in self.rows],
+            [sum(b * r[10 + k] for k, b in enumerate(self.BOOST)) if r else 0 for r in self.rows],
+            [self.types.index(r[3] if r else "") for r in self.rows],
+        ]
+        out.append(["head", _printed("".join(_json(v) + "\n" for v in [state, *columns]))])
+        return sorted(out)
+
+
+    def answer(self, op: dict):
+        """What the index must answer to `op` over these rows, or None: not one of the asked."""
+        docs = {r[1]: r for r in [*self.rows, self.apart] if r}
+        names = sorted(docs)
+        held: dict = {}
+        for name in names:
+            for field, tokens in zip(("name", "description", "keywords"), self._tokens(docs[name]), strict=True):
+                for t in dict.fromkeys(tokens):
+                    held.setdefault(t, []).append([name, field, tokens.count(t)])
+        kind = op["op"]
+        if kind == "docs":
+            keys = ("file", "name", "description", "type", "keywords", "links", "tags", "refs", "mtime_ns", "size")
+            return [[n, dict(zip(keys, docs[n], strict=False))] for n in names]
+        if kind == "postings":
+            return [[t, held[t]] for t in sorted(held)]
+        if kind == "query":
+            return [[t, held[t]] for t in sorted(set(op["terms"])) if t in held]
+        if kind == "df":
+            return [[t, len({p[0] for p in held[t]})] for t in sorted(held)]
+        if kind == "skipped":
+            return [[f, s[0]] for f, s in sorted(self.skipped.items()) if s[0] is not None]
+        if kind == "loose":
+            return self.loose
+        if kind == "avgdl":
+            boosted = sum(b * r[10 + k] for r in docs.values() for k, b in enumerate(self.BOOST))
+            return repr(round(boosted / len(docs), 9)) if docs else "0.0"
+        return None
+
+
+def _index_files(hi) -> list:
+    """`[suffix, text]` of every file of `hi`, its lock and temps left out."""
+    stem = hi.path.name[: -len("head")]
+    if not hi.path.parent.is_dir():
+        return []
+    return sorted(
+        [n[len(stem) :], (hi.path.parent / n).read_text(encoding="utf-8")]
+        for n in os.listdir(hi.path.parent)
+        if n.startswith(stem) and not n.endswith((".lock", ".tmp"))
+    )
+
+
+def _part(hi, suffix: str) -> Path:
+    return hi.path.with_name(hi.path.name[: -len("head")] + suffix)
+
+
+def _other_byte(b: int) -> int:
+    """Another byte of the same sort: a digit for a digit, a letter for a letter, else a space or `!`."""
+    c = chr(b)
+    if c.isdigit():
+        return ord("0") + (b - ord("0") + 1) % 10
+    if c.isascii() and c.isalpha():
+        return b - 1 if c in "zZ" else b + 1
+    return ord("!") if c == " " else ord(" ")
 
 
 def _names(facts) -> list:
@@ -340,12 +600,13 @@ def _both(store, call):
     return {"fast": fast, "slow": slow, "indexed": bool(seen and seen[0])}
 
 
-def _index_bed(bed: dict) -> list:
+def _index_bed(bed: dict) -> tuple:
+    """`(what the product answered to each op, what `_Rows` answers to it or None)`."""
     import hashlib
 
     from bantamkit.memory.store import MemoryStore
     from bantamkit.storage import HotIndex
-    from bantamkit.storage.hotindex import FAMILIES, INDEX_DIR_ENV, SHARDS, dumps
+    from bantamkit.storage.hotindex import INDEX_DIR_ENV
 
     root = Path(bed["root"])
     hi = HotIndex(Path(bed["source"]), bed["kind"], Path(bed["home"]))
@@ -361,9 +622,16 @@ def _index_bed(bed: dict) -> list:
     def pairs(d: dict) -> list:
         return [[k, d[k]] for k in sorted(d)]
 
+    scratch = Path(bed["home"]) / "quoted"
+    scratch.mkdir()
+    want = _Rows(bed, scratch)
+
     out: list = []
+    wants: list = []
+    stepped = False
     for op in bed["ops"]:
         kind = op["op"]
+        by_hand = None
         if kind == "write":
             p = root / op["rel"]
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -378,6 +646,17 @@ def _index_bed(bed: dict) -> list:
             out.append(None)
         elif kind == "refresh":
             out.append(hi.refresh(op["mode"]))
+            if out[-1] != "fresh":
+                want.step(hi, out[-1])
+                stepped = True
+        elif kind == "bulk":
+            for rel, b64, mtime in op["write"]:
+                (root / rel).write_bytes(base64.b64decode(b64))
+                utime(root / rel, mtime)
+            for rel in op["unlink"]:
+                (root / rel).unlink()
+            utime(want.dir, op["dir_mtime"])
+            out.append(None)
         elif kind == "docs":
             out.append(pairs(hi.docs()))
         elif kind == "postings":
@@ -390,12 +669,18 @@ def _index_bed(bed: dict) -> list:
             out.append(repr(hi.avgdl()))
         elif kind == "persisted":
             out.append(hi.persisted)
-        elif kind == "bytes":
-            out.append(_b64(_read_or_none(hi.path)))
+        elif kind == "files":
+            files = _index_files(hi)
+            head = dict(files).get("head")
+            state = json.loads(head.split("\n")[1]) if head else {"full_at": "", "blocks": []}
+            # A `d` part past those the head names was left by a longer index: nobody reads it.
+            left = [k for k, _ in files if k[0] == "d" and int(k[1:]) >= len(state["blocks"])]
+            out.append({"files": files, "left": left})
+            by_hand = want.files(state["full_at"])
         elif kind == "set":
-            data = json.loads(hi.path.read_text(encoding="utf-8"))
-            data[op["key"]] = op["value"]
-            hi.path.write_text(dumps(data), encoding="utf-8")
+            lines = hi.path.read_text(encoding="utf-8").split("\n")
+            lines[1] = _json({**json.loads(lines[1]), op["key"]: op["value"]})
+            hi.path.write_bytes(_printed("\n".join(lines[1:])).encode("utf-8"))
             out.append(None)
         elif kind == "corrupt":
             hi.path.write_text(op["text"], encoding="utf-8")
@@ -409,22 +694,10 @@ def _index_bed(bed: dict) -> list:
                     rel = p.relative_to(root).as_posix()
                     rows.append([rel, hashlib.sha256(p.read_bytes()).hexdigest(), str(os.stat(p).st_mtime_ns)])
             out.append(sorted(rows))
-        elif kind == "shardbytes":
-            rows = []
-            for family in FAMILIES:
-                for i in range(SHARDS):
-                    sp = hi.shard_path(family, i)
-                    raw = _read_or_none(sp)
-                    rows.append([sp.name[len(hi.path.stem) :], None if raw is None else raw.decode()])
-            out.append(rows)
         elif kind == "query":
             out.append(pairs(hi.query(op["terms"])))
         elif kind == "segments":
             out.append(pairs(hi.segments(op["terms"])))
-        elif kind == "corrupt_tail":
-            raw = hi.path.read_bytes()
-            hi.path.write_bytes(raw[: raw.index(b"\n") + 1] + op["text"].encode("utf-8"))
-            out.append(None)
         elif kind == "query_words":
             out.append(pairs(hi.query_words(op["words"])))
         elif kind == "loose":
@@ -437,12 +710,29 @@ def _index_bed(bed: dict) -> list:
             if store is not None:
                 store._index = hi
             out.append(None)
-        elif kind == "corrupt_shard":
-            hi.shard_path(op["family"], op["i"]).write_text(op["text"], encoding="utf-8")
+        elif kind == "corrupt_part":
+            text = _printed(op["text"]) if op.get("printed") else op["text"]
+            _part(hi, op["part"]).write_bytes(text.encode("utf-8"))
             out.append(None)
-        elif kind == "rm_shard":
-            hi.shard_path(op["family"], op["i"]).unlink()
+        elif kind == "rm_part":
+            _part(hi, op["part"]).unlink()
             out.append(None)
+        elif kind == "raw":
+            out.append(_part(hi, op["part"]).read_text(encoding="utf-8"))
+        elif kind == "sweep":
+            p = _part(hi, op["part"])
+            whole = p.read_bytes()
+
+            def answers(x) -> tuple:
+                return pairs(x.docs()), pairs(x.query(op["query"])), pairs(x.skipped), x.loose
+
+            right, rebuilt, wrong = answers(hi), 0, 0
+            for at in range(len(whole)):
+                p.write_bytes(whole[:at] + bytes([_other_byte(whole[at])]) + whole[at + 1 :])
+                x = HotIndex(Path(bed["source"]), bed["kind"], Path(bed["home"]))
+                rebuilt += x.refresh("fast") == "rebuilt"
+                wrong += answers(x) != right
+            out.append([len(whole) - rebuilt, wrong])
         elif kind == "recall":
             out.append(
                 _both(
@@ -482,12 +772,16 @@ def _index_bed(bed: dict) -> list:
                 if names is None
                 else {
                     "files": len(names),
-                    "heads": sum(1 for n in names if re.fullmatch(r"[0-9a-f]{16}\.json", n)),
+                    "heads": sum(1 for n in names if re.fullmatch(r"[0-9a-f]{16}\.v6\.head", n)),
                 }
             )
         else:
             raise SystemExit(f"storage_ref: unknown storage-index op {kind!r}")
-    return out
+        if "index" in op:
+            want.step(hi, op["index"])
+            stepped = True
+        wants.append(by_hand if by_hand is not None or not stepped else want.answer(op))
+    return out, wants
 
 
 def storage_index(req: dict) -> dict:
@@ -499,8 +793,10 @@ def storage_index(req: dict) -> dict:
         MemoryStore(Path(root), create=False).recall("x", stamp=False, skipped=out)
         return out
 
+    beds = [_index_bed(b) for b in req.get("beds", [])]
     return {
-        "beds": [_index_bed(b) for b in req.get("beds", [])],
+        "beds": [out for out, _ in beds],
+        "wants": [wants for _, wants in beds],
         "sha16": [sha16(p) for p in req.get("sha16", [])],
         "shard_of": [shard_of(t) for t in req.get("shard_of", [])],
         "yaml_skipped": [skipped_by(r) for r in req.get("yaml_skipped", [])],
@@ -828,10 +1124,10 @@ _J90_FACT = (
 )
 
 
-_DECODE_JSON = [
-    "[-0,1,1,0,0]", "[0,1,2.0,0,0]", "[0,1,1.5,0,0]", "[9007199254740993,1,1,0,0]", '[0,"1",1,0,0]',
-    "[0,1,null,0,0]", "[0,1,1,0]", "[0,4,1,0,0]", "[1e400,1,1,0,0]", "[0,1,1,0,0,1,1,0,0,2]",
-    "[0,1,true,0,0]", "[-1,1,1,0,0]", "[0,0,1,0,0]", "[0,3,1,-1,2,1,2,0,0,5]", '"x"', "{}", "[]",
+_RUN_TEXTS = [
+    '-0,1,1', '0,1,2.0', '0,1,1.5', '9007199254740993,1,1', '0,"1",1', '0,1,null', '0,1', '0,4,1', '1e400,1,1',
+    '0,1,1,0,1,1', '0,1,true', '-1,1,1', '0,0,1', '0,3,1', '0,1,-1', '"x"', '{}', '', '0,1,0', '1,1,1,0,1,1', '0,1,1,', ' 0,1,1',
+    '0,1,131072', '0,1,17179869184', '0,1,17180000257', '0,1,2251799813685248',
 ]
 
 
@@ -867,22 +1163,34 @@ _J90_COLD_TEMPS = [
 ]
 
 
-def _j90_mangle(raw: bytes, mode: str) -> bytes:
-    import re
+def _j90_forge(hi, suffix: str, change) -> None:
+    """The body of one file of the index changed, under a right print: its own, and for a part the
+    one the head names too (lib/storage_j90.mjs)."""
 
-    if mode == "lens_total_float":
-        return re.sub(rb'"lens_total":\[(\d+)', rb'"lens_total":[\1.0', raw, count=1)
-    if mode == "full_at_lower":
-        return re.sub(rb'"full_at":"([0-9-]{10})T([0-9:]{8})Z"', rb'"full_at":"\1t\2z"', raw, count=1)
-    if mode == "shard_invalid_utf8":
-        return raw.replace(b'"alpha":', b'"alph\xff":', 1)
-    if mode == "shard_seg_float":
-        return re.sub(rb'"alpha":\[(\d+),1,', rb'"alpha":[\1,1.0,', raw, count=1)
-    if mode == "head_invalid_utf8":  # the first `"beta"` is a name in `cols`, on the first line
-        return raw.replace(b'"beta"', b'"bet\xff"', 1)
-    if mode == "tail_invalid_utf8":  # a doc's description, on the second line
-        return raw.replace(b'"beta alpha words', b'"bet\xff alpha words', 1)
-    raise ValueError(mode)
+    def put(x: str, fn) -> tuple[bytes, bytes]:
+        p = _part(hi, x)
+        raw = p.read_bytes()
+        body = fn(raw[17:])
+        now = _print16(body).encode("ascii")
+        p.write_bytes(now + b"\n" + body)
+        return raw[:16], now
+
+    was, now = put(suffix, change)
+    if suffix != "head":
+        key = b"posts" if suffix[0] == "p" else b"blocks"
+        at = rb'("%s":\[(?:"[0-9a-f]+",){%d}")%s' % (key, int(suffix[1:]), was)
+        put("head", lambda s: re.sub(at, lambda m: m[1] + now, s, count=1))
+
+
+_J90_SHAPES = {
+    "lens_total_float": ("head", lambda s: re.sub(rb'"lens_total":\[(\d+)', rb'"lens_total":[\1.0', s, count=1)),
+    "full_at_lower": ("head", lambda s: re.sub(
+        rb'"full_at":"([0-9-]{10})T([0-9:]{8})Z"', rb'"full_at":"\1t\2z"', s, count=1)),
+    "shard_invalid_utf8": ("p", lambda s: s.replace(b"alpha\t", b"alph\xff\t", 1)),
+    "shard_seg_float": ("p", lambda s: re.sub(rb"alpha\t(\d+),(\d+),", rb"alpha\t\1,\2.0,", s, count=1)),
+    "head_invalid_utf8": ("head", lambda s: s.replace(b'"beta"', b'"bet\xff"', 1)),
+    "tail_invalid_utf8": ("d0", lambda s: s.replace(b'"beta alpha words', b'"bet\xff alpha words', 1)),
+}
 
 
 def _j90_index(d: Path) -> dict:
@@ -920,7 +1228,7 @@ def _j90_index(d: Path) -> dict:
         "lens_total": hi.lens_total(),
         "size": hi.size(),
         "exists": hi.exists(),
-        "head_print": json.loads(hi.head_print())["shards"],
+        "head_print": json.loads(hi.head_print())["blocks"],
         "unchecked": sorted(hi.docs_unchecked()),
         "parse_file": list(hi.parse_file(root / "facts" / "beta.md", "5", 9)),
         "parse_file_loose": list(hi.parse_file(root / "facts" / "loose.md", "5", 9)),
@@ -929,24 +1237,32 @@ def _j90_index(d: Path) -> dict:
     hi.invalidate()
     out["reads"]["after_invalidate"] = [hi.exists(), hi.size()]
     out["units"] = {
-        "decode": h.decode(["a", "b", "c"], [0, 2, 1, 0, 3, 2, 1, 0, 0, 1]),
-        "decode_bad": _j90_try(lambda: h.decode(["a"], [0, 2, 1, 0, 0])),
-        # J90-P3: as storage_j90.mjs's DECODE_JSON, each text read as the runtime reads a shard.
-        "decode_json": [_j90_try(lambda t=t: h.decode(["a", "b", "c"], _js_json_parse(t)))
-                        for t in _DECODE_JSON],
-        "encode": h.encode([(0, 1, 0, 0), (1, 1, 0, 0), (2, 0, 2, 0), (4, 0, 2, 0)]),
-        "head_text": h.head_text({k: k for k in h.HEAD_KEYS + h.TAIL_KEYS}),
+        "py_runs": [
+            h.encode([(0, 1, 0, 0), (1, 1, 0, 0), (2, 0, 2, 0), (4, 0, 2, 3)]),
+            h.decode(["a", "b", "c"], [0, 2, 131072, 2, 1, 1 + 2 * 131072 + 3 * 17179869184]),
+            *(_j90_try(lambda seg=seg: h.decode(["a", "b", "c"], seg)) for seg in (
+                [0, 2], [0, 4, 1], [-1, 1, 1], [0, 0, 1], [0, 1, 1.5], [0, 1, True], [0, 1, None], [0, "1", 1], {})),
+        ],
         "constants": [h.INDEX_VERSION, h.FULL_REFRESH_EVERY_S, h.SHARDS, list(h.FAMILIES),
-                      list(h.HEAD_KEYS), list(h.TAIL_KEYS), h.SEG, h.DUPLICATE, h.INDEX_DIR_ENV],
+                      h.DUPLICATE, h.INDEX_DIR_ENV],
     }
     # 2. A head or shard in a shape neither runtime writes, read by a fresh instance.
-    for mode in ("lens_total_float", "full_at_lower", "shard_invalid_utf8", "shard_seg_float",
-                 "head_invalid_utf8", "tail_invalid_utf8"):
+    root, home = bed("runs", "facts", facts[:3])
+    alpha_part = f"p{h.shard_of('alpha')}"
+    out["runs"] = []
+    for text in _RUN_TEXTS:
+        h.HotIndex(root, "facts", home).refresh("full")
+        hi = h.HotIndex(root, "facts", home)
+        _j90_forge(hi, alpha_part, lambda s, t=text: re.sub(rb"alpha\t[^\n]*", b"alpha\t" + t.encode(), s, count=1))
+        got = _j90_try(lambda hi=hi: [hi.refresh("fast"), sorted(hi.query(["alpha"]).items())])
+        # a row that is no row has no name: JS's `undefined`, which JSON writes as null
+        out["runs"].append(json.loads(json.dumps(got, default=lambda _: None)))
+        shutil.rmtree(home)
+    for mode, (file, change) in _J90_SHAPES.items():
         root, home = bed(mode, "facts", facts[:2])
         hi = h.HotIndex(root, "facts", home)
         hi.refresh("fast")
-        p = hi.shard_path("postings", h.shard_of("alpha")) if mode.startswith("shard") else hi.path
-        p.write_bytes(_j90_mangle(p.read_bytes(), mode))
+        _j90_forge(hi, alpha_part if file == "p" else file, change)
         hi = h.HotIndex(root, "facts", home)
         res = {
             "refresh": _j90_try(lambda hi=hi: hi.refresh("fast")),
@@ -954,8 +1270,10 @@ def _j90_index(d: Path) -> dict:
             "names": _j90_try(lambda hi=hi: list(hi.names())),
             "beta": _j90_try(lambda hi=hi: (hi.doc("beta") or {}).get("description")),
         }
-        stamp = json.loads(hi.path.read_text(encoding="utf-8").split("\n", 1)[0][:-1] + "}")["full_at"]
-        res["full_at_sep"] = stamp[10:11]
+        stamp = json.loads(hi.path.read_text(encoding="utf-8").split("\n")[1])["full_at"]
+        res["full_at_sep"] = [stamp[10:11]]
+        hi.refresh("full")
+        res["full_at_sep"].append(json.loads(hi.path.read_text(encoding="utf-8").split("\n")[1])["full_at"][10:11])
         out[mode] = res
     # 3. Native frontmatter only PyYAML reads: a flow mapping under `metadata:`.
     native = [
@@ -971,10 +1289,10 @@ def _j90_index(d: Path) -> dict:
     hi = h.HotIndex(root, "facts", home)
     hi.refresh("fast")
     tdir, head = hi.path.parent, hi.path.name
-    sha = head[:-5]
+    sha = head[:16]
     _j90_plant_temps(tdir, [
-        [f"{head}.2000000031.tmp", "old"], [f"{sha}.postings-00.json.2000000032.tmp", "old"], [f"{head}.2000000033.tmp", "fresh"],
-        ["0000000000000000.json.2000000034.tmp", "old"], [f"{sha}.txt.2000000035.tmp", "old"],
+        [f"{head}.2000000031.tmp", "old"], [f"{sha}.v6.p0.2000000032.tmp", "old"], [f"{head}.2000000033.tmp", "fresh"],
+        ["0000000000000000.v6.head.2000000034.tmp", "old"], [f"{sha}.txt.2000000035.tmp", "old"],
     ])
     (root / "facts" / "gamma.md").write_text(_J90_FACT.format(n="gamma", d="gamma word"), encoding="utf-8", newline="\n")
     again = h.HotIndex(root, "facts", home)
@@ -983,33 +1301,30 @@ def _j90_index(d: Path) -> dict:
         "left": sorted(n.replace(sha, "<sha>") for n in os.listdir(tdir) if n.endswith(".tmp")),
         "names": list(again.names()),
     }
-    # J90-P7B: the second line a write reuses only when this process wrote it (lib/storage_j90.mjs).
+    # J90-P7B: a part in another spelling is read, and a patch writes it anew (lib/storage_j90.mjs).
     root, home = bed("tail", "facts", facts[:2])
     hi = h.HotIndex(root, "facts", home)
     hi.refresh("fast")
 
-    def line2() -> str:
-        return hi.path.read_text(encoding="utf-8").split("\n")[1]
+    def part() -> str:
+        return _part(hi, "d0").read_text(encoding="utf-8")
 
-    def full():
+    def full() -> tuple:
         x = h.HotIndex(root, "facts", home)
-        x.refresh("full")
-        return x
+        return x.refresh("full"), x
 
-    canon = line2()
-    full()
-    again = line2() == canon
-    raw = hi.path.read_text(encoding="utf-8")
-    cut = raw.index("\n") + 1
-    hi.path.write_text(raw[:cut] + raw[cut:].replace('"df":{', '"df": {', 1), encoding="utf-8", newline="\n")
-    spaced = line2() != canon
-    full()
-    respelled = line2() == canon
+    canon = part()
+    first, _ = full()
+    again = part() == canon
+    _j90_forge(hi, "d0", lambda s: s.replace(b'["alpha.md",', b'["alpha.md", ', 1))
+    spaced = part() != canon
+    second, read = full()
+    alpha = (read.doc("alpha") or {}).get("description")
     (root / "facts" / "beta.md").write_text(_J90_FACT.format(n="beta", d="beta words moved"), encoding="utf-8", newline="\n")
-    moved = full()
-    beta = moved.doc("beta")
-    out["tail"] = {"again": again, "spaced": spaced, "respelled": respelled, "patched": line2() != canon,
-                   "beta": beta["description"] if beta else None}
+    third, moved = full()
+    out["tail"] = {"refresh": [first, second, third], "again": again, "spaced": spaced, "alpha": alpha,
+                   "patched": part() != canon and part().split("\n")[2] == canon.split("\n")[2],
+                   "beta": (moved.doc("beta") or {}).get("description")}
     # J90-RF (F1): the reuse is keyed on the text this process wrote, not the path (lib/storage_j90.mjs).
     import subprocess
 
@@ -1042,12 +1357,11 @@ def _j90_index(d: Path) -> dict:
     root, home = bed("unsafe", "facts", facts[:2])
     first = h.HotIndex(root, "facts", home)
     first.refresh("fast")
-    raw = first.path.read_bytes()
-    first.path.write_bytes(re.sub(rb'("beta":\{[^}]*?"size":)(\d+)', rb"\g<1>9007199254740993", raw, count=1))
+    _j90_forge(first, "d0", lambda s: re.sub(rb'(\["beta\.md",[^\n]*?"\d{19}",)(\d+)', rb"\g<1>9007199254740993", s, count=1))
     (root / "facts" / "gamma.md").write_text(_J90_FACT.format(n="gamma", d="gamma word"), encoding="utf-8", newline="\n")
     x = h.HotIndex(root, "facts", home)
     refresh = x.refresh("full")
-    m = re.search(r'"beta":\{[^}]*?"size":([^,}]+)', x.path.read_text(encoding="utf-8").split("\n")[1])
+    m = re.search(r'\["beta\.md",[^\n]*?"\d{19}",([^,]+)', _part(x, "d0").read_text(encoding="utf-8"))
     out["unsafe"] = {"refresh": refresh, "written": m.group(1) if m else None, "names": list(x.names())}
     # J90-2: a source through a dangling symlink and one through a live symlink (lib/storage_j90.mjs).
     (d / "links" / "real").mkdir(parents=True)
