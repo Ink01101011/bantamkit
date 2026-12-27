@@ -125,11 +125,11 @@ def make(kind, cold):
         original = fact(target).read_bytes().decode()
 
         def sub(pattern, line, text):
-            return re.sub(pattern, lambda _: line, text, count=1, flags=re.M)
+            return re.sub(pattern, lambda _: line, text, count=1, flags=re.MULTILINE)
 
         def description(i):
             other = fact(names[(i * 7 + 1) % len(names)]).read_bytes().decode()
-            return f"{re.search(r'^description: (.*)$', other, re.M)[1]} qz{i}"
+            return f"{re.search(r'^description: (.*)$', other, re.MULTILINE)[1]} qz{i}"
 
         state = {"snap": None, "total": 0.0, "parts": None, "calls": 0}
 
