@@ -67,7 +67,7 @@ import {
   type NativeExport,
   type SkippedFact,
 } from './hooknative.js';
-import { hasLedger, type Ledger, readLedger, resetLedger, seenIn, updateLedger } from './hookledger.js';
+import { hasLedger, type Ledger, readLedger, readWholeLedger, resetLedger, seenIn, updateLedger } from './hookledger.js';
 import { message } from './hookmessage.js';
 import { pyExpanduser, pyIsAbsolute, pyRealpath } from './memory/pyfs.js';
 import { renameSync } from './osfs.js';
@@ -1225,7 +1225,7 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
       decision.refusedAt = prev[AT];
     }
     return { op: 'read', key, sig, at: new Date().toISOString(), transcript, file, refused: same };
-  });
+  }, key);
   if (decision.action === 'refuse') {
     const reason = `bantamkit filegraph: ${oneLine(file)}${offset != null ? ` (offset ${offset}${limit != null ? `, limit ${limit}` : ''})` : ''} was already read in this context at ${decision.refusedAt} and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file.`;
     log(run, { event: 'PreToolUse', action: 'refuse', file, size: st.size });
@@ -1996,7 +1996,7 @@ function transcriptFiles(ledger: Ledger, transcript: string | undefined): string
 }
 
 function preCompact(run: HookRun, input: HookInput): void {
-  const ledger = readLedger(run, input.session_id);
+  const ledger = readWholeLedger(run, input.session_id);
   const mine = transcriptFiles(ledger, input.transcript_path || input.session_id);
   const files = mine.slice(0, PRECOMPACT_FILES_MAX);
 

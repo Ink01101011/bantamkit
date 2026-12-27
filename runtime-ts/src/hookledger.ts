@@ -11,10 +11,20 @@
  *   ledger-S.epoch.json                 a random text, new at every reset; absent before the first one
  *   ledger-S.<pid>.<8 hex>.late.json    a late file
  *   ledger-S.late.json                  the flag: this session has had a late file, so list the folder
+ *   ledger-S.r0.json .. ledger-S.rf.json   the reads of a long session (SHARDS), each with its own
+ *                                       lock, late files and flag (`ledger-S.r3.late.json` ...)
  *
  * THE EPOCH IS WHAT RESETS. The ledger and a late file name the epoch they were written in, and count
  * only while it is the current one, so a copy that a slow writer renames back after a reset is dead.
+ *
+ * SHARDS. An update that leaves more than `SPLIT_ABOVE` reads moves them into 16 files by the hash of
+ * their key, so a Read then rewrites one sixteenth. The ledger keeps the other fields and names the
+ * split (`gen`); a shard or its late file counts only with that `gen`. The ledger's rename is what
+ * switches: before it the ledger is whole and the new shards belong to nothing. A bantamkit 1.0.0 hook
+ * does not know the shards and still writes into the ledger's own `reads`, so a Read looks there too.
+ * Locks are taken in one order, the ledger's before a shard's.
  */
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -32,6 +42,8 @@ export interface ReadRecord {
   refused: boolean;
   transcript?: string;
   file?: string;
+  /** In a shard only: its place among the reads of all shards, kept when the signature changes. */
+  n?: number;
 }
 
 export interface Ledger {
@@ -48,6 +60,8 @@ export interface Ledger {
   epoch?: string;
   /** The late files it already holds: one whose delete did not happen is not applied twice. */
   folded?: string[];
+  /** The split its reads were moved out by; in a shard, the split it belongs to. */
+  gen?: string;
 }
 
 /**
@@ -60,7 +74,7 @@ export type SeenField = 'injected' | 'replyNative';
  * One change to the ledger, as data, so that a late file can carry it:
  * `read` one Read of `key`; `saved` one more save; `seen` `names` shown in `transcript` (`fresh`: that
  * context starts over); `nudged` the Stop nudge was given; `grants` `notice` was shown; `clear` both
- * seen-sets are forgotten.
+ * seen-sets are forgotten; `renew` nothing, the ledger is only written again.
  */
 export interface Change {
   op: string;
@@ -80,6 +94,7 @@ export interface Change {
 interface LateChange extends Change {
   epoch: string;
   n: number;
+  gen?: string;
 }
 
 /** Read through a binding: the Python compiler takes `x.count` and `x.at` for methods of those names. */
@@ -90,6 +105,13 @@ const AT = 'at';
 const NO_EPOCH_READ = '?';
 /** How often a look at the files is taken again when they moved meanwhile. */
 const LOOKS = 3;
+/** A ledger keeps up to this many reads itself. */
+const SPLIT_ABOVE = 128;
+const HEX = '0123456789abcdef';
+/** Reads of a split session leave the ledger alone; it is rewritten at this age, long before Retention's 7 days. */
+const RENEW_MS = 86_400_000;
+/** The order number this process gave last: two changes in one millisecond keep their order. */
+const last = { n: 0 };
 
 export function ledgerPath(run: HookRun, sessionId: string | undefined): string {
   return path.join(run.state, `ledger-${String(sessionId || 'nosession').replace(/[^\w-]/g, '_')}.json`);
@@ -98,6 +120,11 @@ export function ledgerPath(run: HookRun, sessionId: string | undefined): string 
 /** `ledger-S.<part>.json` for the ledger `ledger-S.json`. */
 function beside(file: string, part: string): string {
   return `${file.slice(0, -'.json'.length)}.${part}.json`;
+}
+
+/** The shard that holds `key`. */
+function shardOf(file: string, key: string): string {
+  return beside(file, `r${createHash('sha256').update(Buffer.from(key, 'utf8')).digest('hex').slice(0, 1)}`);
 }
 
 function isObject(v: unknown): boolean {
@@ -191,7 +218,7 @@ function applyRead(ledger: Ledger, c: Change, late: boolean): void {
     if (prev.sig === c.sig && c.refused && !prev.refused) prev.refused = true;
     return;
   }
-  ledger.reads[key] = {
+  const next: ReadRecord = {
     sig: c.sig!,
     at: c[AT]!,
     count: (prev ? prev[COUNT] : 0) + 1,
@@ -199,6 +226,14 @@ function applyRead(ledger: Ledger, c: Change, late: boolean): void {
     transcript: c.transcript!,
     file: c.file!,
   };
+  if (prev && typeof prev.n === 'number') next.n = prev.n;
+  ledger.reads[key] = next;
+}
+
+/** Give the record of `key` its place `n` in a shard, unless it has one. */
+function place(ledger: Ledger, key: string, n: number): void {
+  const rec = ledger.reads[key];
+  if (rec && typeof rec.n !== 'number') rec.n = n;
 }
 
 function applySeen(ledger: Ledger, c: Change): void {
@@ -227,26 +262,45 @@ function applyChange(ledger: Ledger, c: Change, late: boolean): void {
   }
 }
 
-/** One look at the session's files: the living ledger with every living late file applied. */
+/** What an update rewrites: the session's ledger (`gen` empty), or the shard that holds `key`. */
+interface Target {
+  main: string;
+  file: string;
+  gen: string;
+  key?: string;
+  /** The record of `key` in the ledger's own `reads`, where a 1.0.0 hook or a late file put it. */
+  mains?: ReadRecord;
+}
+
+/** One look at the session's files: the living ledger (or shard) with every living late file applied. */
 interface Look {
   epoch: string;
   late: string[];
   ledger: Ledger;
   /** A late file the ledger does not hold went away meanwhile: a holder folded it after this read. */
   moved: boolean;
+  /** Something of another split stands there, or no shard at all. */
+  foreign: boolean;
 }
 
 /**
  * THE LATE FILES ARE READ BEFORE THE LEDGER. The other way round, a change folded in between is in
  * neither: not yet in the ledger that was read, no longer in a file.
  */
-function look(file: string): Look {
-  const epoch = epochOf(file);
+function look(to: Target): Look {
+  const { main, file, gen } = to;
+  const epoch = epochOf(main);
   const late = lateFiles(file);
   const changes = late.map((p) => parseLate(p));
   let ledger = parseLedger(file);
-  if (epoch !== '' && ledger.epoch !== epoch) ledger = { reads: {} };
-  if (late.length === 0) return { epoch, late, ledger, moved: false };
+  const alive = (x: { epoch?: string; gen?: string }): boolean =>
+    gen === '' ? epoch === '' || x.epoch === epoch : x.gen === gen;
+  let foreign = false;
+  if (!alive(ledger)) {
+    ledger = { reads: {} };
+    foreign = true;
+  }
+  if (late.length === 0) return { epoch, late, ledger, moved: false, foreign };
   const held = Array.isArray(ledger.folded) ? ledger.folded : [];
   const living: [string, LateChange][] = [];
   let moved = false;
@@ -255,23 +309,59 @@ function look(file: string): Look {
     if (held.includes(name)) return;
     if (!fs.existsSync(p)) moved = true;
     const c = changes[i];
-    if (c && (epoch === '' || c.epoch === epoch)) living.push([name, c]);
+    if (!c) return;
+    if (alive(c)) living.push([name, c]);
+    else foreign = true;
   });
   living.sort((a, b) => a[1].n - b[1].n || cmpCodepoint(a[0], b[0]));
-  for (const [, c] of living) applyChange(ledger, c, true);
-  return { epoch, late, ledger, moved };
+  for (const [, c] of living) {
+    applyChange(ledger, c, true);
+    if (gen !== '' && c.op === 'read') place(ledger, c.key!, c.n);
+  }
+  return { epoch, late, ledger, moved, foreign };
 }
 
 /** `look` without the lock. */
-function lookUnlocked(file: string): Look {
-  let seen = look(file);
-  for (let i = 1; seen.moved && i < LOOKS; i++) seen = look(file);
+function lookUnlocked(to: Target): Look {
+  let seen = look(to);
+  for (let i = 1; seen.moved && i < LOOKS; i++) seen = look(to);
   return seen;
 }
 
+const whole = (main: string): Target => ({ main, file: main, gen: '' });
+
+/** The split a ledger's reads were moved out by, `''` for none. */
+const genOf = (ledger: Ledger): string => (typeof ledger.gen === 'string' ? ledger.gen : '');
+
+/** Whether the session is still in `epoch` and its reads in the shards of `gen`. */
+const isCurrent = (main: string, epoch: string, gen: string): boolean =>
+  genOf(parseLedger(main)) === gen && epochOf(main) === epoch;
+
 /** The session's ledger as it is now, for a reader that changes nothing. */
 export function readLedger(run: HookRun, sessionId: string | undefined): Ledger {
-  return lookUnlocked(ledgerPath(run, sessionId)).ledger;
+  return lookUnlocked(whole(ledgerPath(run, sessionId))).ledger;
+}
+
+/** The session's ledger with its reads in the order they were first made, shards or not. */
+export function readWholeLedger(run: HookRun, sessionId: string | undefined): Ledger {
+  const main = ledgerPath(run, sessionId);
+  let ledger: Ledger = { reads: {} };
+  for (let i = 0; i < LOOKS; i++) {
+    const seen = lookUnlocked(whole(main));
+    ledger = seen.ledger;
+    const gen = genOf(ledger);
+    if (gen === '') return ledger;
+    const rows: [number, string, ReadRecord][] = [];
+    for (const h of HEX) {
+      const shard = lookUnlocked({ main, file: beside(main, `r${h}`), gen }).ledger;
+      for (const [key, rec] of Object.entries(shard.reads)) rows.push([typeof rec?.n === 'number' ? rec.n : 0, key, rec]);
+    }
+    rows.sort((a, b) => a[0] - b[0] || cmpCodepoint(a[1], b[1]));
+    const reads = rows.map(([, key, rec]): [string, ReadRecord] => [key, rec]);
+    ledger.reads = Object.fromEntries([...reads, ...Object.entries(ledger.reads)]);
+    if (isCurrent(main, seen.epoch, gen)) break;
+  }
+  return ledger;
 }
 
 /**
@@ -330,8 +420,11 @@ function takeLock(run: HookRun, lock: string): string {
   return held ? lockStamp(lock) : '';
 }
 
-/** What one try under the lock came to: written (or nothing to write), the epoch moved, the lock was taken away. */
-type Outcome = 'done' | 'reset' | 'lost';
+/**
+ * What one try came to: written (or nothing to write), the epoch moved, the lock was taken away (or never
+ * had), or the reads are not where this try looked for them.
+ */
+type Outcome = 'done' | 'reset' | 'lost' | 'elsewhere';
 
 /** The decision on `seen`, and the change to write: none when a reset came after `epoch` was read. */
 function decided(seen: Look, epoch: string, decide: (ledger: Ledger) => Change | null): Change | null {
@@ -340,27 +433,97 @@ function decided(seen: Look, epoch: string, decide: (ledger: Ledger) => Change |
   return null;
 }
 
+/** Whether the reads turned out to be in the shards, or in those of another split than `to` names. */
+function isElsewhere(to: Target, seen: Look): boolean {
+  if (to.key === undefined) return false;
+  return to.gen === '' ? genOf(seen.ledger) !== '' : seen.foreign && !isCurrent(to.main, seen.epoch, to.gen);
+}
+
+/** Put the ledger's own record of the key into the shard's: the later one counts, a refusal of either does. */
+function joinMains(to: Target, ledger: Ledger): void {
+  const { key, mains } = to;
+  if (key === undefined || !mains || !isObject(mains)) return;
+  const mine = ledger.reads[key];
+  const refused = !!mine && mine.sig === mains.sig && (mine.refused || mains.refused);
+  if (!mine || String(mains[AT]) > String(mine[AT])) {
+    const next: ReadRecord = { ...mains };
+    if (mine && typeof mine.n === 'number') next.n = mine.n;
+    ledger.reads[key] = next;
+  }
+  if (refused) ledger.reads[key]!.refused = true;
+}
+
+/**
+ * Write `reads` as the 16 shards of `gen`, each under its own lock; whether all were written. The caller
+ * holds the ledger's lock, and it is looked at before each rename: two splitters would mix their shards.
+ */
+function writeShards(run: HookRun, main: string, stamp: string, gen: string, reads: [string, ReadRecord][]): boolean {
+  const parts = new Map<string, [string, ReadRecord][]>();
+  for (const h of HEX) parts.set(beside(main, `r${h}`), []);
+  reads.forEach(([key, rec], n) => parts.get(shardOf(main, key))!.push([key, { ...rec, n }]));
+  for (const [file, rows] of parts) {
+    const lock = `${file}.lock`;
+    const own = takeLock(run, lock);
+    if (own === '') return false;
+    let mine = true;
+    let both = false;
+    try {
+      put(run, file, JSON.stringify({ gen, reads: Object.fromEntries(rows) }), () => {
+        mine = lockStamp(lock) === own;
+        both = mine && lockStamp(`${main}.lock`) === stamp;
+        return both;
+      });
+    } catch {
+      return false; // the ledger stays whole, as it would without shards
+    } finally {
+      releaseLock(lock, mine);
+    }
+    if (!both) return false;
+  }
+  return true;
+}
+
 function updateHeld(
   run: HookRun,
-  file: string,
+  to: Target,
   stamp: string,
   epoch: string,
+  n: number,
   decide: (ledger: Ledger) => Change | null,
 ): Outcome {
-  const seen = look(file);
-  const own = decided(seen, epoch, decide);
-  if (own === null && seen.late.length === 0) return 'done';
+  const { file, gen } = to;
+  const seen = look(to);
+  if (isElsewhere(to, seen)) return 'elsewhere';
   const ledger = seen.ledger;
+  joinMains(to, ledger);
+  const own = decided(seen, epoch, decide);
+  if (own === null && (gen !== '' || seen.late.length === 0)) return 'done';
   if (own !== null) applyChange(ledger, own, false);
+  if (gen !== '') {
+    ledger.gen = gen;
+    place(ledger, to.key!, n);
+  }
   if (seen.late.length > 0) ledger.folded = seen.late.map((p) => path.basename(p));
   else delete ledger.folded;
-  if (seen.epoch !== '') ledger.epoch = seen.epoch;
+  if (gen === '' && seen.epoch !== '') ledger.epoch = seen.epoch;
   else delete ledger.epoch;
+  if (gen === '' && genOf(ledger) === '') {
+    const all = Object.entries(ledger.reads);
+    // An entry that is no record has nowhere to carry its place: it stays.
+    const reads = all.length > SPLIT_ABOVE ? all.filter(([, rec]) => isObject(rec)) : [];
+    if (reads.length > SPLIT_ABOVE) {
+      const next = run.randomBytes(8).toString('hex');
+      if (writeShards(run, file, stamp, next, reads)) {
+        ledger.reads = Object.fromEntries(all.filter(([, rec]) => !isObject(rec)));
+        ledger.gen = next;
+      }
+    }
+  }
   const result: { is: Outcome } = { is: 'done' };
   put(run, file, JSON.stringify(ledger), () => {
     // The epoch: a late file of a newer one was taken for a dead one, and would be deleted below.
     // The lock: this process stood still for so long that the lock was judged a dead holder's.
-    if (epochOf(file) !== seen.epoch) result.is = 'reset';
+    if (epochOf(to.main) !== seen.epoch) result.is = 'reset';
     else if (lockStamp(`${file}.lock`) !== stamp) result.is = 'lost';
     return result.is === 'done';
   });
@@ -368,9 +531,54 @@ function updateHeld(
   return result.is;
 }
 
+/** One update of the file `to` names: under its lock, else as a late file. */
+function updateFile(
+  run: HookRun,
+  to: Target,
+  epoch: string,
+  n: number,
+  decide: (ledger: Ledger) => Change | null,
+): Outcome {
+  const { file, gen } = to;
+  const lock = `${file}.lock`;
+  const stamp = takeLock(run, lock);
+  if (stamp !== '') {
+    let outcome: Outcome = 'reset';
+    try {
+      for (let i = 0; outcome === 'reset' && i < LOOKS; i++) outcome = updateHeld(run, to, stamp, epoch, n, decide);
+    } finally {
+      releaseLock(lock, outcome !== 'lost'); // a lost lock is another process's by now
+    }
+    if (outcome === 'done' || outcome === 'elsewhere') return outcome;
+  }
+  const seen = lookUnlocked(to);
+  if (isElsewhere(to, seen)) return 'elsewhere';
+  joinMains(to, seen.ledger);
+  const own = decided(seen, epoch, decide);
+  if (own === null || own.op === 'renew') return 'done';
+  // The flag first: a late file nobody looks for would outlive a reset that saw no sign of it.
+  put(run, beside(file, 'late'), '{}', always);
+  const name = `${process.pid}.${run.randomBytes(4).toString('hex')}.late`;
+  const late: LateChange = { epoch, n, ...own };
+  if (gen !== '') late.gen = gen;
+  put(run, beside(file, name), JSON.stringify(late), always);
+  return 'done';
+}
+
+/** Whether the ledger was last written so long ago that a Read, which leaves it alone, has to renew it. */
+function isOld(main: string): boolean {
+  try {
+    return Date.now() - fs.statSync(main).mtimeMs > RENEW_MS;
+  } catch {
+    return false; // forgotten meanwhile
+  }
+}
+
 /**
  * One change to the session ledger. `decide` is given the ledger as it is and answers the change, or
  * `null` for none; it may be asked again when the files moved, and must not write to what it is given.
+ * A Read names its `key`: that record is then the only one `decide` can count on, and it is looked for
+ * in the shards of a session that has them.
  *
  * The host fires one hook PROCESS per tool call and a parallel tool block fires them at once, so the
  * whole read-modify-write runs under `<ledger>.lock` (#167). A lock older than `LEDGER_LOCK_STALE_MS`
@@ -378,34 +586,61 @@ function updateHeld(
  * away before its rename, decides on what it can read and leaves its change in a late file, written
  * before it answers; so a refusal is always on record before it is given.
  */
-export function updateLedger(run: HookRun, sessionId: string | undefined, decide: (ledger: Ledger) => Change | null): void {
+export function updateLedger(
+  run: HookRun,
+  sessionId: string | undefined,
+  decide: (ledger: Ledger) => Change | null,
+  key?: string,
+): void {
   fs.mkdirSync(run.state, { recursive: true });
-  const file = ledgerPath(run, sessionId);
-  const lock = `${file}.lock`;
-  const n = Date.now();
-  const epoch = epochOf(file); // before the wait: a reset during it makes this change one of the past
-  const stamp = takeLock(run, lock);
-  if (stamp !== '') {
-    let outcome: Outcome = 'reset';
-    try {
-      for (let i = 0; outcome === 'reset' && i < LOOKS; i++) outcome = updateHeld(run, file, stamp, epoch, decide);
-    } finally {
-      releaseLock(lock, outcome !== 'lost'); // a lost lock is another process's by now
+  const main = ledgerPath(run, sessionId);
+  const n = Math.max(Date.now(), last.n + 1);
+  last.n = n;
+  const epoch = epochOf(main); // before the wait: a reset during it makes this change one of the past
+  if (key !== undefined) {
+    for (let i = 0; i < LOOKS; i++) {
+      // The first shard tells a split session at the price of one question; after a miss the ledger does.
+      const seen = i > 0 || fs.existsSync(beside(main, 'r0')) ? lookUnlocked(whole(main)) : null;
+      const gen = seen ? genOf(seen.ledger) : '';
+      const to: Target = { main, file: gen === '' ? main : shardOf(main, key), gen, key };
+      if (gen !== '') to.mains = seen!.ledger.reads[key];
+      if (updateFile(run, to, epoch, n, decide) === 'elsewhere') continue;
+      if (gen !== '' && isOld(main)) updateFile(run, whole(main), epoch, n, () => ({ op: 'renew' }));
+      return;
     }
-    if (outcome === 'done') return;
   }
-  const own = decided(lookUnlocked(file), epoch, decide);
-  if (own === null) return;
-  // The flag first: a late file nobody looks for would outlive a reset that saw no sign of it.
-  put(run, beside(file, 'late'), '{}', always);
-  const name = `${process.pid}.${run.randomBytes(4).toString('hex')}.late`;
-  put(run, beside(file, name), JSON.stringify({ epoch, n, ...own }), always);
+  updateFile(run, whole(main), epoch, n, decide);
 }
 
 /** Whether the session has anything a reset or `/clear` could forget. */
 export function hasLedger(run: HookRun, sessionId: string | undefined): boolean {
   const file = ledgerPath(run, sessionId);
   return fs.existsSync(file) || fs.existsSync(beside(file, 'late'));
+}
+
+/** Delete the shards of any split but the ledger's own. The caller holds the ledger's lock, so no other split begins. */
+function tidyShards(run: HookRun, main: string, stamp: string): void {
+  const gen = genOf(parseLedger(main));
+  // The first shard is the sign that there are any: it goes last.
+  for (const h of [...HEX].reverse()) {
+    const file = beside(main, `r${h}`);
+    const lock = `${file}.lock`;
+    const own = takeLock(run, lock);
+    if (own === '') continue;
+    let mine = true;
+    try {
+      const late = lateFiles(file);
+      const dead = late.filter((p) => parseLate(p)?.gen !== gen);
+      const isDead = gen === '' || genOf(parseLedger(file)) !== gen;
+      mine = lockStamp(lock) === own;
+      if (!mine) continue;
+      if (lockStamp(`${main}.lock`) !== stamp) return;
+      dead.forEach((p) => discard(p));
+      if (isDead) discard(file);
+    } finally {
+      releaseLock(lock, mine);
+    }
+  }
 }
 
 /**
@@ -420,6 +655,7 @@ export function resetLedger(run: HookRun, sessionId: string | undefined): void {
     put(run, beside(file, 'epoch'), JSON.stringify(run.randomBytes(8).toString('hex')), always);
   } catch {
     for (const p of [file, ...lateFiles(file)]) discard(p);
+    for (const h of HEX) discard(beside(file, `r${h}`));
     return;
   }
   const lock = `${file}.lock`;
@@ -437,6 +673,8 @@ export function resetLedger(run: HookRun, sessionId: string | undefined): void {
     late.forEach((p, i) => {
       if (changes[i]?.epoch !== epoch) discard(p);
     });
+    if (fs.existsSync(beside(file, 'r0'))) tidyShards(run, file, stamp);
+    mine = lockStamp(lock) === stamp;
   } finally {
     releaseLock(lock, mine);
   }
