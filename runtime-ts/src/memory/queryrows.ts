@@ -23,52 +23,59 @@ export class QuerySide {
   readonly total: number;
   private readonly held: LayerQueries;
   private readonly rowsOf: ReadonlyArray<readonly number[]>;
-  private readonly entryAt: ReadonlyMap<number, number>;
+  private readonly counts: readonly number[];
   constructor(held: LayerQueries, names: readonly string[], free: boolean) {
     const rowsOf: number[][] = held.rows.map(() => []);
-    const entryAt = new Map<number, number>();
+    const counts: number[] = [];
     let total = 0;
     for (let i = 0; i < names.length; i += 1) {
       const name = names[i]!;
-      if (free && name === '') continue;
-      const e = held.entryOf.get(name);
-      if (e === undefined) continue;
+      const e = free && name === '' ? undefined : held.entryOf.get(name);
+      if (e === undefined) {
+        counts.push(0.0);
+        continue;
+      }
+      const count = held.rows[e]![1];
       rowsOf[e]!.push(i);
-      entryAt.set(i, e);
-      total += held.rows[e]![1];
+      counts.push(count);
+      total += count;
     }
     this.held = held;
     this.names = [...names]; // a copy: the caller may change its array in place
     this.free = free;
     this.rowsOf = rowsOf;
-    this.entryAt = entryAt;
+    this.counts = counts;
     this.total = total;
   }
   /** The token count of `row`'s entry; 0 without one. */
   lengthOf(row: number): number {
-    const e = this.entryAt.get(row);
-    return e === undefined ? 0.0 : this.held.rows[e]![1];
+    return this.counts[row] ?? 0.0;
   }
   /** Append the token count of every row. */
   lengths(into: number[]): void {
-    for (let i = 0; i < this.names.length; i += 1) into.push(this.lengthOf(i));
+    for (const count of this.counts) into.push(count);
   }
   /** Append `[row + offset, 1, count]` for each row that holds `t`, ascending; how many there are. */
   runs(t: string, offset: number, into: number[]): number {
     const post = this.held.postings(t);
-    const hits: Array<[number, number]> = [];
+    const from = into.length;
     let last = -1;
     let sorted = true;
     for (let j = 0; j < post.length; j += 2) {
       for (const row of this.rowsOf[post[j]!]!) {
         if (row < last) sorted = false;
         last = row;
-        hits.push([row, post[j + 1]!]);
+        into.push(row + offset, 1, post[j + 1]!);
       }
     }
-    if (!sorted) hits.sort((x, y) => x[0] - y[0]);
-    for (const [row, c] of hits) into.push(row + offset, 1, c);
-    return hits.length;
+    if (!sorted) {
+      const hits: Array<[number, number]> = [];
+      for (let j = from; j < into.length; j += 3) hits.push([into[j]!, into[j + 2]!]);
+      hits.sort((x, y) => x[0] - y[0]);
+      into.length = from;
+      for (const [row, c] of hits) into.push(row, 1, c);
+    }
+    return (into.length - from) / 3;
   }
 }
 
