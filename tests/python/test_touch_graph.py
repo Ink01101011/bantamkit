@@ -225,8 +225,8 @@ def test_index_head_print_moves_on_a_body_only_write(tmp_path):
     _fact(store, "f", "same description", body="one")
     idx = HotIndex(store, "facts", tmp_path / "home", index_dir=tmp_path / "idx")
     idx.refresh("fast")
-    first, shards = idx.head_print(), idx._loaded()["shards"]
+    first, posts = idx.head_print(), idx._loaded()["posts"]
     _fact(store, "f", "same description", body="two names src/a.py")
     idx.refresh("fast")
-    assert idx._loaded()["shards"] == shards  # the body is in no posting...
+    assert idx._loaded()["posts"] == posts  # the body is in no posting...
     assert idx.head_print() != first  # ...and the print moves all the same

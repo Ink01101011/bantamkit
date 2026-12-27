@@ -113,14 +113,8 @@ def test_index_line_is_persisted_with_the_bytes_on_disk(home, tmp_path):
     mem = _memory(tmp_path)
     [line] = T.index_lines(mem)
     idx = mem.store.index()
-    held = sum(
-        p.stat().st_size
-        for p in [
-            idx.path,
-            *[idx.shard_path(f, i) for f in ("postings", "words") for i in range(16)],
-        ]
-        if p.exists()
-    )
+    stem = idx.path.name.removesuffix(".head")
+    held = sum(p.stat().st_size for p in idx.path.parent.glob(f"{stem}.*"))
     assert line == f"index facts project: 1 doc, {held} bytes, persisted"
 
 
