@@ -4,6 +4,8 @@ Two things work over the pure build and not over the compiled one (`docs/porting
 Python compiled with mypyc*): a name or a doc written on a method of a generated class, and a getter
 of a generated class read on an instance of a Python subclass. The behaviour is checked on the build
 that runs, and the sources are read for both patterns, so a new one is found on the pure build too.
+A third is the runtime's: threads that ask for a compiled module's functions at once
+(`bantamkit._compiled`).
 """
 
 from __future__ import annotations
@@ -12,6 +14,10 @@ import ast
 import importlib
 import inspect
 import pkgutil
+import subprocess
+import sys
+import threading
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
@@ -23,6 +29,9 @@ PACKAGE = Path(bantamkit.__file__).parent
 GENERATED = Path(_generated.__path__[0])
 #: What describes a function or a class, and a compiled method refuses to have written.
 DESCRIBES = {"__annotations__", "__doc__", "__module__", "__name__", "__qualname__"}
+COMPILED = importlib.import_module("bantamkit._generated.errors").__file__.endswith(
+    tuple(EXTENSION_SUFFIXES)
+)
 
 
 def test_replay_keeps_its_name_its_doc_and_its_refusal():
@@ -127,3 +136,52 @@ def test_no_adapter_writes_a_name_or_a_doc_on_a_method():
                 ):
                     left.append(f"{path.relative_to(PACKAGE)}:{node.lineno} {ast.unparse(target)}")
     assert not left, f"a compiled method takes no attribute: {left}"
+
+
+def test_the_runtime_is_put_right_on_a_compiled_build_alone():
+    code = "import sys, bantamkit; print(*(m for m in sys.modules if m in sys.argv[1:]))"
+    asked = ["bantamkit._compiled", "crabpot_runtime._modern", "threading"]
+    ran = subprocess.run(
+        [sys.executable, "-c", code, *asked], capture_output=True, encoding="utf-8", check=True
+    )
+    assert set(ran.stdout.split()) == (set(asked[:2]) if COMPILED else set())
+
+
+@pytest.mark.parametrize("name", ["store", "toolrun", "dream", "skillfile", "hotindex"])
+def test_threads_that_ask_at_once_find_every_function(name):
+    """The first answers of a server come from several threads. On a pure build the table is empty
+    for all of them, and nothing asks for it."""
+    from crabpot_runtime import _modern
+
+    module = f"bantamkit._generated.{name}"
+    importlib.import_module(module)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(20):
+            _modern._js_md_tables.pop(module, None)
+            together, sizes = threading.Barrier(4), []
+
+            def ask(together=together, sizes=sizes):
+                together.wait()
+                sizes.append(len(_modern._js_md_table(module)))
+
+            threads = [threading.Thread(target=ask) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            assert len(sizes) == 4 and len(set(sizes)) == 1, sizes
+            assert (sizes[0] > 0) == COMPILED
+    finally:
+        sys.setswitchinterval(interval)
+
+
+def test_a_runtime_without_the_table_is_left_as_it_is(monkeypatch):
+    from crabpot_runtime import _modern
+
+    from bantamkit import _compiled
+
+    monkeypatch.delattr(_modern, "_js_md_table")
+    _compiled.fill_tables_under_a_lock()
+    assert not hasattr(_modern, "_js_md_table")

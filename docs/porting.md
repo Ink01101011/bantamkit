@@ -3875,6 +3875,18 @@ both, by behaviour and by reading the sources:
   the surface the constructor or the method is a Python one (`client.APIError`,
   `agent.MaxTurnsExceeded`).
 
+**Threads and the runtime's tables.** `crabpot-runtime` 1.0.0 asks a table per compiled module what
+a compiled function takes, and stores that table before it is full: of the first calls of a server,
+one from another thread was refused ("compiled with mypyc without its .py beside it"), a
+`memory_save` included. `bantamkit._compiled` puts one lock around it; `bantamkit/__init__.py`
+imports it only where the generated modules are extensions. It can go with crabpot #106.
+
+**A test that puts a spy in a compiled module.** Compiled code calls a function of a compiled module
+directly, so one put in its place there is never called. A name that comes from
+`_crabpot_adapters`, which is not compiled, is read at each call: watch that one
+(`atomicwrite.py_replace`, `updatecheck.uc_read_record_text`, `docread.doc_stat_path`), or look at
+what the call leaves on disk.
+
 ### The compiled build's last three losses closed (#316 G4, J90-P7B)
 
 J90-P7's compiled build lost full refresh (all four interpreters), cold query (3.11, 3.14) and the
