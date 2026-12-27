@@ -86,9 +86,55 @@ export function buildStrong(
 /** An ordinal as `JSON.parse` reads it: any integral number (the reference's `_seq`). */
 const seqOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) ? v : null);
 
+/** A session of at most this many uses is paired by reading all of them: an index costs more. */
+const SCAN_USES = 32;
+
+type Seen = [number, Row];
+type Near = (low: number, high: number) => Seen[];
+
+/**
+ * The uses with `low <= seq <= high`, as the rows come (the order facts and paths enter the maps
+ * in), found by binary search. `null` when an ordinal of the session is no safe integer: the
+ * bounds would round, so the caller reads every use.
+ */
+function rangeOf(touches: readonly Seen[], uses: readonly Seen[]): Near | null {
+  for (const [seq, t] of touches) {
+    const frm = t['via'] === 'bash-turn' ? seqOf(t['from']) : null;
+    if (!Number.isSafeInteger(seq) || (frm !== null && !Number.isSafeInteger(frm))) return null;
+  }
+  const count = uses.length;
+  const order: number[] = [];
+  let inOrder = true;
+  let last = -Infinity;
+  for (const [seq] of uses) {
+    if (!Number.isSafeInteger(seq)) return null;
+    if (seq < last) inOrder = false;
+    last = seq;
+    order.push(order.length);
+  }
+  if (!inOrder) order.sort((a, b) => uses[a]![0] - uses[b]![0]);
+  const sorted: number[] = [];
+  for (const i of order) sorted.push(uses[i]![0]);
+  return (low, high) => {
+    let first = 0;
+    let end = count;
+    while (first < end) {
+      const mid = Math.floor((first + end) / 2);
+      if (sorted[mid]! < low) first = mid + 1;
+      else end = mid;
+    }
+    while (end < count && sorted[end]! <= high) end++;
+    const at = order.slice(first, end);
+    if (!inOrder) at.sort((a, b) => a - b);
+    const hits: Seen[] = [];
+    for (const i of at) hits.push(uses[i]!);
+    return hits;
+  };
+}
+
 /** `path -> fact -> [ts, ...]`, the newest `WEAK_TS_MAX` distinct use timestamps, ascending. */
 export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[]>> {
-  const bySession = new Map<string, [Array<[number, Row]>, Array<[number, Row]>]>();
+  const bySession = new Map<string, [Seen[], Seen[]]>();
   for (const r of rows) {
     const s = r['session'];
     const seq = seqOf(r['seq']);
@@ -103,81 +149,36 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
   }
   const out = new Map<string, Map<string, string[]>>();
   for (const [touches, uses] of bySession.values()) {
-    const count = uses.length;
-    if (count === 0) continue;
-    const seqs: number[] = []; // as the rows come, as are `names` and `stamps`
-    const names: string[] = [];
-    const stamps: string[] = [];
-    let ranged = true; // every ordinal is a safe integer, so a touch's uses are one range of them
-    let inOrder = true;
-    for (const [useq, u] of uses) {
-      if (!Number.isSafeInteger(useq)) ranged = false;
-      if (seqs.length > 0 && useq < seqs[seqs.length - 1]!) inOrder = false;
-      seqs.push(useq);
-      names.push(u['fact'] as string);
-      stamps.push(u['ts'] as string);
-    }
-    for (const [tseq, t] of touches) {
-      if (!Number.isSafeInteger(tseq)) ranged = false;
-      if (t['via'] === 'bash-turn') {
-        const frm = seqOf(t['from']);
-        if (frm !== null && !Number.isSafeInteger(frm)) ranged = false;
-      }
-    }
-    const order: number[] = []; // the rows' positions by `seq`
-    for (let i = 0; i < count; i++) order.push(i);
-    if (ranged && !inOrder) order.sort((a, b) => seqs[a]! - seqs[b]!);
-    const sorted: number[] = [];
-    for (let i = 0; i < count; i++) sorted.push(seqs[order[i]!]!);
+    const near = uses.length > SCAN_USES ? rangeOf(touches, uses) : null;
     for (const [tseq, t] of touches) {
       const frm = seqOf(t['from']);
       const turn = t['via'] === 'bash-turn' && frm !== null;
-      let first = 0; // the first use of the range, in `sorted`
-      let high = 0;
-      if (ranged) {
-        const low = turn ? frm! + 1 : tseq - WEAK_SPAN;
-        high = turn ? tseq : tseq + WEAK_SPAN;
-        let end = count;
-        while (first < end) {
-          const mid = Math.floor((first + end) / 2);
-          if (sorted[mid]! < low) first = mid + 1;
-          else end = mid;
+      const some =
+        near === null ? uses : near(turn ? frm! + 1 : tseq - WEAK_SPAN, turn ? tseq : tseq + WEAK_SPAN);
+      let facts: Map<string, string[]> | undefined; // of this touch's path, once a use pairs
+      for (const [useq, u] of some) {
+        const hit = turn ? frm! < useq && useq <= tseq : Math.abs(useq - tseq) <= WEAK_SPAN;
+        if (!hit) continue;
+        if (facts === undefined) {
+          facts = out.get(t['path'] as string);
+          if (facts === undefined) {
+            facts = new Map();
+            out.set(t['path'] as string, facts);
+          }
         }
-        if (first === count || sorted[first]! > high) continue;
-      }
-      const hits: number[] = []; // as the rows come: the order facts and paths enter the maps in
-      if (ranged) {
-        let i = first;
-        while (i < count && sorted[i]! <= high) {
-          hits.push(order[i]!);
-          i++;
-        }
-        if (!inOrder) hits.sort((a, b) => a - b);
-      } else {
-        for (let i = 0; i < count; i++) {
-          const useq = seqs[i]!;
-          if (turn ? frm! < useq && useq <= tseq : Math.abs(useq - tseq) <= WEAK_SPAN) hits.push(i);
-        }
-      }
-      if (hits.length === 0) continue;
-      let facts = out.get(t['path'] as string);
-      if (facts === undefined) {
-        facts = new Map();
-        out.set(t['path'] as string, facts);
-      }
-      for (const i of hits) {
-        const fact = names[i]!;
-        let list = facts.get(fact);
+        let list = facts.get(u['fact'] as string);
         if (list === undefined) {
           list = [];
-          facts.set(fact, list);
+          facts.set(u['fact'] as string, list);
         }
-        list.push(stamps[i]!);
+        list.push(u['ts'] as string);
       }
     }
   }
   for (const facts of out.values()) {
-    for (const [f, list] of facts) facts.set(f, [...new Set(list)].sort(cmpCodepoint).slice(-WEAK_TS_MAX));
+    for (const [f, list] of facts) {
+      if (list.length > 1) facts.set(f, [...new Set(list)].sort(cmpCodepoint).slice(-WEAK_TS_MAX));
+    }
   }
   return out;
 }

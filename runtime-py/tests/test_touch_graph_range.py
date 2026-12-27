@@ -130,9 +130,18 @@ CASES: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def padded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`rows` with 40 more uses in each of its sessions, far from every touch: enough for the
+    session to be looked up by range. Half of them stand before the rows, so its uses are also
+    out of order."""
+    sessions = list(dict.fromkeys(r["session"] for r in rows))
+    far = [u(1_000_000 + i, "far", session=s) for s in sessions for i in range(40)]
+    return far[: len(far) // 2] + rows + far[len(far) // 2 :]
+
+
 def test_as_every_pair_over_the_cases() -> None:
-    for rows in CASES.values():
-        same(rows)
+    for name, rows in CASES.items():
+        assert same(padded(rows)) == same(rows), name
 
 
 def test_the_cases_that_must_pair_do() -> None:

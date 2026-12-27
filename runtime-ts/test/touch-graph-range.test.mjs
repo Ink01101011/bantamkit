@@ -74,7 +74,21 @@ const CASES = {
   'no uses': [t(1, 'p'), turn(2, 1, 'q')],
 };
 
-for (const [name, rows] of Object.entries(CASES)) test(`as every pair: ${name}`, () => void same(rows));
+/**
+ * `rows` with 40 more uses in each of its sessions, far from every touch: enough for the session to
+ * be looked up by range. Half of them stand before the rows, so its uses are also out of order.
+ */
+function padded(rows) {
+  const sessions = [...new Set(rows.map((r) => r.session))];
+  const far = sessions.flatMap((session) => Array.from({ length: 40 }, (_, i) => u(1_000_000 + i, 'far', { session })));
+  return [...far.slice(0, far.length / 2), ...rows, ...far.slice(far.length / 2)];
+}
+
+for (const [name, rows] of Object.entries(CASES)) {
+  test(`as every pair: ${name}`, () => {
+    assert.deepEqual(same(padded(rows)), same(rows));
+  });
+}
 
 test('the cases that must pair do', () => {
   assert.deepEqual(same(CASES['both ends of the span']).map(([p, f]) => [p, f.map(([n]) => n)]), [['p', ['low', 'high']]]);
