@@ -197,10 +197,23 @@ export function sparseRanking(
   return placed(live, got, rankColumns(got.scores, got.weights, ratio, floor, tie));
 }
 
-/** Where equal scores stand: by layer, then by row, or by name in a pool whose rows are in no order. */
-function nameTies(live: ReadonlyArray<readonly [number, Pool]>, got: Scored): { place: number[]; names: string[] } {
+/**
+ * Where equal scores stand: by layer, then by row, or by name in a pool whose rows are in no order. `names` is
+ * `null` when each such pool says the places of its rows itself.
+ */
+function nameTies(live: ReadonlyArray<readonly [number, Pool]>, got: Scored): { place: number[]; names: string[] | null } {
   const ids = got.ids;
   const place: number[] = [];
+  if (live.every(([, p]) => (p.rowOf ?? null) === null || (p.places ?? null) !== null)) {
+    for (const [, held] of live) {
+      const p: Pool = held;
+      const start = place.length;
+      const places = p.places ?? null;
+      const rows = p.names.length;
+      for (let row = 0; row < rows; row += 1) place.push(start + (places === null ? row : places[row]!));
+    }
+    return { place: ids === null ? place : ids.map((id) => place[id]!), names: null };
+  }
   const names: string[] = [];
   for (const [, held] of live) {
     const p: Pool = held;

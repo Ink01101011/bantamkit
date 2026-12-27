@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 import { NativeStore } from '../dist/memory/native.js';
-import { MemoryStore, allNames, pickHits, poolOf, pooledRanking } from '../dist/memory/store.js';
+import { MemoryStore, allNames, pickHits, poolOf, poolWithout, pooledRanking } from '../dist/memory/store.js';
 import { HotIndex, sha16 } from '../dist/storage/hotindex.js';
 import { indexLines } from '../dist/storage/tiers.js';
 
@@ -101,6 +101,21 @@ for (const [what, make] of [['free rows', worn], ['names in no order', mixed], [
   }
   const rowOf = store.pool(['alpha']).rowOf ?? (() => undefined);
   assert.deepEqual([rowOf('absent'), rowOf('')], [undefined, undefined]);
+});
+
+test('layers of every kind tie as layers of the files: places known, names alone, rows in name order', () => {
+  const [one, two, three] = [worn().store, mixed().store, built().store];
+  const q = ['alpha'];
+  const out = new Set(['n02', 'n3']);
+  const index = [one.pool(q), two.pool(q), three.pool(q), poolWithout(one.pool(q), out), poolWithout(two.pool(q), out)];
+  const files = [one, two, three, one, two].map((s, i) => poolOf(s.candidates().filter((f) => i < 3 || !out.has(f.name)), q, true));
+  assert.deepEqual(index.map((p) => [(p.rowOf ?? null) !== null, (p.places ?? null) !== null]), [[true, true], [true, true], [false, false], [true, false], [true, false]]);
+  const names = (pools, usage) => [...pooledRanking(pools, q, 0, () => usage)].map(([layer, row]) => [layer, pools[layer].names[row]]);
+  for (const pick of [[0], [0, 1], [0, 2, 1], [3, 0], [2, 4, 0], [0, 1, 2, 3, 4]]) {
+    for (const usage of [new Map(), new Map([['n07', 3], ['n4', 1], ['a0', 2]])]) {
+      assert.deepEqual(names(pick.map((i) => index[i]), usage), names(pick.map((i) => files[i]), usage), `${pick}`);
+    }
+  }
 });
 
 test('a pool reads on in its own head while the index goes on', () => {

@@ -225,8 +225,8 @@ export class HotIndex {
   readonly dir: string;
   private readonly files: SourceFiles;
   private rows: RowIndex;
-  /** A names column, and whether it stands in name order with no free row. */
-  private order: [string[], boolean] = [[], true];
+  /** A names column, and its `places`. */
+  private order: [string[], number[] | null] = [[], null];
 
   constructor(source: string, kind: IndexKind, home: string, indexDir: string | null = null) {
     if (kind !== 'facts' && kind !== 'native') throw new Error(`unknown index kind: ${String(kind)}`);
@@ -279,13 +279,21 @@ export class HotIndex {
     return got === null || this.rows.fileOf('') !== null ? null : got;
   }
 
-  /** Whether `names`, a column of `view`, is in code-point order with no free row, as after a whole build. */
-  inOrder(names: string[]): boolean {
+  /**
+   * Where each row of `names`, a column of `view`, stands in code-point order; `null` when they stand in that order
+   * with no free row, as after a whole build. Made once for a head: a recall with many ties compares no names.
+   */
+  places(names: string[]): readonly number[] | null {
     if (this.order[0] !== names) {
       const sorted = [...names].sort(cmpCodepoint);
       let same = sorted[0] !== '';
       for (let i = 0; same && i < names.length; i += 1) same = sorted[i] === names[i];
-      this.order = [names, same];
+      if (same) this.order = [names, null];
+      else {
+        const at = new Map<string, number>();
+        for (let i = 0; i < sorted.length; i += 1) at.set(sorted[i]!, i);
+        this.order = [names, names.map((name) => at.get(name)!)];
+      }
     }
     return this.order[1];
   }

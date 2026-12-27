@@ -585,6 +585,8 @@ export interface Pool {
    * nor `total` counts it. Not set, `''` is a name like another.
    */
   rowOf?: ((name: string) => number | undefined) | null;
+  /** Beside `rowOf`, when they are known: where each row stands in name order. */
+  places?: readonly number[] | null;
 }
 
 /** One layer's saved queries laid over the rows of its pool: what the ranking reads of a `QuerySide`. */
@@ -1837,6 +1839,7 @@ export class MemoryStore {
     const got = idx.view(q);
     if (got === null) return null;
     const cols = got.cols;
+    const places = idx.places(cols.name);
     const [bn, bd, bk] = FIELD_BOOST.map(([, b]) => b) as [number, number, number];
     const segs = new Map<string, number[]>();
     const df = new Map<string, number>(q.map((t) => [t, 0]));
@@ -1874,8 +1877,8 @@ export class MemoryStore {
       files: cols.file,
       indexed: true,
       every: null,
-      // Rows in name order need no table, and no name is compared where two rows tie.
-      rowOf: idx.inOrder(cols.name) ? null : got.rowOf,
+      rowOf: places === null ? null : got.rowOf,
+      places,
     };
   }
 
