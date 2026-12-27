@@ -116,16 +116,10 @@ def tracked_files() -> set[str]:
     return set(done.stdout.decode("utf-8").split("\0")) - {""}
 
 
-def python_build_sources(tracked: set[str]) -> set[str]:
-    """Admit only freshly verified compiler output and copies of tracked templates."""
+def python_template_sources(tracked: set[str]) -> set[str]:
+    """Admit only copies of tracked Python package templates."""
     template = "tools/python-package/"
     output = REPO / "runtime-py"
-    # The pinned compiler compares the complete generated tree, including extras.
-    # Do this once per artifact invocation, never trust a stray ignored Python file.
-    subprocess.run(
-        [sys.executable, str(REPO / "tools/crabpot/regen.py"), "--check"],
-        cwd=REPO, check=True,
-    )
     build_spec = importlib.util.spec_from_file_location(
         "build_python", REPO / "tools/crabpot/build-python.py",
     )
@@ -149,6 +143,19 @@ def python_build_sources(tracked: set[str]) -> set[str]:
         if not built.is_file() or built.read_bytes() != expected:
             raise ValueError(f"Python package template differs from build: {relative}")
         admitted.add(f"runtime-py/{relative}")
+    return admitted
+
+
+def python_build_sources(tracked: set[str]) -> set[str]:
+    """Admit generated files only after a complete freshness comparison."""
+    # The pinned compiler compares the complete generated tree, including extras.
+    # Do this once per artifact invocation, never trust a stray ignored Python file.
+    subprocess.run(
+        [sys.executable, str(REPO / "tools/crabpot/regen.py"), "--check"],
+        cwd=REPO, check=True,
+    )
+    admitted = python_template_sources(tracked)
+    output = REPO / "runtime-py"
     generated = output / "src/bantamkit/_generated"
     admitted.update(
         path.relative_to(REPO).as_posix() for path in generated.rglob("*")

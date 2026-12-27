@@ -329,7 +329,14 @@ def test_the_pragma_is_used_exactly_once():
     silences a real finding, so its population is pinned at one: the line inside that
     node. A second use anywhere in the repository is red here.
     """
-    here = Path(__file__).resolve()
+    executed = Path(__file__).resolve()
+    here = REPO_ROOT / "tests/python/test_encoding_gate.py"
+    if here.is_file():
+        assert executed.read_bytes() == here.read_bytes(), (
+            "the copied test is stale; rebuild Python"
+        )
+    else:
+        here = executed  # fallback when no checkout with tracked test sources exists
     marked = []
     for path in PYTHON_FILES:
         if not path.exists():

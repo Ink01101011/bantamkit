@@ -63,7 +63,10 @@ HOME = b"/Users/" + b"somebody/project/x.py"
     ],
 )
 def test_a_planted_file_is_named(kind, member, data, says):
-    problems = CHECK.content_problems(kind, {member: data}, CHECK.tracked_files())
+    tracked = CHECK.tracked_files()
+    if kind != "npm":
+        tracked |= CHECK.python_template_sources(tracked)
+    problems = CHECK.content_problems(kind, {member: data}, tracked)
     assert any(p.startswith(f"{member}: ") and says in p for p in problems), problems
 
 
