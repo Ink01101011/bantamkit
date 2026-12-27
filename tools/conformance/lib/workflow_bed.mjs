@@ -53,7 +53,6 @@ function callNode(node, step) {
   const { tool, args, now } = step;
   const { tools, server } = node;
   if (step.via === 'server') {
-    if (Object.hasOwn(server.RENAMED_TOOLS, tool)) return JSON.stringify(node.toJs(server.renamedAnswer(tool)));
     const bound =
       step.raw === undefined
         ? new Map(Object.entries(args).map(([k, v]) => [k, node.fromJs(v)]))

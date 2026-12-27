@@ -31,9 +31,6 @@ SERVED_ORDER = [
     "memory_save",
     "memory_recall",
     "validate_json",
-    "shiftwork_clock_in",
-    "shiftwork_clock_out",
-    "shiftwork_status",
     "build_identity",
     "bantamkit_status",
     "memory_compact",
@@ -41,9 +38,7 @@ SERVED_ORDER = [
     "memory_dream",
     "token_ledger",
     "work_plan",
-    "shiftwork_plan",
     "memory_queries",  # #207 amendment 3
-    "shiftwork_draft",  # #226
     "workflow_draft",  # #375: the six, appended last
     "workflow_plan",
     "workflow_next",
@@ -87,7 +82,7 @@ async def _fill(client, n: int) -> list[str]:
     return replies
 
 
-def test_tools_list_serves_sixteen_in_the_pinned_order(tmp_path):
+def test_tools_list_serves_seventeen_in_the_pinned_order(tmp_path):
     """Order is served, not in the manifest, so it is pinned here as well as in the golden."""
 
     async def scenario():

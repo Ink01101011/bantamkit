@@ -41,17 +41,11 @@ HINT_KEYS = {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint
 #: derived from the assets, so an asset that flips a hint is a red and not a new truth.
 READ_ONLY = {
     "validate_json",
-    # the old names write nothing at all (#375)
-    "shiftwork_clock_in",
-    "shiftwork_clock_out",
-    "shiftwork_draft",
-    "shiftwork_status",
     "build_identity",
     "bantamkit_status",
     "skill_audit",
     "token_ledger",
     "work_plan",
-    "shiftwork_plan",
     "workflow_plan",
     "workflow_status",
 }
@@ -68,7 +62,7 @@ def _served_assets() -> dict[str, dict]:
 
 def test_every_served_asset_carries_a_title_and_only_mcp_hint_keys():
     assets = _served_assets()
-    assert len(assets) == 22  # + the six workflow tools (#375)
+    assert len(assets) == 17
     for name, asset in assets.items():
         assert isinstance(asset["title"], str) and asset["title"].strip(), name
         hints = asset["annotations"]
@@ -151,7 +145,7 @@ def test_the_wire_advertises_the_asset_title_and_hints_whatever_the_log_state(tm
     [line] = _exchange(tmp_path, [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}], event_log)
     tools = json.loads(line)["result"]["tools"]
     assets = _served_assets()
-    assert len(tools) == 22  # + the six workflow tools (#375)
+    assert len(tools) == 17
     for tool in tools:
         asset = assets[tool["name"]]
         assert tool["title"] == asset["title"]

@@ -246,6 +246,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/memory/pyyaml.ts",
         "runtime-ts/src/memory/factfile.ts",
         "runtime-ts/src/memory/store.ts",
+        // The facts one store has parsed, held between two reads.
+        "runtime-ts/src/memory/factmemo.ts",
         // J90-2 (#316 G4): the store imports the compiled lock and hot index; J90-3 the cold index
         // (its adapter row retired).
         "runtime-ts/src/storage/lock.ts",
@@ -791,6 +793,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/pyyaml.ts",
         "runtime-ts/src/memory/factfile.ts",
         "runtime-ts/src/memory/store.ts",
+        // The facts one store has parsed, held between two reads.
+        "runtime-ts/src/memory/factmemo.ts",
         "runtime-ts/src/memory/native.ts",
         "runtime-ts/src/memory/queries.ts",
         "runtime-ts/src/memory/layers.ts",

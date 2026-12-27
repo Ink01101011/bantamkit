@@ -46,7 +46,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 - **Offline after one install:** no launch needs npx, the registry or your PATH.
 - **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
 
-There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+There is more than memory in it: [the 17 tools](#-what-it-serves), and what is
 [under the hood](#-under-the-hood).
 
 ## 📑 Contents
@@ -65,7 +65,7 @@ There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
 | [Updating](#-updating) | `--update`, the per-install table, then restart |
 | [Troubleshooting](#-troubleshooting) | Connection closed, timeouts, `ENOENT`, refusals, the wrong store |
 | [Configuration](#-configuration) | Every flag and environment variable, with its default |
-| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 17 tools, three prompts, two resource templates |
 | [Silent version float](#-silent-version-float) | Why two machines run different builds, and `build_identity` |
 | [The operator CLI: `bantamkit-memory`](#-the-operator-cli-bantamkit-memory) | The second bin: status, lint, compact, archived, archive, restore, list, candidates, merge |
 | [Memory stores are layered by default](#-memory-stores-are-layered-by-default) | Why not to add `--store` by reflex |
@@ -291,7 +291,7 @@ whole report.)*
 ```
 bantamkit Active 🟢
 version 1.0.0, build sha256:e6febc61…
-serving 22 tools, 3 prompts, 2 resource templates
+serving 17 tools, 3 prompts, 2 resource templates
 ```
 
 A version that moved and a `build_id` that did not means you are reading a config, not a process.
@@ -348,7 +348,7 @@ serves. `--which` belongs to the checkout launchers `tools/bantamkit-mcp` and
 
 ## 🧰 What it serves
 
-It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
+It serves 17 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`), the same as the Python server:
 
 | Tool | What it does |
@@ -372,8 +372,7 @@ It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_
 | `build_identity` | report the fingerprint of the source on disk, not the executing code — useful when a machine carries two installs under one name |
 
 The six `workflow_*` tools run a job of many agents from one file; [docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md) is the guide.
-The five `shiftwork_*` names they replace are still listed in 1.0.x, which makes the 22: each writes nothing and
-answers with the new name. They are removed in 1.1.0.
+The `shiftwork_*` names they replace are not served since 1.1.0: call the `workflow_*` tools.
 
 <a id="silent-version-float"></a>
 ## 🔍 Silent version float
@@ -608,7 +607,7 @@ JSON Schema validator) are no longer exported either.
   job come from [ex-workflow](https://github.com/Ink01101011/ex-workflow)
   ([docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md)).
 - **Offline.** The kept install records node and `cli.js` by absolute path.
-- **Same answers as the Python server.** The Python server serves the same 22 tools, three prompts
+- **Same answers as the Python server.** The Python server serves the same 17 tools, three prompts
   (`bantamkit_status`, `skill_audit`, `skill_propose`) and two resource templates, and reads and
   writes the same memory store. Every surface is compared between both runtimes by a conformance
   suite (`node tools/conformance/run.mjs --all` in the repository), and every intentional

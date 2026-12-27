@@ -45,9 +45,6 @@ const SERVED_ORDER = [
   'memory_save',
   'memory_recall',
   'validate_json',
-  'shiftwork_clock_in',
-  'shiftwork_clock_out',
-  'shiftwork_status',
   'build_identity',
   'bantamkit_status',
   'memory_compact',
@@ -55,9 +52,7 @@ const SERVED_ORDER = [
   'memory_dream',
   'token_ledger',
   'work_plan',
-  'shiftwork_plan',
   'memory_queries',
-  'shiftwork_draft',
   'workflow_draft',
   'workflow_plan',
   'workflow_next',
@@ -483,25 +478,20 @@ test('a price table that will not load stops rather than reporting no rate', () 
 
 // ------------------------------------------------------------------- the MCP surface
 
-test('the tool is served twelfth and its schema is the asset', async () => {
-  // Twelfth of fourteen. It became twelfth rather than fourteenth when `bantamkit_read` and
-  // `repo_map` left the roster (job50 I5, 2026-09-12), and `work_plan` and `shiftwork_plan`
-  // were then APPENDED behind it (job `workplan-dag`, W5), which is why `SERVED_ORDER` grew
-  // and this index did not. The index is pinned rather than `at(-1)` for the reason
-  // `skill_audit`'s node gives: this node is about where `token_ledger` sits, and a later
-  // tool moving in behind it must not be able to satisfy it. Re-derived from `tools/list`,
-  // not renumbered by hand.
+test('the tool is served ninth and its schema is the asset', async () => {
+  // The index is pinned rather than `at(-1)`: this node is about where `token_ledger` sits, and a
+  // later tool moving in behind it must not be able to satisfy it.
   const { memory, log } = make(room());
   const client = await connect(memory, log);
   const listed = (await client.listTools()).tools;
   assert.deepEqual(listed.map((t) => t.name), SERVED_ORDER);
-  assert.equal(listed[11].name, 'token_ledger');
+  assert.equal(listed[8].name, 'token_ledger');
   const manifest = JSON.parse(
     readFileSync(join(repoRoot, 'assets', 'tools', 'token_ledger.json'), 'utf8'),
   );
-  assert.equal(listed[11].description, manifest.description);
-  assert.deepEqual(listed[11].inputSchema, manifest.parameters);
-  assert.deepEqual(listed[11].outputSchema, manifest.output_schema);
+  assert.equal(listed[8].description, manifest.description);
+  assert.deepEqual(listed[8].inputSchema, manifest.parameters);
+  assert.deepEqual(listed[8].outputSchema, manifest.output_schema);
 });
 
 test('the reply is the module own document', async () => {

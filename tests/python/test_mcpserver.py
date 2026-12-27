@@ -65,15 +65,14 @@ VALID_SCHEMA = {
 }
 
 
-def test_lists_exactly_the_twenty_two_tools(tmp_path):
+def test_lists_exactly_the_seventeen_tools(tmp_path):
     """One server, one entry point: memory and workflow ride the same instance.
 
     Seven since `build_identity` (RB-P84's second half), EIGHT since
     `bantamkit_status` (`docs/status.md`), ELEVEN since `skill_audit`, TWELVE since
-    `memory_dream` (job45, roadmap row 5) and FOURTEEN since `work_plan` and
-    `shiftwork_plan` (job `workplan-dag`), FIFTEEN since `memory_queries` (#207
-    amendment 3) and SIXTEEN since `shiftwork_draft` (#226) and
-    TWENTY-TWO since the six `workflow_*` tools (#375): the list is EXACT, so a tool
+    `memory_dream` (job45, roadmap row 5), then `work_plan`, `memory_queries` (#207
+    amendment 3) and the six `workflow_*` tools (#375). SEVENTEEN since the five
+    Shiftwork names left (#403): the list is EXACT, so a tool
     added to the server is a deliberate edit here. The assertion is not relaxed to a
     membership check — an exact list is the only form that notices a tool arriving.
     """
@@ -89,11 +88,6 @@ def test_lists_exactly_the_twenty_two_tools(tmp_path):
                 "memory_queries",
                 "memory_recall",
                 "memory_save",
-                "shiftwork_clock_in",
-                "shiftwork_clock_out",
-                "shiftwork_draft",
-                "shiftwork_plan",
-                "shiftwork_status",
                 "skill_audit",
                 "token_ledger",
                 "validate_json",
@@ -377,28 +371,26 @@ def test_workflow_refusals_come_back_structured_not_raised(tmp_path, monkeypatch
     run(scenario())
 
 
-def test_the_old_names_take_any_arguments_and_say_the_new_one(tmp_path):
-    new = {
-        "shiftwork_clock_in": "workflow_next",
-        "shiftwork_clock_out": "workflow_complete",
-        "shiftwork_plan": "workflow_plan",
-        "shiftwork_status": "workflow_status",
-        "shiftwork_draft": "workflow_draft",
-    }
+def test_an_old_name_is_an_unknown_tool(tmp_path, monkeypatch):
+    """The whole answer, the same as the Node server's, and nothing is written."""
+    monkeypatch.chdir(tmp_path)
+    old = ("clock_in", "clock_out", "draft", "plan", "status")
 
     async def scenario():
         async with Client(make_server(tmp_path)) as c:
-            for name, now in new.items():
-                for arguments in ({}, {"checkpoint": 5, "anything": [1]}):
+            for name in (f"shiftwork_{verb}" for verb in old):
+                for arguments in ({}, {"checkpoint": "x.json", "whatever": [1], "write": True}):
                     answer = await c.call_tool(name, arguments)
-                    assert not answer.is_error
-                    assert answer.structured_content == {
-                        "result": "error",
-                        "reason": f"{name} is now {now}; convert an open checkpoint once with "
-                        'workflow_draft {"from": "<checkpoint>", "write": true}',
+                    said = answer.model_dump(by_alias=True, exclude_unset=True)
+                    del said["_meta"], said["resultType"]  # on every answer of this protocol
+                    assert said == {
+                        "content": [{"type": "text", "text": f"Unknown tool: {name}"}],
+                        "isError": True,
                     }
 
     run(scenario())
+    assert not (tmp_path / ".workflow").exists()
+    assert not (tmp_path / ".shiftwork").exists()
 
 
 def test_store_and_start_are_mutually_exclusive(capsysbinary):
@@ -554,11 +546,6 @@ def test_stdio_subprocess_initializes(tmp_path):
                     "memory_queries",
                     "memory_recall",
                     "memory_save",
-                    "shiftwork_clock_in",
-                    "shiftwork_clock_out",
-                    "shiftwork_draft",
-                    "shiftwork_plan",
-                    "shiftwork_status",
                     "skill_audit",
                     "token_ledger",
                     "validate_json",
@@ -622,11 +609,6 @@ def test_module_entrypoint_serves_over_stdio(tmp_path):
                     "memory_queries",
                     "memory_recall",
                     "memory_save",
-                    "shiftwork_clock_in",
-                    "shiftwork_clock_out",
-                    "shiftwork_draft",
-                    "shiftwork_plan",
-                    "shiftwork_status",
                     "skill_audit",
                     "token_ledger",
                     "validate_json",

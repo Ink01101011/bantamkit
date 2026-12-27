@@ -106,8 +106,7 @@ export class ToolArgs {
 }
 
 /**
- * The tools both servers advertise, in the order of `tools/list`; the five `shiftwork_*` names are
- * stubs (`RENAMED_TOOLS`). The order is part of the wire (`runtime-py/tests/data/
+ * The tools both servers advertise, in the order of `tools/list`. The order is part of the wire (`runtime-py/tests/data/
  * served-tool-surface.json`), so a new tool goes last. A name whose asset does not claim `mcp`
  * stops the server at startup (`fromManifest`). `bantamkit_read` and `repo_map` have a handler and
  * are not here (user ruling 2026-09-12, job50 I5): no caller used them, and every request carried
@@ -118,9 +117,6 @@ export const MCP_TOOLS = [
   'memory_save',
   'memory_recall',
   'validate_json',
-  'shiftwork_clock_in',
-  'shiftwork_clock_out',
-  'shiftwork_status',
   'build_identity',
   'bantamkit_status',
   'memory_compact',
@@ -128,9 +124,7 @@ export const MCP_TOOLS = [
   'memory_dream',
   'token_ledger',
   'work_plan',
-  'shiftwork_plan',
   'memory_queries',
-  'shiftwork_draft',
   'workflow_draft',
   'workflow_plan',
   'workflow_next',

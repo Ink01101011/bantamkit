@@ -50,9 +50,6 @@ SERVED_ORDER = [
     "memory_save",
     "memory_recall",
     "validate_json",
-    "shiftwork_clock_in",
-    "shiftwork_clock_out",
-    "shiftwork_status",
     "build_identity",
     "bantamkit_status",
     "memory_compact",
@@ -124,7 +121,7 @@ def tree(tmp_path):
 # ------------------------------------------------------------------ registration
 
 
-def test_the_tool_is_served_thirteenth_and_its_schema_is_the_asset(tmp_path):
+def test_the_tool_is_served_at_its_pinned_index_and_its_schema_is_the_asset(tmp_path):
     """Registration order IS served order, and the schema comes from the manifest.
 
     The index is pinned rather than `[-1]`: this node is about where `repo_map` sits, and a
@@ -136,8 +133,8 @@ def test_the_tool_is_served_thirteenth_and_its_schema_is_the_asset(tmp_path):
         async with Client(server) as c:
             listed = (await c.list_tools()).tools
             assert [t.name for t in listed] == SERVED_ORDER
-            assert listed[12].name == "repo_map"
-            return listed[12]
+            assert listed[9].name == "repo_map"
+            return listed[9]
 
     served = asyncio.run(scenario())
     manifest = load_tool_asset("repo_map")

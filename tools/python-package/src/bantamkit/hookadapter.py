@@ -47,6 +47,7 @@ from crabpot_runtime import _JS_UNDEFINED
 
 from ._generated import gitsafe as _gitsafe
 from ._generated import hookadapter as _generated
+from ._generated import hookledger as _hookledger
 from ._generated._crabpot_adapters import _os_text
 from .hooknative import (  # noqa: F401 - every moved name stays importable from here
     NATIVE_EXPORT_MAX,
@@ -105,9 +106,9 @@ COMPACT_TO = float(_generated._COMPACT_TO)
 PRECOMPACT_STDOUT_MAX = int(_generated._PRECOMPACT_STDOUT_MAX)
 PRECOMPACT_FILES_MAX = int(_generated._PRECOMPACT_FILES_MAX)
 CHECKPOINT_LINE_MAX = int(_generated._CHECKPOINT_LINE_MAX)
-_LEDGER_LOCK_WAIT_MS = int(_generated._LEDGER_LOCK_WAIT_MS)
-_LEDGER_LOCK_STALE_MS = int(_generated._LEDGER_LOCK_STALE_MS)
-_LEDGER_LOCK_POLL_MS = int(_generated._LEDGER_LOCK_POLL_MS)
+_LEDGER_LOCK_WAIT_MS = int(_hookledger._LEDGER_LOCK_WAIT_MS)
+_LEDGER_LOCK_STALE_MS = int(_hookledger._LEDGER_LOCK_STALE_MS)
+_LEDGER_LOCK_POLL_MS = int(_hookledger._LEDGER_LOCK_POLL_MS)
 MIRROR_TOOLS = frozenset(_generated._MIRROR_TOOLS)
 
 #: The dream preview's child (`hookchildren.dreamChild` runs it): the consolidation runs where the
@@ -194,11 +195,11 @@ def _log(run: Any, record: dict[str, Any]) -> None:
 
 
 def _ledger_path(run: Any, session_id: Any) -> str:
-    return str(_generated._ledger_path(_js_run(run), _js_arg(session_id)))
+    return str(_hookledger.ledger_path(_js_run(run), _js_arg(session_id)))
 
 
 def _write_ledger(run: Any, session_id: Any, ledger: dict[str, Any]) -> None:
-    _generated._write_ledger(_js_run(run), _js_arg(session_id), ledger)
+    _hookledger.write_ledger(_js_run(run), _js_arg(session_id), ledger)
 
 
 def _turn_open(run: Any, payload: dict[str, Any]) -> None:

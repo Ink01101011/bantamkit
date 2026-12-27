@@ -48,7 +48,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 - **Offline after one install:** no launch needs the network or your shell's PATH.
 - **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
 
-There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+There is more than memory in it: [the 17 tools](#-what-it-serves), and what is
 [under the hood](#-under-the-hood).
 
 ## 📑 Contents
@@ -67,7 +67,7 @@ There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
 | [Configuration](#-configuration) | Every flag and variable, with its default |
 | [Update](#-update) | `--update`, pipx, uv, then restart |
 | [Troubleshooting](#-troubleshooting) | Timeouts, refusals, the wrong store |
-| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 17 tools, three prompts, two resource templates |
 | [Requirements](#-requirements) | Python and dependencies |
 | [The asset pack](#-the-asset-pack) | `--assets-root`, `BANTAMKIT_ASSETS` |
 | [The operator CLI: `bantamkit-memory`](#-the-operator-cli-bantamkit-memory) | status, list, lint, compact, candidates, merge, archived, archive, restore |
@@ -299,7 +299,7 @@ you**; a new version with an old `build_id` means an old process.
 
 ## 🧰 What it serves
 
-It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
+It serves 17 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`):
 
 | Tool | What it does |
@@ -323,8 +323,7 @@ It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_
 | `build_identity` | report the fingerprint of the source on disk, not the executing code — useful when a machine carries two installs under one name |
 
 The six `workflow_*` tools run a job of many agents from one file; [docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md) is the guide.
-The five `shiftwork_*` names they replace are still listed in 1.0.x, which makes the 22: each writes nothing and
-answers with the new name. They are removed in 1.1.0.
+The `shiftwork_*` names they replace are not served since 1.1.0: call the `workflow_*` tools.
 
 The document reader `bantamkit_read` is no longer served; it stays in the library as
 `bantamkit.docread`.
@@ -411,7 +410,7 @@ list. There is no `__all__`, so `from bantamkit import *` takes them too.
 | `bantamkit.filegraph` | the file-access graph | `FileAccessGraph` |
 | `bantamkit.memory` | the memory store | `Memory`, `MemoryStore` |
 
-**This is not the npm package's export surface.** Both runtimes serve the same 22 MCP tools, but
+**This is not the npm package's export surface.** Both runtimes serve the same 17 MCP tools, but
 what each one exports *to an importer* differs: npm also exports the memory store's file
 functions, the asset pack and the event log. A name spelled the same on both sides is no promise
 about behaviour, and a parity claim about the MCP tools is not a parity claim about these.

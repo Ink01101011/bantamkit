@@ -20,8 +20,6 @@ const { ARG_MODELS, loneSurrogateArgument, unknownArgument, validateArguments } 
 const { MCP_TOOLS } = await import('../dist/mcp/server.js');
 const { fromJs } = await import('../dist/pyjson.js');
 
-// The old Shiftwork names take any arguments, so they have no model (J105).
-const CHECKED = MCP_TOOLS.filter((name) => !name.startsWith('shiftwork_'));
 const asset = (name) => JSON.parse(readFileSync(join(repoRoot, 'assets', 'tools', `${name}.json`), 'utf8'));
 const known = (name) => {
   const keys = Object.keys(asset(name).parameters.properties);
@@ -29,12 +27,12 @@ const known = (name) => {
 };
 
 test('every served asset advertises additionalProperties false at the top level', () => {
-  assert.equal(MCP_TOOLS.length, 22); // the six workflow tools (J105-BA7) beside the sixteen
-  for (const name of CHECKED) assert.equal(asset(name).parameters.additionalProperties, false, name);
+  assert.equal(MCP_TOOLS.length, 17);
+  for (const name of MCP_TOOLS) assert.equal(asset(name).parameters.additionalProperties, false, name);
 });
 
 test('every served model lists its fields in the asset order', () => {
-  for (const name of CHECKED) {
+  for (const name of MCP_TOOLS) {
     assert.deepEqual(
       ARG_MODELS[name].fields.map((f) => f.name),
       Object.keys(asset(name).parameters.properties),
@@ -44,7 +42,7 @@ test('every served model lists its fields in the asset order', () => {
 });
 
 test('every served tool refuses an unknown key by name', () => {
-  for (const name of CHECKED) {
+  for (const name of MCP_TOOLS) {
     assert.throws(
       () => validateArguments(ARG_MODELS[name], fromJs({ bogus: 1 })),
       { message: `unknown argument 'bogus'; known: ${known(name)}` },

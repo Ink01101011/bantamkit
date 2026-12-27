@@ -101,10 +101,10 @@ test('fold preserves weights', () => {
 
 // ------------------------------------------------------------------ beyond the plan's five
 
-test("constants are the plan's, and the lock values are hookadapter's", () => {
+test("constants are the plan's, and the lock values are the hook ledger's", () => {
   assert.equal(USAGE_HALF_LIFE_DAYS, 14.0);
   assert.equal(LEDGER_FOLD_LINES, 5000);
-  const src = readFileSync(new URL('../src/hookadapter.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/hookledger.ts', import.meta.url), 'utf8');
   const val = (k) => Number(src.match(new RegExp(`const ${k} = ([\\d_]+);`))[1].replace(/_/g, ''));
   assert.deepEqual(
     [LOCK_WAIT_MS, LOCK_STALE_MS, LOCK_POLL_MS],

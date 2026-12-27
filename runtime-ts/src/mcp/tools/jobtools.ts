@@ -1,5 +1,5 @@
 /**
- * The six workflow tools (J105 spec section 2) and the five Shiftwork names they replace. The tools
+ * The six workflow tools (J105 spec section 2). The tools
  * themselves are in `workflow/`, compiled in a call of their own that this one cannot import, so the
  * host hands them in (`ToolHost.workflow`). Here: the check of the arguments, what each tool is
  * given of the machine, and the join of `workflow_status {search}` with the archive of finished jobs.
@@ -38,28 +38,6 @@ export interface WorkflowPort {
   readonly totalMemory: typeof totalMemory;
   readonly lookInto: typeof lookInto;
   readonly absoluteOf: typeof absoluteOf;
-}
-
-/**
- * The old names and what took their place. They stay listed for one minor version: served in
- * 1.0.x, to be removed in 1.1.0 (with their assets and this table).
- */
-export const RENAMED_TOOLS: Readonly<Record<string, string>> = {
-  shiftwork_clock_in: 'workflow_next',
-  shiftwork_clock_out: 'workflow_complete',
-  shiftwork_plan: 'workflow_plan',
-  shiftwork_status: 'workflow_status',
-  shiftwork_draft: 'workflow_draft',
-};
-
-/** The one answer of an old name. It takes any arguments and writes nothing. */
-export function renamedAnswer(name: string): PyValue {
-  return fromJs({
-    result: 'error',
-    reason:
-      `${name} is now ${RENAMED_TOOLS[name]}; convert an open checkpoint once with ` +
-      'workflow_draft {"from": "<checkpoint>", "write": true}',
-  });
 }
 
 type Input = Record<string, any>;
@@ -152,8 +130,6 @@ function boundOf(name: string, args: ToolArgs): Map<string, PyValue> {
 const workflowHandler = (name: string): ToolHandler => (args: ToolArgs, host: ToolHost) =>
   decided(runWorkflowTool(name, boundOf(name, args), host.workflow));
 
-const renamedHandler = (name: string): ToolHandler => () => decided(renamedAnswer(name));
-
 const WORKFLOW_NAMES = [
   'workflow_draft',
   'workflow_plan',
@@ -163,7 +139,4 @@ const WORKFLOW_NAMES = [
   'workflow_change',
 ];
 
-export const JOB_TOOLS: ToolFamily = [
-  ...WORKFLOW_NAMES.map((name) => [name, workflowHandler(name)] as const),
-  ...Object.keys(RENAMED_TOOLS).map((name) => [name, renamedHandler(name)] as const),
-];
+export const JOB_TOOLS: ToolFamily = WORKFLOW_NAMES.map((name) => [name, workflowHandler(name)] as const);

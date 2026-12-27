@@ -359,7 +359,7 @@ One JSON object per line, UTF-8, terminated by a single `\n`.
 |---|---|---|
 | `v` | int | record schema version, currently `1`. Bump only when a key is added, removed or renamed; both runtimes move together. |
 | `ts` | string | UTC, `YYYY-MM-DDTHH:MM:SS.mmmZ`. Byte-identical to JavaScript's `new Date(ms).toISOString()`. |
-| `tool` | string | one of the 22 served tools (a log written before job50 I5 retired them may also carry `bantamkit_read` or `repo_map`). The **join key** to the host's log, not the payload. |
+| `tool` | string | one of the 17 served tools (a log written by an earlier release may also carry `bantamkit_read`, `repo_map` or a `shiftwork_*` name). The **join key** to the host's log, not the payload. |
 | `outcome` | string | the decision. Closed vocabulary, below. |
 | `detail` | object | metadata: counts, booleans, and one string — `memory_recall`'s `source`, a layer kind from a closed set. Always present; `{}` when empty. |
 
@@ -391,7 +391,7 @@ Python needs `ensure_ascii=False`). No value written today is non-ASCII.
 | `workflow_complete` | `recorded`, `error` | — |
 | `workflow_status` | `status`, `error` | — |
 | `workflow_change` | `changed`, `error` | — |
-| the five old `shiftwork_*` names | `error` | — |
+| the `shiftwork_*` names, in a log written by 1.0.x | `error` | — |
 | `work_plan` | `plan`, `error` | — |
 | `build_identity` | `complete`, `partial` | `unavailable` (a count) |
 | `bantamkit_status` | none: it records only `raised` | — |

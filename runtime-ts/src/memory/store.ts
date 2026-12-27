@@ -78,8 +78,10 @@ import {
 } from './retrieval.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
+import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
 import { entryMode, errorAt } from './indexseams.js';
 import { exclusive } from '../storage/lock.js';
+import { lstatStamp } from '../storage/statstamp.js';
 import {
   asPyOSError,
   cmpCodepoint,
@@ -522,7 +524,7 @@ export interface CompactResult {
 }
 
 /**
- * The store members `dream.ts` needs and no caller outside it should have. See
+ * The store members `dream.ts` and the memory CLI need and no other caller should have. See
  * `MemoryStore.internals`.
  */
 export interface StoreInternals {
@@ -533,6 +535,7 @@ export interface StoreInternals {
   rebuildIndex(): void;
   afterWrite(): void;
   locked<T>(body: () => T): T;
+  archiveFirst(names: readonly string[]): number;
 }
 
 export interface MemoryStoreOptions {
@@ -1215,16 +1218,6 @@ export interface RepairLedger {
   append(fact: string, kind: 'seed', ts: string): boolean;
 }
 
-/**
- * What `readFact` answered, by path, beside the text it read: a save reads every fact three times,
- * the index and the store each read them, and a server runs for days. Every read still opens the
- * file and compares its text, so an edit is seen at once, whatever its size and time. Emptied when
- * it was given more than `READ_MAX` UTF-16 code units of text.
- */
-const READ = new Map<string, readonly [string, Fact]>();
-const READ_MAX = 1 << 22;
-const readSize = { chars: 0 };
-
 /** Whether every field of `fact` is text (or absent), so that a copy of its lists shares nothing that can change. */
 function allText(fact: Fact): boolean {
   const { name, description, type, last_recalled: recalled, outcome, status } = fact;
@@ -1252,6 +1245,8 @@ export class MemoryStore {
   private pinned: Fact[] | null = null;
   /** `entryMode` of `index.md` as the check before the running write saw it; null: not asked. */
   private indexSeen: number | null = null;
+  /** What the running save has read of `facts/`; null outside a save. */
+  private saveReads: SaveReads | null = null;
 
   constructor(root: string, options: MemoryStoreOptions = {}) {
     this.root = pyJoin(root);
@@ -1443,7 +1438,8 @@ export class MemoryStore {
    * `save`, with the names the duplicate check passes over: `merge`'s and nobody else's, so it
    * is private (#316 J103-A3, J102-C row 7: Python's is the keyword-only `_dup_exempt`, and the
    * Python shim reaches this through the same private name). The facts a merge consumes are still
-   * live while it saves, and they cannot be what the new fact duplicates (J73-6).
+   * live while it saves, and they cannot be what the new fact duplicates (J73-6). `instead` runs
+   * where the save would rebuild the index, and answers whether it has done so itself.
    */
   private saveExempt(
     type: string,
@@ -1455,6 +1451,7 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
+    instead: () => boolean = () => false,
   ): SaveResult {
     this.ensureDirs();
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
@@ -1491,7 +1488,14 @@ export class MemoryStore {
       throw refusedByStore(`description must be one line; it holds the control character ${broken}`);
     }
 
-    return this.lockedInPlace(() => this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt));
+    return this.lockedInPlace(() => {
+      this.saveReads = new Map();
+      try {
+        return this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt, instead);
+      } finally {
+        this.saveReads = null;
+      }
+    });
   }
 
   /** `saveExempt` past its argument checks, with the store's lock held. */
@@ -1505,6 +1509,7 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
+    instead: () => boolean,
   ): SaveResult {
     const newTokens = tokens(`${name} ${description}`);
     let existing: Fact | null = null;
@@ -1575,7 +1580,7 @@ export class MemoryStore {
       this.rebuildIndex(true);
       throw e;
     }
-    this.rebuildIndex(true);
+    if (!instead()) this.rebuildIndex(true);
     return { status: 'saved', name, similar: null, ...(skipped.length > 0 ? { skipped } : {}) };
   }
 
@@ -1844,7 +1849,12 @@ export class MemoryStore {
 
   /**
    * #220. Dry run by default. Apply = `save` the new fact FIRST (duplicate and budget checks
-   * run there), then `archive` each original in the given order.
+   * run there), then the originals go to `archive/` in the given order, all under one lock with one
+   * rebuild of the index. What `archiveHead` leaves, `archive` does one at a time.
+   *
+   * Until that rebuild `index.md` is the one from before the merge: it does not name the new fact,
+   * and it names originals that have moved. A reader of `facts/` sees the new fact from its write
+   * on. A process killed in between leaves it so until the next write; no fact is lost.
    */
   merge(
     names: readonly string[],
@@ -1919,14 +1929,18 @@ export class MemoryStore {
     }
     linkedFrom.sort(cmpCodepoint);
     if (apply) {
-      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct);
+      let done = 0;
+      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct, () => {
+        done = this.archiveHead(distinct);
+        return done > 0;
+      });
       if (saved.status === 'duplicate') {
         // a fact landed between the check above and the save
         throw refusedByStore(
           `cannot merge into '${name}': it duplicates the live fact '${pyText(saved.similar ?? null)}'`,
         );
       }
-      for (const n of distinct) this.archive(n);
+      for (const n of distinct.slice(done)) this.archive(n);
     }
     return { consumed, producedText: formatFact(projected), linkedFrom, applied: apply };
   }
@@ -2482,6 +2496,83 @@ export class MemoryStore {
     });
   }
 
+  /** `archiveHead` under a lock of its own; one name is `archive`'s. */
+  private archiveFirst(names: readonly string[]): number {
+    if (names.length < 2) return 0;
+    let began = false;
+    try {
+      return this.locked(() => {
+        began = true;
+        return this.archiveHead(names);
+      });
+    } catch (e) {
+      if (began || !(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      return 0; // the store takes no writes: `archive` says why
+    }
+  }
+
+  /**
+   * Archive the facts at the head of `names` with one `rebuildIndex`, the store's lock held; how many
+   * it archived. The caller hands the rest to `archive`, one at a time: this method never says why it
+   * stopped, `archive` does, and it stops exactly where `archive` would refuse, so the messages,
+   * the count and the files are those of `archive` called for each name.
+   *
+   * The head ends before the first name `archive` would refuse, a name given twice, and a name
+   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). Each
+   * place is looked at again right before its move, so a copy that a writer without the lock puts there
+   * meanwhile is kept and ends the head; between that look and the rename it is lost, as in `archive`.
+   *
+   * When a move or the rebuild fails, every moved file goes back and the answer is 0. A file that has
+   * come to `facts/` under a moved name since, from a writer that did not wait for the lock, is
+   * kept, and the older one stays in `archive/`. A file that cannot be put back stays in `archive/`
+   * and its error is thrown once the others are back.
+   *
+   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in both or in
+   * neither, and `index.md` still naming the facts that have moved, until the next write. `archive`
+   * has that window for one fact; here it spans the list.
+   */
+  private archiveHead(names: readonly string[]): number {
+    const facts = pyJoin(this.root, 'facts');
+    const archive = pyJoin(this.root, 'archive');
+    const places = (name: string): [string, string] => [this.factPath(name), pyJoin(archive, `${name}.md`)];
+    const moved: string[] = [];
+    try {
+      const head = new Set<string>();
+      for (const name of names) {
+        const [live, kept] = places(name);
+        if (!NAME_RE.test(name) || head.has(name) || !this.reachable(live, facts, FACT_UNREACHABLE) || pyLexists(kept)) break;
+        head.add(name);
+      }
+      if (head.size === 0) return 0;
+      pyMkdirParents(archive);
+      for (const name of head) {
+        const [live, kept] = places(name);
+        if (pyLexists(kept)) break;
+        pyReplace(live, kept);
+        moved.push(name);
+      }
+      if (moved.length > 0) this.rebuildIndex();
+      return moved.length;
+    } catch (e) {
+      let fault: unknown = e instanceof BantamError || e instanceof PyOSError ? null : e;
+      for (const name of moved) {
+        const [live, kept] = places(name);
+        try {
+          if (!pyLexists(live)) pyReplace(kept, live);
+        } catch (x) {
+          if (fault === null) fault = x;
+        }
+      }
+      try {
+        if (moved.length > 0) this.rebuildIndex();
+      } catch {
+        /* the next write rebuilds it */
+      }
+      if (fault !== null) throw fault;
+      return 0; // `archive` meets the same fault and names it
+    }
+  }
+
   /**
    * `NAME_RE` ENFORCED BEFORE ANY SYSCALL, matching `archive` (job44, z). `restore` has
    * built `facts/<name>.md` out of whatever it was handed since it was written; measured on
@@ -2624,6 +2715,7 @@ export class MemoryStore {
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
+      archiveFirst: (names) => this.archiveFirst(names),
     };
   }
 
@@ -2895,8 +2987,28 @@ export class MemoryStore {
     }
   }
 
-  /** One fact file, parsed, or the `malformed fact file` sentence for it (see `facts`). */
+  /**
+   * One fact file, parsed, or the `malformed fact file` sentence for it (see `facts`).
+   *
+   * A save lists `facts/` three times. While it runs, a file whose `lstatStamp` has not moved since
+   * it was read is answered with a copy of what was read; the stamp is taken again each time, so an
+   * edit from outside between two passes is seen. A file that was refused is not kept.
+   * Where ctime is coarse, two edits of one size within one tick, one on each side of a pass, look the
+   * same: `index.md` then holds the older line until the next write that rebuilds it.
+   */
   readFact(path: string, findings?: string[]): Fact {
+    const reads = this.saveReads;
+    const stamp = reads === null || findings !== undefined ? null : lstatStamp(path);
+    if (reads === null || stamp === null) return this.parseFact(path, findings, false);
+    const kept = reads.get(path);
+    if (kept !== undefined && kept[0] === stamp) return copyFact(kept[1]);
+    const fact = this.parseFact(path, undefined, true);
+    reads.set(path, [stamp, copyFact(fact)]);
+    return fact;
+  }
+
+  /** `readFact` from the disk; `regular` when `path` was just seen to be a regular file. */
+  private parseFact(path: string, findings: string[] | undefined, regular: boolean): Fact {
     const timestampText = (value: FactValue | FactValue[] | undefined): FactValue | FactValue[] | undefined =>
       value instanceof PyScalar && (value.ord.kind === 'date' || value.ord.kind === 'datetime')
         ? value.text
@@ -2905,7 +3017,7 @@ export class MemoryStore {
       const file = basename(path);
       const malformed = (reason: string): MemoryValidationError =>
         refusedByStore(`malformed fact file ${file}: ${reason}`);
-      const other = this.notAFile(path);
+      const other = regular ? null : this.notAFile(path);
       if (other !== null) throw malformed(other);
       let text: string;
       try {
@@ -2917,7 +3029,7 @@ export class MemoryStore {
       }
 
       // `findings` wants what a parse has to say about the file, so it always parses.
-      const before = findings === undefined ? READ.get(path) : undefined;
+      const before = findings === undefined ? getRead(path) : undefined;
       if (before !== undefined && before[0] === text) return ownLists(before[1]);
 
       const long = tooLongFact(text);
@@ -3040,12 +3152,7 @@ export class MemoryStore {
       };
       // Not a fact dated by its file's mtime: the same text may get another date.
       if (dated && typeof rawCreated === 'string' && allText(fact)) {
-        readSize.chars += text.length;
-        if (readSize.chars > READ_MAX) {
-          READ.clear();
-          readSize.chars = text.length;
-        }
-        READ.set(path, [text, ownLists(fact)]);
+        putRead(path, text, ownLists(fact));
       }
       return fact;
     }

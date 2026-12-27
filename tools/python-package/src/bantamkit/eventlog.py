@@ -5,7 +5,7 @@ log per project at
 `~/Library/Caches/claude-cli-nodejs/<cwd-slug>/mcp-logs-bantamkit/<ISO>.jsonl`. Counted
 on this machine on 2026-08-24: 20 directories, 1533 records, 1527 `debug` + 6 `error`,
 key set exactly `[cwd, debug|error, sessionId, timestamp]`. Per tool call it already
-holds the tool NAME (`Calling MCP tool: shiftwork_clock_out`), the SUCCESS BIT and the
+holds the tool NAME (`Calling MCP tool: workflow_complete`), the SUCCESS BIT and the
 DURATION (`Tool 'x' completed successfully in 12ms` / `Tool 'x' failed after 0s: ...`),
 plus the whole connection lifecycle and `sessionId`/`cwd` on every line.
 
@@ -13,7 +13,7 @@ So a record whose payload is name + ok/fail + duration + session is pure duplica
 None of those four is a field here. What the host cannot see is the outcome decided
 INSIDE the component and then flattened into one reply string it reports as "success":
 a `memory_save` that deduped, a `memory_save` the budget refused, a
-`shiftwork_clock_in` that answered `escalate`, a `memory_recall` that came back empty
+`workflow_next` that answered `waiting`, a `memory_recall` that came back empty
 and WHY it was empty. Four distinct `Memory.save` outcomes reach the host as one word.
 
 THE PROPERTY THAT MAKES THIS NON-VACUOUS: **an `outcome` value is a value the code
@@ -30,7 +30,7 @@ THREE HARD RULES, each with the failure it prevents:
   byte-compares both runtimes' streams; one stray write breaks the wire suite. Nothing
   in this module touches `sys.stderr` or `sys.stdout`.
 * **Metadata only.** Never a tool argument's value, never a memory body, never a
-  validated output, never a query, never a document row. Eleven of the 22 tools take
+  validated output, never a query, never a document row. Eleven of the 17 tools take
   an unbounded string (counted over `assets/tools/`: a `string` parameter with no `enum`
   or `maxLength`, or an array of such; `bantamkit_read` and `repo_map` were two more until
   job50 I5 retired them from the roster — and `work_plan` and `memory_queries` are NOT

@@ -14,7 +14,6 @@ from pydantic_core import ValidationError
 
 from ._generated import pyargs
 from ._generated._crabpot_adapters import _tagged
-from ._generated.jobtools import RENAMED_TOOLS
 
 __all__ = ["bind"]
 
@@ -25,12 +24,10 @@ def bind(name: str, arguments: dict[str, Any]) -> Any:
     reads them so. A refusal is a `ValueError` whose text is the sentence the client reads after
     `Error executing tool <name>: `.
 
-    An old Shiftwork name takes any arguments and binds none. A name no tool has is a `KeyError`.
+    A name no tool has is a `KeyError`.
     """
     model = pyargs.ARG_MODELS.get(name)
     if model is None:
-        if name in RENAMED_TOOLS:
-            return _tagged({})["v"]
         raise KeyError(name)
     try:
         return pyargs.validate_arguments(model, _tagged(arguments))

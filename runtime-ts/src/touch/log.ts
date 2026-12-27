@@ -50,7 +50,7 @@ export const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export function isAgentId(s: string): boolean {
   return AGENT_ID.test(s);
 }
-const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookadapter
+const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookledger
 const RECALL = 'mcp__bantamkit__memory_recall';
 const SAVE = 'mcp__bantamkit__memory_save';
 

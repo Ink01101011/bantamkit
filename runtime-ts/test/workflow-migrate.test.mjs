@@ -411,7 +411,7 @@ function refusal(checkpoint) {
 
 test('refused: what is no checkpoint, another version, a broken part', () => {
   for (const value of [null, 'text', [], {}]) assert.match(refusal(value), /^not a Shiftwork checkpoint/);
-  assert.match(refusal(made([], (c) => (c.version = 2))), /version 2 is not 1; nothing was written/);
+  assert.match(refusal(made([], (c) => (c.version = 2))), /version 2 is not 1; nothing was written; give the path of a valid Shiftwork checkpoint$/);
   assert.match(refusal(made([], (c) => delete c.handoff)), /handoff must be an object/);
   assert.match(refusal(made([], (c) => (c.plan.units = 'A'))), /plan\.units must be a list/);
   assert.match(refusal(made([], (c) => delete c.job.goal)), /job\.goal is missing/);

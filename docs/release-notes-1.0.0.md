@@ -38,6 +38,7 @@ version answers. Your facts, the use ledger and the hook logs stay as they are.
 
 ## Breaking: Shiftwork became the workflow tools
 
+<!-- served-tools: dated -->
 Both packages serve 22 tools (0.40.2: 16), six of them the new workflow tools.
 
 | 0.40.2 | 1.0.0 |

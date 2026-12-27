@@ -398,7 +398,7 @@ NAMES = {
         "UPDATE_AVAILABLE UPDATE_CURRENT UPDATE_NEVER UPDATE_UNREADABLE UpdateStatus decide "
         "load_record read_record record_path update_command update_line update_status"
     ),
-    "bantamkit.workflowtools": "RENAMED_TOOLS renamed_answer run_workflow_tool workflow_port",
+    "bantamkit.workflowtools": "run_workflow_tool workflow_port",
     "bantamkit.workplan": "plan touches_refusal",
 }
 

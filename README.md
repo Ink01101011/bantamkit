@@ -42,7 +42,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 - **Offline after one install:** no launch needs the network or your shell's PATH.
 - **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](docs/hooks.md)).
 
-There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+There is more than memory in it: [the 17 tools](#-what-it-serves), and what is
 [under the hood](#-under-the-hood).
 
 ## 📑 Contents
@@ -62,7 +62,7 @@ There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
 | [Configuration](#-configuration) | Every flag and environment variable, with its default |
 | [Update](#-update) | `--update`, then restart the server |
 | [Troubleshooting](#-troubleshooting) | Timeouts, Connection closed, refusals, the wrong store |
-| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 17 tools, three prompts, two resource templates |
 | [Use it as a Python library](#-use-it-as-a-python-library) | `pip install bantamkit` and a minimal agent |
 | [Recommended defaults](#-recommended-defaults) | Which components to attach, measured on four models |
 | [Under the hood](#-under-the-hood) | The store, the hooks, one source for two runtimes |
@@ -302,7 +302,7 @@ means an old process. Per-install table: [npm README → Updating](runtime-ts/RE
 
 ## 🧰 What it serves
 
-Both servers serve the same 22 tools, three prompts and two resource templates
+Both servers serve the same 17 tools, three prompts and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`). The prompts are what a person invokes from
 the host's slash menu: `bantamkit_status` (the status report), `skill_audit` (#205: gathers the
 skills this host loads, audits them, and inserts the report plus a proposed `settings.json` change
@@ -331,8 +331,7 @@ the ones it installed, and approves, rejects, undoes, promotes or demotes one; i
 | `workflow_status` | read-only report of one job or all jobs; searches archived ones |
 | `workflow_change` | every other change to a job, one `op` per call |
 
-The list also holds the five former `shiftwork_*` names. They write nothing, answer with the new
-name, and are removed in 1.1.0.
+The former `shiftwork_*` names are not served since 1.1.0: call the `workflow_*` tools.
 
 ## 🐍 Use it as a Python library
 

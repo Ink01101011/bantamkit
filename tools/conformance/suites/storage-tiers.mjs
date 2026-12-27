@@ -3,7 +3,7 @@
  * job69 J69-7), Python against Node, over the wire.
  *
  * THE PROPERTY: on an MCP-ONLY host profile — a HOME with no `.claude/`, no hook registered, no
- * native directory, a cwd with no project settings — every one of the 22 served tools
+ * native directory, a cwd with no project settings — every one of the 17 served tools
  * answers on both runtimes and no answer is an error: tier 1 runs complete with tiers 2 and 3
  * absent, silently. `bantamkit_status` names the tiers (`storage: core on; hooks off; host data
  * off`), one line per hot index, every log and the last retention run, and the two runtimes
@@ -39,7 +39,6 @@ const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(here));
 const REF = join(here, 'ref', 'wire_ref.py');
 const ASSETS = join(repoRoot, 'assets');
-const REAL_CHECKPOINT = join(repoRoot, 'tools', 'conformance', 'fixtures', 'shiftwork-examples', 'example-codefix-checkpoint.json');
 const SKILL_FIXTURE = join(repoRoot, 'tools', 'conformance', 'fixtures', 'skill-audit');
 const LEDGER_FIXTURE = join(repoRoot, 'tools', 'ledger', 'fixtures', 'token-ledger', 'projects');
 
@@ -82,10 +81,8 @@ export async function run(ctx) {
   const native = join(root, 'native');
   const idx = join(root, 'idx');
   const blocker = join(root, 'not-a-dir');
-  const checkpoint = join(root, 'cp.json');
   const SKILL_ENABLED = JSON.parse(readFileSync(join(SKILL_FIXTURE, 'enabled.json'), 'utf8'));
   const SKILL_USAGE = JSON.parse(readFileSync(join(SKILL_FIXTURE, 'usage.json'), 'utf8'));
-  const cursor = JSON.parse(readFileSync(REAL_CHECKPOINT, 'utf8')).plan.cursor;
 
   const write = (p, data) => {
     mkdirSync(dirname(p), { recursive: true });
@@ -140,7 +137,6 @@ export async function run(ctx) {
   const setup = (profile) => {
     rmSync(root, { recursive: true, force: true });
     for (const d of [home, project]) mkdirSync(d, { recursive: true });
-    cpSync(REAL_CHECKPOINT, checkpoint);
     profiles[profile]();
   };
   const env = (extra = {}) => ({
@@ -155,17 +151,12 @@ export async function run(ctx) {
   });
 
   const JOB_STATE = '.workflow/jobs/tier.json';
-  // Every served tool, with arguments it answers without an error (the old `shiftwork_*` names
-  // answer their new name as an ordinary result). The order puts the save
+  // Every served tool, with arguments it answers without an error. The order puts the save
   // first, so the store the rest read exists, and the status last, after recall built the index.
   const TOOLS = [
     ['memory_save', { type: 'project', name: 'tier-probe', description: 'a probe for the capability tiers', body: 'body' }],
     ['memory_recall', { query: 'capability tiers probe' }],
     ['validate_json', { output: '{"a": 1}', schema: { type: 'object' } }],
-    ['shiftwork_status', { checkpoint }],
-    ['shiftwork_plan', { checkpoint }],
-    ['shiftwork_clock_in', { checkpoint }],
-    ['shiftwork_clock_out', { checkpoint, unit_id: cursor, status: 'in_progress', handoff_patch: {}, history_entry: { unit: cursor, outcome: 'probe' } }],
     ['build_identity', {}],
     ['memory_compact', {}],
     ['skill_audit', { root: join(SKILL_FIXTURE, 'cache'), enabled: SKILL_ENABLED, usage: SKILL_USAGE, budget: 1024 }],
@@ -173,15 +164,6 @@ export async function run(ctx) {
     ['token_ledger', { root: LEDGER_FIXTURE }],
     ['work_plan', { nodes: [] }],
     ['memory_queries', {}], // #207 amendment 3: lists, writes nothing
-    // #226: a dry run, which writes nothing.
-    [
-      'shiftwork_draft',
-      {
-        job: { id: 'tier-job', goal: 'g', done_definition: 'd', constraints: [] },
-        tickets: [{ id: 'T1', title: 't', role: 'implementer', verify: 'true', data_shape: 'none', brief: 'b' }],
-        repo: { branch: 'main', head_sha: 'abc1234', dirty: false },
-      },
-    ],
     // #375: one job from draft to close. The facts floors are 1, so no load holds the unit back.
     [
       'workflow_draft',
