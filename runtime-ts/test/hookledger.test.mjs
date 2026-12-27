@@ -278,6 +278,13 @@ describe('the hook ledger', { concurrency: 4 }, () => {
       assert.equal((await hook(bed, readOf(bed, 'a'))).denied, false, 'its content left the window');
       assert.deepEqual(recorded(await settle(bed)), ['a', 'settle']);
     }
+    // A Read that has the epoch and not yet the lock leaves no sign of itself: every later compaction counts.
+    const quiet = newBed();
+    await hook(quiet, readOf(quiet, 'b'));
+    await hook(quiet, POST_COMPACT);
+    const epoch = readFileSync(beside(quiet, 'epoch'), 'utf8');
+    await hook(quiet, POST_COMPACT);
+    assert.notEqual(readFileSync(beside(quiet, 'epoch'), 'utf8'), epoch);
   });
 
   test('a folder at the flag of the late files, and the lock is busy: the change is kept', async () => {
