@@ -134,18 +134,22 @@ def _block(length):
 def _counted(b, monkeypatch, fn):
     """What `fn` reads of the head, and that every handle it opened on it is closed."""
     opened, total = set(), [0]
-    real_open, real_close, real_pread = os.open, os.close, os.pread
+    real_open, real_pread = os.open, os.pread
     real_file = builtins.open
 
     def open_(p, *args, **kw):
         fd = real_open(p, *args, **kw)
+        opened.discard(fd)  # a number that was closed and is given again
         if os.fspath(p) == str(b.head):
             opened.add(fd)
         return fd
 
-    def close(fd):
-        opened.discard(fd)
-        real_close(fd)
+    def is_open(fd):
+        # By the number: a whole read is closed by its file object, not by `os.close`.
+        try:
+            return os.path.samestat(os.fstat(fd), os.stat(b.head))
+        except OSError:
+            return False
 
     def pread(fd, length, offset):
         data = real_pread(fd, length, offset)
@@ -161,11 +165,10 @@ def _counted(b, monkeypatch, fn):
 
     with monkeypatch.context() as m:
         m.setattr(os, "open", open_)
-        m.setattr(os, "close", close)
         m.setattr(os, "pread", pread)
         m.setattr(builtins, "open", file)
         result = fn()
-    assert not opened, "a handle was left open"
+    assert not [fd for fd in opened if is_open(fd)], "a handle was left open"
     return result, total[0]
 
 
@@ -224,6 +227,64 @@ def test_a_head_that_cannot_be_read_or_is_a_folder_is_as_for_a_whole_read(tmp_pa
     b.head.mkdir()
     hi = b.make()
     assert (hi.refresh("fast"), hi.persisted, len(hi.names())) == ("rebuilt", False, 3)
+
+
+WAITS = """
+import os, sys
+from bantamkit.storage import HotIndex
+store, home, when = sys.argv[1:]
+hi = HotIndex(store, "facts", home)
+if when == "later":
+    hi.cols()
+    os.unlink(hi.path)
+    os.mkfifo(hi.path)
+    print(len(hi.docs()))
+else:
+    print(hi.refresh("fast"), len(hi.names()), len(hi.docs()))
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no pipes with a name")
+def test_a_pipe_at_the_heads_path_is_a_damaged_head_and_nobody_waits(tmp_path):
+    b = Bed(tmp_path, 3)
+
+    def ask(when):
+        argv = [sys.executable, "-c", WAITS, str(b.store), str(b.t / "home"), when]
+        ran = subprocess.run(argv, capture_output=True, encoding="utf-8", timeout=20)
+        return ran.stdout.split()
+
+    b.head.unlink()
+    os.mkfifo(b.head)
+    assert ask("now") == ["rebuilt", "3", "3"]
+    assert b.head.is_file()
+    assert ask("later") == ["3"]
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="counts the positioned reads")
+def test_a_first_line_without_an_end_is_looked_for_in_8_mb(tmp_path, monkeypatch):
+    b = Bed(tmp_path, 3)
+    b.head.write_bytes(b" " * (20 << 20))
+    asked, real = [], os.pread
+
+    def pread(fd, length, offset):
+        asked.append(length)
+        return real(fd, length, offset)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "pread", pread)
+        assert b.make().refresh("fast") == "rebuilt"
+    assert sum(asked) == 8 << 20
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="counts the positioned reads")
+@pytest.mark.parametrize(("mb", "whole"), [(3, False), (9, True)])
+def test_a_long_first_line_is_found_in_parts_or_whole(tmp_path, monkeypatch, mb, whole):
+    b = Bed(tmp_path, 3)
+    text = b.head.read_bytes()
+    b.head.write_bytes(text.replace(b"{", b"{" + b" " * (mb << 20), 1) + b" " * (20 << 20))
+    result, read = _counted(b, monkeypatch, lambda: b.make().refresh("fast"))
+    assert result == "fresh"
+    assert (read > 20 << 20) == whole
 
 
 def test_thai_names_with_a_character_cut_by_the_block_edge(tmp_path, monkeypatch):

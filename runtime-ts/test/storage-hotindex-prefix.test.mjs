@@ -3,14 +3,14 @@
  * from a file that still begins with that first line. The same tests in Python:
  * runtime-py/tests/test_storage_hotindex_prefix.py.
  *
- * The answers are compared with a whole-file reader's: the same module with the head's `openSync`
- * refused, which reads every head whole. `BANTAMKIT_BASE_DIST=<a release's runtime-ts/dist>`
+ * The answers are compared with a whole-file reader's: the same module with the head's reads from an
+ * offset refused, which reads every head whole. `BANTAMKIT_BASE_DIST=<a release's runtime-ts/dist>`
  * compares with that build instead.
  */
 import './_sandbox.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -97,12 +97,12 @@ function same(b) {
   restore(b.dir, held);
   const want = frozen(() => {
     if (BASE !== null) return observe(b, b.make(BASE));
-    // The first-line read opens with two arguments, `readFileSync` with three.
-    const refused = (p, ...rest) => {
-      if (p === b.head && rest.length === 1) throw Object.assign(new Error('refused'), { code: 'EACCES' });
-      return real.openSync(p, ...rest);
+    // The first-line read alone names an offset; `readFileSync` reads on from where it is.
+    const refused = (...args) => {
+      if (args.length === 5) throw Object.assign(new Error('refused'), { code: 'EACCES' });
+      return real.readSync(...args);
     };
-    return withFs({ openSync: refused }, () => observe(b, b.make()));
+    return withFs({ readSync: refused }, () => observe(b, b.make()));
   });
   restore(b.dir, held);
   assert.deepEqual(got, want);
@@ -214,6 +214,48 @@ test('a head that cannot be read, or is a folder, is as for a whole read', () =>
     return [hi.refresh('fast'), hi.persisted, hi.names().size];
   });
   assert.deepEqual(result, ['rebuilt', false, 3]);
+});
+
+test('a pipe at the head\'s path is a damaged head, and nobody waits for a writer', { skip: process.platform === 'win32' }, () => {
+  const b = bed(3);
+  const waits = `import { HotIndex } from ${JSON.stringify(new URL('../dist/storage/index.js', import.meta.url).href)};
+    const hi = new HotIndex(${JSON.stringify(b.store)}, 'facts', ${JSON.stringify(path.join(b.t, 'home'))});
+    if (process.argv[1] === 'later') {
+      hi.cols();
+      (await import('node:fs')).rmSync(${JSON.stringify(b.head)});
+      (await import('node:child_process')).execFileSync('mkfifo', [${JSON.stringify(b.head)}]);
+      console.log(hi.docs().size);
+    } else console.log(hi.refresh('fast'), hi.names().size, hi.docs().size);`;
+  const ask = (...when) => spawnSync(process.execPath, ['--input-type=module', '-e', waits, ...when], { timeout: 20_000, encoding: 'utf8' }).stdout;
+  fs.rmSync(b.head);
+  execFileSync('mkfifo', [b.head]);
+  assert.equal(ask(), 'rebuilt 3 3\n');
+  assert.ok(fs.lstatSync(b.head).isFile());
+  assert.equal(ask('later'), '3\n');
+});
+
+test('a first line without an end is looked for in 8 MB, then the file is read whole', () => {
+  const b = bed(3);
+  const size = 20 * 1024 * 1024;
+  fs.writeFileSync(b.head, Buffer.alloc(size, 0x20));
+  const first = [];
+  const readSync = (...args) => {
+    if (args.length === 5) first.push(args[3]);
+    return real.readSync(...args);
+  };
+  const { result } = measured(b, () => b.make().refresh('fast'), { readSync });
+  assert.equal(result, 'rebuilt');
+  assert.equal(first.reduce((sum, n) => sum + n, 0), 8 * 1024 * 1024);
+  // One longer than what is held while looking, and one past the limit, which the whole read finds.
+  const raw = bed(3);
+  const text = fs.readFileSync(raw.head, 'utf8');
+  for (const [mb, whole] of [[3, false], [9, true]]) {
+    fs.writeFileSync(raw.head, text.replace('{', `{${' '.repeat(mb * 1024 * 1024)}`));
+    fs.appendFileSync(raw.head, Buffer.alloc(20 * 1024 * 1024, 0x20));
+    const seen = measured(raw, () => raw.make().refresh('fast'));
+    assert.equal(seen.result, 'fresh');
+    assert.equal(seen.bytes > 20 * 1024 * 1024, whole);
+  }
 });
 
 test('Thai names with a character cut by the block edge are read as written', () => {

@@ -43,7 +43,7 @@ import { FIELD_BOOST, pyRound9, stale, tokenizeV2 } from '../memory/retrieval.js
 import { MemoryStore, pyText, tokens } from '../memory/store.js';
 import { cmpCodepoint } from '../pysem.js';
 import { dumpJsValue } from '../pyjson.js';
-import { readRegularText } from '../regularfile.js';
+import { openRegular, readRegular, readRegularText } from '../regularfile.js';
 import { extractRefs, factRefs } from '../touch/refs.js';
 import { exclusive, removeStaleTemps } from './lock.js';
 import { parseNative } from './nativefact.js';
@@ -740,7 +740,7 @@ export class HotIndex {
     if (first !== null) {
       let raw: Buffer;
       try {
-        raw = fs.readFileSync(this.path);
+        raw = readRegular(this.path);
       } catch {
         return null;
       }
@@ -914,7 +914,7 @@ export class HotIndex {
     }
     let raw: Buffer;
     try {
-      raw = fs.readFileSync(this.path);
+      raw = readRegular(this.path);
     } catch {
       return null;
     }
@@ -1429,25 +1429,35 @@ export class HotIndex {
   }
 }
 
+/** `firstLine` looks no further than this: the first line of 10,000 facts is about 350 KB. */
+const FIRST_LINE_MAX = 8 * 1024 * 1024;
+
 /**
- * The first line of `p`, newline included, from one open: 4 KiB, then twice as much each time
- * until the line end is in it. `null` when the line does not end in a comma, when a read comes up
- * short before its end, or when one fails.
+ * The first line of `p`, newline included, from one open: 4 KiB, then as much again as it has, at most
+ * 256 KiB at a time, until the line end is in it. The parts are joined once, at the end: a file
+ * without a line end costs `FIRST_LINE_MAX` beside the whole read that follows. `null` when the line
+ * does not end in a comma or is longer than that, when a read comes up short before its end, or when
+ * one fails.
  */
 function firstLine(p: string): Buffer | null {
   try {
-    const fd = fs.openSync(p, 'r');
+    const fd = openRegular(p);
     try {
-      let buf: Buffer = Buffer.alloc(0);
-      for (let size = 4096; ; size = buf.length) {
-        // A block of its own for each read: in Python `readSync` fills no joined buffer.
+      const parts: Buffer[] = [];
+      for (let at = 0; at < FIRST_LINE_MAX; ) {
+        const size = Math.min(at || 4096, 256 * 1024);
         const block = Buffer.alloc(size);
-        const n = fs.readSync(fd, block, 0, size, buf.length);
-        buf = Buffer.concat([buf, block]);
-        const cut = buf.indexOf(0x0a);
-        if (cut >= 0) return cut > 0 && buf[cut - 1] === 0x2c ? buf.subarray(0, cut + 1) : null;
+        const n = fs.readSync(fd, block, 0, size, at);
+        parts.push(block);
+        const cut = block.indexOf(0x0a);
+        if (cut >= 0) {
+          const line = Buffer.concat(parts);
+          return line[at + cut - 1] === 0x2c ? line.subarray(0, at + cut + 1) : null;
+        }
         if (n < size) return null;
+        at += size;
       }
+      return null;
     } finally {
       fs.closeSync(fd);
     }

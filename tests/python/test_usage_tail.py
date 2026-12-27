@@ -162,6 +162,38 @@ def test_past_the_ceiling_what_is_held_stays_and_the_rest_is_read(bed):
         assert room.fileOf(str(bed.file))["size"] == len(line)
 
 
+def test_the_whole_size_of_a_log_that_grows_is_held_against_the_ceiling(bed):
+    seg, line = generated.LogSegment(str(bed.file)), _ev("alpha")
+    bed.file.write_bytes(line)
+    room = generated.KeptRows(lambda rows, *_: rows, 3 * len(line))
+    for size in (1, 2, 3, 3):
+        seg.read(room)
+        assert room.fileOf(str(bed.file))["size"] == size * len(line)
+        bed.append(line)
+
+
+def test_a_file_that_cannot_be_read_any_more_gives_its_share_back(bed):
+    segments = [Path(f"{bed.file}.{n}.gz") for n in (1, 2)]
+    packed = gzip.compress(_ev("older"), mtime=0)
+    for segment in segments:
+        segment.write_bytes(packed)
+    seg, room = generated.LogSegment(str(bed.file)), generated.KeptRows(lambda rows, *_: rows)
+
+    def held():
+        seg.read(room)
+        return [room.fileOf(str(p)) is not generated._JS_UNDEFINED for p in (bed.file, *segments)]
+
+    assert held() == [True, True, True]
+    segments[1].write_bytes(b"no gzip")
+    assert held() == [True, True, False]
+    segments[1].write_bytes(packed)
+    segments[0].write_bytes(b"no gzip")
+    assert held() == [True, False, True]
+    segments[0].unlink()  # and the second is behind the gap
+    bed.file.unlink()
+    assert held() == [False, False, False]
+
+
 def _beside(bed, monkeypatch, when, act):
     """The rows a read answers, with `act` called once before or after it reads the live file."""
     real, left = generated.read_regular, [act]

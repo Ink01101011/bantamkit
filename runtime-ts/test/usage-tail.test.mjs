@@ -180,6 +180,7 @@ test('what is kept has a ceiling, and a plain read keeps nothing', () => {
   const [row] = seg.read(room);
   appendFileSync(file, ev('bravo'));
   assert.equal(seg.read(room)[0], row);
+  assert.equal(room.fileOf(file).size, statSync(file).size); // the whole file, not the new part
   // Past it: what is held stays, the rest is read each time.
   appendFileSync(file, ev('delta') + ev('gamma'));
   for (let i = 0; i < 2; i += 1) {
@@ -200,6 +201,28 @@ test('what is kept has a ceiling, and a plain read keeps nothing', () => {
   const none = new KeptRows(all, size - 1);
   seg.read(none);
   assert.equal(none.fileOf(file), undefined);
+});
+
+test('a file that cannot be read any more gives its share back', () => {
+  const { file } = bed(ev('alpha'));
+  const segments = [1, 2].map((n) => `${file}.${n}.gz`);
+  for (const segment of segments) writeFileSync(segment, gzipSync(ev('older')));
+  const seg = new LogSegment(file);
+  const room = new KeptRows((rows) => rows);
+  const held = () => [file, ...segments].map((f) => room.fileOf(f) !== undefined);
+  seg.read(room);
+  assert.deepEqual(held(), [true, true, true]);
+  writeFileSync(segments[1], 'no gzip');
+  seg.read(room);
+  assert.deepEqual(held(), [true, true, false]);
+  writeFileSync(segments[1], gzipSync(ev('older')));
+  writeFileSync(segments[0], 'no gzip');
+  seg.read(room);
+  assert.deepEqual(held(), [true, false, true]);
+  rmSync(segments[0]); // and the second is behind the gap
+  rmSync(file);
+  assert.deepEqual(seg.read(room), []);
+  assert.deepEqual(held(), [false, false, false]);
 });
 
 /** `run()`, with `act` called once: before the file at `file` is opened, or after its bytes were read. */
