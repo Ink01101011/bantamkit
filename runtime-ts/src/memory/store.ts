@@ -78,9 +78,10 @@ import {
 } from './retrieval.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
-import { getRead, putRead } from './factmemo.js';
+import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
 import { entryMode, errorAt } from './indexseams.js';
 import { exclusive } from '../storage/lock.js';
+import { lstatStamp } from '../storage/statstamp.js';
 import {
   asPyOSError,
   cmpCodepoint,
@@ -1243,6 +1244,8 @@ export class MemoryStore {
   private pinned: Fact[] | null = null;
   /** `entryMode` of `index.md` as the check before the running write saw it; null: not asked. */
   private indexSeen: number | null = null;
+  /** What the running save has read of `facts/`; null outside a save. */
+  private saveReads: SaveReads | null = null;
 
   constructor(root: string, options: MemoryStoreOptions = {}) {
     this.root = pyJoin(root);
@@ -1482,7 +1485,14 @@ export class MemoryStore {
       throw refusedByStore(`description must be one line; it holds the control character ${broken}`);
     }
 
-    return this.lockedInPlace(() => this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt));
+    return this.lockedInPlace(() => {
+      this.saveReads = new Map();
+      try {
+        return this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt);
+      } finally {
+        this.saveReads = null;
+      }
+    });
   }
 
   /** `saveExempt` past its argument checks, with the store's lock held. */
@@ -2886,8 +2896,26 @@ export class MemoryStore {
     }
   }
 
-  /** One fact file, parsed, or the `malformed fact file` sentence for it (see `facts`). */
+  /**
+   * One fact file, parsed, or the `malformed fact file` sentence for it (see `facts`).
+   *
+   * A save lists `facts/` three times. While it runs, a file whose `lstatStamp` has not moved since
+   * it was read is answered with a copy of what was read; the stamp is taken again each time, so an
+   * edit from outside between two passes is seen. A file that was refused is not kept.
+   */
   readFact(path: string, findings?: string[]): Fact {
+    const reads = this.saveReads;
+    const stamp = reads === null || findings !== undefined ? null : lstatStamp(path);
+    if (reads === null || stamp === null) return this.parseFact(path, findings, false);
+    const kept = reads.get(path);
+    if (kept !== undefined && kept[0] === stamp) return copyFact(kept[1]);
+    const fact = this.parseFact(path, undefined, true);
+    reads.set(path, [stamp, copyFact(fact)]);
+    return fact;
+  }
+
+  /** `readFact` from the disk; `regular` when `path` was just seen to be a regular file. */
+  private parseFact(path: string, findings: string[] | undefined, regular: boolean): Fact {
     const timestampText = (value: FactValue | FactValue[] | undefined): FactValue | FactValue[] | undefined =>
       value instanceof PyScalar && (value.ord.kind === 'date' || value.ord.kind === 'datetime')
         ? value.text
@@ -2896,7 +2924,7 @@ export class MemoryStore {
       const file = basename(path);
       const malformed = (reason: string): MemoryValidationError =>
         refusedByStore(`malformed fact file ${file}: ${reason}`);
-      const other = this.notAFile(path);
+      const other = regular ? null : this.notAFile(path);
       if (other !== null) throw malformed(other);
       let text: string;
       try {
