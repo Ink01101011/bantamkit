@@ -1,7 +1,11 @@
-"""The read side on the Python runtime: the store rows and the prompt hook of read.mjs, with the same queries."""
+"""The read side on the Python runtime: the store, `Memory` and file rows and the prompt hook of
+read.mjs, with the same queries."""
 
+import hashlib
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 
@@ -26,6 +30,33 @@ QUERIES = {
     "thai": lambda bed, i: THAI[i % len(THAI)],
 }
 MIX = ["exactmiss", "exact", "exact", "rare", "rare", "rare", "medium", "medium", "broad", "miss"]
+
+
+def write_queries(bed, share):
+    """A queries sidecar over the first `share` of the facts, six prompts each, as in read.mjs."""
+    facts = {}
+    for i, name in enumerate(bed.names[: int(len(bed.names) * share + 0.5)]):
+        a, b, c = name.split("-")[:3]
+        queries = [f"how {a} {b}", f"why {b} {c}", f"{a} topic{i % 100}"]
+        queries += [f"แก้ไข {a} ยังไง", f"ผลลัพธ์ {c}", f"ทดสอบ {b} {a}"]
+        raw = (Path(bed.store) / "facts" / f"{name}.md").read_bytes()
+        facts[name] = {"queries": queries, "sha": hashlib.sha1(raw).hexdigest()}
+    directory = Path(bed.home) / ".bantamkit" / "queries"
+    directory.mkdir(parents=True, exist_ok=True)
+    ident = hashlib.sha256(bed.store.encode("utf-8")).hexdigest()[:16]
+    text = json.dumps({"facts": facts, "v": 1}, ensure_ascii=False, separators=(",", ":"))
+    (directory / f"{ident}.json").write_text(text, encoding="utf-8")
+
+
+def write_profile(bed):
+    """A profile layer of a few facts beside the project store: what a user's own habits add."""
+    directory = Path(bed.home) / ".bantamkit" / "memory" / "facts"
+    directory.mkdir(parents=True, exist_ok=True)
+    for i in range(10):
+        head = f"---\nname: profile-habit-{i}\ndescription: habit {i} topic{i} service{i}\n"
+        rest = "type: user\ncreated: '2026-08-01'\nlast_recalled: null\nlinks: []\n"
+        text = head + rest + "keywords: [habit]\n---\n\nkeep it\n"
+        (directory / f"profile-habit-{i}.md").write_text(text, encoding="utf-8")
 
 
 def rewind(file):
@@ -90,6 +121,76 @@ def mixed_row(reused):
     return {"name": f"mixed_{'reused' if reused else 'new'}", "issue": "398", "setup": setup}
 
 
+def memory_row(reused):
+    """The mixed shares through `Memory`: layers, saved queries, the walk by name, the counts."""
+
+    def setup(ctx):
+        from bantamkit.memory import Memory
+
+        ready(ctx)
+        write_queries(ctx.bed, 0.27)
+        write_profile(ctx.bed)
+
+        def make():
+            return Memory.layered(ctx.bed.project, index_budget=ctx.bed.indexBudget)
+
+        held = make()
+        # the profile layer's index is built before a timed call
+        held.recall_outcome("store", None, 0.0, stamp=False)
+        if held.queries_coverage()[0] == 0:
+            raise RuntimeError("the saved queries are not those of this store")
+
+        def run(i):
+            q = QUERIES[MIX[i % len(MIX)]](ctx.bed, i)
+            return (held if reused else make()).recall_outcome(q, None, 0.0, stamp=False)
+
+        def after(i, got):
+            kind = MIX[i % len(MIX)]
+            want = {"exact": got.lookup == "hit", "exactmiss": got.lookup == "miss"}
+            want["miss"] = got.returned == 0
+            if got.layers != 2 or not want.get(kind, got.returned > 0):
+                raise RuntimeError(f"{kind} call {i}: {got.status} {got.lookup}")
+
+        return {"run": run, "after": after}
+
+    return {"name": f"mixed_memory_{'reused' if reused else 'new'}", "issue": "398", "setup": setup}
+
+
+LINKED = 20
+
+
+def related(ctx):
+    """`memory_recall` with `file` on a tracked file some facts name; the graph is built first."""
+    from bantamkit.memory import Memory
+
+    for i, name in enumerate(ctx.bed.names):
+        if i % 4:
+            continue
+        file = Path(ctx.bed.store) / "facts" / f"{name}.md"
+        text = file.read_text(encoding="utf-8")
+        named = rf"\1 src/read-{(i // 4) % LINKED}.ts"
+        file.write_text(re.sub(r"^(description: .*)$", named, text, count=1, flags=re.MULTILINE), encoding="utf-8")
+    ready(ctx)
+
+    def git(*args):
+        who = ["-c", "user.email=b@b", "-c", "user.name=b", "-c", "commit.gpgsign=false"]
+        subprocess.run(
+            ["git", *who, "-C", ctx.bed.project, *args],
+            check=True, capture_output=True, env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"},
+        )
+
+    git("add", "src")
+    git("commit", "-qm", "the files of the bench")
+    mem = Memory.layered(ctx.bed.project, index_budget=ctx.bed.indexBudget)
+    mem.recall_file("read-0.ts")
+
+    def after(i, got):
+        if got.status != "answered":
+            raise RuntimeError(f"related call {i}: {got.reply[:200]}")
+
+    return {"run": lambda i: mem.recall_file(f"read-{i % LINKED}.ts"), "after": after}
+
+
 def hook(ctx):
     ready(ctx)
     # A fact shown in a session is not shown again: every call finds the session as the bed left it.
@@ -119,4 +220,7 @@ ROWS = [
     for reused in (False, True)
     for kind in QUERIES
     if not (stamped and kind in ("exactmiss", "miss"))
-] + [mixed_row(False), mixed_row(True), {"name": "hook_prompt", "issue": "398", "setup": hook}]
+] + [
+    mixed_row(False), mixed_row(True), memory_row(False), memory_row(True),
+    {"name": "related", "issue": "398", "setup": related}, {"name": "hook_prompt", "issue": "398", "setup": hook},
+]
