@@ -545,13 +545,14 @@ export function weightOf(type: string, isStale: boolean, usage: number, ctx = 0.
  * `rank` over columns: the ids `gate` admits, best first by `(-final, id)` — equal to `rank`
  * when ids run in `(layerOrder, name)` order, as the pooled columns do. The reference's
  * `rank_columns`. `floor` is the scorer's absolute floor (#207: `Scorer.floor()`); `null` reads
- * `GATE_FLOOR`.
+ * `GATE_FLOOR`. `tie` orders two ids of one final score when the ids do not run in that order.
  */
 export function rankColumns(
   scores: readonly number[],
   weights: readonly number[],
   ratio = GATE_RATIO,
   floor: number | null = null,
+  tie: ((a: number, b: number) => number) | null = null,
 ): number[] {
   const m = scores.length;
   let best = 0.0;
@@ -569,7 +570,7 @@ export function rankColumns(
       final[i] = pyRoundFloat9(x * weights[i]!);
     }
   }
-  return admitted.sort((a, b) => final[b]! - final[a]! || a - b);
+  return admitted.sort((a, b) => final[b]! - final[a]! || (tie === null ? a - b : tie(a, b)));
 }
 
 /** Indices of the items the gate admits, best first by `(-final, layerOrder, name)`. */

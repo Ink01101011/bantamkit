@@ -905,6 +905,19 @@ def lstat_stamp(path, *_):
     return f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
 
 
+def dir_stamp(path, *_):
+    """`dirStamp` (runtime-ts/src/storage/statstamp.ts): `[dev:ino:mtimeNs:ctimeNs, settled]` of
+    what `path` names, links followed; `None` for any failure. `settled`: both times are more than
+    2 s before now."""
+    try:
+        st = _os.stat(_node_path(path, "fs.statSync"))
+    except (OSError, ValueError, _JsTypeError):
+        return None
+    before = (_time.time_ns() // 1_000_000 - 2000) * 1_000_000
+    stamp = f"{st.st_dev}:{st.st_ino}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+    return [stamp, st.st_mtime_ns < before and st.st_ctime_ns < before]
+
+
 def stat_mtime_ns(path, *_):
     """`statMtimeNs` (runtime-ts/src/storage/statstamp.ts, J90-PF): `statSync(path, {bigint:
     true}).mtimeNs.toString()`, the decimal of `st_mtime_ns`. The path and the failure are

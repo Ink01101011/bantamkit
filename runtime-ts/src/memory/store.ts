@@ -76,6 +76,7 @@ import {
   tokenizeV2,
   weightOf,
 } from './retrieval.js';
+import { sparseRanking } from './sparserank.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
 import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
@@ -577,34 +578,89 @@ export interface Pool {
    * dedupe (#199 J68-11). The reference's `Pool.every`.
    */
   every: readonly string[] | null;
+  /**
+   * Set when the rows are in no order: the row of a name among THESE rows, whatever the index does
+   * meanwhile. A row named `''` is then free: it holds no fact, no run names it, and neither `n`
+   * nor `total` counts it. Not set, `''` is a name like another.
+   */
+  rowOf?: ((name: string) => number | undefined) | null;
+}
+
+/** One layer's saved queries laid over the rows of its pool: what the ranking reads of a `QuerySide`. */
+export interface SavedSide {
+  readonly total: number;
+  lengthOf(row: number): number;
+  lengths(into: number[]): void;
+  runs(t: string, offset: number, into: number[]): number;
+}
+
+/**
+ * The terms of the bare prompt, and each layer's `LayerQueries` to score them on. Structural, so the
+ * published declarations name neither class.
+ */
+export interface SavedQueries {
+  readonly prompt: readonly string[];
+  readonly sides: ReadonlyArray<{ side(names: readonly string[], free?: boolean): SavedSide } | null>;
 }
 
 /** Every name a pool's layer holds, whether or not it holds a query term (`Pool.all_names`). */
 export function allNames(pool: Pool): readonly string[] {
-  return pool.every === null ? pool.names : pool.every;
+  if (pool.every !== null) return pool.every;
+  return (pool.rowOf ?? null) === null ? pool.names : pool.names.filter((name) => name !== '');
 }
 
 /**
  * `pool` as if the facts named in `drop` had never been listed (#199 J68-11). For a pool whose
  * rows are EVERY fact of its layer (an index's): `n` loses each dropped row and `total` its
  * length, rows are renumbered in order, each term's run-length segments are cut and re-run over
- * the new ids, and `df` is recounted from them. The reference's `pool_without`.
+ * the new ids, and `df` is recounted from them. Free rows go too. The reference's `pool_without`.
  */
 export function poolWithout(pool: Pool, drop: ReadonlySet<string>): Pool {
+  const free = (pool.rowOf ?? null) !== null;
   const keep: number[] = [];
-  pool.names.forEach((name, i) => {
-    if (!drop.has(name)) keep.push(i);
-  });
-  if (keep.length === pool.names.length) return pool;
-  const newId = new Map<number, number>(keep.map((old, i) => [old, i]));
+  let gone = 0;
   let total = pool.total;
   pool.names.forEach((name, i) => {
-    if (drop.has(name)) total -= pool.lengths[i]!;
+    if (free && name === '') return;
+    if (drop.has(name)) {
+      gone += 1;
+      total -= pool.lengths[i]!;
+    } else keep.push(i);
   });
+  if (gone === 0) return pool;
+  const out = takeRows(pool, keep, pool.n - gone, total);
+  if (free) out.rowOf = rowsByName(out.names);
+  return out;
+}
+
+/** The row of each of `names`; its table is made when first asked. */
+export function rowsByName(names: readonly string[]): (name: string) => number | undefined {
+  let table: Map<string, number> | null = null;
+  return (name: string): number | undefined => {
+    if (table === null) table = new Map<string, number>(names.map((n, i) => [n, i]));
+    return table.get(name);
+  };
+}
+
+/** `pool` with its rows in name order and no free row; `pool` itself when it has no `rowOf`. */
+export function inNameOrder(pool: Pool): Pool {
+  if ((pool.rowOf ?? null) === null) return pool;
+  const keep: number[] = [];
+  pool.names.forEach((name, i) => {
+    if (name !== '') keep.push(i);
+  });
+  keep.sort((a, b) => cmpCodepoint(pool.names[a]!, pool.names[b]!));
+  return takeRows(pool, keep, pool.n, pool.total);
+}
+
+/** The rows `keep` of `pool`, in that order, as a pool of `n` facts and `total` tokens. */
+function takeRows(pool: Pool, keep: readonly number[], n: number, total: number): Pool {
+  const newId = new Map<number, number>(keep.map((old, i) => [old, i]));
   const segs = new Map<string, number[]>();
   const df = new Map<string, number>();
   for (const t of pool.df.keys()) {
-    const out: number[] = [];
+    let out: number[] = [];
+    let sorted = true;
     const seg = pool.segs.get(t) ?? [];
     for (let j = 0; j < seg.length; j += 3) {
       const start = seg[j]!;
@@ -615,8 +671,16 @@ export function poolWithout(pool: Pool, drop: ReadonlySet<string>): Pool {
         if (nid === undefined) continue;
         const k = out.length;
         if (k > 0 && out[k - 3]! + out[k - 2]! === nid && out[k - 1] === weight) out[k - 2] = out[k - 2]! + 1;
-        else out.push(nid, 1, weight);
+        else {
+          if (k > 0 && nid < out[k - 3]!) sorted = false;
+          out.push(nid, 1, weight);
+        }
       }
+    }
+    if (!sorted) {
+      const runs: number[][] = [];
+      for (let j = 0; j < out.length; j += 3) runs.push(out.slice(j, j + 3));
+      out = runs.sort((a, b) => a[0]! - b[0]!).flat();
     }
     segs.set(t, out);
     let d = 0;
@@ -624,7 +688,7 @@ export function poolWithout(pool: Pool, drop: ReadonlySet<string>): Pool {
     df.set(t, d);
   }
   return {
-    n: pool.n - (pool.names.length - keep.length),
+    n,
     total,
     df,
     names: keep.map((i) => pool.names[i]!),
@@ -659,11 +723,19 @@ function bisectName(names: readonly string[], name: string, right: boolean): num
   return lo;
 }
 
+/** The rows named `name`: from the first up to, not including, the second. */
+function rowsNamed(p: Pool, name: string): readonly [number, number] {
+  const rowOf = p.rowOf ?? null;
+  if (rowOf === null) return [bisectName(p.names, name, false), bisectName(p.names, name, true)];
+  const row = rowOf(name);
+  return row === undefined ? [0, 0] : [row, row + 1];
+}
+
 /**
  * `retrieval.weight` per row of `p`: once per (type, staleness), then per used name, then per
  * name with file context (#200: `context[name] > 0`, the usage kept).
  */
-function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: ReadonlyMap<string, number> | null = null): number[] {
+export function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: ReadonlyMap<string, number> | null = null): number[] {
   const plain = p.typeNames.map((t) => weightOf(t, false, 0.0));
   const out = p.types.map((c) => plain[c]!);
   for (const i of p.stale) out[i] = weightOf(p.typeNames[p.types[i]!]!, true, 0.0);
@@ -671,8 +743,7 @@ function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: Reado
     const staleIds = new Set(p.stale);
     for (const [name, u] of usage) {
       if (!(u > 0.0)) continue; // no usage weighs as none (`weightOf`)
-      const lo = bisectName(p.names, name, false);
-      const hi = bisectName(p.names, name, true);
+      const [lo, hi] = rowsNamed(p, name);
       for (let i = lo; i < hi; i += 1) out[i] = weightOf(p.typeNames[p.types[i]!]!, staleIds.has(i), u);
     }
   }
@@ -680,8 +751,7 @@ function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: Reado
     const staleIds = new Set(p.stale);
     for (const [name, c] of context) {
       if (!(c > 0.0)) continue; // no context weighs as none (`weightOf`)
-      const lo = bisectName(p.names, name, false);
-      const hi = bisectName(p.names, name, true);
+      const [lo, hi] = rowsNamed(p, name);
       const u = usage.get(name) ?? 0.0;
       for (let i = lo; i < hi; i += 1) out[i] = weightOf(p.typeNames[p.types[i]!]!, staleIds.has(i), u, c);
     }
@@ -752,6 +822,10 @@ export function poolOf(facts: readonly Fact[], q: readonly string[], everyRow = 
  * A dense scorer (`scorer.dense`) skips the term-hit early exit, reads one vector per row
  * through `rows(layer, pool)`, and when its `column` cannot score every row (`null`) the whole
  * recall is ranked by BM25F, with BM25F's floor: scores are never mixed (#207 D1, D6).
+ *
+ * BM25F, and the saved queries of `saved` beside it, are scored by `sparseRanking` over the rows
+ * that can score at all. `saved` says that `scorer` is the `QueryScorer` of those same queries;
+ * its `column` is asked only when `sparseRanking` cannot answer.
  */
 export function* pooledRanking(
   pools: ReadonlyArray<Pool | null>,
@@ -761,11 +835,22 @@ export function* pooledRanking(
   context: ReadonlyMap<string, number> | null = null,
   scorer: Scorer = BM25F,
   rows: RowsOf | null = null,
+  saved: SavedQueries | null = null,
 ): Generator<[number, number]> {
   const live: Array<[number, Pool]> = [];
   pools.forEach((p, i) => {
     if (p !== null) live.push([i, p]);
   });
+  if (!scorer.dense || saved !== null) {
+    const best = scorer.dense ? scorer.floor() : BM25F.floor();
+    const got = sparseRanking(live, q, saved, ratio, best, usage, context, poolWeights);
+    if (got !== null) {
+      for (const at of got) yield at;
+      return;
+    }
+  }
+  // The walk's rows stand in name order: that order is its tie-break, and a scorer reads it.
+  for (const pair of live) pair[1] = inNameOrder(pair[1]);
   const anyHit = (): boolean => live.some(([, p]) => q.some((t) => (p.segs.get(t)?.length ?? 0) > 0));
   if (!scorer.dense && !anyHit()) return;
   let n = 0;
@@ -808,7 +893,10 @@ export function* pooledRanking(
   for (const g of order) {
     let at = starts.length - 1;
     while (starts[at]! > g) at -= 1;
-    yield [live[at]![0], g - starts[at]!];
+    const row = g - starts[at]!;
+    const [layer, p] = live[at]!;
+    const rowOf = pools[layer]!.rowOf ?? null;
+    yield [layer, rowOf === null ? row : rowOf(p.names[row]!)!];
   }
 }
 
@@ -853,6 +941,7 @@ export function pickHits(
   context: ReadonlyMap<string, number> | null = null,
   scorer: Scorer = BM25F,
   rows: RowsOf | null = null,
+  saved: SavedQueries | null = null,
 ): Array<[number, Fact]> {
   let memo: ReadonlyMap<string, number> | null = null;
   const weights = (): ReadonlyMap<string, number> => {
@@ -864,7 +953,7 @@ export function pickHits(
     const out: Array<[number, Fact]> = [];
     const seen = new Set<string>();
     let redo: number | null = null;
-    for (const [layer, row] of pooledRanking(live, q, ratio, weights, context, scorer, rows)) {
+    for (const [layer, row] of pooledRanking(live, q, ratio, weights, context, scorer, rows, saved)) {
       if (k >= 0 && out.length >= k) break;
       const fact = stores[layer]!.resolve(live[layer]!, row);
       if (fact === null) {

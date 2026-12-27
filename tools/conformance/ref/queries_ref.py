@@ -51,8 +51,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src
 
 from bantamkit import hookadapter
 from bantamkit._generated import component as _g_component
+from bantamkit._generated import queryrows as _g_queryrows
 from bantamkit._generated import retrieval as _g_retrieval
-from bantamkit.memory import component as component_mod
 from bantamkit.memory import queries as Q
 from bantamkit.memory import retrieval
 from bantamkit.memory.component import Memory
@@ -133,12 +133,26 @@ def _g_traced(self, cols, vecs):
 
 _g_retrieval.QueryScorer.column = _g_traced
 
+# A recall scores only the rows that can score, and `QueryScorer.column` is asked for every row only
+# when the saved queries hold more tokens than a double counts. `WALK` says they do: the recall is
+# then taken again over every row, for the trace.
+WALK = [False]
+_g_side = _g_queryrows.LayerQueries.side
+
+
+def _g_walked(self, names, *free):
+    if WALK[0]:
+        return {"total": float("inf"), "runs": lambda *_: 0}
+    return _g_side(self, names, *free)
+
+
+_g_queryrows.LayerQueries.side = _g_walked
+
 
 def run_rank(request: dict) -> dict:
     if request.get("force_off"):
-        component_mod._queries.layer_terms = lambda home, root: {}
         # The generated component reads the rows itself (J89-6): no layer holds any.
-        _g_component.layer_terms = lambda home, root, *_: _JsMap()
+        _g_component.layer_queries = lambda home, root, *_: None
     mem = _memory(request)
     out = []
     for call in request["calls"]:
@@ -152,12 +166,22 @@ def run_rank(request: dict) -> dict:
             inject = mem.inject_candidates(prompt, head=head)
             ranked = mem.rank_all(prompt, request.get("depth", 10), head=head)
             o = mem.recall_outcome(prompt, 3, stamp=False, head=head)
+            WALK[0] = True
+            try:
+                walked = [
+                    [f.name for f in mem.inject_candidates(prompt, head=head)],
+                    [f.name for f in mem.rank_all(prompt, request.get("depth", 10), head=head)],
+                    mem.recall_outcome(prompt, 3, stamp=False, head=head).reply,
+                ]
+            finally:
+                WALK[0] = False
         out.append(
             {
                 "inject": [b64(str(f.name)) for f in inject],
                 "rank": [b64(str(f.name)) for f in ranked],
                 "reply": b64(o.reply),
                 "status": o.status,
+                "walked": walked == [[f.name for f in inject], [f.name for f in ranked], o.reply],
                 "trace": list(TRACE),
             }
         )

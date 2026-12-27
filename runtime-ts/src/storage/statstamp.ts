@@ -39,3 +39,18 @@ export function lstatStamp(p: string): string | null {
     return null;
   }
 }
+
+/**
+ * `[`${dev}:${ino}:${mtimeNs}:${ctimeNs}`, settled]` of what `p` names, links followed; null when it cannot
+ * be stated. `settled`: both times are more than 2 s before now. A file system's clock may tick only every
+ * few ms, so a stamp that is younger can stand over a second change.
+ */
+export function dirStamp(p: string): [string, boolean] | null {
+  try {
+    const st = fs.statSync(p, { bigint: true });
+    const before = BigInt(Date.now() - 2000) * 1_000_000n;
+    return [`${st.dev}:${st.ino}:${st.mtimeNs}:${st.ctimeNs}`, st.mtimeNs < before && st.ctimeNs < before];
+  } catch {
+    return null;
+  }
+}

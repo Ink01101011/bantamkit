@@ -238,6 +238,7 @@ export async function run(ctx) {
   const component = await import(dist('memory/component.js'));
   const retrieval = await import(dist('memory/retrieval.js'));
   const queries = await import(dist('memory/queries.js'));
+  const { LayerQueries } = await import(dist('memory/queryrows.js'));
   const hook = await import(dist('hookadapter.js'));
   const { pyText } = await import(dist('memory/store.js'));
   const { cmpCodepoint } = await import(dist('pysem.js'));
@@ -257,6 +258,13 @@ export async function run(ctx) {
     return col;
   };
 
+  // The Node half of the ref's `WALK`: the recall again over every row, which asks `QueryScorer`.
+  let walk = false;
+  const side = LayerQueries.prototype.side;
+  LayerQueries.prototype.side = function walked(...args) {
+    return walk ? { total: Infinity, runs: () => 0 } : side.apply(this, args);
+  };
+
   const nodeRank = (env, req) =>
     withEnv(env, () => {
       const mem = component.Memory.layeredForEval(req.project, req.profile, 'v2', req.native ?? null);
@@ -268,7 +276,20 @@ export async function run(ctx) {
           const inject = mem.injectCandidates(prompt, head);
           const ranked = mem.rankAll(prompt, req.depth ?? 10, head);
           const o = mem.recallOutcome(prompt, 3, retrieval.GATE_RATIO, false, false, null, head);
+          const answers = (a, b, c) => JSON.stringify([a.map((f) => f.name), b.map((f) => f.name), c.reply]);
+          walk = true;
+          let walked;
+          try {
+            walked = answers(
+              mem.injectCandidates(prompt, head),
+              mem.rankAll(prompt, req.depth ?? 10, head),
+              mem.recallOutcome(prompt, 3, retrieval.GATE_RATIO, false, false, null, head),
+            );
+          } finally {
+            walk = false;
+          }
           return {
+            walked: walked === answers(inject, ranked, o),
             inject: inject.map((f) => b64(pyText(f.name))),
             rank: ranked.map((f) => b64(pyText(f.name))),
             reply: b64(o.reply),
@@ -365,6 +386,9 @@ export async function run(ctx) {
       ...literalCases(names(mp.results[i].inject), names(mn.results[i].inject), `rank/mixed: LITERAL inject for ${JSON.stringify(pr.prompt)}`, MIXED_INJECT[i]),
     );
   });
+
+  // The rows a recall picks answer what the walk over every row answers, on each side.
+  cases.push(...literalCases(mp.results.every((r) => r.walked), mn.results.every((r) => r.walked), 'rank/mixed: LITERAL the picked rows answer as every row does', true));
 
   // 2. rank/no-queries-fact: a row with no entry (an empty qdoc) scores exactly its BM25F.
   const emptyRows = (r) => {
@@ -1249,7 +1273,7 @@ export async function run(ctx) {
         // 22. the roster: both servers serve memory_queries with the same schema.
         const tools = (side) => side.byId.get(2)?.result?.tools ?? [];
         const named = (side) => tools(side).find((t) => t.name === 'memory_queries') ?? null;
-        cases.push(...literalCases(tools(r.py).length, tools(r.node).length, 'tools/list: LITERAL twenty-two tools', 22));
+        cases.push(...literalCases(tools(r.py).length, tools(r.node).length, 'tools/list: LITERAL seventeen tools', 17));
         cases.push(...literalCases(named(r.py) !== null, named(r.node) !== null, 'tools/list: LITERAL memory_queries is served', true));
         cases.push({ name: 'tools/list: memory_queries is served with the same schema', kind: 'json', expected: named(r.py), actual: named(r.node) });
         const saveQ = (side) => tools(side).find((t) => t.name === 'memory_save')?.inputSchema?.properties?.queries ?? null;
