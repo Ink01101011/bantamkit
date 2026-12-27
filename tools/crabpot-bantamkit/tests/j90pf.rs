@@ -449,6 +449,21 @@ for p in paths:
         if got != want:
             bad += 1
             print("DIFF", repr(p), got, want)
+
+# `dirStamp`: the four fields of `os.stat`, null where `statSync` raises, settled past 2 s only.
+now = A._time.time_ns
+for later, settled in [(0, False), (3_000_000_000, True)]:
+    A._time.time_ns = lambda: now() + later
+    for p in paths:
+        try:
+            st = os.stat(p) if type(p) is str else None
+        except (OSError, ValueError):
+            st = None
+        want = None if st is None else [f"{st.st_dev}:{st.st_ino}:{st.st_mtime_ns}:{st.st_ctime_ns}", settled]
+        got = answer(A.dir_stamp, p)
+        if type(p) is str and got != ("ok", want):
+            bad += 1
+            print("DIFF", "dir_stamp", repr(p), got, want)
 print("bad", bad)
 "#;
 

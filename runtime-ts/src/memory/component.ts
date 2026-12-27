@@ -41,6 +41,7 @@ import { homedir } from 'node:os';
 import { NATIVE_LAYER, NativeStore } from './native.js';
 import { fireOn, isSkillStore, type Offer, SKILL_LAYER, SkillStore, skillRoots, triggersEnabled } from './skills.js';
 import { layerQueries } from './queryrows.js';
+import { dirStamp } from '../storage/statstamp.js';
 import { BM25F, QueryScorer, queryTerms, type Scorer, stale, weightOf } from './retrieval.js';
 // Named, not `* as queriesMod` (#316 G3 U4, J89-6): crabpot compiles named imports only.
 import {
@@ -308,9 +309,32 @@ function lendsShadow(store: LayerStore): boolean {
   return !isReadOnly(store) || isSkillStore(store);
 }
 
+/** `facts/` counts by layer root, each with the directory's stamp from before it was listed. */
+const COUNTED = new Map<string, [string, number]>();
+const COUNTED_MAX = 8;
+
+/**
+ * `countFacts(root)`, listed again only when the stamp of `facts/` moved. A count is kept only when the
+ * stamp was settled (`dirStamp`): then any later change gives the directory another one. A directory that
+ * cannot be stated is listed, so it answers or raises as `countFacts` does.
+ */
+function heldCount(root: string): number {
+  const at = dirStamp(pyJoin(root, 'facts'));
+  if (at === null) return countFacts(root);
+  const [stamp, settled] = at;
+  const held = COUNTED.get(root);
+  if (held !== undefined && held[0] === stamp) return held[1];
+  const count = countFacts(root);
+  if (settled) {
+    if (COUNTED.size >= COUNTED_MAX) COUNTED.clear();
+    COUNTED.set(root, [stamp, count]);
+  }
+  return count;
+}
+
 /** A layer's fact count: `facts/*.md` for a bantamkit store, the listing for a read-only one. */
 function countOf(store: LayerStore): number {
-  return isReadOnly(store) ? store.count() : countFacts(store.root);
+  return isReadOnly(store) ? store.count() : heldCount(store.root);
 }
 
 /**
@@ -1132,6 +1156,8 @@ export class Memory {
     // The names every bantamkit layer read so far holds: the native layer drops them before it
     // is scored (#199 J68-11), so an exported copy never answers twice.
     const shadow = new Set<string>();
+    // Only a read-only layer reads them.
+    const shadows = this.layers.some(([, store]) => isReadOnly(store));
     this.offer = null;
     for (const [, store, writable] of this.layers) {
       reached += 1;
@@ -1142,16 +1168,16 @@ export class Memory {
         if (outcome !== null) {
           const native = isReadOnly(store);
           const got = native ? store.candidates(leftOut, shadow) : store.candidates(leftOut);
-          if (lendsShadow(store)) for (const f of got) shadow.add(pyText(f.name));
+          if (shadows && lendsShadow(store)) for (const f of got) shadow.add(pyText(f.name));
           pools.push(poolOf(got.filter((f) => f.outcome === outcome), q, everyRow));
         } else if (isReadOnly(store)) {
           const pool = store.pool(q, leftOut, shadow, everyRow);
           // a skill is bantamkit's own: the host's copy of a name never answers
-          if (lendsShadow(store)) for (const name of allNames(pool)) shadow.add(name);
+          if (shadows && lendsShadow(store)) for (const name of allNames(pool)) shadow.add(name);
           pools.push(pool);
         } else {
           const pool = store.pool(q, leftOut, everyRow);
-          for (const name of allNames(pool)) shadow.add(name);
+          if (shadows) for (const name of allNames(pool)) shadow.add(name);
           pools.push(pool);
         }
         // the walk just read every SKILL.md: `fire` reuses it (#302)
@@ -1852,11 +1878,10 @@ export class Memory {
     }
   }
 
-  /** `factCount` for one bound layer; a read-only layer counts its own listing. */
+  /** A bound layer's count for the empty answer, as the walk counts it (`countOf`); `null` as `factCount`. */
   private static layerCount(store: LayerStore): number | null {
-    if (!isReadOnly(store)) return Memory.factCount(store.root);
     try {
-      return store.count();
+      return countOf(store);
     } catch (e) {
       if (e instanceof PyOSError) return null;
       throw e;
