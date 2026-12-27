@@ -524,7 +524,7 @@ export interface CompactResult {
 }
 
 /**
- * The store members `dream.ts` needs and no caller outside it should have. See
+ * The store members `dream.ts` and the memory CLI need and no other caller should have. See
  * `MemoryStore.internals`.
  */
 export interface StoreInternals {
@@ -535,6 +535,7 @@ export interface StoreInternals {
   rebuildIndex(): void;
   afterWrite(): void;
   locked<T>(body: () => T): T;
+  archiveFirst(names: readonly string[]): number;
 }
 
 export interface MemoryStoreOptions {
@@ -1845,7 +1846,7 @@ export class MemoryStore {
 
   /**
    * #220. Dry run by default. Apply = `save` the new fact FIRST (duplicate and budget checks
-   * run there), then `archive` each original in the given order.
+   * run there), then the originals go to `archive/` in the given order.
    */
   merge(
     names: readonly string[],
@@ -1927,7 +1928,7 @@ export class MemoryStore {
           `cannot merge into '${name}': it duplicates the live fact '${pyText(saved.similar ?? null)}'`,
         );
       }
-      for (const n of distinct) this.archive(n);
+      for (const n of distinct.slice(this.archiveFirst(distinct))) this.archive(n);
     }
     return { consumed, producedText: formatFact(projected), linkedFrom, applied: apply };
   }
@@ -2484,6 +2485,60 @@ export class MemoryStore {
   }
 
   /**
+   * Archive the facts at the head of `names` under one lock with one `rebuildIndex`; how many it
+   * archived. The caller hands the rest to `archive`, one at a time: this method never says why it
+   * stopped, `archive` does, and it stops exactly where `archive` would refuse, so the messages,
+   * the count and the files are those of `archive` called for each name.
+   *
+   * The head ends before the first name `archive` would refuse, a name given twice, and a name
+   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). When
+   * a move or the rebuild fails, every moved file goes back and the answer is 0. A file that has
+   * come to `facts/` under a moved name since, from a writer that did not wait for the lock, is
+   * kept, and the older one stays in `archive/`.
+   *
+   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in both or in
+   * neither, and `index.md` still naming the facts that have moved, until the next write. `archive`
+   * has that window for one fact; here it spans the list.
+   */
+  private archiveFirst(names: readonly string[]): number {
+    if (names.length < 2) return 0;
+    const facts = pyJoin(this.root, 'facts');
+    const archive = pyJoin(this.root, 'archive');
+    try {
+      return this.locked(() => {
+        const head = new Set<string>();
+        for (const name of names) {
+          if (!NAME_RE.test(name) || head.has(name)) break;
+          if (!this.reachable(this.factPath(name), facts, FACT_UNREACHABLE)) break;
+          if (pyLexists(pyJoin(archive, `${name}.md`))) break;
+          head.add(name);
+        }
+        if (head.size === 0) return 0;
+        pyMkdirParents(archive);
+        const moved: string[] = [];
+        try {
+          for (const name of head) {
+            pyReplace(this.factPath(name), pyJoin(archive, `${name}.md`));
+            moved.push(name);
+          }
+          this.rebuildIndex();
+        } catch (error) {
+          for (const name of moved) {
+            const source = this.factPath(name);
+            if (!pyLexists(source)) pyReplace(pyJoin(archive, `${name}.md`), source);
+          }
+          if (moved.length > 0) this.rebuildIndex();
+          throw error;
+        }
+        return head.size;
+      });
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      return 0; // `archive` meets the same fault and names it
+    }
+  }
+
+  /**
    * `NAME_RE` ENFORCED BEFORE ANY SYSCALL, matching `archive` (job44, z). `restore` has
    * built `facts/<name>.md` out of whatever it was handed since it was written; measured on
    * macOS before this check, both runtimes: `restore ALPHA` against a live
@@ -2625,6 +2680,7 @@ export class MemoryStore {
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
+      archiveFirst: (names) => this.archiveFirst(names),
     };
   }
 
