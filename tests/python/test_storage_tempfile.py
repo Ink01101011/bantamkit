@@ -75,7 +75,7 @@ WRITERS = {
     "the query sidecar": (["<sha>.json"], _sidecar),
     "the term cache": (["<sha>.json", "<sha>.qterms.json"], _terms),
     "the cold index": (["manifest.json", "seg-000001.json", "shard-*.json"], _cold),
-    "the hot index": (["<sha>.json", "<sha>.postings-*.json"], _hot),
+    "the hot index": (["<sha>.v6.head", "<sha>.v6.p*", "<sha>.v6.d*"], _hot),
     "the retention record": (
         ["retention.json"],
         lambda h: retention.child_sweep([str(h / "root"), str(h)], NOW),
@@ -113,6 +113,7 @@ def test_a_replacement_goes_through_a_new_file_with_a_random_name(bed, monkeypat
             assert source in made, f"{source} was not created exclusively"
             assert re.fullmatch(rf"\.{os.getpid()}\.[0-9a-f]{{8}}\.tmp", source[len(target) :])
             name = re.sub(r"^[0-9a-f]{16}\.", "<sha>.", Path(target).name)
+            name = re.sub(r"\.v6\.([pd])[0-9]+$", r".v6.\1*", name)
             landed.add(re.sub(r"-[0-9]{2}\.json$", "-*.json", name))
         return real_replace(source, target)
 

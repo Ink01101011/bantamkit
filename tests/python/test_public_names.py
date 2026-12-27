@@ -434,3 +434,13 @@ def test_a_star_import_binds_exactly_those_names(module: str) -> None:
     exec(f"from {module} import *", bound)  # raises for a listed name that does not exist
     del bound["__builtins__"]
     assert sorted(bound) == sorted(NAMES[module].split())
+
+
+def test_the_hot_index_has_one_family_of_parts(tmp_path: Path) -> None:
+    """`shard_path` stays; the family `words` is gone, and the refusal names what was asked for."""
+    from bantamkit.storage import HotIndex
+
+    hi = HotIndex(tmp_path, "facts", tmp_path / "home")
+    assert hi.shard_path("postings", 3).name.endswith(".v6.p3")
+    with pytest.raises(ValueError, match="no such family: 'words'"):
+        hi.shard_path("words", 3)

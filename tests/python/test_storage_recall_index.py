@@ -65,8 +65,8 @@ def test_a_save_writes_through_an_existing_index(tmp_path):
     store = MemoryStore(root, today=lambda: "2026-10-15")
     store.recall("release", stamp=False)  # builds it
     store.save("project", "b-new", "context window budget", "body")
-    head = json.loads(store.index().path.read_text(encoding="utf-8"))
-    assert "b-new" in head["docs"]
+    names = json.loads(store.index().path.read_text(encoding="utf-8").split("\n")[2])
+    assert "b-new" in names
     fresh = MemoryStore(root, create=False)
     assert fresh.index().refresh("fast") == "fresh"
     assert _names(fresh.recall("window", stamp=False)) == ["b-new"]
@@ -92,9 +92,8 @@ def test_a_stamp_writes_no_fact_and_no_index_file(tmp_path):
     store = MemoryStore(root, today=lambda: "2026-10-16")
     store.recall("release", stamp=False)
     idx = store.index()
-    shards = {idx.shard_path(f, i): os.stat(idx.shard_path(f, i)).st_mtime_ns
-              for f in FAMILIES for i in range(SHARDS)}
-    shards[idx.path] = os.stat(idx.path).st_mtime_ns
+    parts = [idx.shard_path(f, i) for f in FAMILIES for i in range(SHARDS)]
+    shards = {p: os.stat(p).st_mtime_ns for p in [idx.path, idx.path.with_suffix(".d0"), *parts]}
     facts = {p: p.read_bytes() for p in (root / "facts").iterdir()}
     hits = store.recall("release tag", k=2)
     assert [f.last_recalled for f in hits] == [None, None]
@@ -111,7 +110,9 @@ def test_the_env_var_moves_the_index(tmp_path, monkeypatch):
     store = MemoryStore(root, create=False)
     store.recall("release", stamp=False)
     assert store.index().path.parent == tmp_path / "elsewhere"
-    assert len(os.listdir(tmp_path / "elsewhere")) == 1 + 2 * SHARDS
+    stem = store.index().path.name.removesuffix(".head")
+    files = ["head", "d0", *(f"p{i}" for i in range(SHARDS))]
+    assert sorted(os.listdir(tmp_path / "elsewhere")) == sorted(f"{stem}.{f}" for f in files)
 
 
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX modes, non-root")
