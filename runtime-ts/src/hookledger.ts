@@ -624,6 +624,20 @@ export function hasLedger(run: HookRun, sessionId: string | undefined): boolean 
   return fs.existsSync(file) || fs.existsSync(beside(file, 'late'));
 }
 
+/**
+ * Delete what is dead of one shard, whose lock is held as `own`. False when the ledger's lock is not `stamp`
+ * any more: another split may have begun, so nothing more may be deleted.
+ */
+function tidyShard(file: string, own: string, gen: string, main: string, stamp: string): boolean {
+  const dead = lateFiles(file).filter((p) => parseLate(p)?.gen !== gen);
+  const isDead = gen === '' || genOf(parseLedger(file)) !== gen;
+  if (lockStamp(`${file}.lock`) !== own) return true;
+  if (lockStamp(`${main}.lock`) !== stamp) return false;
+  dead.forEach((p) => discard(p));
+  if (isDead) discard(file);
+  return true;
+}
+
 /** Delete the shards of any split but the ledger's own. The caller holds the ledger's lock, so no other split begins. */
 function tidyShards(run: HookRun, main: string, stamp: string): void {
   const gen = genOf(parseLedger(main));
@@ -633,17 +647,13 @@ function tidyShards(run: HookRun, main: string, stamp: string): void {
     const lock = `${file}.lock`;
     const own = takeLock(run, lock);
     if (own === '') continue;
+    let goOn = false;
     try {
-      const late = lateFiles(file);
-      const dead = late.filter((p) => parseLate(p)?.gen !== gen);
-      const isDead = gen === '' || genOf(parseLedger(file)) !== gen;
-      if (lockStamp(lock) !== own) continue;
-      if (lockStamp(`${main}.lock`) !== stamp) return;
-      dead.forEach((p) => discard(p));
-      if (isDead) discard(file);
+      goOn = tidyShard(file, own, gen, main, stamp);
     } finally {
       release(lock, own);
     }
+    if (!goOn) return;
   }
 }
 
