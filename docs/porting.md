@@ -31,6 +31,9 @@ It needs:
 
 `tools/crabpot/modules.json` lists what is compiled. Commit only source, pinned compiler inputs, native shims in `tools/python-package/`, and tests in `tests/python/`. The build replaces the disposable runtime-py directory only after compilation succeeds.
 
+A rebuild that would delete a file you added or changed in `runtime-py/` stops and names it (exit 1,
+nothing touched). Move it away, or run `build-python.py --discard`; edit the tracked inputs, not the copy.
+
 **What catches a stale file.**
 
 - `runtime-py/tests/test_crabpot_fresh.py`: each module's source hash, the runtime pin, the adapter

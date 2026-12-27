@@ -179,11 +179,13 @@ compiles in the source tree and moves `pyproject.toml` aside while it runs.
 
 ## Pinned install from a tag
 
+Installing straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only: later
+commits and tags do not track `runtime-py/`. PyPI is unchanged. From a clone, provision the pinned
+compiler and package sources ([porting.md](porting.md)), run `python3 tools/crabpot/build-python.py`,
+then install the built folder.
+
 To use the library without a clone, install straight from a release tag. The
 repo is public, so HTTPS needs no GitHub auth:
-
-
-For development after v1.0.0, fresh checkouts no longer track `runtime-py/`. Provision the pinned compiler and package sources as described in [porting.md](porting.md), run `python3 tools/crabpot/build-python.py` from the clone, then install the generated directory. The pinned v1.0.0 Git install below is historical and still works; new tags require a build first.
 
 ```bash
 pip install "bantamkit @ git+https://github.com/Ink01101011/bantamkit.git@v1.0.0#subdirectory=runtime-py"

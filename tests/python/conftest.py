@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -31,6 +32,28 @@ def operator_home_names(home: Path = OPERATOR_HOME) -> set[str]:
 
 
 _NAMES_AT_START = operator_home_names()
+
+
+def pytest_configure(config):
+    """Stop before a test runs when this is a built copy and its inputs have moved on.
+
+    Only for `runtime-py/tests` inside a checkout; `tests/python/` and a copy elsewhere run as is.
+    """
+    here = Path(__file__).resolve().parent
+    builder = here.parents[1] / "tools/crabpot/build-python.py"
+    if (here != here.parents[1] / "runtime-py/tests" or not builder.is_file()
+            or not (here.parents[1] / "tests/python").is_dir()):
+        return
+    spec = importlib.util.spec_from_file_location("build_python_stale", builder)
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    if differences := build.stale():
+        pytest.exit(
+            f"runtime-py/ is not the build of tests/python/ and tools/python-package/ "
+            f"({len(differences)} difference(s), first: {differences[0]}); "
+            f"run: python3 tools/crabpot/build-python.py",
+            returncode=4,
+        )
 
 
 def pytest_sessionfinish(session, exitstatus):
