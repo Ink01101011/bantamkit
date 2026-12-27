@@ -80,7 +80,7 @@ import {
 import { answerTool, MCP_TOOLS, type ToolHost } from './toolrun.js';
 import { repoMapText } from './tools/reporttools.js';
 import type { RawStdioTransport } from './transport.js';
-import { RENAMED_TOOLS, type WorkflowPort } from './tools/jobtools.js';
+import type { WorkflowPort } from './tools/jobtools.js';
 import { shownText } from '../textutil.js';
 
 /** The served set, for the call path: a name outside it is unknown, whatever `ARG_MODELS` says. */
@@ -385,11 +385,9 @@ export function buildServer(
       // The roster decides what exists, not the argument table: `ARG_MODELS` still carries
       // the DORMANT `bantamkit_read` and `repo_map` models (job50 I5), and the reference
       // answers `Unknown tool:` for a handler it never registered.
-      // An old name takes any arguments, so none of them is checked.
-      const renamed = Object.hasOwn(RENAMED_TOOLS, name);
       const model = SERVED.has(name) ? ARG_MODELS[name] : undefined;
-      if (model === undefined && !renamed) throw new BantamError(`Unknown tool: ${name}`);
-      const bound = renamed ? new Map<string, PyValue>() : validateArguments(model!, args);
+      if (model === undefined) throw new BantamError(`Unknown tool: ${name}`);
+      const bound = validateArguments(model, args);
       const { value, wrapped } = runTool(name, memory, bound, version, log, state, samplingDeclared());
       // `_convert_to_content` runs BEFORE the `{"result": ...}` wrap, so a str tool's text
       // block is the RAW STRING and a dict tool's is `to_json(..., indent=2)`.

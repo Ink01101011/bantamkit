@@ -77,12 +77,12 @@ export const OUTCOMES: ReadonlySet<string> = new Set([
   // validate_json
   'valid',
   'invalid',
-  // shiftwork_clock_in
+  // `brief`, `escalate`, `success`: in lines an older version logged
   'brief',
   'escalate',
   'success',
   'error',
-  // shiftwork_clock_out / shiftwork_status / workflow_status
+  // `ok`: older lines too; `status`: workflow_status
   'ok',
   'status',
   // the workflow tools' `result` words (`error` is above)

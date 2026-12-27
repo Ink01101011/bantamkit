@@ -95,7 +95,7 @@ const repoPack = join(dirname(packageRoot), 'assets');
  * pack that grows or shrinks moves `assets_digest` and therefore `build_id`, and that
  * must be a deliberate edit here rather than a silent one.
  */
-const EXPECTED_ASSET_FILES = 106; // AMENDED J105-BA7: +6, assets/tools/workflow_{draft,plan,next,complete,status,change}.json. BEFORE: AMENDED #292 (reply-native): +4, assets/langs/{core-fixed,core-latest,ja,th}.md
+const EXPECTED_ASSET_FILES = 101; // AMENDED #403: -5, the assets of the removed tools. BEFORE: AMENDED J105-BA7: +6, assets/tools/workflow_{draft,plan,next,complete,status,change}.json. BEFORE: AMENDED #292 (reply-native): +4, assets/langs/{core-fixed,core-latest,ja,th}.md
 
 function walk(dir) {
   const out = new Map();
@@ -157,7 +157,7 @@ test('every packed asset is byte-identical to the repository pack', () => {
     bytes += readFileSync(abs).length;
   }
   // The size of the pack on purpose: a change of an asset shows up here. The reasons are in git log.
-  assert.equal(bytes, 305333);
+  assert.equal(bytes, 301607);
 });
 
 /**

@@ -16,8 +16,6 @@ from typing import Any
 from crabpot_runtime import _JS_UNDEFINED
 
 from ._generated._crabpot_adapters import _tagged, _untagged, wf_look_into, wf_total_memory
-from ._generated.jobtools import RENAMED_TOOLS
-from ._generated.jobtools import renamed_answer as _renamed_answer
 from ._generated.jobtools import run_workflow_tool as _run_workflow_tool
 from ._generated.workflow.change import workflow_change
 from ._generated.workflow.cleanup import clean_up, sweep_trash
@@ -28,7 +26,7 @@ from ._generated.workflow.next import workflow_next
 from ._generated.workflow.plan import absolute_of, workflow_plan
 from ._generated.workflow.status import workflow_status
 
-__all__ = ["RENAMED_TOOLS", "renamed_answer", "run_workflow_tool", "workflow_port"]
+__all__ = ["run_workflow_tool", "workflow_port"]
 
 
 def workflow_port(now: str | None = None) -> dict[str, Any]:
@@ -52,11 +50,6 @@ def workflow_port(now: str | None = None) -> dict[str, Any]:
         "lookInto": wf_look_into,
         "absoluteOf": absolute_of,
     }
-
-
-def renamed_answer(name: str) -> dict[str, Any]:
-    """The one answer of an old name. It takes any arguments and writes nothing."""
-    return _untagged(_renamed_answer(name))
 
 
 def run_workflow_tool(name: str, arguments: dict[str, Any], now: str | None = None) -> dict:

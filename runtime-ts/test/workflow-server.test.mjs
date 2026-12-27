@@ -1,4 +1,4 @@
-// J105-BA7: the six workflow tools and the five old names over a real pipe, with the SDK's client.
+// The six workflow tools over a real pipe, with the SDK's client.
 import './_sandbox.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -130,24 +130,15 @@ test('workflow_draft {from} converts a checkpoint over a pipe, dry run and write
     assert.deepEqual(Object.keys(bad), ['result', 'reason']);
   }));
 
-test('each old name takes any arguments, writes nothing and names its successor', () =>
-  session(async ({ call, repo }) => {
-    const names = {
-      shiftwork_clock_in: 'workflow_next',
-      shiftwork_clock_out: 'workflow_complete',
-      shiftwork_plan: 'workflow_plan',
-      shiftwork_status: 'workflow_status',
-      shiftwork_draft: 'workflow_draft',
-    };
-    for (const [old, now] of Object.entries(names)) {
+test('a name no tool has, the removed shiftwork_* ones too, is unknown and writes nothing', () =>
+  session(async ({ client, repo }) => {
+    const names = ['clock_in', 'clock_out', 'plan', 'status', 'draft'].map((end) => `shiftwork_${end}`);
+    // the name is echoed as sent: neither its length nor a control character changes the answer
+    names.push('x'.repeat(10240), '\u001b[31mred\u001b[0m\n\u0007');
+    for (const name of names) {
       for (const args of [{}, { checkpoint: 'x.json', whatever: [1], write: true }]) {
-        const reply = await call(old, args);
-        assert.deepEqual(reply, {
-          result: 'error',
-          reason:
-            `${old} is now ${now}; convert an open checkpoint once with ` +
-            'workflow_draft {"from": "<checkpoint>", "write": true}',
-        });
+        const reply = await client.callTool({ name, arguments: args });
+        assert.deepEqual(reply, { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true });
       }
     }
     assert.equal(existsSync(join(repo, '.workflow')), false);

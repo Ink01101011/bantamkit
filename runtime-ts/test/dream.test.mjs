@@ -900,21 +900,17 @@ const callDream = async (client, args) => {
   return [answer.isError === true, answer.content[0].text];
 };
 
-test('memory_dream is served eleventh and its schema is the asset', async () => {
+test('memory_dream is served eighth and its schema is the asset', async () => {
   const dir = bed();
   const [project, profile] = divergedPair(dir);
   const memory = memoryOver(project.root, profile);
   const client = await connect(memory, new EventLog(join(dir, 'log.jsonl'), CAP_BYTES, () => FIXED_MS));
   const listed = (await client.listTools()).tools;
 
-  // Eleventh of FOURTEEN. It was eleventh of twelve when job50 I5 retired `bantamkit_read`
-  // (tenth) and `repo_map` (thirteenth); `work_plan` and `shiftwork_plan` were APPENDED
-  // (job `workplan-dag`, W5), which moves the total and leaves the index where it was —
-  // exactly the case this node is built for. The index is pinned rather than `at(-1)`:
-  // this node is about where `memory_dream` sits, and a later tool moving in behind it
-  // must not be able to satisfy it.
-  assert.equal(listed[10].name, 'memory_dream');
-  assert.equal(listed.length, 22); // the six workflow tools (J105-BA7) beside the sixteen
+  // The index is pinned rather than `at(-1)`: this node is about where `memory_dream` sits, and a
+  // later tool moving in behind it must not be able to satisfy it.
+  assert.equal(listed[7].name, 'memory_dream');
+  assert.equal(listed.length, 17);
   const asset = JSON.parse(readFileSync(join(scratchRepoRoot(), 'assets', 'tools', 'memory_dream.json'), 'utf8'));
   const served = listed.find((t) => t.name === 'memory_dream');
   assert.equal(served.description, asset.description);
