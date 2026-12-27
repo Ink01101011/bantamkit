@@ -15,6 +15,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -100,7 +102,8 @@ fn rules_answer_like_node() {
         "several.extend((i, _js_neg(0), \"q\",))",
         // `xs[k] = v` and reads by a counted and a literal index.
         "if type(xs) is list and not (_JS_FROZEN and id(xs) in _JS_FROZEN) and type(k) is int and 0 <= k < len(xs):\n            xs[k] = v\n        else:\n            _js_put(xs, k, v)",
-        "(xs[k] if type(xs) is list and type(k) is int and 0 <= k < len(xs) else _js_get(xs, k))",
+        // (the counter starts at 0 and only grows, so it has no lower bound to test).
+        "(xs[k] if type(xs) is list and type(k) is int and k < len(xs) else _js_get(xs, k))",
         "(xs[0] if type(xs) is list and 0 < len(xs) else _js_get(xs, 0))",
         // `===` / `!==` of two safe ints.
         "(a == b if type(a) is type(b) is str or type(a) is type(b) is int and -9007199254740992 <= a <= 9007199254740992 and -9007199254740992 <= b <= 9007199254740992 else _js_strict_eq(a, b))",
@@ -499,7 +502,7 @@ print("bad", bad)
 fn parse_native_front_is_the_text_it_split() {
     // The bantamkit package itself: since J103-B1 the compiled `nativefact.parse_native` (adapter
     // 63, onto `divergence.parse_fact`, retired); a flow mapping is refused, as on Node.
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-py/src");
+    let src = common::built_package();
     let dir = scratch("j90pf-front");
     let out = run_python(FRONT, &[src.to_str().unwrap(), dir.to_str().unwrap()]);
     std::fs::remove_dir_all(&dir).unwrap();
