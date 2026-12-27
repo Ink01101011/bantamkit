@@ -531,6 +531,13 @@ why = "Node builtin (#316 G4, J90-PF): `statStamp(p)` is `${st.mtimeNs}:${st.siz
 
 [[adapter]]
 module = "runtime-ts/src/storage/statstamp.ts"
+name = "lstatStamp"
+py_name = "lstat_stamp"
+kind = "function"
+why = "Node builtin: `lstatStamp(p)` is `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` of `fs.lstatSync(p, {bigint: true})` for a regular file, null for any other entry and any failure. The adapter is `os.lstat` and the decimals of `st_dev`, `st_ino`, `st_size`, `st_mtime_ns` and `st_ctime_ns`; the path reaches the OS as `lstatSync`'s does (`_node_path`). A save takes it of every fact three times, so no `BigIntStats` is built. runtime-ts/test/store-save-reads.test.mjs, runtime-py/tests/test_memory_save_reads.py."
+
+[[adapter]]
+module = "runtime-ts/src/storage/statstamp.ts"
 name = "statMtimeNs"
 py_name = "stat_mtime_ns"
 kind = "function"
