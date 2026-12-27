@@ -274,4 +274,5 @@ select = ["E", "F", "W", "I", "UP", "B"]
 # might use, in the order the compiler meets them. Freshness is gated byte for byte instead.
 # J93-3: and `!xs.includes(s)` on the list fast path is `not s in xs`, the same test as `s not in xs`.
 # J105-S27: E501 for the adapters, whose refusals say `crabpot: `, two characters more than before.
-"src/bantamkit/_generated/*.py" = ["I001", "F401", "E713", "E501"]
+# E702: a class with a method named `from` is given it on one line after its body.
+"src/bantamkit/_generated/*.py" = ["I001", "F401", "E713", "E501", "E702"]
