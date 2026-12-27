@@ -2978,6 +2978,8 @@ export class MemoryStore {
    * A save lists `facts/` three times. While it runs, a file whose `lstatStamp` has not moved since
    * it was read is answered with a copy of what was read; the stamp is taken again each time, so an
    * edit from outside between two passes is seen. A file that was refused is not kept.
+   * Where ctime is coarse, two edits of one size within one tick, one on each side of a pass, look the
+   * same: `index.md` then holds the older line until the next write that rebuilds it.
    */
   readFact(path: string, findings?: string[]): Fact {
     const reads = this.saveReads;
