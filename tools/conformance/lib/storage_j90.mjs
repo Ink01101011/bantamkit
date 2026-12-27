@@ -9,7 +9,8 @@
  * A raise is the answer `{ raised: <class>, msg: <sentence> }` on both sides.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -48,18 +49,39 @@ const COLD_TEMPS = [
   ['manifest.json.99.tmp', 'olddir'],
 ];
 
-function mangle(raw, mode) {
-  const s = raw.toString('latin1');
-  if (mode === 'lens_total_float') return Buffer.from(s.replace(/"lens_total":\[(\d+)/, '"lens_total":[$1.0'), 'latin1');
-  if (mode === 'full_at_lower') {
-    return Buffer.from(s.replace(/"full_at":"([0-9-]{10})T([0-9:]{8})Z"/, '"full_at":"$1t$2z"'), 'latin1');
+const print16 = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+
+/**
+ * The body of one file of the index changed, under a right print: its own, and for a part the one the
+ * head names too. So a reader meets the change itself, not a wrong print. Bytes, one a character.
+ */
+function forge(hi, suffix, change) {
+  const file = (x) => join(dirname(hi.path), `${basename(hi.path).slice(0, -4)}${x}`);
+  const put = (x, fn) => {
+    const s = readFileSync(file(x), 'latin1');
+    const body = Buffer.from(fn(s.slice(17)), 'latin1');
+    writeFileSync(file(x), Buffer.concat([Buffer.from(`${print16(body)}\n`), body]));
+    return [s.slice(0, 16), print16(body)];
+  };
+  const [was, now] = put(suffix, change);
+  // the place of that part in the head's list: empty parts share one print
+  if (suffix !== 'head') {
+    put('head', (s) => {
+      const key = suffix[0] === 'p' ? 'posts' : 'blocks';
+      return s.replace(new RegExp(`("${key}":\\[(?:"[0-9a-f]+",){${suffix.slice(1)}}")${was}`), `$1${now}`);
+    });
   }
-  if (mode === 'shard_invalid_utf8') return Buffer.from(s.replace('"alpha":', '"alph\xff":'), 'latin1');
-  if (mode === 'shard_seg_float') return Buffer.from(s.replace(/"alpha":\[(\d+),1,/, '"alpha":[$1,1.0,'), 'latin1');
-  if (mode === 'head_invalid_utf8') return Buffer.from(s.replace('"beta"', '"bet\xff"'), 'latin1');
-  if (mode === 'tail_invalid_utf8') return Buffer.from(s.replace('"beta alpha words', '"bet\xff alpha words'), 'latin1');
-  throw new Error(mode);
 }
+
+/** `[file, change]` of each shape neither runtime writes; `p` is the part that holds `alpha`. */
+const SHAPES = {
+  lens_total_float: ['head', (s) => s.replace(/"lens_total":\[(\d+)/, '"lens_total":[$1.0')],
+  full_at_lower: ['head', (s) => s.replace(/"full_at":"([0-9-]{10})T([0-9:]{8})Z"/, '"full_at":"$1t$2z"')],
+  shard_invalid_utf8: ['p', (s) => s.replace('alpha\t', 'alph\xff\t')],
+  shard_seg_float: ['p', (s) => s.replace(/alpha\t(\d+),(\d+),/, 'alpha\t$1,$2.0,')],
+  head_invalid_utf8: ['head', (s) => s.replace('"beta"', '"bet\xff"')],
+  tail_invalid_utf8: ['d0', (s) => s.replace('"beta alpha words', '"bet\xff alpha words')],
+};
 
 async function index(runtimeTs, d) {
   const h = await import(pathToFileURL(join(runtimeTs, 'dist', 'storage', 'hotindex.js')).href);
@@ -95,7 +117,7 @@ async function index(runtimeTs, d) {
     lens_total: hi.lensTotal(),
     size: hi.docCount(),
     exists: hi.exists(),
-    head_print: JSON.parse(hi.headPrint()).shards,
+    head_print: JSON.parse(hi.headPrint()).blocks,
     unchecked: [...hi.docsUnchecked().keys()].sort(),
     parse_file: pf('beta.md'),
     parse_file_loose: pf('loose.md'),
@@ -103,23 +125,26 @@ async function index(runtimeTs, d) {
   };
   hi.invalidate();
   out.reads.after_invalidate = [hi.exists(), hi.docCount()];
-  const all = [...h.HEAD_KEYS, ...h.TAIL_KEYS];
   out.units = {
-    decode: h.decodeSegments(['a', 'b', 'c'], [0, 2, 1, 0, 3, 2, 1, 0, 0, 1]),
-    decode_bad: attempt(() => h.decodeSegments(['a'], [0, 2, 1, 0, 0])),
-    // J90-P3: segments as a shard's JSON reads them, malformed ways included (the strided copy's
-    // guard fails on each, and the general loop answers); the same texts in storage_ref.py.
-    decode_json: DECODE_JSON.map((text) => attempt(() => h.decodeSegments(['a', 'b', 'c'], JSON.parse(text)))),
-    encode: h.encodeSegments([[0, 1, 0, 0], [1, 1, 0, 0], [2, 0, 2, 0], [4, 0, 2, 0]]),
-    head_text: h.headText(Object.fromEntries(all.map((k) => [k, k]))),
-    constants: [h.INDEX_VERSION, h.FULL_REFRESH_EVERY_S, h.SHARDS, [...h.FAMILIES], [...h.HEAD_KEYS], [...h.TAIL_KEYS], h.SEG, h.DUPLICATE, h.INDEX_DIR_ENV],
+    constants: [h.INDEX_VERSION, h.FULL_REFRESH_EVERY_S, h.SHARDS, [...h.FAMILIES], h.DUPLICATE, h.INDEX_DIR_ENV],
   };
-  for (const mode of ['lens_total_float', 'full_at_lower', 'shard_invalid_utf8', 'shard_seg_float', 'head_invalid_utf8', 'tail_invalid_utf8']) {
+  // A run of the postings in every wrong way, and a few right ones, read by a fresh instance.
+  [root, home] = bed('runs', 'facts', facts.slice(0, 3));
+  const alphaPart = `p${h.shardOf('alpha')}`;
+  out.runs = RUN_TEXTS.map((text) => {
+    new h.HotIndex(root, 'facts', home).refresh('full');
+    const x = new h.HotIndex(root, 'facts', home);
+    forge(x, alphaPart, (s) => s.replace(/alpha\t[^\n]*/, `alpha\t${text}`));
+    const got = attempt(() => [x.refresh('fast'), byKey(x.query(['alpha']))]);
+    rmSync(home, { recursive: true });
+    return got;
+  });
+  for (const mode of Object.keys(SHAPES)) {
     [root, home] = bed(mode, 'facts', facts.slice(0, 2));
     hi = new h.HotIndex(root, 'facts', home);
     hi.refresh('fast');
-    const p = mode.startsWith('shard') ? hi.shardPath('postings', h.shardOf('alpha')) : hi.path;
-    writeFileSync(p, mangle(readFileSync(p), mode));
+    const [file, change] = SHAPES[mode];
+    forge(hi, file === 'p' ? alphaPart : file, change);
     const fresh = new h.HotIndex(root, 'facts', home);
     const res = {
       refresh: attempt(() => fresh.refresh('fast')),
@@ -127,8 +152,10 @@ async function index(runtimeTs, d) {
       names: attempt(() => [...fresh.names().keys()]),
       beta: attempt(() => fresh.doc('beta')?.description ?? null),
     };
-    const first = readFileSync(fresh.path, 'utf8').split('\n', 1)[0];
-    res.full_at_sep = JSON.parse(`${first.slice(0, -1)}}`).full_at.slice(10, 11);
+    const sep = () => JSON.parse(readFileSync(fresh.path, 'utf8').split('\n')[1]).full_at.slice(10, 11);
+    res.full_at_sep = [sep()];
+    fresh.refresh('full');
+    res.full_at_sep.push(sep());
     out[mode] = res;
   }
   [root, home] = bed('native', 'native', [
@@ -146,10 +173,10 @@ async function index(runtimeTs, d) {
   {
     const dir = dirname(hi.path);
     const head = basename(hi.path);
-    const sha = head.slice(0, -5);
+    const sha = head.slice(0, 16);
     plantTemps(dir, [
-      [`${head}.2000000031.tmp`, 'old'], [`${sha}.postings-00.json.2000000032.tmp`, 'old'], [`${head}.2000000033.tmp`, 'fresh'],
-      ['0000000000000000.json.2000000034.tmp', 'old'], [`${sha}.txt.2000000035.tmp`, 'old'],
+      [`${head}.2000000031.tmp`, 'old'], [`${sha}.v6.p0.2000000032.tmp`, 'old'], [`${head}.2000000033.tmp`, 'fresh'],
+      ['0000000000000000.v6.head.2000000034.tmp', 'old'], [`${sha}.txt.2000000035.tmp`, 'old'],
     ]);
     writeFileSync(join(root, 'facts', 'gamma.md'), FACT('gamma', 'gamma word'), 'utf8');
     const again = new h.HotIndex(root, 'facts', home);
@@ -159,34 +186,34 @@ async function index(runtimeTs, d) {
       names: [...again.names().keys()],
     };
   }
-  // J90-P7B: a write reuses the second line only when it is the text this process wrote there (a
-  // full refresh that changed nothing then writes it again, undumped); one read back in another
-  // spelling is dumped again, and a patch dumps the docs it changed.
+  // A full refresh that finds nothing moved leaves the documents as they are; a part in another
+  // spelling, under a right print, is read; a patch writes the part anew, in the one spelling.
   [root, home] = bed('tail', 'facts', facts.slice(0, 2));
   hi = new h.HotIndex(root, 'facts', home);
   hi.refresh('fast');
   {
-    const line2 = () => readFileSync(hi.path, 'utf8').split('\n')[1];
-    const canon = line2();
+    const part = () => readFileSync(`${hi.path.slice(0, -4)}d0`, 'utf8');
+    const canon = part();
     const full = () => {
       const x = new h.HotIndex(root, 'facts', home);
-      x.refresh('full');
-      return x;
+      return [x.refresh('full'), x];
     };
-    full();
-    const again = line2() === canon;
-    const raw = readFileSync(hi.path, 'utf8');
-    const cut = raw.indexOf('\n') + 1;
-    writeFileSync(hi.path, `${raw.slice(0, cut)}${raw.slice(cut).replace('"df":{', '"df": {')}`, 'utf8');
-    const spaced = line2() !== canon;
-    full();
-    const respelled = line2() === canon;
+    const [first] = full();
+    const again = part() === canon;
+    forge(hi, 'd0', (s) => s.replace('["alpha.md",', '["alpha.md", '));
+    const spaced = part() !== canon;
+    const [second, read] = full();
+    const alpha = read.doc('alpha')?.description ?? null;
     writeFileSync(join(root, 'facts', 'beta.md'), FACT('beta', 'beta words moved'), 'utf8');
-    const moved = full();
-    out.tail = { again, spaced, respelled, patched: line2() !== canon, beta: moved.doc('beta')?.description ?? null };
+    const [third, moved] = full();
+    const text = part();
+    out.tail = {
+      refresh: [first, second, third], again, spaced, alpha,
+      patched: text !== canon && text.split('\n')[2] === canon.split('\n')[2], beta: moved.doc('beta')?.description ?? null,
+    };
   }
   // J90-RF (F1): the reuse is keyed on the TEXT this process wrote, not on the path. Process A writes
-  // the second line T; another process writes T2 at the same path (a fact moved); A refreshes full
+  // the documents T; another process writes T2 at the same path (a fact moved); A refreshes full
   // and finds nothing moved since T2, so it writes T2 again, never its own stale T. A new reader in
   // a third process is then served T2's doc (red under "reuse whenever this path was ever written").
   [root, home] = bed('stale', 'facts', facts.slice(0, 2));
@@ -204,20 +231,17 @@ async function index(runtimeTs, d) {
     ));
     out.stale = { a_refresh: aRefresh, a_beta: a.doc('beta')?.description ?? null, reader };
   }
-  // J90-RF (F3): a head whose doc holds an integer past 2^53 (a hand edit; no writer makes one) is
-  // read as JSON.parse reads it (2^53, not safe) and written back by the patch as `fromJs` lifts it:
-  // a float, `9007199254740992.0`. Red when the lift's safe-int guard (`_js_lift_ints_safe`) passes
-  // every int: the generated Python then hands 2^53 to `json.dumps` as an int.
+  // J90-RF (F3): a document whose size is an integer past 2^53 (a hand edit under a right print; no
+  // writer makes one): what a patch of its neighbour makes of it.
   [root, home] = bed('unsafe', 'facts', facts.slice(0, 2));
   {
     const first = new h.HotIndex(root, 'facts', home);
     first.refresh('fast');
-    const raw = readFileSync(first.path, 'latin1');
-    writeFileSync(first.path, raw.replace(/("beta":\{[^}]*?"size":)(\d+)/, '$19007199254740993'), 'latin1');
+    forge(first, 'd0', (s) => s.replace(/(\["beta\.md",[^\n]*?"\d{19}",)(\d+)/, '$19007199254740993'));
     writeFileSync(join(root, 'facts', 'gamma.md'), FACT('gamma', 'gamma word'), 'utf8');
     const x = new h.HotIndex(root, 'facts', home);
     const refresh = x.refresh('full');
-    const m = readFileSync(x.path, 'utf8').split('\n')[1].match(/"beta":\{[^}]*?"size":([^,}]+)/);
+    const m = readFileSync(`${x.path.slice(0, -4)}d0`, 'utf8').match(/\["beta\.md",[^\n]*?"\d{19}",([^,]+)/);
     out.unsafe = { refresh, written: m ? m[1] : null, names: [...x.names().keys()] };
   }
   // J90-2: a source through a symlink whose target is missing (`dangle`), and one through a live
@@ -537,8 +561,12 @@ export function unpath(value, dir) {
 
 // --------------------------------------------------------------------------------- the cases
 
-/** J90-P3: segment texts for `decodeSegments` (storage_ref.py holds the same list). */
-const DECODE_JSON = ['[-0,1,1,0,0]', '[0,1,2.0,0,0]', '[0,1,1.5,0,0]', '[9007199254740993,1,1,0,0]', '[0,"1",1,0,0]', '[0,1,null,0,0]', '[0,1,1,0]', '[0,4,1,0,0]', '[1e400,1,1,0,0]', '[0,1,1,0,0,1,1,0,0,2]', '[0,1,true,0,0]', '[-1,1,1,0,0]', '[0,0,1,0,0]', '[0,3,1,-1,2,1,2,0,0,5]', '"x"', '{}', '[]'];
+/** J90-P3: texts put in place of the run of `alpha`, 3 rows in the index (storage_ref.py holds the same list). */
+const RUN_TEXTS = [
+  '-0,1,1', '0,1,2.0', '0,1,1.5', '9007199254740993,1,1', '0,"1",1', '0,1,null', '0,1', '0,4,1', '1e400,1,1',
+  '0,1,1,0,1,1', '0,1,true', '-1,1,1', '0,0,1', '0,3,1', '0,1,-1', '"x"', '{}', '', '0,1,0', '1,1,1,0,1,1', '0,1,1,', ' 0,1,1',
+  '0,1,131072', '0,1,17179869184', '0,1,17180000257', '0,1,2251799813685248',
+];
 const bit = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && 'raised' in v;
 const msgOf = (v) => (bit(v) ? v.msg : v);
 
@@ -550,7 +578,7 @@ const msgOf = (v) => (bit(v) ? v.msg : v);
  */
 const Q_ALPHA = [['alpha', [['alpha', 'name', 1], ['alpha', 'description', 1], ['beta', 'description', 1]]]];
 const SETTLED_INDEX = {
-  query: Q_ALPHA, names: ['alpha', 'beta'], beta: 'beta alpha words, stale? no', full_at_sep: 'T',
+  query: Q_ALPHA, names: ['alpha', 'beta'], beta: 'beta alpha words, stale? no', full_at_sep: ['T', 'T'],
 };
 const CIE = { ColdIndexError: true };
 const BETA_DOC = {
@@ -568,16 +596,41 @@ const COLD_TEMPS_AFTER = {
   query: [['alpha', '000004', 1], ['beta', '000004', 1], ['gamma', '000004', 1]],
 };
 
+/** A rebuild's answer is the true one; else what was made of the text; of a raise, its class. */
+const runAnswer = (v) => {
+  if (v.raised) return v.raised;
+  const text = JSON.stringify(v[1]);
+  return text === JSON.stringify(Q_ALPHA) ? 'rebuilt' : v[1].flatMap(([, rows]) => rows);
+};
+const D1 = (n) => [n, 'description', 1];
+/**
+ * What is no list of whole numbers in threes is refused and the index rebuilt. A list that is one is
+ * read as it stands, rows past the last included: only a right print over a wrong run gets there,
+ * and no writer makes one.
+ */
+const RUN_ANSWERS = [
+  'rebuilt', 'rebuilt', 'rebuilt', [D1(null)], 'rebuilt', 'rebuilt', 'rebuilt', 'TypeError', 'rebuilt',
+  [D1('alpha'), D1('alpha')], 'rebuilt', 'rebuilt', [], [D1('alpha'), D1('beta'), D1('gamma')], 'rebuilt', 'rebuilt',
+  'rebuilt', 'rebuilt', [], [D1('alpha'), D1('beta')], 'rebuilt', 'rebuilt',
+  [['alpha', 'name', 1]], [['alpha', 'keywords', 1]],
+  [['alpha', 'name', 1], D1('alpha'), ['alpha', 'keywords', 1]], [['alpha', 'keywords', 131072]],
+];
+const PY_RUNS = [
+  [0, 2, 131072, 2, 1, 2, 4, 1, 51539607554],
+  [['a', 'name', 1], ['b', 'name', 1], ['c', 'name', 2], ['c', 'description', 1], ['c', 'keywords', 3]],
+  ...Array(9).fill({ raised: 'ValueError', msg: 'malformed postings' }),
+];
+const TAIL_ANSWER = {
+  refresh: ['fresh', 'fresh', 'patched'], again: true, spaced: true, alpha: 'alpha word', patched: true, beta: 'beta words moved',
+};
+
 /** Per-side literals: a change made on both sides leaves the differential green, these do not. */
 const LITERALS = {
   index: {
-    names: ['7', 'alpha', 'beta', 'gamma'],
+    names: ['alpha', 'beta', '7', 'gamma'], // by row: the order of the files' names
     file_of: ['alpha.md', 'other-file.md', null],
     size: 4,
-    encode: [0, 2, 1, 0, 0, 2, 1, 0, 2, 0, 4, 1, 0, 2, 0],
-    constants: [5, 600, 16, ['postings', 'words'],
-      ['avgdl', 'boost', 'cols', 'dir_mtime_ns', 'fingerprint', 'full_at', 'kind', 'lens_total', 'loose', 'shards', 'skipped', 'source', 'version'],
-      ['df', 'docs', 'files', 'lens'], 5, 'duplicate name', 'BANTAMKIT_INDEX_DIR'],
+    constants: [6, 600, 16, ['postings'], 'duplicate name', 'BANTAMKIT_INDEX_DIR'],
   },
   cold: { owners: [['alpha', '000002'], ['beta', '000001']], all_docs: ['word one', 'word two', 'word newer'] },
   retention: {
@@ -601,16 +654,21 @@ export function j90Cases(section, { py, nd, dirs }) {
     const L = LITERALS.index;
     same('HotIndex public reads (names, doc, cols, fileOf, lens, lensTotal, size, exists, headPrint, docsUnchecked, parseFile, invalidate)', P(py.reads), N(nd.reads));
     lit('HotIndex names / fileOf / size', [L.names, L.file_of, L.size], [py.reads.names, py.reads.file_of, py.reads.size], [nd.reads.names, nd.reads.file_of, nd.reads.size]);
-    same('decodeSegments / encodeSegments / headText', [py.units.decode, py.units.encode, py.units.head_text], [nd.units.decode, nd.units.encode, nd.units.head_text]);
-    same('decodeSegments refuses a run past the names (the bit and the sentence)', [bit(py.units.decode_bad), msgOf(py.units.decode_bad)], [bit(nd.units.decode_bad), msgOf(nd.units.decode_bad)]);
-    same('decodeSegments of JSON-read segments, malformed ones too (J90-P3: each answer, the bit and the sentence)', py.units.decode_json.map((v) => [bit(v), msgOf(v)]), nd.units.decode_json.map((v) => [bit(v), msgOf(v)]));
+    same('a postings run in every wrong way, and some right ones, each under a right print: what the query answers, and of a raise its class', py.runs.map(runAnswer), nd.runs.map(runAnswer));
+    lit('a postings run that is no list of whole numbers in threes is never answered: the index is rebuilt', RUN_ANSWERS, py.runs.map(runAnswer), nd.runs.map(runAnswer));
     same('hotindex constants', py.units.constants, nd.units.constants);
-    lit('hotindex encodeSegments and constants', [L.encode, L.constants], [py.units.encode, py.units.constants], [nd.units.encode, nd.units.constants]);
+    lit('hotindex constants', L.constants, py.units.constants, nd.units.constants);
+    cases.push({
+      name: 'LITERAL: J90-1 the Python front\'s own encode and decode of a run: the code per row, the order name, description, keywords, the refusals — python',
+      kind: 'json',
+      expected: PY_RUNS,
+      actual: py.units.py_runs,
+    });
     // #1 #2 #4 settled to node's answer, #3 (and the head and tail J90-1F found alike) to python's.
-    const modes = ['lens_total_float', 'full_at_lower', 'shard_invalid_utf8', 'shard_seg_float', 'head_invalid_utf8', 'tail_invalid_utf8'];
+    const modes = Object.keys(SHAPES);
     const why = {
       lens_total_float: 'a head whose lens_total holds 1.0 is read as 1 and trusted (was: python rebuilt)',
-      full_at_lower: 'a head whose full_at is spelled with a lowercase t and z is unreadable: a full refresh rewrites it (was: python kept it)',
+      full_at_lower: 'a head whose full_at is spelled with a lowercase t and z is kept by a fast refresh, and a full one rewrites it',
       shard_invalid_utf8: 'a postings shard with an invalid UTF-8 byte in a term is refused and rebuilt, the term found (was: node lost it)',
       shard_seg_float: 'a postings shard whose run length is 1.0 reads as 1 and answers (was: python raised malformed postings)',
       head_invalid_utf8: 'a head whose first line holds an invalid UTF-8 byte is refused and rebuilt (was: node trusted a U+FFFD name)',
@@ -622,7 +680,8 @@ export function j90Cases(section, { py, nd, dirs }) {
       // Only a refused FIRST line is seen by the fast refresh (it rebuilds); a bad second line,
       // shard or stamp is met later (`_complete`, `_shard`, the full-refresh test).
       const refresh = m === 'head_invalid_utf8' ? 'rebuilt' : 'fresh';
-      lit(`${why[m]}`, { refresh, ...SETTLED_INDEX }, pick(py[m]), pick(nd[m]));
+      const sep = m === 'full_at_lower' ? { full_at_sep: ['t', 'T'] } : {};
+      lit(`${why[m]}`, { refresh, ...SETTLED_INDEX, ...sep }, pick(py[m]), pick(nd[m]));
     }
     // #5: was ruled under #228 (the reference read native files with `divergence.parse_fact`,
     // PyYAML, and indexed a flow mapping Node skips). Since J103-B1 (owner ruling R5) Python reads
@@ -646,12 +705,10 @@ export function j90Cases(section, { py, nd, dirs }) {
     // J90-3F: a persist removes its own index's stale temps, no other index's (red on 2cca2564).
     same('J90-3F a hot index persist removes its own stale temps and nothing else', py.temps, nd.temps);
     lit('J90-3F a hot index persist removes its own stale temps and nothing else', {
-      left: ['0000000000000000.json.2000000034.tmp', '<sha>.json.2000000033.tmp', '<sha>.txt.2000000035.tmp'], names: ['alpha', 'beta', 'gamma'],
+      left: ['0000000000000000.v6.head.2000000034.tmp', '<sha>.txt.2000000035.tmp', '<sha>.v6.head.2000000033.tmp'], names: ['alpha', 'beta', 'gamma'],
     }, py.temps, nd.temps);
-    same('J90-P7B a write reuses the second line only when this process wrote that text', py.tail, nd.tail);
-    lit('J90-P7B a write reuses the second line only when this process wrote that text', {
-      again: true, spaced: true, respelled: true, patched: true, beta: 'beta words moved',
-    }, py.tail, nd.tail);
+    same('J90-P7B a full refresh keeps the documents it finds, and a patch writes them in the one spelling', py.tail, nd.tail);
+    lit('J90-P7B a full refresh keeps the documents it finds, and a patch writes them in the one spelling', TAIL_ANSWER, py.tail, nd.tail);
     // J90-RF (F1): red on both sides when `completeTail` reuses whatever this process last wrote at
     // the path (`WROTE_TAIL.has`) instead of only the text it wrote: A writes its stale line back and
     // a new reader in a third process is served the old doc with a fresh head.
@@ -660,9 +717,9 @@ export function j90Cases(section, { py, nd, dirs }) {
     lit('J90-RF a full refresh after another process wrote the index: a new reader is served the newer doc', {
       a_refresh: 'fresh', a_beta: STALE, reader: [STALE, 'fresh', STALE],
     }, py.stale, nd.stale);
-    same('J90-RF a head doc holding an integer past 2^53 is written back as fromJs lifts it (a float)', py.unsafe, nd.unsafe);
-    lit('J90-RF a head doc holding an integer past 2^53 is written back as a float', {
-      refresh: 'patched', written: '9007199254740992.0', names: ['alpha', 'beta', 'gamma'],
+    same('J90-RF a head doc holding an integer past 2^53 is read as 2^53 and written back so', py.unsafe, nd.unsafe);
+    lit('J90-RF a head doc holding an integer past 2^53 is written back as 2^53', {
+      refresh: 'patched', written: '9007199254740992', names: ['alpha', 'beta', 'gamma'],
     }, py.unsafe, nd.unsafe);
     same('J90-2 a source through a live symlink is named by its target on both sides', py.symlinks.live, nd.symlinks.live);
     lit('a source through a live symlink', ['real', true], py.symlinks.live, nd.symlinks.live);
