@@ -53,7 +53,6 @@ from bantamkit import hookadapter
 from bantamkit._generated import component as _g_component
 from bantamkit._generated import queryrows as _g_queryrows
 from bantamkit._generated import retrieval as _g_retrieval
-from bantamkit.memory import component as component_mod
 from bantamkit.memory import queries as Q
 from bantamkit.memory import retrieval
 from bantamkit.memory.component import Memory
