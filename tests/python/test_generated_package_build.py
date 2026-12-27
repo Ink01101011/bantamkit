@@ -199,7 +199,7 @@ def test_rebuilds_over_its_own_build_need_no_flag(tree):
         "tests/__pycache__/t.pyc", ".pytest_cache/v", ".ruff_cache/x", ".mypy_cache/x",
         "src/bantamkit.egg-info/PKG-INFO", "dist/a.whl", "build/lib/a", "src/bantamkit/a.pyc",
         "src/bantamkit/_generated/example.cpython-312-darwin.so",
-        "src/0123abcdef__mypyc.cpython-312-darwin.so",
+        "src/0123abcdef__mypyc.cpython-312-darwin.so", ".DS_Store", "src/.DS_Store",
     ):
         put(out / name)
     assert stubbed(tree).main([]) == 0

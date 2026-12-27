@@ -87,7 +87,8 @@ def foreign(folder: Path) -> list[str]:
     found = []
     for name, entry in walk(folder):
         if entry.is_file(follow_symlinks=False):
-            if name.endswith(".pyc") or (name == LIST and listed is not None):
+            if (name.endswith(".pyc") or entry.name == ".DS_Store"  # a Finder window is no work
+                    or (name == LIST and listed is not None)):
                 continue
             if listed is not None:
                 module = MODULE_EXTENSION.fullmatch(name)
