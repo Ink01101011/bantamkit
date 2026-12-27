@@ -8,6 +8,17 @@ All notable changes to bantamkit are recorded here. The format follows
 
 ## [1.1.0]
 
+### Removed
+
+- The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
+  - `shiftwork_draft`: call `workflow_draft`.
+  - `shiftwork_plan`: call `workflow_plan`.
+  - `shiftwork_clock_in`: call `workflow_next`.
+  - `shiftwork_clock_out`: call `workflow_complete`.
+  - `shiftwork_status`: call `workflow_status`.
+- An old checkpoint still converts: `workflow_draft {"from": "<file>"}` (add `"write": true` to write
+  the job).
+
 ### Changed
 
 - `runtime-py/` is no longer tracked in Git: it is built from the TypeScript sources. Installing

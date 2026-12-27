@@ -38,8 +38,8 @@ This is the one breaking change of the tool surface, and it is the same in the n
 | `shiftwork_status` | `workflow_status` |
 | edits of the checkpoint by hand | `workflow_change` |
 
-The old names answer for one minor version (1.0.x): they write nothing and name the new tool; 1.1.0
-removes them. Convert each open checkpoint once with
+The old names answered in 1.0.x only, writing nothing and naming the new tool; since 1.1.0 they are not
+served: call the `workflow_*` tools. Convert each open checkpoint once with
 `workflow_draft {"from": "<checkpoint>", "write": true}`; the old file is only read.
 
 Nine things went: the cursor, `null` accounting, setting a status by hand, repair and review hints,

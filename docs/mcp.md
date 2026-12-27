@@ -20,13 +20,13 @@ npx -y bantamkit-mcp@latest --install claude   # or claude-desktop, copilot, cur
 The Python route is `pip install "bantamkit[mcp]"` into a venv you keep, then
 `bantamkit-mcp --install <host>` from that venv. Every route, what `--install` writes and the
 update commands: [Install](install.md), the [npm package's README](../runtime-ts/README.md)
-and the [PyPI package's README](../runtime-py/README.md).
+and the [PyPI package's README](../tools/python-package/README.md).
 
 ## What's exposed
 
-22 tools, listed here in the order both servers answer `tools/list`
+17 tools, listed here in the order both servers answer `tools/list`
 (`node .shiftwork/notes-job67/J67-7-probe.mjs <node|py> list` prints the roster; the two
-agree name for name, title for title). Five of them are old names, told below the table:
+agree name for name, title for title):
 
 | Tool | Does |
 |---|---|
@@ -48,9 +48,7 @@ agree name for name, title for title). Five of them are old names, told below th
 | `workflow_status` | Read-only report of one job or all of a repository; searches archived jobs |
 | `workflow_change` | Every other change to a job, one `op` per call |
 
-The five `shiftwork_*` names (`draft`, `plan`, `clock_in`, `clock_out`, `status`) are still listed in
-1.0.x: each takes any arguments, writes nothing and answers with the new name. They are removed in
-1.1.0.
+The former `shiftwork_*` names are not served since 1.1.0: call the `workflow_*` tools.
 
 `bantamkit_read` and `repo_map` are not served: both left the roster on 2026-09-12 (job50
 I5, user ruling) and answer `Unknown tool: <name>` on both servers. The reader and the repo
@@ -73,7 +71,7 @@ the `j67-1:` block, pins each tool on each side).
 **Every tool has a `title` and MCP 2025-06-18 `annotations`** (#182), from its asset.
 `readOnlyHint: true` is claimed only by the tools that write nothing at all —
 `validate_json`, `workflow_status`, `workflow_plan`, `work_plan`, `build_identity`,
-`bantamkit_status`, `skill_audit`, `token_ledger` and the five old names — whatever the environment. The opt-in
+`bantamkit_status`, `skill_audit` and `token_ledger` — whatever the environment. The opt-in
 [event log](eventlog.md) (`BANTAMKIT_EVENT_LOG`) is a diagnostic, not a side effect a hint
 describes, so setting it changes no hint (user ruling on #182; until J67-9 those tools turned into
 `readOnlyHint: false, destructiveHint: false, idempotentHint: false` while it was on).

@@ -269,7 +269,7 @@ commit:
 ## The MCP server without Python: `npx bantamkit-mcp`
 
 Everything above installs the **library**, and it needs Python. The **MCP server** does
-not, any more. `runtime-ts/` is a pure-Node port of it — the same 22 tools, the same
+not, any more. `runtime-ts/` is a pure-Node port of it — the same 17 tools, the same
 three prompts, the same two resource templates, the same memory store on disk — packaged so a
 teammate can add one line to `.mcp.json` and be done:
 
@@ -591,7 +591,7 @@ For a machine with no network, `pip download` a wheelhouse on a connected machin
 OS, CPU architecture and Python version, then `pip install --no-index --find-links`. Those must
 match because some wheels are platform-specific. Measured on macOS arm64 with Python 3.12.13:
 `pydantic_core-2.46.5-cp312-cp312-macosx_11_0_arm64.whl`. The steps are in
-[the Python package's README](../runtime-py/README.md#install-once-run-offline).
+[the Python package's README](../tools/python-package/README.md#install-once-run-offline).
 
 ### Online: `npx` at every launch
 
@@ -1022,7 +1022,7 @@ two runtimes' CLIs print identical bytes, the wrap included, with nothing substi
 
 ### Python package: measured detail
 
-The [Python package's README](../runtime-py/README.md) (the PyPI page) gives the short form. This
+The [Python package's README](../tools/python-package/README.md) (the PyPI page) gives the short form. This
 section keeps the measurements behind it, moved here from that README in job52 so the
 PyPI page could stay short. Nothing moved here was re-measured by that move; dates and versions
 are those of the original measurement. The `--install` transcript at the end is new, measured by
