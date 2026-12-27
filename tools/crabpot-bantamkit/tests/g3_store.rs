@@ -252,6 +252,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         // (its adapter row retired).
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -804,6 +806,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/component.ts",
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",

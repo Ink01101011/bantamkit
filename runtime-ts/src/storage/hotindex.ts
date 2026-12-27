@@ -32,7 +32,6 @@
  * is past 2**53, which `JSON.parse` rounds, and `pyjson.parseJson` (exact) is three times
  * slower than `JSON.parse` on the hook path.
  */
-import { createHash } from 'node:crypto';
 import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
@@ -42,14 +41,16 @@ import { PyOSError, pyDecodeUtf8, pyJoin, pyOSErrorText, pyReadText } from '../m
 import { FIELD_BOOST, pyRound9, stale, tokenizeV2 } from '../memory/retrieval.js';
 import { MemoryStore, pyText, tokens } from '../memory/store.js';
 import { cmpCodepoint } from '../pysem.js';
-import { dumpJsValue } from '../pyjson.js';
 import { openRegular, readRegular, readRegularText } from '../regularfile.js';
 import { extractRefs, factRefs } from '../touch/refs.js';
+import { DUPLICATE, SHARDS, dumpIndex, printOf, sha16, shardOf, type Field, type IndexDoc } from './indexdoc.js';
 import { exclusive, removeStaleTemps } from './lock.js';
 import { parseNative } from './nativefact.js';
 import { statFile, statMtimeNs, statStamp } from './statstamp.js';
 import { nodeRealpath } from './realpath.js';
 import { replaceFile } from './tempfile.js';
+
+export { DUPLICATE, SHARDS, dumpIndex, sha16, shardOf, type Field, type IndexDoc } from './indexdoc.js';
 
 // 2: the head + 16-shard layout. A version-1 single file is rebuilt, never read as a head.
 /**
@@ -61,7 +62,6 @@ import { replaceFile } from './tempfile.js';
 /** 5 (#200): docs carry their path references in refs; a version-4 head is rebuilt. */
 export const INDEX_VERSION = 5;
 export const FULL_REFRESH_EVERY_S = 600;
-export const SHARDS = 16;
 export const FAMILIES = ['postings', 'words'] as const;
 /**
  * Where `MemoryStore.index()` keeps hot indexes instead of `~/.bantamkit/index/`, when set and
@@ -95,24 +95,9 @@ export interface IndexCols {
 export type IndexKind = 'facts' | 'native';
 export type RefreshMode = 'fast' | 'full';
 export type RefreshResult = 'fresh' | 'rebuilt' | 'patched';
-export type Field = 'name' | 'description' | 'keywords';
 export type Posting = [name: string, field: Field, tf: number];
 export type Family = (typeof FAMILIES)[number];
 type Shards = Record<Family, string[]>;
-
-export interface IndexDoc {
-  file: string;
-  name: string;
-  description: string;
-  type: string;
-  keywords: string[];
-  links: string[];
-  tags: string[];
-  refs: string[];
-  /** Decimal: `mtime_ns` is past 2**53, which a JS number rounds. */
-  mtime_ns: string;
-  size: number;
-}
 
 interface IndexData {
   version: number;
@@ -316,52 +301,13 @@ const TAGS_LINE = /(?:^|[\n\r\u2028\u2029])tags:/;
 // Claude Code nests `links` under `metadata:`, so the native read looks at indented keys too.
 const NATIVE_EXTRA_LINE = /(?:^|[\n\r\u2028\u2029])[ \t]*(?:tags|links):/;
 const ISO = /^(\d{4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})Z$/;
-export const DUPLICATE = 'duplicate name';
-
-/** The first 16 hex characters of sha256 over the realpath, as UTF-8 (`usage.storeId`). */
-export function sha16(p: string): string {
-  return createHash('sha256').update(nodeRealpath(p), 'utf8').digest('hex').slice(0, 16);
-}
-
-/**
- * The shard a term lives in: the first 32 bits of sha256 over its UTF-8, mod `SHARDS` — the
- * reference's `shard_of`. A lone surrogate (a prompt is not a file) hashes as U+FFFD here and
- * as itself there; no indexed term holds one, so the term is absent either way.
- */
-export function shardOf(term: string): number {
-  // Memoized (#316 G4, J90-P4): a held index answers the same few query terms on every recall,
-  // and the hash is most of a lookup's cost in the generated Python. A pure function of the
-  // term, so the memo changes no answer; it is emptied at SHARD_MEMO_MAX terms.
-  const got = SHARD_MEMO.get(term);
-  if (got !== undefined) return got;
-  const i = parseInt(createHash('sha256').update(term, 'utf8').digest('hex').slice(0, 8), 16) % SHARDS;
-  if (SHARD_MEMO.size >= SHARD_MEMO_MAX) SHARD_MEMO = new Map();
-  SHARD_MEMO.set(term, i);
-  return i;
-}
-
-const SHARD_MEMO_MAX = 4096;
-let SHARD_MEMO = new Map<string, number>();
 
 function fingerprint(value: unknown): string {
   return printOf(dumpIndex(value));
 }
 
-/** `fingerprint` of the value whose `dumpIndex` is `text`. */
-function printOf(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
-}
-
 const isFps = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length === SHARDS && v.every((x) => typeof x === 'string');
-
-/**
- * The index's one serialisation; the reference's `hotindex.dumps`. `avgdl` is a float even when
- * it is integral: Python writes `4.0`, where `fromJs` would write 4 (`dumpJsValue`'s float key).
- */
-export function dumpIndex(value: unknown): string {
-  return dumpJsValue(value, { sortKeys: true, ensureAscii: false, separators: [',', ':'] }, 'avgdl');
-}
 
 function isoNow(nowMs: number): string {
   return new Date(Math.floor(nowMs / 1000) * 1000).toISOString().replace('.000Z', 'Z');
