@@ -893,6 +893,18 @@ def stat_stamp(path, *_):
     return f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}"
 
 
+def lstat_stamp(path, *_):
+    """`statstamp.ts` `lstatStamp`: device, inode, size, mtime and ctime (ns) of a regular file as
+    one string; `None` for anything else and for any failure, as the port's `catch` answers."""
+    try:
+        st = _os.lstat(_node_path(path, "fs.lstatSync"))
+    except (OSError, ValueError, _JsTypeError):
+        return None
+    if not _stat.S_ISREG(st.st_mode):
+        return None
+    return f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+
+
 def stat_mtime_ns(path, *_):
     """`statMtimeNs` (runtime-ts/src/storage/statstamp.ts, J90-PF): `statSync(path, {bigint:
     true}).mtimeNs.toString()`, the decimal of `st_mtime_ns`. The path and the failure are
