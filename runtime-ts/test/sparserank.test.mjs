@@ -1,7 +1,7 @@
 /**
  * A pooled recall scores only the rows that can score, and answers what the walk over every row
  * answers: all bits of each score and weight, the order, the reply. Two equal beds, one Memory on
- * each; on the second bed the walk is taken. tests/python/test_sparserank.py runs the same beds.
+ * each; on the second bed the walk is taken. tests/python/test_sparserank.py ranks pools of its own.
  */
 import './_sandbox.mjs';
 import { after, test } from 'node:test';
