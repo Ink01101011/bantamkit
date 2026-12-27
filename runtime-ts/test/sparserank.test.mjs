@@ -273,6 +273,16 @@ test('a term asked twice counts twice, as in the walk', () => {
   const pools = [poolOf(FACTS, ['budget', 'index']), null, poolOf(FACTS.slice(5), ['budget', 'index'])];
   const q = ['budget', 'index', 'budget'];
   assert.deepEqual([...pooledRanking(pools, q, 0, nothing)], [...pooledRanking(pools, q, 0, nothing, null, dense)]);
+  // One pool alone is read as it stands: the term still counts twice, and the pool stays as it was.
+  const alone = poolOf(FACTS, ['budget', 'index']);
+  const before = structuredClone(alone.segs);
+  const bits = (terms) => scoreRows([[0, alone]], terms, null, nothing, null, poolWeights).scores;
+  const walked = [];
+  const own = { ...dense, column: (cols) => (walked.push(...BM25F.column(cols)), BM25F.column(cols)) };
+  assert.deepEqual([...pooledRanking([alone], q, 0, nothing)], [...pooledRanking([alone], q, 0, nothing, null, own)]);
+  assert.deepEqual(bits(q), walked);
+  assert.notDeepEqual(bits(q), bits(['budget', 'index']));
+  assert.deepEqual(alone.segs, before);
 });
 
 test('a scorer of the caller is asked for every row, and its miss is BM25F', () => {

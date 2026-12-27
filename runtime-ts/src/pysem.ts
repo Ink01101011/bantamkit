@@ -159,15 +159,14 @@ export function pyTruthy(v: PyValue | undefined): boolean {
  * `docread` the same order decides which omission reason is rendered first.
  */
 export function cmpCodepoint(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
-  const n = Math.min(x.length, y.length);
-  for (let i = 0; i < n; i += 1) {
-    const p = x[i]!.codePointAt(0)!;
-    const q = y[i]!.codePointAt(0)!;
-    if (p !== q) return p < q ? -1 : 1;
-  }
-  return x.length - y.length;
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  if (i === n) return a.length - b.length;
+  // A difference in the second half of a pair is one between the whole code points.
+  const pair = i > 0 && (a.charCodeAt(i - 1) & 0xfc00) === 0xd800;
+  if (pair && ((a.charCodeAt(i) & 0xfc00) === 0xdc00 || (b.charCodeAt(i) & 0xfc00) === 0xdc00)) i -= 1;
+  return a.codePointAt(i)! < b.codePointAt(i)! ? -1 : 1;
 }
 
 // ---------------------------------------------------------------------------- repr(str)
