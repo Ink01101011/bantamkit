@@ -259,6 +259,10 @@ describe('the read ledger in shards', { concurrency: 4 }, () => {
     assert.deepEqual(keysIn(bed), keysFor(bed, 'f', 1000));
     const byKey = Object.fromEntries(records(bed));
     assert.deepEqual([3, 4].map((i) => byKey[keyOf(bed, `f${i}`)].count), [3, 4]);
+    // Several in one millisecond, and not in the order of their names.
+    const down = Array.from({ length: 80 }, (_, i) => `z${99 - i}`);
+    await series(bed, down.map((name) => readOf(bed, name)));
+    assert.deepEqual(keysIn(bed).slice(1000), down.map((name) => keyOf(bed, name)));
     clean(bed);
   });
 
@@ -335,6 +339,7 @@ describe('the read ledger in shards', { concurrency: 4 }, () => {
     assert.equal(denied(await hook(bed, readOf(bed, 'f150'))), true, 'read before the update');
     assert.equal(denied(await hook(bed, readOf(bed, 'odd'))), false);
     assert.equal(denied(await hook(bed, readOf(bed, 'odd'))), true);
+    assert.equal(doc(beside(bed, shardOf(odd))).reads[odd].count, 2);
   });
 
   test('a split killed after seven shards: the ledger is whole, the next Read splits', { skip: process.platform === 'win32' && 'the kill is by SIGKILL' }, async () => {
@@ -493,6 +498,16 @@ describe('the read ledger in shards', { concurrency: 4 }, () => {
       assert.equal(denied(await hook(bed, readOf(bed, 'f5'))), true, String(text));
       assert.deepEqual(lateOf(bed), []);
     }
+  });
+
+  test('the first shard, which tells of the others, is gone: the others still count', async () => {
+    const bed = newBed();
+    seed(bed, 'f', 200);
+    await hook(bed, SAVE);
+    rmSync(beside(bed, 'r0'));
+    const name = Array.from({ length: 200 }, (_, i) => `f${i}`).find((f) => shardOf(keyOf(bed, f)) !== 'r0');
+    assert.equal(denied(await hook(bed, readOf(bed, name))), true);
+    assert.deepEqual(doc(bed.ledger).reads, {});
   });
 
   test('Reads renew a ledger they no longer write, once a day', async () => {

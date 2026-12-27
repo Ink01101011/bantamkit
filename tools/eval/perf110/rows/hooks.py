@@ -1,5 +1,6 @@
-"""The hook side in Python: the rows of hooks.mjs, one arm layout only (one ledger file per session)."""
+"""The hook side in Python: the rows of hooks.mjs."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -16,8 +17,57 @@ def dumps(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def shard_file(bed, h):
+    return Path(bed.ledger[: -len("json")] + f"r{h}.json")
+
+
+class Seeded:
+    """The files of a ledger, and which of them holds a key."""
+
+    def __init__(self, bed, reads, split):
+        self.bed = bed
+        self.split = split
+        gen = "0123456789abcdef"
+        docs = {Path(bed.ledger): {"reads": {}, "gen": gen} if split else {"reads": reads}}
+        if split:
+            docs.update({shard_file(bed, h): {"gen": gen, "reads": {}} for h in "0123456789abcdef"})
+            for place, (key, rec) in enumerate(reads.items()):
+                docs[self.file_of(key)]["reads"][key] = {**rec, "n": place}
+        self.texts = {file: dumps(doc) for file, doc in docs.items()}
+        self.restore()
+
+    def file_of(self, key):
+        if not self.split:
+            return Path(self.bed.ledger)
+        return shard_file(self.bed, hashlib.sha256(key.encode()).hexdigest()[0])
+
+    def restore(self):
+        for file, text in self.texts.items():
+            file.write_text(text, encoding="utf-8")
+
+    def has(self, key):
+        return key in json.loads(self.file_of(key).read_text(encoding="utf-8"))["reads"]
+
+    def put_back(self, key):
+        self.file_of(key).write_text(self.texts[self.file_of(key)], encoding="utf-8")
+
+
+def takes_changes():
+    """An arm with a ledger module is given a change to make, an older one a ledger to rewrite."""
+    return find_spec("bantamkit._generated.hookledger") is not None
+
+
+def is_sharded():
+    """Whether the arm moves the reads of a long session into 16 files beside the ledger."""
+    if not takes_changes():
+        return False
+    from bantamkit._generated import hookledger
+
+    return getattr(hookledger, "_SPLIT_ABOVE", None) == 128
+
+
 def seed_ledger(bed, n):
-    """Writes a ledger of `n` entries for the bed's session; answers its text."""
+    """Writes a ledger of `n` entries for the bed's session, split where the arm would have split it."""
     reads = {}
     have = list(json.loads(Path(bed.ledger).read_text(encoding="utf-8"))["reads"].items())
     for i in range(n):
@@ -29,13 +79,7 @@ def seed_ledger(bed, n):
                 "sig": f"1790000000000.{i % 1000}|{1000 + i}", "at": AT, "count": 1, "refused": False,
                 "transcript": bed.transcript, "file": file,
             }
-    text = dumps({"reads": reads})
-    Path(bed.ledger).write_text(text, encoding="utf-8")
-    return text
-
-
-def has(bed, key):
-    return key in json.loads(Path(bed.ledger).read_text(encoding="utf-8"))["reads"]
+    return Seeded(bed, reads, n > 128 and is_sharded())
 
 
 def read_event(bed, file, **extra):
@@ -50,10 +94,9 @@ def update_row(n):
         from bantamkit import hookadapter
         from bantamkit._generated import hookadapter as generated
 
-        # An arm with a ledger module is given a change to make, an older one a ledger to rewrite.
-        takes_changes = find_spec("bantamkit._generated.hookledger") is not None
+        changes = takes_changes()
         bed = ctx.bed
-        text = seed_ledger(bed, n)
+        ledger = seed_ledger(bed, n)
         run_ = hookadapter._js_run(hookadapter._new_run())
         file = bed.files[0]
 
@@ -69,23 +112,23 @@ def update_row(n):
                 "transcript": bed.transcript, "file": file,
             }
 
-            def rewrite(ledger, *_):
-                ledger["reads"][k] = record
+            def rewrite(doc, *_):
+                doc["reads"][k] = record
                 return True
 
             def change(*_):
                 return {"op": "read", "key": k, **record}
 
-            if takes_changes:  # the wait is per hook process, and this run object is used again
+            if changes:  # the wait is per hook process, and this run object is used again
                 run_["ledgerWaitMs"] = generated._JS_UNDEFINED
             (getattr(generated, "_update_ledger", None) or generated.update_ledger)(
-                run_, bed.session, change if takes_changes else rewrite
+                run_, bed.session, *((change, k) if changes else (rewrite,))
             )
 
         def after(i, _):
-            if not has(bed, key(i)):
+            if not ledger.has(key(i)):
                 raise RuntimeError("the record is not in the ledger")
-            Path(bed.ledger).write_text(text, encoding="utf-8")
+            ledger.put_back(key(i))
 
         return {"run": run, "after": after}
 
@@ -95,10 +138,10 @@ def update_row(n):
 def hook_read_row(n):
     def setup(ctx):
         bed = ctx.bed
-        text = seed_ledger(bed, 55 if n is None else n)
+        ledger = seed_ledger(bed, 55 if n is None else n)
         if '"permissionDecision":"deny"' not in ctx.spawn(MODULE, dumps(read_event(bed, bed.files[0]))):
             raise RuntimeError("the hook did not match the seeded record")
-        Path(bed.ledger).write_text(text, encoding="utf-8")
+        ledger.restore()
         log = Path(bed.ledger).parent / "hook-log.jsonl"
         size = log.stat().st_size
         file = f"{bed.project}/src/missing.ts" if n is None else bed.files[0]
@@ -107,9 +150,10 @@ def hook_read_row(n):
             if out != "":
                 raise RuntimeError(f"the hook answered {out}")
             if n is not None:
-                if not has(bed, f"{bed.transcript}|{file}|{1_000_000 + i}|"):
+                key = f"{bed.transcript}|{file}|{1_000_000 + i}|"
+                if not ledger.has(key):
                     raise RuntimeError("the record is not in the ledger")
-                Path(bed.ledger).write_text(text, encoding="utf-8")
+                ledger.put_back(key)
             os.truncate(log, size)
 
         return {"run": lambda i: ctx.spawn(MODULE, dumps(read_event(bed, file, offset=1_000_000 + i))), "after": after}

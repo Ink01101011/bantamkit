@@ -1,6 +1,6 @@
 // The hook side: the session's read ledger (in process, and a whole `--hook` process) and the touch graph.
-// An arm whose tree has a file LEDGER_SHARDS keeps its read entries in 16 files, by the first hex digit of the key's
-// SHA-256. `updateLedger` and `readLedger` are not exported by the product: a loader hook adds the export in memory.
+// An arm with shards (`hookledger.ts`) is given a long ledger already split, as its first Read would leave it.
+// `updateLedger` and `readLedger` are not exported by the product: a loader hook adds the export in memory.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, truncateSync, writeFileSync } from 'node:fs';
@@ -35,7 +35,7 @@ export const takesChanges = (tree) => existsSync(join(tree, 'runtime-ts/src/hook
 export function addRecord(update, changes, run, sid, key, record) {
   if (changes) {
     run.ledgerWaitMs = undefined; // the wait is per hook process, and this run object is used again
-    update(run, sid, () => ({ op: 'read', key, ...record }));
+    update(run, sid, () => ({ op: 'read', key, ...record }), key);
   } else {
     update(run, sid, (doc) => {
       doc.reads[key] = { ...record, count: (doc.reads[key]?.count ?? 0) + 1 };
@@ -44,21 +44,38 @@ export function addRecord(update, changes, run, sid, key, record) {
   }
 }
 
-export const isSharded = (tree) => existsSync(join(tree, 'LEDGER_SHARDS'));
-export const sidOf = (bed, sharded, key) =>
-  sharded ? `${bed.session}-${createHash('sha256').update(key).digest('hex')[0]}` : bed.session;
-export const ledgerFile = (bed, sid) => join(dirname(bed.ledger), `ledger-${sid}.json`);
+/** Whether the arm moves the reads of a long session into 16 files beside the ledger, and above how many. */
+const SPLIT_ABOVE = 128;
+export const isSharded = (tree) => takesChanges(tree) && readFileSync(join(tree, 'runtime-ts/src/hookledger.ts'), 'utf8').includes(`SPLIT_ABOVE = ${SPLIT_ABOVE};`);
+const HEX = [...'0123456789abcdef'];
+const shardFile = (bed, h) => bed.ledger.replace(/json$/, `r${h}.json`);
+const hexOf = (key) => createHash('sha256').update(key).digest('hex')[0];
+
+/** Every record on disk: those of the ledger, and of the shards of its split. */
+export function recordsOf(bed) {
+  const main = JSON.parse(readFileSync(bed.ledger, 'utf8'));
+  const reads = { ...main.reads };
+  for (const h of main.gen ? HEX : []) {
+    if (!existsSync(shardFile(bed, h))) continue;
+    const shard = JSON.parse(readFileSync(shardFile(bed, h), 'utf8'));
+    if (shard.gen === main.gen) Object.assign(reads, shard.reads);
+  }
+  return reads;
+}
 
 /** The ledger each bed was made with: a repeated seeding starts from it, not from what the last one left. */
 const bedLedgers = new Map();
 
 /** Writes a ledger of `n` entries for the bed's session; `restore()` puts the written bytes back. */
 export function seedLedger(bed, n, sharded) {
-  const groups = new Map();
+  const split = sharded && n > SPLIT_ABOVE;
+  const gen = '0123456789abcdef';
+  const fileOf = (key) => (split ? shardFile(bed, hexOf(key)) : bed.ledger);
+  const groups = new Map([[bed.ledger, split ? { reads: {}, gen } : { reads: {} }]]);
+  if (split) for (const h of HEX) groups.set(shardFile(bed, h), { gen, reads: {} });
+  let place = 0;
   const put = (key, rec) => {
-    const file = ledgerFile(bed, sidOf(bed, sharded, key));
-    if (!groups.has(file)) groups.set(file, { reads: {} });
-    groups.get(file).reads[key] = rec;
+    groups.get(fileOf(key)).reads[key] = split ? { ...rec, n: place++ } : rec;
   };
   if (!bedLedgers.has(bed.ledger)) bedLedgers.set(bed.ledger, readFileSync(bed.ledger, 'utf8'));
   const sigs = Object.entries(JSON.parse(bedLedgers.get(bed.ledger)).reads);
@@ -70,21 +87,14 @@ export function seedLedger(bed, n, sharded) {
     }
   }
   const saved = new Map([...groups].map(([file, doc]) => [file, JSON.stringify(doc)]));
-  if (sharded) writeFileSync(bed.ledger, JSON.stringify({ reads: {} }));
   const restore = () => {
     for (const [file, text] of saved) writeFileSync(file, text);
   };
   restore();
   return {
     restore,
-    has: (key) => {
-      const file = ledgerFile(bed, sidOf(bed, sharded, key));
-      return existsSync(file) && Object.hasOwn(JSON.parse(readFileSync(file, 'utf8')).reads, key);
-    },
-    putBack: (key) => {
-      const file = ledgerFile(bed, sidOf(bed, sharded, key));
-      writeFileSync(file, saved.get(file) ?? '{"reads":{}}');
-    },
+    has: (key) => Object.hasOwn(JSON.parse(readFileSync(fileOf(key), 'utf8')).reads, key),
+    putBack: (key) => writeFileSync(fileOf(key), saved.get(fileOf(key))),
   };
 }
 
@@ -99,16 +109,15 @@ const updateRow = (n) => ({
   async setup({ bed, tree }) {
     openLedger();
     const { updateLedger, newRun } = await import(join(tree, 'runtime-ts/dist/hookadapter.js'));
-    const sharded = isSharded(tree);
     const changes = takesChanges(tree);
-    const ledger = seedLedger(bed, n, sharded);
+    const ledger = seedLedger(bed, n, isSharded(tree));
     const run = newRun();
     const file = bed.files[0];
     const key = (i) => `${bed.transcript}|${file}|${1_000_000 + i}|`;
     return {
       run(i) {
         const k = key(i);
-        addRecord(updateLedger, changes, run, sidOf(bed, sharded, k), k, {
+        addRecord(updateLedger, changes, run, bed.session, k, {
           sig: '1790000000000.5|600', at: new Date().toISOString(), count: 1, refused: false, transcript: bed.transcript, file,
         });
       },

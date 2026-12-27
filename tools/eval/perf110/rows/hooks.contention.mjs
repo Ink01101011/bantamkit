@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { armEnv, quantile } from '../run.mjs';
 import { makeBed, rng } from '../profiles.mjs';
-import { addRecord, isSharded, openLedger, readEvent, seedLedger, sidOf, takesChanges } from './hooks.mjs';
+import { addRecord, isSharded, openLedger, readEvent, recordsOf, seedLedger, takesChanges } from './hooks.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const PY_WORKER = join(dirname(SELF), 'hooks.contention.py');
@@ -68,11 +68,11 @@ async function worker(job) {
       if (got.status !== 0 || got.stdout !== '') throw new Error(`hook: ${got.status} ${got.stdout} ${got.stderr}`);
     };
     // The second writer runs while this one decides, that is, while it holds the lock.
-    const update = (run, sid, decide) => m.updateLedger(run, sid, (doc) => {
+    const update = (run, sid, decide, k) => m.updateLedger(run, sid, (doc) => {
       meanwhile();
       return decide(doc);
-    });
-    addRecord(update, takesChanges(tree), m.newRun(), sidOf(bed, isSharded(tree), keyOf(bed, 1, 0)), key, record);
+    }, k);
+    addRecord(update, takesChanges(tree), m.newRun(), bed.session, key, record);
     return out({ ms });
   }
   out('ready');
@@ -156,17 +156,9 @@ async function main() {
   const send = (event, i = 0, kill) => hookRun(commands[langOf(i)], event, env, bed.project, kill);
   const files = () => readdirSync(hooks).filter((f) => f.startsWith('ledger-'));
   const clean = () => files().forEach((f) => rmSync(join(hooks, f), { force: true }));
-  const main_ = new RegExp(`^ledger-${bed.session}(-[0-9a-f])?\\.json$`);
   const readAll = () => {
-    const all = { reads: {}, saved: 0, injected: {}, stopNudged: false };
-    for (const f of files().filter((x) => main_.test(x))) {
-      const doc = JSON.parse(readFileSync(join(hooks, f), 'utf8'));
-      Object.assign(all.reads, doc.reads);
-      Object.assign(all.injected, doc.injected);
-      all.saved += doc.saved ?? 0;
-      all.stopNudged ||= !!doc.stopNudged;
-    }
-    return all;
+    const { saved = 0, injected = {}, stopNudged = false } = JSON.parse(readFileSync(bed.ledger, 'utf8'));
+    return { reads: recordsOf(bed), saved, injected, stopNudged };
   };
   const random = rng(Number(a.seed ?? 1));
   const reps = Number(a.reps ?? 20);

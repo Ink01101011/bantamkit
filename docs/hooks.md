@@ -434,20 +434,41 @@ ledger and the late files name the epoch they were written in and count only whi
 one, so a slow hook that writes an old copy back afterwards brings nothing back. The old files are then
 deleted, under the lock. `/clear` is not a reset: it takes out the names shown, the reads stay.
 
+**A long session keeps its reads in 16 files.** Up to 128 reads there is the one file. The update that
+leaves more moves them into `ledger-<session>.r0.json` to `.rf.json`, by the first hex digit of the
+SHA-256 of a read's key, and a Read from then on takes the lock of its own file and rewrites that one
+alone; a ledger that 1.0.0 left above the limit is split the same way by the first update. The other
+fields stay in `ledger-<session>.json`, which names the split in `gen`; a file of another split counts
+as empty. The rename of the ledger is the switch, so a hook killed before it leaves the ledger whole.
+Each read carries its place `n`, so `PreCompact` lists the files in the order they were first read. A
+compaction ends the split with everything else.
+
 | File | When it is there |
 |---|---|
 | `ledger-<session>.json` | from the first change on; `epoch` in it after a compaction, `folded` (late files it already holds) after lock trouble |
 | `ledger-<session>.epoch.json` | after a compaction of a session that had a ledger |
 | `ledger-<session>.<pid>.<8 hex>.late.json` | after lock trouble, until the next hook that has the lock |
 | `ledger-<session>.late.json` | after the first late file: it says that the folder has to be looked through |
+| `ledger-<session>.r0.json` to `.rf.json` | above 128 reads, until the next compaction. Each has its own `.lock`, and after lock trouble its own `.r3.late.json` and `.r3.<pid>.<8 hex>.late.json` |
 
-Retention's 7-day ledger rule prunes all of them. `SessionStart` removes the `.tmp` files of ledgers
+Retention's 7-day ledger rule prunes all of them; a Read of a split session writes the ledger again once
+it is a day old, so it does not go before the session does. `SessionStart` removes the `.tmp` files of ledgers
 whose process died more than 10 seconds ago.
 
 What stays possible: a hook that stands still for over 10 seconds exactly between its last look at the
 lock and its rename can overwrite changes made meanwhile. That loses records; it cannot bring back what
-a compaction forgot. A bantamkit 1.0.0 hook running in the same session knows none of this and still
-rewrites the ledger without the lock.
+a compaction forgot. A clock set back during a session of more than 128 reads can change which 40 files
+`PreCompact` lists.
+
+A bantamkit 1.0.0 hook running in the same session knows none of this:
+
+| Situation | What happens |
+|---|---|
+| up to 128 reads, no compaction, no lock trouble | one file, the same lock; only a 1.0.0 hook that writes without the lock can lose a change |
+| above 128 reads | 1.0.0 does not see the 16 files: it allows a Read once more and records it in the ledger, where the new hook reads it. A 1.0.0 hook that writes an unsplit copy back loses the reads made since the split; the next Read splits again |
+| compaction by the new hook | what 1.0.0 then writes into a ledger it makes itself is ignored, so a Read is allowed once more, and a second Stop nudge is possible. When the old ledger could not be deleted because its lock was taken, 1.0.0 still reads it and can refuse by it |
+| compaction by 1.0.0 | it deletes the ledger, and the 16 files are dead with it. A late file not yet folded stays alive: the new hook can refuse that one Read although its content left the window |
+| 1.0.0 writes an old copy back after its own compaction | the old reads count again, as they do between two 1.0.0 hooks |
 
 ## What the touch graph adds to four arms (#200, job70)
 

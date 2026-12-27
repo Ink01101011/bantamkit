@@ -85,7 +85,7 @@ if job.get("hold"):
         return True
 
     if ledger_module:
-        ledger_module.update_ledger(new_run(), bed["session"], change)
+        ledger_module.update_ledger(new_run(), bed["session"], change, key)
     else:
         (getattr(generated, "_update_ledger", None) or generated.update_ledger)(
             new_run(), bed["session"], rewrite
