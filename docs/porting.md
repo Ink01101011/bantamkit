@@ -14,7 +14,8 @@ Most of the Python runtime is compiled from that TypeScript by
 [crabpot](https://github.com/Ink01101011/crabpot) into an ignored build directory, so installing the published package needs
 no Rust. Only `_generated/__init__.py` is hand-written there. The workflow engine is
 [ex-workflow](https://github.com/Ink01101011/ex-workflow): an npm dependency of `runtime-ts`, and
-generated code on the Python side.
+generated code on the Python side. The search package,
+[Octopick](https://github.com/Ink01101011/octopick), comes in the same two ways.
 
 **Regenerate** after you edit a compiled source, `tools/crabpot-bantamkit/` or a pin:
 
@@ -56,7 +57,7 @@ both runtimes: check the adapter, not only the TypeScript.
 
 - the compiler (repository, commit, version) and the `crabpot-runtime` it goes with (hashes);
 - under `packages`, each TypeScript package compiled from outside this repository (ex-workflow,
-  ex-flow, exsorted) with its commit and content hash.
+  ex-flow, exsorted, octopick) with its commit and content hash.
 
 To move the compiler, change `pin.json`, `tools/crabpot-bantamkit/Cargo.toml` with its
 `Cargo.lock`, and `tools/crabpot/crabpot-runtime.pin.txt` together, then regenerate;
@@ -1217,7 +1218,7 @@ come from that file.
 **Packages.** A compile call may also take TypeScript from packages that are not in this
 repository. `pin.json` pins each under `packages` (url, commit, and `sha256` over its `src`,
 `LICENSE` and `package.json`): ex-workflow, ex-flow and exsorted, the rules behind the workflow
-tools. Their npm packages hold no TypeScript. In `modules.json` such a call has a `package_root` and
+tools, and octopick, the search tables. Their npm packages hold no TypeScript. In `modules.json` such a call has a `package_root` and
 a `packages` map from import name to a folder of the pinned tree (`"ex-workflow": "src"`,
 `"ex-workflow/drive": "src/methodologies/drive"`); it writes one folder for each folder below the
 root. `tools/crabpot/provision.sh --source <package>=<local clone>` (`=fetch` takes the pinned
@@ -1227,6 +1228,17 @@ commit from the url, which needs the network) puts the sources into
 into `<cache>/npm`, for `npm install --no-save` in `runtime-ts` without the network. To
 move a pin: write the new commit into `pin.json`, run `provision.sh`, write the content hash it
 names, run it again, then `regen.py`.
+
+**Octopick** is compiled in a call of its own, so that its method names (`add`, `delete`) do not
+change how other modules are compiled. TypeScript code imports it from `runtime-ts/src/octopick.ts`,
+the only file that names the package; in the flat call that file is a facade, and its names are
+`octopick` adapter rows, which hand Python the compiled classes.
+
+Until `octopick` is on npm (this paragraph goes then), `npm ci` in `runtime-ts` finds it in npm's
+cache only, by the integrity in `package-lock.json`. Without it: `E404`. So once per pin:
+`tools/crabpot/provision.sh --source octopick=<local clone>` (with its dependencies installed) or
+`--source octopick=fetch` packs it, and `npm cache add <the tarball it names>` comes before `npm ci`.
+CI's `crabpot-inputs` action and `tools/release/compiled-gate.sh` do the same.
 
 **Offline.** `tools/crabpot/provision.sh --source <a local crabpot clone>` puts the pinned compiler
 into the cargo home and the `crabpot-runtime` wheel into `~/.cache/bantamkit-offline/wheelhouse`,

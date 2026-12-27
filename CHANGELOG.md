@@ -8,6 +8,12 @@ All notable changes to bantamkit are recorded here. The format follows
 
 ## [1.1.0]
 
+### Added
+
+- One new npm dependency, [Octopick](https://github.com/Ink01101011/octopick), pinned exactly at
+  0.1.0. It has no dependencies of its own. No new Python dependency: the Python package holds the
+  code compiled from its TypeScript.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
