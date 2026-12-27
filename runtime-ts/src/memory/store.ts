@@ -524,7 +524,7 @@ export interface CompactResult {
 }
 
 /**
- * The store members `dream.ts` needs and no caller outside it should have. See
+ * The store members `dream.ts` and the memory CLI need and no other caller should have. See
  * `MemoryStore.internals`.
  */
 export interface StoreInternals {
@@ -535,6 +535,7 @@ export interface StoreInternals {
   rebuildIndex(): void;
   afterWrite(): void;
   locked<T>(body: () => T): T;
+  archiveFirst(names: readonly string[]): number;
 }
 
 export interface MemoryStoreOptions {
@@ -1437,7 +1438,8 @@ export class MemoryStore {
    * `save`, with the names the duplicate check passes over: `merge`'s and nobody else's, so it
    * is private (#316 J103-A3, J102-C row 7: Python's is the keyword-only `_dup_exempt`, and the
    * Python shim reaches this through the same private name). The facts a merge consumes are still
-   * live while it saves, and they cannot be what the new fact duplicates (J73-6).
+   * live while it saves, and they cannot be what the new fact duplicates (J73-6). `instead` runs
+   * where the save would rebuild the index, and answers whether it has done so itself.
    */
   private saveExempt(
     type: string,
@@ -1449,6 +1451,7 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
+    instead: () => boolean = () => false,
   ): SaveResult {
     this.ensureDirs();
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
@@ -1488,7 +1491,7 @@ export class MemoryStore {
     return this.lockedInPlace(() => {
       this.saveReads = new Map();
       try {
-        return this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt);
+        return this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt, instead);
       } finally {
         this.saveReads = null;
       }
@@ -1506,6 +1509,7 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
+    instead: () => boolean,
   ): SaveResult {
     const newTokens = tokens(`${name} ${description}`);
     let existing: Fact | null = null;
@@ -1576,7 +1580,7 @@ export class MemoryStore {
       this.rebuildIndex(true);
       throw e;
     }
-    this.rebuildIndex(true);
+    if (!instead()) this.rebuildIndex(true);
     return { status: 'saved', name, similar: null, ...(skipped.length > 0 ? { skipped } : {}) };
   }
 
@@ -1845,7 +1849,12 @@ export class MemoryStore {
 
   /**
    * #220. Dry run by default. Apply = `save` the new fact FIRST (duplicate and budget checks
-   * run there), then `archive` each original in the given order.
+   * run there), then the originals go to `archive/` in the given order, all under one lock with one
+   * rebuild of the index. What `archiveHead` leaves, `archive` does one at a time.
+   *
+   * Until that rebuild `index.md` is the one from before the merge: it does not name the new fact,
+   * and it names originals that have moved. A reader of `facts/` sees the new fact from its write
+   * on. A process killed in between leaves it so until the next write; no fact is lost or doubled.
    */
   merge(
     names: readonly string[],
@@ -1920,14 +1929,18 @@ export class MemoryStore {
     }
     linkedFrom.sort(cmpCodepoint);
     if (apply) {
-      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct);
+      let done = 0;
+      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct, () => {
+        done = this.archiveHead(distinct);
+        return done > 0;
+      });
       if (saved.status === 'duplicate') {
         // a fact landed between the check above and the save
         throw refusedByStore(
           `cannot merge into '${name}': it duplicates the live fact '${pyText(saved.similar ?? null)}'`,
         );
       }
-      for (const n of distinct) this.archive(n);
+      for (const n of distinct.slice(done)) this.archive(n);
     }
     return { consumed, producedText: formatFact(projected), linkedFrom, applied: apply };
   }
@@ -2483,6 +2496,68 @@ export class MemoryStore {
     });
   }
 
+  /** `archiveHead` under a lock of its own; one name is `archive`'s. */
+  private archiveFirst(names: readonly string[]): number {
+    if (names.length < 2) return 0;
+    try {
+      return this.locked(() => this.archiveHead(names));
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      return 0; // the store takes no writes: `archive` says why
+    }
+  }
+
+  /**
+   * Archive the facts at the head of `names` with one `rebuildIndex`, the store's lock held; how many
+   * it archived. The caller hands the rest to `archive`, one at a time: this method never says why it
+   * stopped, `archive` does, and it stops exactly where `archive` would refuse, so the messages,
+   * the count and the files are those of `archive` called for each name.
+   *
+   * The head ends before the first name `archive` would refuse, a name given twice, and a name
+   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). When
+   * a move or the rebuild fails, every moved file goes back and the answer is 0. A file that has
+   * come to `facts/` under a moved name since, from a writer that did not wait for the lock, is
+   * kept, and the older one stays in `archive/`.
+   *
+   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in both or in
+   * neither, and `index.md` still naming the facts that have moved, until the next write. `archive`
+   * has that window for one fact; here it spans the list.
+   */
+  private archiveHead(names: readonly string[]): number {
+    const facts = pyJoin(this.root, 'facts');
+    const archive = pyJoin(this.root, 'archive');
+    const moved: string[] = [];
+    try {
+      const head = new Set<string>();
+      for (const name of names) {
+        if (!NAME_RE.test(name) || head.has(name)) break;
+        if (!this.reachable(this.factPath(name), facts, FACT_UNREACHABLE)) break;
+        if (pyLexists(pyJoin(archive, `${name}.md`))) break;
+        head.add(name);
+      }
+      if (head.size === 0) return 0;
+      pyMkdirParents(archive);
+      try {
+        for (const name of head) {
+          pyReplace(this.factPath(name), pyJoin(archive, `${name}.md`));
+          moved.push(name);
+        }
+        this.rebuildIndex();
+      } catch (error) {
+        for (const name of moved) {
+          const source = this.factPath(name);
+          if (!pyLexists(source)) pyReplace(pyJoin(archive, `${name}.md`), source);
+        }
+        if (moved.length > 0) this.rebuildIndex();
+        throw error;
+      }
+      return head.size;
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      return 0; // `archive` meets the same fault and names it
+    }
+  }
+
   /**
    * `NAME_RE` ENFORCED BEFORE ANY SYSCALL, matching `archive` (job44, z). `restore` has
    * built `facts/<name>.md` out of whatever it was handed since it was written; measured on
@@ -2625,6 +2700,7 @@ export class MemoryStore {
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
+      archiveFirst: (names) => this.archiveFirst(names),
     };
   }
 
