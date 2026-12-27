@@ -20,6 +20,11 @@
       "url": "https://github.com/Ink01101011/exsorted",
       "rev": "a32224305b41141693f9c8cbc55a02b53d0534bc",
       "sha256": "80f9d0d41f2c734da9dc44f79ad672eca5b24fca7eeb4dec39fdcf7e150bb06e"
+    },
+    "octopick": {
+      "url": "https://github.com/Ink01101011/octopick",
+      "rev": "2cefe4acc452b893dfead6e87f48f19c3cfcc0db",
+      "sha256": "fc269b01ddc11fba8da83a87baccd47a1c7d2b3d81b08491f79f4ef214e41df2"
     }
   }
 }

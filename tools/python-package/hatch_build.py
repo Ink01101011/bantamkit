@@ -114,6 +114,7 @@ NOT_COMPILED = {
     "ex_workflow/": _WORKFLOW_WHY,
     "ex_flow/": _WORKFLOW_WHY,
     "exsorted/": _WORKFLOW_WHY,
+    "octopick/": "mypyc brought it nothing measurable: its time is in the runtime's helpers",
 }
 
 RUNTIME_DIST = "crabpot-runtime"

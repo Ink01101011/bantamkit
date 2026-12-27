@@ -2985,6 +2985,12 @@ def __getattr__(name):
         # #316 J103-AX: the name the adapter module's readers held the depth under, now the
         # generated `jsondepth` module's `PARSE_JSON_DEPTH` (read by tests of the adapter module).
         value = _parse_json_depth()
+    elif name in ("PostingTable", "RowTable", "project_runs"):
+        # The search package, compiled beside these modules (`_generated/octopick/`), as it is.
+        # Looked up when a module imports one of its names: a process that uses none loads none.
+        from . import octopick
+
+        value = getattr(octopick, name)
     else:
         value = None
     if value is not None:

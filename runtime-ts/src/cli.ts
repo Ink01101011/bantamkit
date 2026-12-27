@@ -164,7 +164,8 @@ function err(text: string): void {
 }
 
 async function runHook(): Promise<void> {
-  const { logHookFailure } = await import('./hookadapter.js');
+  // First, and on its own: it is what logs a failure of the imports below, so it reaches none of them.
+  const { logHookFailure } = await import('./hookfailure.js');
   // A host that closes the pipe before the answer is written: `write` does not throw, the stream
   // emits EPIPE, and an `error` nobody listens to is exit 1. A line in the log, and exit 0.
   process.stdout.on('error', logHookFailure);
@@ -172,7 +173,7 @@ async function runHook(): Promise<void> {
 }
 
 async function hookFailed(e: unknown): Promise<void> {
-  (await import('./hookadapter.js')).logHookFailure(e);
+  (await import('./hookfailure.js')).logHookFailure(e);
 }
 
 /** Any command line but `--hook` alone. */
