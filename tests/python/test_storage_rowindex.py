@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from crabpot_runtime import _JsMap
+from crabpot_runtime import _JS_UNDEFINED, _JsMap
 
 from bantamkit._generated import rowindex
 from bantamkit._generated.store import tokens
@@ -63,8 +63,8 @@ const READS = {
   words: (x) => plain(x.queryWords(given.query, tokens)),
   view: (x) => {
     const v = x.view(given.query);
-    const rows = v.cols.name.map((n) => v.rowOf(n));
-    return [v.cols, v.live, v.total, plain(v.runs), rows, v.rowOf('no')];
+    const rows = v.cols.name.map((n) => v.rowOf(n) ?? -1);
+    return [v.cols, v.live, v.total, plain(v.runs), rows, v.rowOf('no') ?? -1];
   },
 };
 const reads = (x, names = Object.keys(READS)) =>
@@ -119,8 +119,8 @@ def plain(pairs) -> list:
 def view(index) -> list:
     got = index.view(QUERY)
     cols, row_of = got["cols"], got["rowOf"]
-    rows = [row_of(name) for name in cols["name"]]
-    return [cols, got["live"], got["total"], plain(got["runs"]), rows, row_of("no")]
+    rows = [-1 if (row := row_of(n)) is _JS_UNDEFINED else row for n in [*cols["name"], "no"]]
+    return [cols, got["live"], got["total"], plain(got["runs"]), rows[:-1], rows[-1]]
 
 
 READS = {

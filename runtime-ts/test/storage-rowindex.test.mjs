@@ -249,7 +249,7 @@ test('a view reads on in the head it was given', () => {
   assert.equal(used.rowOf('n2'), 2);
   index.build([...TWELVE].reverse().slice(0, 11), REST);
   for (const view of [used, unused]) {
-    assert.deepEqual([view.rowOf('n2'), view.rowOf('n0'), view.rowOf('absent'), view.rowOf('')], [2, 0, -1, -1]);
+    assert.deepEqual([view.rowOf('n2'), view.rowOf('n0'), view.rowOf('absent'), view.rowOf('')], [2, 0, undefined, undefined]);
     assert.deepEqual([view.cols.name[2], view.live, view.runs.get('common')], ['n2', 12, [0, 12, 1]]);
   }
   assert.equal(index.view([]).rowOf('n2'), 9);
@@ -301,4 +301,36 @@ test('nothing leads from the new files to the index in use or the store', () => 
   const names = [...reached].map((file) => relative(src, file));
   assert.ok(names.includes('storage/indexhead.ts') && names.includes('storage/rowparts.ts'));
   assert.deepEqual(names.filter((name) => /hotindex|memory.store/.test(name)), []);
+});
+
+test('the lock is taken wherever something can be written, and only there', () => {
+  const seen = [];
+  const at = (stem) => new RowIndex(stem, 'facts', '/src', {
+    listing: () => {
+      seen.push(fs.existsSync(`${stem}.head.lock`));
+      return [];
+    },
+    parse: () => 'no fact',
+    dirMtime: () => null,
+  });
+  /** One whole build: was the lock there, where the head is, and that nobody waited. */
+  const one = (stem) => {
+    seen.length = 0;
+    const index = at(stem);
+    assert.equal(index.where(), 'nowhere');
+    const start = performance.now();
+    index.refresh();
+    assert.ok(performance.now() - start < 1000, 'no wait');
+    return [...seen, index.where()];
+  };
+  const free = join(scratch, 'lock', 'made', 'x.v6');
+  assert.deepEqual(one(free), [true, 'disk']);
+  assert.equal(fs.existsSync(`${free}.head.lock`), false);
+  fs.writeFileSync(join(scratch, 'lock', 'file'), '');
+  assert.deepEqual(one(join(scratch, 'lock', 'file', 'x.v6')), [false, 'memory'], 'a folder that cannot be made');
+  // platform-checked: a mode refuses nobody on Windows, and nothing to root.
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const shut = join(scratch, 'lock', 'shut');
+  fs.mkdirSync(shut, { mode: 0o555 });
+  assert.deepEqual(one(join(shut, 'x.v6')), [false, 'memory'], 'a folder that refuses the lock file');
 });

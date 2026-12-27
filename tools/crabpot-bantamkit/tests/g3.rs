@@ -191,6 +191,11 @@ fn g3_modules_compile_together() {
         "runtime-ts/src/storage/hotindex.ts",
         // What the files of the hot index share.
         "runtime-ts/src/storage/indexdoc.ts",
+        // The hot index as rows: its class, its head, its postings parts, its patch.
+        "runtime-ts/src/storage/rowindex.ts",
+        "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowparts.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",

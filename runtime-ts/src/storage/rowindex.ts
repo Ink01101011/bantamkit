@@ -38,8 +38,8 @@ export interface IndexView {
   total: [number, number, number];
   /** The runs of the terms that are there; the document apart is in none. */
   runs: Map<string, number[]>;
-  /** The row of a name; -1 = none. */
-  rowOf: (name: string) => number;
+  /** The row of a name; a free row has none. */
+  rowOf: (name: string) => number | undefined;
 }
 
 export class RowIndex {
@@ -90,6 +90,12 @@ export class RowIndex {
     return [...texts, ['head', headText(head, this.kind, this.source)]];
   }
 
+  /** Where the held head is: in its file, in memory alone, or there is none. */
+  where(): 'disk' | 'memory' | 'nowhere' {
+    if (this.head === null) return 'nowhere';
+    return this.headStat === null ? 'memory' : 'disk';
+  }
+
   // ----------------------------------------------------------------------- refresh
 
   /**
@@ -128,7 +134,7 @@ export class RowIndex {
     try {
       fs.mkdirSync(path.dirname(this.stem), { recursive: true });
     } catch {
-      // The write finds the same, and the index stays in memory.
+      return body(); // nothing can be written there, and a lock would be waited for in vain
     }
     return exclusive(`${this.stem}.head`, body);
   }
@@ -215,7 +221,7 @@ export class RowIndex {
       if (got[1] !== null) runs.set(t, got[1]);
     }
     const rows = this.rowsOf(h.cols.name);
-    return { cols: h.cols, live: this.docCount(), total: h.lens_total, runs, rowOf: (name) => rows.get(name) ?? -1 };
+    return { cols: h.cols, live: this.docCount(), total: h.lens_total, runs, rowOf: (name) => rows.get(name) };
   }
 
   /** How many documents there are. */

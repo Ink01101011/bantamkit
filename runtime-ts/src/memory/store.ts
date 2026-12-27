@@ -47,6 +47,7 @@ import { BantamError } from '../errors.js';
 import { pySearchWord } from '../pysem.js';
 import { ColdIndex, ColdIndexError } from '../storage/coldindex.js';
 import { HotIndex, INDEX_DIR_ENV, type IndexDoc } from '../storage/hotindex.js';
+import { CODE_KEYWORDS, CODE_NAME } from '../storage/rowparts.js';
 import type { Fact, FactValue } from './factfile.js';
 import {
   extraOf,
@@ -680,7 +681,13 @@ function takeRows(pool: Pool, keep: readonly number[], n: number, total: number)
     if (!sorted) {
       const runs: number[][] = [];
       for (let j = 0; j < out.length; j += 3) runs.push(out.slice(j, j + 3));
-      out = runs.sort((a, b) => a[0]! - b[0]!).flat();
+      runs.sort((a, b) => a[0]! - b[0]!);
+      out = [];
+      for (const [row, count, weight] of runs as Array<[number, number, number]>) {
+        const k = out.length;
+        if (k > 0 && out[k - 3]! + out[k - 2]! === row && out[k - 1] === weight) out[k - 2] = out[k - 2]! + count;
+        else out.push(row, count, weight);
+      }
     }
     segs.set(t, out);
     let d = 0;
@@ -695,7 +702,7 @@ function takeRows(pool: Pool, keep: readonly number[], n: number, total: number)
     lengths: keep.map((i) => pool.lengths[i]!),
     types: keep.map((i) => pool.types[i]!),
     typeNames: pool.typeNames,
-    stale: pool.stale.filter((i) => newId.has(i)).map((i) => newId.get(i)!),
+    stale: pool.stale.filter((i) => newId.has(i)).map((i) => newId.get(i)!).sort((a, b) => a - b),
     segs,
     facts: null,
     files: pool.files === null ? null : keep.map((i) => pool.files![i]!),
@@ -1821,43 +1828,41 @@ export class MemoryStore {
   }
 
   /**
-   * `poolOf`'s answer from the index: the head's columns and `q`'s segments. A run's weight is
-   * `Σ boost · tf` over its fields; a row's length the head's `cols.length`; both exact while
-   * FIELD_BOOST holds whole numbers (the head records them and is rebuilt when they move). `df`
-   * is a term's run lengths summed. `null` (the files decide) for a segment list the index cannot
-   * vouch for. The reference's `_pool_indexed`.
+   * `poolOf`'s answer from the index: the columns, the runs of `q` and the rows of one head, whatever the
+   * index holds by the time the pool is used. A run's weight is `Σ boost · tf` over its fields; a row's length
+   * the head's; both exact while FIELD_BOOST holds whole numbers (the head records them and is rebuilt when
+   * they move). `df` is a term's run lengths summed. `null` = the files decide. The reference's `_pool_indexed`.
    */
   static poolIndexed(idx: HotIndex, q: readonly string[]): Pool | null {
-    const cols = idx.cols();
-    const n = cols.name.length;
+    const got = idx.view(q);
+    if (got === null) return null;
+    const cols = got.cols;
     const [bn, bd, bk] = FIELD_BOOST.map(([, b]) => b) as [number, number, number];
     const segs = new Map<string, number[]>();
     const df = new Map<string, number>(q.map((t) => [t, 0]));
-    for (const [t, seg] of idx.segments(q)) {
-      if (!Array.isArray(seg) || seg.length % 5 !== 0) return null;
+    let code = 0;
+    let w = 0;
+    for (const [t, run] of got.runs) {
       const out: number[] = [];
       let d = 0;
-      for (let j = 0; j < seg.length; j += 5) {
-        const a = seg[j];
-        const c = seg[j + 1];
-        const x = seg[j + 2];
-        const y = seg[j + 3];
-        const z = seg[j + 4];
-        if (!(Number.isInteger(a) && Number.isInteger(c) && Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z))) return null;
-        if (c < 1 || a < 0 || a + c > n || x < 0 || y < 0 || z < 0) return null;
-        // Most runs hold their term in one field, and each product is a call in the generated Python.
-        let w = x === 0 ? 0 : bn * x;
-        if (y !== 0) w += bd * y;
-        if (z !== 0) w += bk * z;
-        out.push(a, c, w);
-        d += c;
+      for (let j = 0; j < run.length; j += 3) {
+        const count = run[j + 1]!;
+        const c = run[j + 2]!;
+        // Most runs of a term have the code of the run before.
+        if (c !== code) {
+          code = c;
+          const low = c % CODE_KEYWORDS;
+          w = bn * Math.floor(low / CODE_NAME) + bd * (low % CODE_NAME) + bk * Math.floor(c / CODE_KEYWORDS);
+        }
+        out.push(run[j]!, count, w);
+        d += count;
       }
       segs.set(t, out);
       df.set(t, d);
     }
     return {
-      n,
-      total: lengthOf(idx.lensTotal()),
+      n: got.live,
+      total: lengthOf(got.total),
       df,
       names: cols.name,
       lengths: cols.length,
@@ -1869,6 +1874,8 @@ export class MemoryStore {
       files: cols.file,
       indexed: true,
       every: null,
+      // Rows in name order need no table, and no name is compared where two rows tie.
+      rowOf: idx.inOrder(cols.name) ? null : got.rowOf,
     };
   }
 
@@ -2053,7 +2060,7 @@ export class MemoryStore {
   lookup(name: string, stamp = true, skipped?: SkippedFact[]): Fact | null {
     const idx = this.indexed();
     if (idx !== null) {
-      if (!idx.names().has(name)) return null;
+      if (idx.fileOf(name) === null) return null;
       const hit = this.indexedFact(idx, name);
       if (hit !== null) {
         if (stamp) this.use(this.usageLedger(), [hit], 'body_read');

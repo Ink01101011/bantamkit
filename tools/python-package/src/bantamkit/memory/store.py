@@ -349,7 +349,7 @@ class Pool:
         self, usage: dict[str, float], context: Mapping[str, float] | None = None
     ) -> list[float]:
         """`retrieval.weight` per row (store.ts's `poolWeights`)."""
-        out = _g._pool_weights(_pool_in(self), _read_map(usage), _read_map(context))
+        out = _g.pool_weights(_pool_in(self), _read_map(usage), _read_map(context))
         return [float(w) for w in out]
 
 
@@ -449,7 +449,16 @@ def _pool_in(pool: Pool, facts: bool = True) -> dict[str, Any]:
 
 def _pool_out(g: Any, known: Mapping[int, Fact] | None = None) -> Pool:
     """store.ts's `Pool` as a `Pool`; a fact `known` holds (by the id of its held dict) is that
-    same `Fact` object."""
+    same `Fact` object. The rows of an index stand in no order and some are free, which this class
+    cannot say: they are put in name order first, without the free ones, and the types likewise."""
+    ordered = _g.in_name_order(g)
+    if ordered is not g:
+        g = ordered
+        kinds = sorted({g["typeNames"][t] for t in g["types"]})
+        code = {t: kinds.index(name) for t, name in enumerate(g["typeNames"]) if name in kinds}
+        # A term nobody holds has no segments, as in the index.
+        segs = [[t, s] for t, s in g["segs"] if s]
+        g = {**g, "types": [code[t] for t in g["types"]], "typeNames": kinds, "segs": segs}
     facts = g["facts"]
     if facts is not None:
         facts = [

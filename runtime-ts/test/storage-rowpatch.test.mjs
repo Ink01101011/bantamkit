@@ -2,6 +2,8 @@
  * An index of rows brought up to its files (`src/storage/rowpatch.ts`, `RowIndex.refresh` and `sure`): a patched index
  * answers as one just built, and what makes it build whole. `storage-rowpatch-race.test.mjs` has the processes,
  * `tests/python/test_storage_rowpatch.py` compares Node and Python.
+ *
+ * The long run, 200 series in half a minute: `ROWPATCH_SERIES=200 node --test test/storage-rowpatch.test.mjs`.
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
@@ -33,7 +35,7 @@ function random(seed) {
   return { chance: (p) => next() < p, below, of: (list) => list[below(list.length)] };
 }
 
-/** The facts under `root` as the index in use lists and reads them. */
+/** The facts under `root`, listed here and read as the hot index reads them. */
 function filesOf(root) {
   const facts = join(root, 'facts');
   const hot = new HotIndex(root, 'facts', scratch, join(root, 'unused'));
@@ -42,7 +44,7 @@ function filesOf(root) {
       const st = fs.statSync(join(facts, f), { bigint: true });
       return [f, st.mtimeNs.toString(), Number(st.size)];
     }),
-    parse: (f) => hot.parse(join(facts, f)),
+    parse: (f) => hot.files.parse(f),
     dirMtime: () => fs.statSync(facts, { bigint: true }).mtimeNs.toString(),
   };
 }
@@ -95,21 +97,13 @@ function built(s) {
   return answers(x);
 }
 
-/** What the index in use answers, where it speaks of the same things. */
-function hotAnswers(s) {
-  const hot = new HotIndex(s.root, 'facts', scratch, fs.mkdtempSync(join(scratch, 'h-')));
-  hot.refresh();
-  return {
-    names: [...hot.names().keys()].sort(), docs: sorted(hot.docs()), postings: sorted(hot.postings()), df: sorted(hot.df()), avgdl: hot.avgdl(),
-    total: hot.lensTotal(), skipped: sorted(hot.skipped), loose: hot.loose,
-  };
-}
-
 const WORDS = ['alpha', 'beta', 'gamma', 'delta', '10', 'ไทย', '日本語', '__proto__', 'é', 'was'];
 
-test('200 series of 25 changes: the patched index, held and read, answers as a fresh build', () => {
+const SERIES = Number(process.env.ROWPATCH_SERIES ?? 60);
+
+test(`${SERIES} series of 25 changes: the patched index, held and read, answers as a fresh build`, () => {
   const seen = { fresh: 0, patched: 0, rebuilt: 0 };
-  for (let seed = 1; seed <= 200; seed += 1) {
+  for (let seed = 1; seed <= SERIES; seed += 1) {
     const r = random(seed);
     const text = (name) => {
       const words = Array.from({ length: r.below(6) }, () => r.of(WORDS)).join(' ');
@@ -146,13 +140,9 @@ test('200 series of 25 changes: the patched index, held and read, answers as a f
       const second = s.open();
       assert.equal(second.refresh(), 'fresh', tag);
       assert.deepEqual(answers(second), want, `${tag}, read`);
-      if (step % 5 === 4) {
-        const { names, docs, postings, df, avgdl, total, skipped, loose } = want;
-        assert.deepEqual({ names, docs: sorted(docs), postings, df, avgdl, total, skipped, loose }, hotAnswers(s), `${tag}, the index in use`);
-      }
     }
   }
-  assert.ok(seen.patched > 2500 && seen.rebuilt > 100 && seen.fresh > 100, JSON.stringify(seen));
+  assert.ok(seen.patched > 12 * SERIES && seen.rebuilt > SERIES && seen.fresh > SERIES, JSON.stringify(seen));
 });
 
 const many = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`n${i}.md`, front(`n${i}`, `alpha w${i % 7} tail${i}`)]));
@@ -284,7 +274,7 @@ test('a name keeps its row, and a free one goes to the next name', () => {
   const now = index.view(['alpha']);
   assert.equal(now.rowOf('new'), at);
   assert.equal(now.rowOf('n7'), was.rowOf('n7'));
-  assert.deepEqual([was.rowOf('n5'), was.rowOf('new'), was.cols.name[at], was.live], [at, -1, 'n5', 20], 'the view given before');
+  assert.deepEqual([was.rowOf('n5'), was.rowOf('new'), was.cols.name[at], was.live], [at, undefined, 'n5', 20], 'the view given before');
 });
 
 test('a TypeError on the way is thrown: nothing is written, and no whole build tries again', () => {

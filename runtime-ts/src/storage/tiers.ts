@@ -22,7 +22,6 @@ import { hasBantamkitHooks } from '../hostinstall.js';
 import type { Memory } from '../memory/component.js';
 import type { MemoryStore } from '../memory/store.js';
 import { parseJson } from '../pyjson.js';
-import { FAMILIES, SHARDS } from './hotindex.js';
 import { LogSegment } from './logsegment.js';
 import { enabled, statePath } from './retention.js';
 
@@ -114,9 +113,7 @@ export function indexLines(memory: Memory): string[] {
       out.push(`index facts ${kind}: unreadable`);
       continue;
     }
-    const files = [idx.path];
-    for (const family of FAMILIES) for (let i = 0; i < SHARDS; i += 1) files.push(idx.shardPath(family, i));
-    const held = files.reduce((sum, p) => sum + sizeOf(p), 0);
+    const held = idx.paths().reduce((sum, p) => sum + sizeOf(p), 0);
     out.push(`index facts ${kind}: ${plural(docs, 'doc')}, ${held} bytes, ${idx.persisted ? 'persisted' : 'in-memory'}`);
   }
   return out;
