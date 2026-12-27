@@ -78,6 +78,7 @@ import {
 } from './retrieval.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
+import { getRead, putRead } from './factmemo.js';
 import { entryMode, errorAt } from './indexseams.js';
 import { exclusive } from '../storage/lock.js';
 import {
@@ -1214,16 +1215,6 @@ export interface RepairLedger {
   keywordsCopy(fact: string): string[] | null;
   append(fact: string, kind: 'seed', ts: string): boolean;
 }
-
-/**
- * What `readFact` answered, by path, beside the text it read: a save reads every fact three times,
- * the index and the store each read them, and a server runs for days. Every read still opens the
- * file and compares its text, so an edit is seen at once, whatever its size and time. Emptied when
- * it was given more than `READ_MAX` UTF-16 code units of text.
- */
-const READ = new Map<string, readonly [string, Fact]>();
-const READ_MAX = 1 << 22;
-const readSize = { chars: 0 };
 
 /** Whether every field of `fact` is text (or absent), so that a copy of its lists shares nothing that can change. */
 function allText(fact: Fact): boolean {
@@ -2917,7 +2908,7 @@ export class MemoryStore {
       }
 
       // `findings` wants what a parse has to say about the file, so it always parses.
-      const before = findings === undefined ? READ.get(path) : undefined;
+      const before = findings === undefined ? getRead(path) : undefined;
       if (before !== undefined && before[0] === text) return ownLists(before[1]);
 
       const long = tooLongFact(text);
@@ -3040,12 +3031,7 @@ export class MemoryStore {
       };
       // Not a fact dated by its file's mtime: the same text may get another date.
       if (dated && typeof rawCreated === 'string' && allText(fact)) {
-        readSize.chars += text.length;
-        if (readSize.chars > READ_MAX) {
-          READ.clear();
-          readSize.chars = text.length;
-        }
-        READ.set(path, [text, ownLists(fact)]);
+        putRead(path, text, ownLists(fact));
       }
       return fact;
     }
