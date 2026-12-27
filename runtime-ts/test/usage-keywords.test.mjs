@@ -146,7 +146,9 @@ test('the log is read once in a pass, after the read for the weights', () => {
 });
 
 test("a fold started by the pass's own seed event is read again", () => {
-  const { got, root } = both({ options: { foldLines: 1 } });
+  // The log has 7 lines and the five hits add one each: the seed event is the 13th, so the fold
+  // starts after the first question, not at the hits' own append.
+  const { got, root } = both({ options: { foldLines: 12 } });
   assert.equal(got.repaired, 2);
   assert.equal(text(root, 'bravo'), FACTS.bravo); // the fold kept the bare save only
 });
