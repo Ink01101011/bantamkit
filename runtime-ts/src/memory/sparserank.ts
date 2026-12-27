@@ -16,9 +16,12 @@ const EXACT = 2 ** 53;
 
 type Weights = ReadonlyMap<string, number>;
 
-/** Whether a search for `names[i]` by bisection reaches row `i`; always, when the names are in order. */
-function found(names: readonly string[], i: number): boolean {
+/** Whether a search for the name of row `i` reaches that row; always, unless the rows are damaged. */
+function found(p: Pool, i: number): boolean {
+  const names = p.names;
   const name = names[i]!;
+  const rowOf = p.rowOf ?? null;
+  if (rowOf !== null) return rowOf(name) === i;
   let lo = 0;
   let hi = names.length;
   while (lo < hi) {
@@ -43,7 +46,7 @@ function weightsAt(p: Pool, rows: readonly number[], usage: Weights, context: We
     const name = p.names[i]!;
     let u = usage.get(name) ?? 0.0;
     let c = context === null ? 0.0 : (context.get(name) ?? 0.0);
-    if ((u > 0.0 || c > 0.0) && !found(p.names, i)) {
+    if ((u > 0.0 || c > 0.0) && !found(p, i)) {
       u = 0.0;
       c = 0.0;
     }
@@ -97,6 +100,7 @@ export function scoreRows(
   let total = 0;
   let sideTotal = 0;
   let rowCount = 0;
+  let facts = 0; // the rows that are not free
   for (const [layer, pool] of live) {
     // Typed, so `p.df` is the Pool's field: `HotIndex` has a method `df`.
     const p: Pool = pool;
@@ -111,13 +115,15 @@ export function scoreRows(
       for (let j = 0; j < seg.length; j += 3) into.push(seg[j]! + rowCount, seg[j + 1]!, seg[j + 2]!);
     }
     const from = saved === null ? null : saved.sides[layer]!;
-    const side = from === null ? null : from.side(p.names);
+    const free = (p.rowOf ?? null) !== null;
+    const side = from === null ? null : from.side(p.names, free);
     held.push(side);
     if (side !== null) {
       sideTotal += side.total;
       for (const t of prompt) sideDf.set(t, sideDf.get(t)! + side.runs(t, rowCount, sideSegs.get(t)!));
     }
     rowCount += p.names.length;
+    facts += free ? p.n : p.names.length;
   }
   if (sideTotal > EXACT) return null; // the order the lengths are added in could show
   // `null`: too many rows to be worth picking out, or runs that overlap. Every row is scored then.
@@ -153,7 +159,7 @@ export function scoreRows(
   let scores = bm25Segments(q, n, total, df, lengths, segs);
   // Saved queries that share no term with the prompt add 0.0 to every score.
   if (sideHit && prompt.length > 0) {
-    const more = bm25Segments(prompt, rowCount, sideTotal, sideDf, sideLengths, sideSegs);
+    const more = bm25Segments(prompt, facts, sideTotal, sideDf, sideLengths, sideSegs);
     scores = scores.map((x, i) => x + QUERY_WEIGHT * more[i]!);
   }
   const used = usage();
@@ -179,10 +185,23 @@ export function sparseRanking(
   const got = scoreRows(live, q, saved, usage, context, weigh);
   if (got === null) return null;
   const { ids, starts, scores, weights } = got;
-  return rankColumns(scores, weights, ratio, floor).map((g): [number, number] => {
+  const at = (g: number): [number, number] => {
     const id = ids === null ? g : ids[g]!;
     let k = starts.length - 1;
     while (starts[k]! > id) k -= 1;
-    return [live[k]![0], id - starts[k]!];
+    return [k, id - starts[k]!];
+  };
+  // Rows in no order: one score goes by layer, then by name.
+  const tie = (a: number, b: number): number => {
+    const [ka, ra] = at(a);
+    const [kb, rb] = at(b);
+    const p: Pool = live[ka]![1];
+    if (ka !== kb || (p.rowOf ?? null) === null) return a - b;
+    return cmpCodepoint(p.names[ra]!, p.names[rb]!);
+  };
+  const byName = live.some(([, p]) => (p.rowOf ?? null) !== null);
+  return rankColumns(scores, weights, ratio, floor, byName ? tie : null).map((g): [number, number] => {
+    const [k, row] = at(g);
+    return [live[k]![0], row];
   });
 }
