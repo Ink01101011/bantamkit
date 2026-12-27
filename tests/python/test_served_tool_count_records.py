@@ -508,17 +508,17 @@ def test_claim_still_matches_every_previously_caught_shape() -> None:
     adjacent-verb forms the widening must not lose.
     """
     still_good = [
-        "bantamkit serves 22 tools",
-        "serving 22 tools, 3 prompts, 2 resource templates",  # AMENDED job73 C12: 2 -> 3 prompts
-        "the servers served 22 tools",
-        "both launchers answer with twenty-two tools",  # adjacent, no token in between
-        "the CLI answered with twenty-two tools",  # adjacent, past tense
-        "registers twenty-two tools",
-        "registered twenty-two tools",
-        "the surface is still exactly twenty-two tools",
-        "serves the same twenty-two tools",
-        "one of the twenty-two served tools",
-        "the twenty-two-tool surface",
+        "bantamkit serves 17 tools",
+        "serving 17 tools, 3 prompts, 2 resource templates",  # AMENDED job73 C12: 2 -> 3 prompts
+        "the servers served 17 tools",
+        "both launchers answer with seventeen tools",  # adjacent, no token in between
+        "the CLI answered with seventeen tools",  # adjacent, past tense
+        "registers seventeen tools",
+        "registered seventeen tools",
+        "the surface is still exactly seventeen tools",
+        "serves the same seventeen tools",
+        "one of the seventeen served tools",
+        "the seventeen-tool surface",
     ]
     for line in still_good:
         assert CLAIM.search(line) is not None, f"widening lost a previously-matched shape: {line!r}"

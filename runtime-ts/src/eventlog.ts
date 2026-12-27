@@ -13,8 +13,7 @@
  * would cost an operator disk and buy nothing. What the host cannot see is the outcome
  * decided INSIDE a component and then flattened into one reply string it reports as
  * "completed successfully": a `memory_save` that deduped, a `memory_save` the budget
- * refused, a `shiftwork_clock_in` that answered `escalate`, a `workflow_next` that answered
- * `waiting`, a `memory_recall` that came back empty and WHY.
+ * refused, a `workflow_next` that answered `waiting`, a `memory_recall` that came back empty and WHY.
  *
  * THE PROPERTY THAT MAKES THIS NON-VACUOUS: **an `outcome` value is a value the code
  * already computed as a decision — never a match against the reply text.**
@@ -32,13 +31,13 @@
  *   one stray write breaks the wire suite. Nothing in this module names `process.stdout`,
  *   `process.stderr` or `console`.
  * * **Metadata only.** Never a tool argument's value, never a memory body, never a
- *   validated output, never a query, never a document row. Eleven of the 22 tools take
+ *   validated output, never a query, never a document row. Eleven of the 17 tools take
  *   an unbounded string and among those `skill_audit`'s `root`, `token_ledger`'s `root` and
- *   `prices`, the five shift-work tools' `checkpoint` and the workflow tools' `state`, `repo` and
+ *   `prices` and the workflow tools' `state`, `repo` and
  *   `from` are absolute paths
  *   (`bantamkit_read`'s `path` and `repo_map`'s `root` and `focus` were two more until both
  *   tools left the roster — job50 I5, 2026-09-12 — and their DORMANT handlers still record
- *   the same way; `work_plan` and `memory_queries` are NOT among the nine: `nodes` and
+ *   the same way; `work_plan` and `memory_queries` are NOT among the eleven: `nodes` and
  *   `facts` are arrays of objects, not arrays of strings, so the rule does not reach the
  *   strings inside them; `memory_queries` records its `result` token only); each record
  *   carries counts and

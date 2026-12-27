@@ -304,5 +304,5 @@ workflow_draft {"from": ".shiftwork/checkpoint.json", "write": true}
 2. Read `notes`: they say what was not carried over. Units that were running are `todo` again.
 3. Call the new names: `shiftwork_draft`, `_plan`, `_clock_in`, `_clock_out`, `_status` are now
    `workflow_draft`, `_plan`, `_next`, `_complete`, `_status`.
-4. The old names write nothing and answer with the new name in 1.0.x; they are removed in 1.1.0.
+4. The old names are not served since 1.1.0.
 5. What went: [CHANGELOG](../CHANGELOG.md) and the [migration note](python-1.0.0-migration.md#shiftwork-became-the-workflow-tools).

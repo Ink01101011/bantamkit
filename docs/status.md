@@ -73,7 +73,7 @@ record last held — a scratch `HOME` has no record, so it says `update: never c
 ```
 bantamkit Active 🟢
 version 0.37.0-beta.2, build sha256:7d76bc782599961f1e8037ec9a8c59850098e93d1b9c8d7e6855090d9510c896
-serving 22 tools, 3 prompts, 2 resource templates
+serving 17 tools, 3 prompts, 2 resource templates
 memory: 2 facts in the project store, index 87 of 24000 bytes; bound to <project>/.bantamkit/memory
 event log: off
 update: never checked.
@@ -104,7 +104,7 @@ When something is wrong, line 1 changes and a block is appended:
 ```
 bantamkit Degraded 🟠
 version 0.37.0-beta.2, build sha256:7d76bc782599961f1e8037ec9a8c59850098e93d1b9c8d7e6855090d9510c896
-serving 22 tools, 3 prompts, 2 resource templates
+serving 17 tools, 3 prompts, 2 resource templates
 memory: 2 facts in the project store, index 87 of 70 bytes; bound to <project>/.bantamkit/memory
 event log: off
 update: never checked.
@@ -132,7 +132,7 @@ Field by field:
 | Line | Source | Notes |
 |---|---|---|
 | 1 | `degraded_conditions()` empty or not | `bantamkit Active 🟢` / `bantamkit Degraded 🟠`. U+1F7E2 and U+1F7E0. |
-| 2 `version` | `build_identity()["version"]` | same in both runtimes ([version agreement](../runtime-py/tests/test_version_agreement.py)) |
+| 2 `version` | `build_identity()["version"]` | same in both runtimes ([version agreement](../tests/python/test_version_agreement.py)) |
 | 2 `build` | `build_identity()["build_id"]`, or the literal `unavailable` | **the one value that is NOT comparable across runtimes** — see below |
 | 3 | `len(tools)`, `SERVED_PROMPTS`, `SERVED_RESOURCE_TEMPLATES` | pluralised: `1 prompt`, `2 prompts` |
 | 4 `facts` | `facts/*.md` in the **writable project store only** | `the project store could not be read` when it cannot be listed — never `0 facts` |
@@ -292,11 +292,10 @@ One shape always, including for a single condition. It reaches the two kinds of 
 differently, because a JSON result has no margin to write in:
 
 * **prose replies** (`memory_save`, `memory_recall`): `reply + "\n\n" + notice`.
-* **structured replies** (`validate_json`, the six `workflow_*` and the five old `shiftwork_*`
-  names, `work_plan`,
+* **structured replies** (`validate_json`, the six `workflow_*`, `work_plan`, `memory_queries`,
   `build_identity`): a
   `"bantamkit_degraded"` key carrying the same string, **last** in key order and present
-  only when non-empty. All seven advertise `additionalProperties: true`, so a key that comes
+  only when non-empty. All ten advertise `additionalProperties: true`, so a key that comes
   and goes is inside the contract they already declare.
 * **JSON-document replies** (`skill_audit`, `token_ledger`; job66 #124): the reply is one
   JSON document rendered as text, so the footer goes INSIDE it as the same
