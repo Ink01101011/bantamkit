@@ -184,6 +184,9 @@ fn g3_modules_compile_together() {
         "runtime-ts/src/memory/store.ts",
         // The ranking of a pooled recall.
         "runtime-ts/src/memory/sparserank.ts",
+        // `sparserank` calls the sides through a structural type; their class decides how.
+        "runtime-ts/src/memory/queries.ts",
+        "runtime-ts/src/memory/queryrows.ts",
         // The facts one store has parsed, held between two reads.
         "runtime-ts/src/memory/factmemo.ts",
         // J90-2 (#316 G4): the store imports the compiled lock and hot index; J90-3 the cold index.
