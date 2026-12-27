@@ -39,8 +39,9 @@ function found(p: Pool, i: number): boolean {
   return i < lo;
 }
 
-/** Append the weight of each of `rows`: what `poolWeights` holds there. */
-function weightsAt(p: Pool, rows: readonly number[], usage: Weights, context: Weights | null, into: number[]): void {
+/** The weight of each of `rows`: what `poolWeights` holds there. */
+function weightsAt(p: Pool, rows: readonly number[], usage: Weights, context: Weights | null): number[] {
+  const into: number[] = [];
   const staleIds = new Set(p.stale);
   const plain = p.typeNames.map((t) => weightOf(t, false, 0.0));
   for (const i of rows) {
@@ -54,19 +55,16 @@ function weightsAt(p: Pool, rows: readonly number[], usage: Weights, context: We
     if (!(u > 0.0 || c > 0.0 || staleIds.has(i))) into.push(plain[p.types[i]!]!);
     else into.push(weightOf(p.typeNames[p.types[i]!]!, staleIds.has(i), u, c));
   }
+  return into;
 }
 
-/** Set `segs`' lists, in order, to those of `runs` from `at` on; whether any holds a run. */
-function takeRuns(segs: Map<string, number[]>, runs: ReadonlyArray<readonly number[]>, at: number): boolean {
-  let hit = false;
+/** Set `segs`' lists, in order, to those of `runs` from `at` on. */
+function takeRuns(segs: Map<string, number[]>, runs: ReadonlyArray<readonly number[]>, at: number): void {
   let k = at;
   for (const t of [...segs.keys()]) {
-    const run = runs[k]!;
-    if (run.length > 0) hit = true;
-    segs.set(t, run as number[]);
+    segs.set(t, runs[k]! as number[]);
     k += 1;
   }
-  return hit;
 }
 
 /** The columns one after another; one alone is not copied. */
@@ -144,17 +142,13 @@ export function scoreRows(
   if (sideTotal > EXACT) return null; // the order the lengths are added in could show
   // `null`: too many rows to be worth picking out, or runs that overlap. Every row is scored then.
   // One term that holds more than the share is enough to know it.
-  const most = rowCount * MAX_SHARE;
-  const broad = [...df.values(), ...sideDf.values()].some((d) => d > most);
+  const broad = [...df.values(), ...sideDf.values()].some((d) => d > rowCount * MAX_SHARE);
   const cut = broad ? null : projectRuns([...segs.values(), ...sideSegs.values()], rowCount, MAX_SHARE);
   const ids = cut === null ? null : cut.ids;
-  let lengths: readonly number[] = [];
   const sideLengths: number[] = [];
   const picked: number[][] = starts.map(() => []);
-  let sideHit = false;
-  if (cut === null || ids === null) {
-    lengths = joined(live.map(([, p]) => p.lengths));
-    sideHit = [...sideSegs.values()].some((seg) => seg.length > 0);
+  const sideHit = [...sideSegs.values()].some((seg) => seg.length > 0);
+  if (ids === null) {
     for (let k = 0; sideHit && k < live.length; k += 1) {
       const p: Pool = live[k]![1];
       const side = held[k]!;
@@ -163,21 +157,18 @@ export function scoreRows(
     }
   } else {
     if (ids.length === 0) return { ids, starts, scores: [], weights: [] };
-    takeRuns(segs, cut.runs, 0);
-    sideHit = takeRuns(sideSegs, cut.runs, segs.size);
-    const own: number[] = [];
+    takeRuns(segs, cut!.runs, 0);
+    takeRuns(sideSegs, cut!.runs, segs.size);
     let k = 0;
     for (const id of ids) {
       while (k + 1 < starts.length && starts[k + 1]! <= id) k += 1;
       const row = id - starts[k]!;
-      const p: Pool = live[k]![1];
       const side = held[k]!;
       picked[k]!.push(row);
-      own.push(p.lengths[row]!);
       if (sideHit) sideLengths.push(side === null ? 0.0 : side.lengthOf(row));
     }
-    lengths = own;
   }
+  const lengths = joined(live.map(([, p], k) => (ids === null ? p.lengths : picked[k]!.map((row) => p.lengths[row]!))));
   const scores = bm25Segments(q, n, total, df, lengths, segs);
   // Saved queries that share no term with the prompt add 0.0 to every score.
   if (sideHit) {
@@ -185,10 +176,8 @@ export function scoreRows(
     for (let i = 0; i < more.length; i += 1) scores[i] = scores[i]! + QUERY_WEIGHT * more[i]!;
   }
   const used = usage();
-  if (ids === null) return { ids, starts, scores, weights: joined(live.map(([, p]) => weigh(p, used, context))) };
-  const weights: number[] = [];
-  for (let k = 0; k < live.length; k += 1) weightsAt(live[k]![1], picked[k]!, used, context, weights);
-  return { ids, starts, scores, weights };
+  const weights = live.map(([, p], k) => (ids === null ? weigh(p, used, context) : weightsAt(p, picked[k]!, used, context)));
+  return { ids, starts, scores, weights: joined(weights) };
 }
 
 /** The admitted rows of `scoreRows` as `[layer, row]`, best first; `null` as there. */
@@ -210,20 +199,19 @@ export function sparseRanking(
 
 /** Where equal scores stand: by layer, then by row, or by name in a pool whose rows are in no order. */
 function nameTies(live: ReadonlyArray<readonly [number, Pool]>, got: Scored): { place: number[]; names: string[] } {
-  const { ids, starts } = got;
+  const ids = got.ids;
   const place: number[] = [];
   const names: string[] = [];
-  for (let k = 0; k < live.length; k += 1) {
-    const p: Pool = live[k]![1];
-    const start = starts[k]!;
+  for (const [, held] of live) {
+    const p: Pool = held;
+    const start = names.length;
     const free = (p.rowOf ?? null) !== null;
-    for (let i = 0; i < p.names.length; i += 1) {
-      place.push(free ? start : start + i);
-      names.push(p.names[i]!);
+    for (const name of p.names) {
+      place.push(free ? start : names.length);
+      names.push(name);
     }
   }
-  if (ids === null) return { place, names };
-  return { place: ids.map((id) => place[id]!), names: ids.map((id) => names[id]!) };
+  return ids === null ? { place, names } : { place: ids.map((id) => place[id]!), names: ids.map((id) => names[id]!) };
 }
 
 /** `[layer, row]` of each of `order`, made when it is read: a recall reads the first few. */

@@ -72,10 +72,8 @@ export class QuerySide {
       const hits: Array<[number, number]> = [];
       for (let j = from; j < into.length; j += 3) hits.push([into[j]!, into[j + 2]!]);
       hits.sort((x, y) => x[0] - y[0]);
-      for (let k = 0; k < hits.length; k += 1) {
-        into[from + 3 * k] = hits[k]![0];
-        into[from + 3 * k + 2] = hits[k]![1];
-      }
+      into.length = from;
+      for (const [row, c] of hits) into.push(row, 1, c);
     }
     return (into.length - from) / 3;
   }

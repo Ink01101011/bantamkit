@@ -573,8 +573,7 @@ export function rankColumns(
   }
   // Two sorts, each of a form that crabpot turns into a sort by key.
   if (tie === null) return admitted.sort((a, b) => final[b]! - final[a]! || a - b);
-  const place = tie.place;
-  const names = tie.names;
+  const { place, names } = tie;
   const key: number[] = [];
   for (let i = 0; i < m; i += 1) key.push(final[i]!);
   return admitted.sort((a, b) => key[b]! - key[a]! || place[a]! - place[b]! || cmpCodepoint(names[a]!, names[b]!));
