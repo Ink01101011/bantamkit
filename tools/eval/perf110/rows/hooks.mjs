@@ -28,6 +28,22 @@ export function acquireLock(...a) { const held = takeLock(...a); globalThis.benc
   });
 }
 
+/** Whether the arm's `updateLedger` is given a change to make (`hookledger.ts`), not a ledger it rewrites itself. */
+export const takesChanges = (tree) => existsSync(join(tree, 'runtime-ts/src/hookledger.ts'));
+
+/** One new record through the arm's `updateLedger`. */
+export function addRecord(update, changes, run, sid, key, record) {
+  if (changes) {
+    run.ledgerWaitMs = undefined; // the wait is per hook process, and this run object is used again
+    update(run, sid, () => ({ op: 'read', key, ...record }));
+  } else {
+    update(run, sid, (doc) => {
+      doc.reads[key] = { ...record, count: (doc.reads[key]?.count ?? 0) + 1 };
+      return true;
+    });
+  }
+}
+
 export const isSharded = (tree) => existsSync(join(tree, 'LEDGER_SHARDS'));
 export const sidOf = (bed, sharded, key) =>
   sharded ? `${bed.session}-${createHash('sha256').update(key).digest('hex')[0]}` : bed.session;
@@ -84,6 +100,7 @@ const updateRow = (n) => ({
     openLedger();
     const { updateLedger, newRun } = await import(join(tree, 'runtime-ts/dist/hookadapter.js'));
     const sharded = isSharded(tree);
+    const changes = takesChanges(tree);
     const ledger = seedLedger(bed, n, sharded);
     const run = newRun();
     const file = bed.files[0];
@@ -91,10 +108,8 @@ const updateRow = (n) => ({
     return {
       run(i) {
         const k = key(i);
-        updateLedger(run, sidOf(bed, sharded, k), (doc) => {
-          const prev = doc.reads[k];
-          doc.reads[k] = { sig: '1790000000000.5|600', at: new Date().toISOString(), count: (prev?.count ?? 0) + 1, refused: false, transcript: bed.transcript, file };
-          return true;
+        addRecord(updateLedger, changes, run, sidOf(bed, sharded, k), k, {
+          sig: '1790000000000.5|600', at: new Date().toISOString(), count: 1, refused: false, transcript: bed.transcript, file,
         });
       },
       after(i) {

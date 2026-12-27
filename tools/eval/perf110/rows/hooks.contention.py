@@ -1,5 +1,6 @@
 """One process of hooks.contention.mjs, in Python."""
 
+import importlib
 import json
 import subprocess
 import sys
@@ -25,6 +26,12 @@ def acquire(path, *args):
 
 
 lock.acquire_lock = acquire
+# The ledger of its own module takes changes; an older tree's is rewritten by the caller.
+try:
+    ledger_module = importlib.import_module("bantamkit._generated.hookledger")
+    ledger_module.acquire_lock = acquire
+except ModuleNotFoundError:
+    ledger_module = None
 
 
 def offset(proc, i):
@@ -50,23 +57,39 @@ def new_run():
 
 if job.get("hold"):
     ms = 0.0
+    key = f"{bed['transcript']}|{bed['files'][0]}|{offset(0, 0)}|"
+    record = {
+        "sig": "x", "at": "2026-11-01T00:00:00.000Z", "count": 1, "refused": False,
+        "transcript": bed["transcript"], "file": bed["files"][0],
+    }
 
-    def update(ledger, *_):
+    def meanwhile():
+        """The second writer, run while this one decides, that is, while it holds the lock."""
         global ms
         t0 = time.perf_counter()
         got = subprocess.run(
-            job["hook"], input=json.dumps(read_event(offset(1, 0))), check=False, capture_output=True, encoding="utf-8", cwd=bed["project"]
+            job["hook"], input=json.dumps(read_event(offset(1, 0))), check=False,
+            capture_output=True, encoding="utf-8", cwd=bed["project"],
         )
         ms = (time.perf_counter() - t0) * 1000
         if got.returncode or got.stdout:
             raise RuntimeError(f"hook: {got.returncode} {got.stdout} {got.stderr}")
-        ledger["reads"][f"{bed['transcript']}|{bed['files'][0]}|{offset(0, 0)}|"] = {
-            "sig": "x", "at": "2026-11-01T00:00:00.000Z", "count": 1, "refused": False,
-            "transcript": bed["transcript"], "file": bed["files"][0],
-        }
+
+    def change(ledger, *_):
+        meanwhile()
+        return {"op": "read", "key": key, **record}
+
+    def rewrite(ledger, *_):
+        meanwhile()
+        ledger["reads"][key] = record
         return True
 
-    (getattr(generated, "_update_ledger", None) or generated.update_ledger)(new_run(), bed["session"], update)
+    if ledger_module:
+        ledger_module.update_ledger(new_run(), bed["session"], change)
+    else:
+        (getattr(generated, "_update_ledger", None) or generated.update_ledger)(
+            new_run(), bed["session"], rewrite
+        )
     out({"ms": ms})
 else:
     out("ready")
