@@ -2518,19 +2518,18 @@ export class MemoryStore {
    * the count and the files are those of `archive` called for each name.
    *
    * The head ends before the first name `archive` would refuse, a name given twice, and a name
-   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). The move
-   * itself refuses a taken place, so a copy that a writer without the lock puts there at any moment
-   * is kept and ends the head.
+   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). Each
+   * place is looked at again right before its move, so a copy that a writer without the lock puts there
+   * meanwhile is kept and ends the head; between that look and the rename it is lost, as in `archive`.
    *
    * When a move or the rebuild fails, every moved file goes back and the answer is 0. A file that has
    * come to `facts/` under a moved name since, from a writer that did not wait for the lock, is
    * kept, and the older one stays in `archive/`. A file that cannot be put back stays in `archive/`
    * and its error is thrown once the others are back.
    *
-   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in neither, and
-   * `index.md` still naming the facts that have moved, until the next write. `archive` has that
-   * window for one fact; here it spans the list. Killed inside one move, it can leave that one fact
-   * under both names (`moveToNew`), as `compact` can: it is still live.
+   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in both or in
+   * neither, and `index.md` still naming the facts that have moved, until the next write. `archive`
+   * has that window for one fact; here it spans the list.
    */
   private archiveHead(names: readonly string[]): number {
     const facts = pyJoin(this.root, 'facts');
@@ -2548,13 +2547,8 @@ export class MemoryStore {
       pyMkdirParents(archive);
       for (const name of head) {
         const [live, kept] = places(name);
-        try {
-          if (!moveToNew(live, kept)) break;
-        } catch (e) {
-          // Linked, and then `facts/` did not let the old name go: the new name is the same file.
-          if ((lstatStamp(live) ?? '') === lstatStamp(kept)) pyUnlink(kept);
-          throw e;
-        }
+        if (pyLexists(kept)) break;
+        pyReplace(live, kept);
         moved.push(name);
       }
       if (moved.length > 0) this.rebuildIndex();

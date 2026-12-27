@@ -199,8 +199,8 @@ function moves(around, body) {
 
 test('a copy that comes to archive/ while the list moves is kept, and the list ends there', () => {
   const taken = (root) => join(root, 'archive', 'd-02.md');
-  // As soon as the first fact has moved, and right before the move of the fact whose place it takes.
-  for (const [at, before] of [['d-00.md', false], ['d-02.md', true]]) {
+  // As soon as the first fact has moved, and right before the move of the fact ahead of it.
+  for (const [at, before] of [['d-00.md', false], ['d-01.md', true]]) {
     const root = bed(4);
     const late = (from, to, go) => {
       const now = to === join(root, 'archive', at);

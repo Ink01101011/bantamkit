@@ -126,7 +126,7 @@ def test_a_taken_archive_name_stops_the_list_there(tmp_path, capsys, at):
     assert names_in(root / "facts") == [*done_names(5)[at:], "keep-one", "keep-two"]
 
 
-@pytest.mark.parametrize("at", ["d-00", "d-02"])
+@pytest.mark.parametrize("at", ["d-00", "d-01"])
 @pytest.mark.parametrize("command", ["candidates", "merge"])
 def test_a_copy_that_comes_to_archive_during_the_list_is_kept(tmp_path, capsys, watch, command, at):
     argv = {
