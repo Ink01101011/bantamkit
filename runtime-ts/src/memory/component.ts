@@ -40,13 +40,13 @@ import { pyHome, pyIsDir, pyJoin, pyName, pyParent, pyRealpath, pyResolve, PyOSE
 import { homedir } from 'node:os';
 import { NATIVE_LAYER, NativeStore } from './native.js';
 import { fireOn, isSkillStore, type Offer, SKILL_LAYER, SkillStore, skillRoots, triggersEnabled } from './skills.js';
+import { layerQueries } from './queryrows.js';
 import { BM25F, QueryScorer, queryTerms, type Scorer, stale, weightOf } from './retrieval.js';
 // Named, not `* as queriesMod` (#316 G3 U4, J89-6): crabpot compiles named imports only.
 import {
   BODY_EXCERPT,
   checkQueries,
   factSha,
-  layerTerms,
   LIST_LIMIT,
   readSidecar,
   type Row,
@@ -1115,11 +1115,11 @@ export class Memory {
     // `outcome` (#219, 0.36.2) keeps only facts saved with that outcome, BEFORE scoring, so the
     // gate, the IDF and the budget apply to the filtered pool; a filtered walk pools from the
     // parsed files (`candidates`), never the hot index, which carries no outcome.
-    // Each layer's queries as tokenized rows (J72-30): from the derived cache beside the hot
-    // index when it is the sidecar's, else from the sidecar itself.
+    // Each layer's queries as tokenized rows (J72-30), held between recalls while the files stay the
+    // same. `pickHits` scores them beside BM25F over the rows that can score (`sparserank.ts`).
     const home = pyHome();
-    const sides = this.layers.map((layer) => layerTerms(home, layer[1].root));
-    const everyRow = sides.some((side) => side.size > 0);
+    const sides = this.layers.map((layer) => layerQueries(home, layer[1].root));
+    const everyRow = sides.some((side) => side !== null);
     const q = queryTerms(head === null ? query : head);
     const stores: LayerStore[] = [];
     const pools: Array<Pool | null> = [];
@@ -1189,7 +1189,7 @@ export class Memory {
     let rows: ((i: number, p: Pool) => Array<Row | null>) | null = null;
     if (everyRow) {
       scorer = new QueryScorer(query);
-      rows = (i: number, p: Pool) => p.names.map((n) => sides[i]!.get(n) ?? null);
+      rows = (i: number, p: Pool) => p.names.map((n) => sides[i]?.row(n) ?? null);
     }
     const weights = context === null ? null : contextWeights(context);
     const hits = pickHits(
@@ -1204,6 +1204,7 @@ export class Memory {
       weights,
       scorer,
       rows,
+      everyRow ? { prompt: queryTerms(query), sides } : null,
     );
     const skipped: SkippedInLayer[] = [];
     for (let i = 0; i < this.layers.length; i += 1) {
