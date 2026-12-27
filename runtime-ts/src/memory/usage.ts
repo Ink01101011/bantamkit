@@ -252,6 +252,9 @@ export class UsageLedger {
   private readonly foldLines: number;
   private readonly lockWaitMs: number;
   private readonly rotateBytes: number;
+  /** What `keywordsCopy` answers from, and that read's `skipped`; `null` until asked. */
+  private saved: Map<string, unknown[]> | null = null;
+  private savedSkipped = 0;
 
   constructor(home: string, storeRoot: string, options: UsageLedgerOptions = {}) {
     this.path = path.join(home, '.bantamkit', 'usage', `${storeId(storeRoot)}.jsonl`);
@@ -298,13 +301,24 @@ export class UsageLedger {
     return [events.length + this.skipped, this.skipped];
   }
 
+  /**
+   * The keywords of `fact`'s latest `save` event that holds an array, or `null`. The log is read
+   * once for all facts, so another process's later save is not seen here (`repair` re-reads the
+   * fact under its lock). This ledger's own keyword append or fold drops what was read.
+   */
   keywordsCopy(fact: string): string[] | null {
-    let found: string[] | null = null;
-    for (const e of this.events()) {
-      if (e.fact !== fact || e.kind !== 'save') continue;
-      if (Array.isArray(e.keywords)) found = e.keywords.filter((k): k is string => typeof k === 'string');
+    let saved = this.saved;
+    if (saved === null) {
+      saved = new Map<string, unknown[]>();
+      for (const e of this.events()) {
+        if (e.kind === 'save' && Array.isArray(e.keywords)) saved.set(e.fact, e.keywords);
+      }
+      this.saved = saved;
+      this.savedSkipped = this.skipped;
     }
-    return found;
+    this.skipped = this.savedSkipped;
+    const found = saved.get(fact);
+    return found === undefined ? null : found.filter((k): k is string => typeof k === 'string');
   }
 
   // ------------------------------------------------------------------------- writing
@@ -316,7 +330,10 @@ export class UsageLedger {
    */
   append(fact: string, kind: UsageKind, ts: string, keywords?: readonly string[] | null): boolean {
     const obj: Record<string, unknown> = { ts, fact, kind };
-    if (keywords !== undefined && keywords !== null) obj.keywords = [...keywords];
+    if (keywords !== undefined && keywords !== null) {
+      obj.keywords = [...keywords];
+      this.saved = null;
+    }
     return this.appendRows([obj], ts);
   }
 
@@ -360,6 +377,7 @@ export class UsageLedger {
 
   /** `LogSegment.foldLines` over the whole live file, with this ledger's reducer. */
   private foldInto(seg: LogSegment, now: string): void {
+    this.saved = null; // a fold keeps the latest save line only, with or without keywords
     seg.foldLines(null, (pairs) => reduceUsage(pairs, now));
   }
 }
