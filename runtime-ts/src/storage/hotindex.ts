@@ -17,8 +17,8 @@
  * SEGMENTS over integer doc ids, a flat `[start, count, tf_name, tf_description, tf_keywords, ...]`
  * (ids are positions in `cols.name`, name order); `query`/`postings` decode them to `[name, field,
  * tf]` rows, `segments` hands the scorer the raw lists. The head is ONE JSON object written in
- * TWO LINES (`headText`): `{<HEAD_KEYS>,\n<TAIL_KEYS>}`. A recall parses the first line only;
- * `files`, `docs`, `df` and `lens` are parsed when something asks. A head in any other layout
+ * TWO LINES (`headText`): `{<HEAD_KEYS>,\n<TAIL_KEYS>}`. A recall reads and parses the first line
+ * only; `files`, `docs`, `df` and `lens` are read when something asks. A head in any other layout
  * (one line, a hand edit) is parsed whole.
  *
  * - `"facts"`: `<store>/facts/*.md`, listed and parsed by `MemoryStore`'s own `factPaths` and
@@ -144,7 +144,12 @@ interface IndexData {
   cols: IndexCols;
   fingerprint: string;
   shards: Shards;
-  /** The second line, unparsed, until something asks for `files`/`docs`/`df`/`lens`. */
+  /**
+   * The first line as read, newline included, while the second is still on disk: what the file
+   * must still begin with for its second line to belong to this one (`HotIndex.withTail`).
+   */
+  first: Buffer | null;
+  /** The second line of a file read whole, unparsed, until something asks for `files`/`docs`/`df`/`lens`. */
   tailBytes: Buffer | null;
   /** The second line of a head read whole, parsed, until it is merged in. */
   tailObj: Record<string, unknown> | null;
@@ -721,9 +726,36 @@ export class HotIndex {
 
   /** The held head with its second line parsed; one that is not the shape written rebuilds. */
   private whole(): IndexData {
-    const data = this.loaded();
-    if (!completeTail(data, this.path)) this.rebuild(Date.now());
+    if (this.withTail(this.loaded()) === null) this.rebuild(Date.now());
     return this.data!;
+  }
+
+  /**
+   * `data` with its second line parsed in. When the file no longer begins with `data`'s first
+   * line, both lines are taken from the file as it is now, which is then the head held. `null`
+   * when there is no file, or it is not the shape written.
+   */
+  private withTail(data: IndexData): IndexData | null {
+    const first = data.first;
+    if (first !== null) {
+      let raw: Buffer;
+      try {
+        raw = fs.readFileSync(this.path);
+      } catch {
+        return null;
+      }
+      if (raw.subarray(0, first.length).equals(first)) {
+        data.first = null;
+        data.tailBytes = raw.subarray(first.length);
+      } else {
+        const next = this.parseHead(raw);
+        if (next === null) return null;
+        this.data = next;
+        this.checked = false;
+        data = next;
+      }
+    }
+    return completeTail(data, this.path) ? data : null;
   }
 
   private lookup(family: Family, terms: Iterable<string>): Map<string, unknown> {
@@ -789,12 +821,11 @@ export class HotIndex {
   refresh(mode: RefreshMode = 'fast'): RefreshResult {
     if (mode !== 'fast' && mode !== 'full') throw new Error(`unknown refresh mode: ${String(mode)}`);
     const nowMs = Date.now();
-    const data = this.current();
+    let data = this.current();
     if (data === null) {
       this.rebuild(nowMs);
       return 'rebuilt';
     }
-    const before = data.shards;
     const dirMtime = this.dirMtime();
     if (mode === 'fast' && ageS(data.full_at, nowMs) >= FULL_REFRESH_EVERY_S) mode = 'full';
     if (mode === 'fast') {
@@ -804,10 +835,12 @@ export class HotIndex {
       }
       // The directory moved: list it, and trust the recorded stat of a file whose
       // (mtime_ns, size) did not change.
-      if (!completeTail(data, this.path) || !this.check(data)) {
+      data = this.withTail(data);
+      if (data === null || !this.check(data)) {
         this.rebuild(nowMs);
         return 'rebuilt';
       }
+      const before = data.shards;
       this.checked = true;
       this.patch(data, this.statListing());
       data.dir_mtime_ns = dirMtime;
@@ -815,10 +848,12 @@ export class HotIndex {
       this.write(before);
       return 'patched';
     }
-    if (!completeTail(data, this.path) || !this.check(data)) {
+    data = this.withTail(data);
+    if (data === null || !this.check(data)) {
       this.rebuild(nowMs);
       return 'rebuilt';
     }
+    const before = data.shards;
     this.checked = true;
     const changed = this.patch(data, this.statListing());
     const moved = dirMtime !== data.dir_mtime_ns;
@@ -867,16 +902,31 @@ export class HotIndex {
   }
 
   /**
-   * The head's FIRST line, checked; the second is kept unparsed as `tail` (`completeTail`). A
-   * head not in `headText`'s two lines is parsed whole, and is a head all the same.
+   * The head's FIRST line, read and checked; the second is left on disk (`withTail`). Where the
+   * first line alone does not make a head, the file is read whole.
    */
   private load(): IndexData | null {
+    const line = firstLine(this.path);
+    const data = line === null ? null : this.parseHead(line);
+    if (data !== null) {
+      data.first = line;
+      return data;
+    }
     let raw: Buffer;
     try {
       raw = fs.readFileSync(this.path);
     } catch {
       return null;
     }
+    return this.parseHead(raw);
+  }
+
+  /**
+   * `raw` as a head: a whole file, or a first line alone. In `headText`'s two lines the second is
+   * kept unparsed (`completeTail`); any other layout is parsed whole, and is a head all the same.
+   * A first line alone ends in a comma, so it is a head only as the first of two lines.
+   */
+  private parseHead(raw: Buffer): IndexData | null {
     let top: Record<string, unknown> | null = null;
     let tailBytes: Buffer | null = null;
     let tailObj: Record<string, unknown> | null = null;
@@ -949,6 +999,7 @@ export class HotIndex {
       cols: parts.cols as IndexCols,
       fingerprint: top['fingerprint'],
       shards: { postings: [...prints.postings], words: [...prints.words] },
+      first: null,
       tailBytes,
       tailObj,
       tailText: null,
@@ -1120,6 +1171,7 @@ export class HotIndex {
       cols: { name: [], file: [], length: [], type: [], types: [], stale: [] },
       fingerprint: '',
       shards: { postings: [], words: [] },
+      first: null,
       tailBytes: null,
       tailObj: null,
       tailText: null,
@@ -1374,6 +1426,33 @@ export class HotIndex {
     }
     data.shards = prints;
     data.fingerprint = fingerprint(prints);
+  }
+}
+
+/**
+ * The first line of `p`, newline included, from one open: 4 KiB, then twice as much each time
+ * until the line end is in it. `null` when the line does not end in a comma, when a read comes up
+ * short before its end, or when one fails.
+ */
+function firstLine(p: string): Buffer | null {
+  try {
+    const fd = fs.openSync(p, 'r');
+    try {
+      let buf: Buffer = Buffer.alloc(0);
+      for (let size = 4096; ; size = buf.length) {
+        // A block of its own for each read: in Python `readSync` fills no joined buffer.
+        const block = Buffer.alloc(size);
+        const n = fs.readSync(fd, block, 0, size, buf.length);
+        buf = Buffer.concat([buf, block]);
+        const cut = buf.indexOf(0x0a);
+        if (cut >= 0) return cut > 0 && buf[cut - 1] === 0x2c ? buf.subarray(0, cut + 1) : null;
+        if (n < size) return null;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
   }
 }
 
