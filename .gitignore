@@ -13,3 +13,7 @@ dist-*/
 .release/
 .claude/
 .workflow/
+
+# Rebuilt from TypeScript and tracked Python packaging inputs.
+/runtime-py/
+/.runtime-py-build-*/

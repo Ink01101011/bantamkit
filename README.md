@@ -124,7 +124,7 @@ bantamkit-mcp --install claude          # or claude-desktop, copilot, cursor
 `--install` records the venv's console script by absolute path with `"args": []`, so no launch
 needs the network. With no network at all, `pip download` a wheelhouse on a machine with the
 same OS, CPU architecture and Python version, then `pip install --no-index --find-links`:
-[steps](runtime-py/README.md#install-once-run-offline).
+[steps](tools/python-package/README.md#install-once-run-offline).
 
 There is one wheel, pure Python (`py3-none-any`), for every system and for CPython 3.11 and later.
 It needs no Rust and no C compiler: [the wheel](docs/install.md#the-wheel-and-the-compiled-build).
@@ -230,7 +230,7 @@ stdin it prints `usage: bantamkit-mcp …` and exits 0.
 Any stdio MCP client runs the same `command`/`args`; nothing is host-specific. Codex and a
 generic JSON config: [docs/mcp.md → Client setup](docs/mcp.md#client-setup). Hand-written forms
 for every host: [npm README](runtime-ts/README.md#-connect-to-a-host) ·
-[Python README](runtime-py/README.md#-connect-it-to-a-host).
+[Python README](tools/python-package/README.md#-connect-it-to-a-host).
 
 ## 🔧 Configuration
 
@@ -455,7 +455,9 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 
 | Path | What |
 |---|---|
-| `runtime-py/` | The Python runtime (`bantamkit` package) and its test suite |
+| `runtime-py/` | Ignored Python build output; produced by `python3 tools/crabpot/build-python.py` after provisioning pinned inputs |
+| `tools/python-package/` | Tracked Python packaging templates and native adapters |
+| `tests/python/` | Tracked Python tests, copied into the generated package for existing test runners |
 | `runtime-ts/` | The pure-Node MCP server (`bantamkit-mcp` on npm) |
 | `assets/` | Language-agnostic asset pack: skills, rubrics, tool schemas, eval tasks |
 | `examples/` | Runnable starter scripts (quickstart, structured output, layered memory) |

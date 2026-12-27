@@ -1,5 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"57c8819ab9bc2f2006123044c9dd209f95eeb6a0845a44f6dfb618902f24a511","functions":[
-{"qualname":"StructuredOutputError","line":37,"text":null},
-{"qualname":"structured","line":50,"text":null,"name":"structured","length":3},
-{"qualname":"JsonAnswerGate","line":82,"text":null}
-]}

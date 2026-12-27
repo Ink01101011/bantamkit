@@ -316,8 +316,12 @@ else
   problem "$REPO is not a git checkout, so nothing here can say which commit is being released."
 fi
 
+# A release must never pack an old runtime-py from a previous checkout.
+[ -x "$VENV_PY" ] || die "create the repo venv before building Python"
+"$VENV_PY" "$REPO/tools/crabpot/build-python.py" || die "Python generation failed; nothing was published"
+
 # --- the version, from the one declaration that is authoritative --------------------------
-# runtime-py/src/bantamkit/__init__.py is THE version site: pyproject.toml is
+# runtime-ts/package.json is the source; generated __init__.py supplies the Python version. pyproject.toml is
 # dynamic = ["version"] and names that file as its source, so the string there is the wheel's
 # metadata AND what the running server advertises. Every other declaration follows it.
 VERSION="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$REPO/runtime-py/src/bantamkit/__init__.py" | head -1 || true)"

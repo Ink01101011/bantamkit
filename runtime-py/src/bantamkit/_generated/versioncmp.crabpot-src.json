@@ -1,4 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"0a86c413d04cdcb473408ca867425ef7642c9cf1c92b708597f10bf72cc1ff20","functions":[
-{"qualname":"_release_and_phase","line":47,"text":null,"name":"releaseAndPhase","length":1},
-{"qualname":"compare_versions","line":70,"text":null,"name":"compareVersions","length":2}
-]}

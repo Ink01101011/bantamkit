@@ -1,4 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"10b0161ac4ae396e3036da4d0604abdb45f233043709f8cbe62c9c88cb9f3456","functions":[
-{"qualname":"raise_blocker","line":53,"text":null,"name":"raiseBlocker","length":6},
-{"qualname":"clear_blocker","line":90,"text":null,"name":"clearBlocker","length":7}
-]}

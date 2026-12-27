@@ -1,9 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"9ff500a3558205035721b96a8da4af432a5777544e2f0b1ce238a4c28378311f","functions":[
-{"qualname":"_leading","line":55,"text":null,"name":"leading","length":1},
-{"qualname":"_label_fold","line":59,"text":null,"name":"labelFold","length":1},
-{"qualname":"_label_units","line":66,"text":null,"name":"labelUnits","length":1},
-{"qualname":"_stop_index","line":99,"text":null,"name":"stopIndex","length":0},
-{"qualname":"_stop_at","line":114,"text":null,"name":"stopAt","length":2},
-{"qualname":"_label_word_kept","line":132,"text":null,"name":"labelWordKept","length":1},
-{"qualname":"tokenize_label","line":204,"text":null,"name":"tokenizeLabel","length":1}
-]}

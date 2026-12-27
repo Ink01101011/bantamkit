@@ -1,5 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"6c911f14dd354a14584b21cbfa9e9ee0f0d597ab3afef3371006c76994de6e9b","functions":[
-{"qualname":"get_cached_keys","line":39,"text":null,"name":"getCachedKeys","length":2},
-{"qualname":"get_max","line":60,"text":null,"name":"getMax","length":1},
-{"qualname":"get_min_max_cached_keys","line":91,"text":null,"name":"getMinMaxCachedKeys","length":2}
-]}

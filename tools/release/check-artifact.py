@@ -6,7 +6,7 @@
 check-asset-pack.py holds the asset pack to the checkout byte for byte; this asks about the rest:
 
   1. Every member has a place in the closed list below, and the file it is made from is tracked
-     by git. So a scratch file, a source map, a `.env`, a test, a tool of this repository or a
+     by git or verified against freshly compiled Python output. So a scratch file, a source map, a `.env`, a test, a tool of this repository or a
      module whose source is gone (tsc never deletes old output) has no way in.
   2. A member that is a copy of a tracked file has its bytes.
   3. No member holds a secret or the path of somebody's home or temporary directory.
@@ -116,6 +116,48 @@ def tracked_files() -> set[str]:
     return set(done.stdout.decode("utf-8").split("\0")) - {""}
 
 
+def python_build_sources(tracked: set[str]) -> set[str]:
+    """Admit only freshly verified compiler output and copies of tracked templates."""
+    template = "tools/python-package/"
+    output = REPO / "runtime-py"
+    # The pinned compiler compares the complete generated tree, including extras.
+    # Do this once per artifact invocation, never trust a stray ignored Python file.
+    subprocess.run(
+        [sys.executable, str(REPO / "tools/crabpot/regen.py"), "--check"],
+        cwd=REPO, check=True,
+    )
+    build_spec = importlib.util.spec_from_file_location(
+        "build_python", REPO / "tools/crabpot/build-python.py",
+    )
+    builder = importlib.util.module_from_spec(build_spec)
+    build_spec.loader.exec_module(builder)
+    version = builder.python_version(
+        json.loads((REPO / "runtime-ts/package.json").read_text(encoding="utf-8"))["version"],
+    )
+    admitted = set()
+    for source in tracked:
+        if not source.startswith(template):
+            continue
+        relative = source.removeprefix(template)
+        expected = (REPO / source).read_bytes()
+        if relative == "src/bantamkit/__init__.py":
+            expected = re.sub(
+                rb'^__version__ = "[^"]*"$', f'__version__ = "{version}"'.encode(),
+                expected, flags=re.MULTILINE,
+            )
+        built = output / relative
+        if not built.is_file() or built.read_bytes() != expected:
+            raise ValueError(f"Python package template differs from build: {relative}")
+        admitted.add(f"runtime-py/{relative}")
+    generated = output / "src/bantamkit/_generated"
+    admitted.update(
+        path.relative_to(REPO).as_posix() for path in generated.rglob("*")
+        if path.is_file() and path.suffix in {".py", ".json"}
+        and path.relative_to(generated).as_posix() != "__init__.py"
+    )
+    return admitted
+
+
 def place(kind: str, member: str) -> tuple[str | None, str] | None:
     for pattern, source, how in PLACES[kind]:
         found = re.fullmatch(pattern, member)
@@ -214,6 +256,12 @@ def main(argv: list[str]) -> int:
         return 2
     limits = tomllib.loads((HERE / "limits.toml").read_text(encoding="utf-8"))
     tracked = tracked_files()
+    if any(kind_of(archive) != "npm" for archive in archives):
+        try:
+            tracked |= python_build_sources(tracked)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f"  FAIL Python build provenance: {error}", file=sys.stderr)
+            return 1
     failed = False
     for archive in archives:
         problems = check(archive, tracked, limits)

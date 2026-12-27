@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"7aaf631cbf18be6d38f2f59ea2643807abb309499397425fc71c9028905e81d1","functions":[
-{"qualname":"_listed","line":31,"text":null,"name":"listed","length":1},
-{"qualname":"_absent","line":35,"text":null,"name":"absent","length":3},
-{"qualname":"apply_agreement","line":39,"text":null,"name":"applyAgreement","length":4},
-{"qualname":"retire_agreement","line":63,"text":null,"name":"retireAgreement","length":4}
-]}
