@@ -131,8 +131,10 @@ function nodeArms(ff, yaml, store) {
     rtStore(path) {
       try {
         // `readFact` is the store's private read. It asks the store only whether a link is the user's
-        // own, and no input here is a link: a receiver with the methods and no state serves.
-        return ff.formatFact(Object.create(store.MemoryStore.prototype).readFact(path));
+        // own, and no input here is a link; and what a save has read, and here none runs. So a receiver
+        // with the methods and that one field serves.
+        const reader = Object.assign(Object.create(store.MemoryStore.prototype), { saveReads: null });
+        return ff.formatFact(reader.readFact(path));
       } catch (e) {
         return err(e);
       }
