@@ -187,6 +187,8 @@ fn g3_modules_compile_together() {
         // J90-2 (#316 G4): the store imports the compiled lock and hot index; J90-3 the cold index.
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -222,8 +224,8 @@ fn g3_modules_compile_together() {
     let code = |stem: &str| -> &str { &modules.iter().find(|m| m.py_module == stem).unwrap().code };
     assert!(code("usage").contains("from .logsegment import ROTATE_BYTES, KeptRows, LogSegment\n"));
     // J90-P2: `createHash(..).update(.., 'utf8').digest('hex')` is one adapter call.
-    // The hot index hashes that way; the usage ledger names a store by the hash of its real path.
-    assert!(common::by_row_name(code("hotindex")).contains("hash_hex(\"sha256\", "));
+    // The helpers of the hot index hash that way; the usage ledger hashes a store's real path.
+    assert!(common::by_row_name(code("indexdoc")).contains("hash_hex(\"sha256\", "));
     assert!(
         common::by_row_name(code("usage")).contains("py_path_sha256(py_realpath(store_root))"),
         "{}",
