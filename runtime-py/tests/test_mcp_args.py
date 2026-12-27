@@ -18,7 +18,6 @@ from bantamkit._generated import pyargs  # noqa: E402
 from bantamkit._generated._crabpot_adapters import _untagged  # noqa: E402
 from bantamkit.mcpstdio import lone_surrogate_argument  # noqa: E402
 from bantamkit.memory import Memory  # noqa: E402
-from bantamkit.workflowtools import RENAMED_TOOLS  # noqa: E402
 
 NUMBERS = [
     *(0, 1, 2, -1, 2**53 - 1, 2**53, 2**53 + 1, 2**63 - 1, 2**63, -(2**63), -(2**63) - 1),
@@ -101,10 +100,9 @@ def valid_value(tool, name):
 
 
 def test_every_argument_of_every_tool_is_answered_as_pydantic_answers_it(tools):
-    checked = [tool for name, tool in tools.items() if name not in RENAMED_TOOLS]
-    assert len(checked) == 17
+    assert len(tools) == 17
     kinds = set()
-    for tool in checked:
+    for tool in tools.values():
         names = parameters(tool)
         valid = {name: valid_value(tool, name) for name in names}
         assert not assert_same(tool, valid).startswith("refused")
@@ -131,11 +129,7 @@ def test_an_integer_in_a_text_is_read_as_pydantic_reads_it(tools):
             assert_same(tools["memory_compact"], {"reserve": "".join(letters)})
 
 
-def test_an_old_name_takes_any_arguments_and_an_unknown_one_is_refused(tools):
-    for name in RENAMED_TOOLS:
-        for arguments in ({}, {"anything": [1]}, {"state": "\udc00"}):
-            assert bind(name, arguments) == {}
-        assert tools[name].fn_metadata.validate_arguments({"anything": 1}) == {}
+def test_a_name_no_tool_has_is_refused(tools):
     with pytest.raises(KeyError):
         bind("no_such_tool", {})
 

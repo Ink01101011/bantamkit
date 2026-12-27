@@ -55,8 +55,6 @@ CALLS = [
     ("build_identity", {"detail": True}),
     ("bantamkit_status", {}),
     ("bantamkit_status", {"detail": True}),
-    ("shiftwork_clock_in", {"anything": [1.0]}),
-    ("shiftwork_draft", {}),
     ("workflow_draft", {"job": {"id": "j1", "goal": "g"}, "units": [{"id": "A", "title": "a"}]}),
     ("workflow_draft", {"from": 5}),
     ("workflow_plan", {"state": STATE}),
@@ -67,6 +65,12 @@ CALLS = [
     ("bantamkit_read", {"path": "x"}),
     ("repo_map", {"root": "."}),
     ("nope", {}),
+    # names the server no longer has
+    ("shiftwork_clock_in", {"anything": [1.0]}),
+    ("shiftwork_clock_out", {}),
+    ("shiftwork_status", {}),
+    ("shiftwork_plan", {"checkpoint": 5}),
+    ("shiftwork_draft", {}),
 ]
 
 
@@ -119,9 +123,7 @@ def test_every_tool_answers_and_records_as_the_hand_written_server(places, monke
         assert new == old, (name, given)
     assert records["new"] == records["old"]
     assert {json.loads(line)["tool"] for line in records["new"]} >= {n for n, _ in CALLS[:26]}
-    assert {name for name, _ in CALLS} > set(_mcp_runner.MCP_TOOLS) - {
-        *("shiftwork_clock_out", "shiftwork_status", "shiftwork_plan")
-    }
+    assert {name for name, _ in CALLS} > set(_mcp_runner.MCP_TOOLS)
 
 
 async def every_list(client):

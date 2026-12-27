@@ -44,9 +44,6 @@ SERVED_ORDER = [
     "memory_save",
     "memory_recall",
     "validate_json",
-    "shiftwork_clock_in",
-    "shiftwork_clock_out",
-    "shiftwork_status",
     "build_identity",
     "bantamkit_status",
     "memory_compact",
@@ -111,7 +108,7 @@ def workbook(tmp_path):
 # ------------------------------------------------------------------------ the surface
 
 
-def test_bantamkit_read_is_served_tenth_and_skill_audit_eleventh(tmp_path):
+def test_bantamkit_read_is_served_in_its_pinned_place(tmp_path):
     server, _ = make(tmp_path)
 
     async def scenario():

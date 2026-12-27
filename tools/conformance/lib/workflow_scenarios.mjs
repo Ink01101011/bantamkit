@@ -347,24 +347,10 @@ function lockLost(run, bed) {
   say('next', { state: J }, 'started');
 }
 
-/** What the MCP layer does before a tool runs: the old names, and arguments of the wrong shape. */
+/** What the MCP layer does before a tool runs: it refuses arguments of the wrong shape. */
 function server(run) {
   const { say } = writer(run);
   const through = (tool, args, text) => say(tool, args, ['error', text], { via: 'server' });
-  for (const [name, now] of [
-    ['clock_in', 'workflow_next'],
-    ['clock_out', 'workflow_complete'],
-    ['plan', 'workflow_plan'],
-    ['status', 'workflow_status'],
-    ['draft', 'workflow_draft'],
-  ])
-    run({
-      do: 'call',
-      tool: `shiftwork_${name}`,
-      args: { checkpoint: 'x', anything: [1] },
-      via: 'server',
-      want: ['error', `shiftwork_${name} is now ${now}; convert an open checkpoint once with `],
-    });
   through('plan', {}, 'correct that, then call again');
   through('next', { state: J, max: 'two' }, 'max: ');
   through('next', { state: J, max: null, units: 'A' }, 'units: ');

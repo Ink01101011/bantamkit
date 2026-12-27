@@ -30,8 +30,7 @@ def _assets() -> dict[str, dict]:
     tools = {}
     for path in sorted((assets_root() / "tools").glob("*.json")):
         asset = json.loads(path.read_text(encoding="utf-8"))
-        # an old Shiftwork name takes any arguments (`test_mcpserver.py`)
-        if "mcp" in asset["surfaces"] and not asset["name"].startswith("shiftwork_"):
+        if "mcp" in asset["surfaces"]:
             tools[asset["name"]] = asset
     return tools
 
