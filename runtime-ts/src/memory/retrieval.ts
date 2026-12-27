@@ -545,14 +545,15 @@ export function weightOf(type: string, isStale: boolean, usage: number, ctx = 0.
  * `rank` over columns: the ids `gate` admits, best first by `(-final, id)` — equal to `rank`
  * when ids run in `(layerOrder, name)` order, as the pooled columns do. The reference's
  * `rank_columns`. `floor` is the scorer's absolute floor (#207: `Scorer.floor()`); `null` reads
- * `GATE_FLOOR`. `tie` orders two ids of one final score when the ids do not run in that order.
+ * `GATE_FLOOR`. With `tie`, equal finals go by
+ * `place`, then by name: for ids that do not run in that order.
  */
 export function rankColumns(
   scores: readonly number[],
   weights: readonly number[],
   ratio = GATE_RATIO,
   floor: number | null = null,
-  tie: ((a: number, b: number) => number) | null = null,
+  tie: { readonly place: readonly number[]; readonly names: readonly string[] } | null = null,
 ): number[] {
   const m = scores.length;
   let best = 0.0;
@@ -570,7 +571,13 @@ export function rankColumns(
       final[i] = pyRoundFloat9(x * weights[i]!);
     }
   }
-  return admitted.sort((a, b) => final[b]! - final[a]! || (tie === null ? a - b : tie(a, b)));
+  // Two sorts, each of a form that crabpot turns into a sort by key.
+  if (tie === null) return admitted.sort((a, b) => final[b]! - final[a]! || a - b);
+  const place = tie.place;
+  const names = tie.names;
+  const key: number[] = [];
+  for (let i = 0; i < m; i += 1) key.push(final[i]!);
+  return admitted.sort((a, b) => key[b]! - key[a]! || place[a]! - place[b]! || cmpCodepoint(names[a]!, names[b]!));
 }
 
 /** Indices of the items the gate admits, best first by `(-final, layerOrder, name)`. */
