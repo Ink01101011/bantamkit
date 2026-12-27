@@ -155,7 +155,7 @@ export type Row = readonly [ReadonlyMap<string, number>, number];
  * of a term wins, as in the reference.
  */
 class CountsView implements Pick<ReadonlyMap<string, number>, 'has' | 'get' | 'keys'> {
-  private readonly flat: readonly unknown[];
+  readonly flat: readonly unknown[];
   constructor(flat: readonly unknown[]) {
     this.flat = flat;
   }
@@ -190,6 +190,26 @@ class CountsView implements Pick<ReadonlyMap<string, number>, 'has' | 'get' | 'k
     for (let i = 0; i < this.flat.length; i += 2) seen.add(this.flat[i] as string);
     return seen.keys();
   }
+}
+
+// Another module reads a row's counts through these two. `CountsView` stays private: a class with a
+// `get` that other modules can reach makes every `get` of the generated Python a dynamic call.
+
+/** `row`'s count of `t`; undefined when it does not hold `t`. */
+export function termCount(row: Row, t: string): number | undefined {
+  return row[0].get(t);
+}
+
+/**
+ * A row's `[term, count, ...]`, in place when it came from the cache. A term may appear twice
+ * there; its first count is the one read.
+ */
+export function flatOf(counts: ReadonlyMap<string, number>): readonly unknown[] {
+  const w: unknown = counts;
+  if (w instanceof CountsView) return w.flat;
+  const out: unknown[] = [];
+  for (const [t, c] of counts) out.push(t, c);
+  return out;
 }
 
 export function termsPath(home: string, root: string): string {
@@ -354,8 +374,11 @@ export function layerTerms(home: string, root: string): Map<string, Row> {
   } catch {
     return new Map();
   }
-  const sha = createHash('sha1').update(raw).digest('hex');
-  const cache = termsPath(home, root);
+  return layerTermsOf(raw, createHash('sha1').update(raw).digest('hex'), termsPath(home, root));
+}
+
+/** `layerTerms` of the sidecar bytes `raw`, whose sha1 is `sha`, with the cache file at `cache`. */
+export function layerTermsOf(raw: Uint8Array, sha: string, cache: string): Map<string, Row> {
   const got = cached(cache, sha);
   if (got !== null) return got;
   const facts = new Map<string, [number, Map<string, number>]>();
