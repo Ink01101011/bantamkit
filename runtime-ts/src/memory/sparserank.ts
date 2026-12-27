@@ -6,20 +6,13 @@
  */
 import { projectRuns } from '../octopick.js';
 import { cmpCodepoint } from '../pysem.js';
-import type { LayerQueries, QuerySide } from './queryrows.js';
 import { bm25Segments, QUERY_WEIGHT, rankColumns, weightOf } from './retrieval.js';
-import type { Pool } from './store.js';
+import type { Pool, SavedQueries, SavedSide } from './store.js';
 
 /** The share of the rows up to which picking them out is faster than scoring them all. */
 export const MAX_SHARE = 0.7;
 /** Whole numbers up to here add up to the same total in any order. */
 const EXACT = 2 ** 53;
-
-/** The saved queries of each layer, for a ranking that scores them, and the terms of the bare prompt. */
-export interface SavedQueries {
-  readonly prompt: readonly string[];
-  readonly sides: ReadonlyArray<LayerQueries | null>;
-}
 
 type Weights = ReadonlyMap<string, number>;
 
@@ -99,7 +92,7 @@ export function scoreRows(
   const sideSegs = new Map<string, number[]>(prompt.map((t) => [t, []]));
   const sideDf = new Map<string, number>(prompt.map((t) => [t, 0]));
   const starts: number[] = [];
-  const held: Array<QuerySide | null> = [];
+  const held: Array<SavedSide | null> = [];
   let n = 0;
   let total = 0;
   let sideTotal = 0;

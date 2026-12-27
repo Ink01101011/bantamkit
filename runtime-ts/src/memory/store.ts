@@ -76,7 +76,7 @@ import {
   tokenizeV2,
   weightOf,
 } from './retrieval.js';
-import { type SavedQueries, sparseRanking } from './sparserank.js';
+import { sparseRanking } from './sparserank.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
 import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
@@ -578,6 +578,23 @@ export interface Pool {
    * dedupe (#199 J68-11). The reference's `Pool.every`.
    */
   every: readonly string[] | null;
+}
+
+/** One layer's saved queries laid over the rows of its pool: what the ranking reads of a `QuerySide`. */
+export interface SavedSide {
+  readonly total: number;
+  lengthOf(row: number): number;
+  lengths(into: number[]): void;
+  runs(t: string, offset: number, into: number[]): number;
+}
+
+/**
+ * The terms of the bare prompt, and each layer's `LayerQueries` to score them on. Structural, so the
+ * published declarations name neither class.
+ */
+export interface SavedQueries {
+  readonly prompt: readonly string[];
+  readonly sides: ReadonlyArray<{ side(names: readonly string[]): SavedSide } | null>;
 }
 
 /** Every name a pool's layer holds, whether or not it holds a query term (`Pool.all_names`). */
