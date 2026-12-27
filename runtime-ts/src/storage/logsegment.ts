@@ -210,6 +210,47 @@ export function rewriteHeld(
   }
 }
 
+/** What one `KeptRows` holds at most, in bytes of log text. */
+export const KEPT_MAX_BYTES = 4 * ROTATE_BYTES;
+
+interface KeptFile {
+  raw: Buffer;
+  rows: Row[];
+  skipped: number;
+}
+
+/**
+ * The rows a process keeps between two reads of the same logs, by file. `LogSegment.read` still
+ * reads every file and compares its bytes with the kept ones, so a change by anybody is seen; it
+ * parses only what is new. A kept file is replaced whole, never changed: two threads may read at
+ * once. What is taken in is counted, not what is replaced; past `maxBytes` all of it is let go.
+ */
+export class KeptRows {
+  private files = new Map<string, KeptFile>();
+  private bytes = 0;
+
+  /** A row `wanted` refuses is skipped, as a damaged line is; its answer may depend on the row alone. */
+  constructor(
+    readonly wanted: (row: Row) => boolean,
+    private readonly maxBytes: number = KEPT_MAX_BYTES,
+  ) {}
+
+  get(file: string): KeptFile | undefined {
+    return this.files.get(file);
+  }
+
+  /** `size`: the bytes of text parsed for `next`. */
+  put(file: string, next: KeptFile, size: number): void {
+    this.bytes += size;
+    if (this.bytes > this.maxBytes) {
+      this.files = new Map<string, KeptFile>();
+      this.bytes = 0;
+      return;
+    }
+    this.files.set(file, next);
+  }
+}
+
 export class LogSegment {
   readonly path: string;
   /** Lines (and unreadable segments) skipped by the last `read`. */
@@ -242,40 +283,58 @@ export class LogSegment {
 
   // ------------------------------------------------------------------------- reading
 
-  private parse(data: Buffer, out: Row[]): void {
+  /**
+   * The rows of `file`, a gzipped segment when `packed`; `skipped` counts its other lines. The kept
+   * rows stand when the kept bytes are all of the file, or, in the live file, its first whole lines.
+   */
+  private rowsOf(file: string, packed: boolean, kept: KeptRows | null): Row[] {
+    const raw = readRegular(file);
+    const held = kept === null ? undefined : kept.get(file);
+    const before = this.skipped;
+    let rows: Row[] = [];
+    let from = 0;
+    if (held !== undefined) {
+      const { length } = held.raw;
+      const more = raw.length > length && !packed && held.raw[length - 1] === 10;
+      if ((more || raw.length === length) && raw.subarray(0, length).equals(held.raw)) {
+        this.skipped += held.skipped;
+        if (!more) return held.rows;
+        rows = held.rows.slice();
+        from = length;
+      }
+    }
+    const data = packed ? zlib.gunzipSync(raw, { maxOutputLength: SEGMENT_MAX_BYTES }) : raw.subarray(from);
     for (const line of split(data)) {
       const row = load(line);
-      if (row === null) this.skipped += 1;
-      else out.push(row);
+      if (row === null || (kept !== null && !kept.wanted(row))) this.skipped += 1;
+      else rows.push(row);
     }
+    if (kept !== null) kept.put(file, { raw, rows, skipped: this.skipped - before }, data.length);
+    return rows;
   }
 
   /**
    * Every segment in order, then the live file. Never throws an `fs` error. A segment that is, or
-   * unpacks to, more than `SEGMENT_MAX_BYTES` is one skip, as an unreadable one is.
+   * unpacks to, more than `SEGMENT_MAX_BYTES` is one skip, as an unreadable one is. With `kept` the
+   * rows and the array are shared with the next read: the caller changes neither.
    */
-  read(): Row[] {
+  read(kept: KeptRows | null = null): Row[] {
     this.skipped = 0;
-    const out: Row[] = [];
+    const parts: Row[][] = [];
     for (const seg of this.segments()) {
-      let data: Buffer;
       try {
         if (fs.statSync(seg).size > SEGMENT_MAX_BYTES) throw new RangeError('the segment is too large');
-        data = zlib.gunzipSync(readRegular(seg), { maxOutputLength: SEGMENT_MAX_BYTES });
+        parts.push(this.rowsOf(seg, true, kept));
       } catch {
         this.skipped += 1;
-        continue;
       }
-      this.parse(data, out);
     }
-    let live: Buffer | null = null;
     try {
-      live = readRegular(this.path);
+      parts.push(this.rowsOf(this.path, false, kept));
     } catch {
       /* no live file reads as no lines */
     }
-    if (live !== null) this.parse(live, out);
-    return out;
+    return parts.length === 1 ? parts[0]! : ([] as Row[]).concat(...parts);
   }
 
   // ------------------------------------------------------------------------- writing
