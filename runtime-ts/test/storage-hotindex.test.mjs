@@ -5,10 +5,11 @@
 import './_sandbox.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FULL_REFRESH_EVERY_S, HotIndex, INDEX_VERSION, dumpIndex, headText, sha16 } from '../dist/storage/index.js';
+import { FULL_REFRESH_EVERY_S, HotIndex, INDEX_VERSION, SHARDS, dumpIndex, sha16, shardOf } from '../dist/storage/index.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hotindex-')));
 
@@ -32,12 +33,36 @@ const hiOf = (t, mode = 'fast') => {
   return hi;
 };
 
-const readIndex = (hi) => JSON.parse(fs.readFileSync(hi.path, 'utf8'));
-const editIndex = (hi, key, value) => {
-  const v = readIndex(hi);
-  v[key] = value;
-  fs.writeFileSync(hi.path, dumpIndex(v), 'utf8');
+// Format 6: `<sha16>.v6.head`, `.p<0..15>` and `.d<n>`; every file opens with, or holds, the print of the rest.
+const printed = (body) => `${createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 16)}\n${body}`;
+const stemOf = (hi) => hi.path.slice(0, -'.head'.length);
+const headLines = (hi) => fs.readFileSync(hi.path, 'utf8').split('\n');
+/** The head with its second line's object changed by `edit`, printed anew. */
+const headWith = (hi, edit) => {
+  const lines = headLines(hi);
+  const v = JSON.parse(lines[1]);
+  edit(v);
+  lines[1] = dumpIndex(v);
+  return printed(lines.slice(1).join('\n'));
 };
+const readIndex = (hi) => JSON.parse(headLines(hi)[1]);
+const editIndex = (hi, key, value) => fs.writeFileSync(hi.path, headWith(hi, (v) => (v[key] = value)), 'utf8');
+/** The files of `hi`'s index on disk, by the key after the stem. */
+const keys = (hi) => {
+  const dir = path.dirname(hi.path);
+  const own = `${path.basename(stemOf(hi))}.`;
+  return fs.readdirSync(dir).filter((n) => n.startsWith(own)).map((n) => n.slice(own.length)).sort();
+};
+const WHOLE = ['head', 'd0', ...Array.from({ length: SHARDS }, (_, i) => `p${i}`)].sort();
+function frozen(fn) {
+  const now = Date.now;
+  Date.now = () => 1_800_000_000_000;
+  try {
+    return fn();
+  } finally {
+    Date.now = now;
+  }
+}
 
 test('build then fast is fresh', () => {
   const t = tmp();
@@ -113,27 +138,68 @@ test('index lives under home named by the source realpath', () => {
   fs.symlinkSync(path.join(t, 's'), path.join(t, 'link'), 'dir');
   const hi = new HotIndex(path.join(t, 'link'), 'facts', path.join(t, 'home'));
   hi.refresh('fast');
-  assert.equal(hi.path, path.join(t, 'home', '.bantamkit', 'index', `${sha16(path.join(t, 's'))}.json`));
+  assert.equal(hi.path, path.join(t, 'home', '.bantamkit', 'index', `${sha16(path.join(t, 's'))}.v6.head`));
   assert.ok(!fs.existsSync(path.join(t, 's', '.bantamkit')) && hi.persisted);
 });
 
-test('bytes are the deterministic dump', () => {
+test('the files are a printed head and printed parts, the same bytes for the same store', () => {
   const t = tmp();
   fact(path.join(t, 's'), 'b', 'beta ไทย', { kw: ['k'] });
   fact(path.join(t, 's'), 'a', 'alpha');
-  const hi = hiOf(t);
+  const hi = frozen(() => hiOf(t));
   const raw = fs.readFileSync(hi.path, 'utf8');
-  assert.ok(raw.includes('ไทย') && raw.startsWith('{"avgdl":'));
+  const lines = raw.split('\n');
+  assert.ok(lines.length === 7 && lines[6] === '', 'six lines, each with its newline');
+  assert.equal(raw, printed(lines.slice(1).join('\n')));
   const v = readIndex(hi);
-  // v4 (#199, J68-5): one object in two lines, `headText`; WAS `raw === dumpIndex(v)`
-  assert.equal(raw, headText(v));
+  assert.equal(lines[1], dumpIndex(v));
+  assert.deepEqual(Object.keys(v), [
+    'apart', 'blocks', 'boost', 'dir_mtime_ns', 'full_at', 'kind', 'lens_total', 'loose', 'posts', 'skipped', 'source',
+    'stale', 'types', 'version',
+  ]);
   assert.equal(v.version, INDEX_VERSION);
   assert.equal(v.kind, 'facts');
   assert.equal(v.source, fs.realpathSync(path.join(t, 's')));
-  assert.deepEqual(Object.keys(v.files).sort(), ['a.md', 'b.md']);
+  // by row: name, file ('' for `<name>.md`), length, type
+  assert.deepEqual(lines.slice(2, 6).map((l) => JSON.parse(l)), [['a', 'b'], ['', ''], hi.cols().length, [0, 0]]);
+  assert.deepEqual(v.types, ['project']);
+  assert.deepEqual(keys(hi), WHOLE);
+  const text = (key) => fs.readFileSync(`${stemOf(hi)}.${key}`, 'utf8');
+  for (const [key, print] of [...v.posts.map((p, i) => [`p${i}`, p]), ['d0', v.blocks[0]]]) {
+    assert.equal(text(key), printed(text(key).slice(17)), key);
+    assert.equal(text(key).slice(0, 16), print, key);
+  }
+  // a term's line stands in the part its hash names
+  assert.ok(text(`p${shardOf('alpha')}`).includes('\nalpha\t0,1,1\n'));
   // the mtime is written exactly, as a decimal string: it is past 2**53
+  const [, stats, ...rows] = text('d0').split('\n');
   const st = fs.statSync(path.join(t, 's', 'facts', 'a.md'), { bigint: true });
-  assert.equal(v.files['a.md'][0], st.mtimeNs.toString());
+  assert.deepEqual(JSON.parse(stats).slice(0, 2), [st.mtimeNs.toString(), Number(st.size)]);
+  assert.deepEqual(rows.slice(0, 2).map((l) => JSON.parse(l).slice(0, 2)), [['a.md', 'a'], ['b.md', 'b']]);
+  const again = frozen(() => {
+    const other = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home2'));
+    other.refresh('fast');
+    return other;
+  });
+  for (const key of WHOLE) assert.equal(fs.readFileSync(`${stemOf(again)}.${key}`, 'utf8'), text(key), key);
+});
+
+test('a patch rewrites the parts it changes and leaves the others alone', () => {
+  const t = tmp();
+  fact(path.join(t, 's'), 'a', 'alpha');
+  const hi = hiOf(t);
+  const inodes = () => Object.fromEntries(keys(hi).map((k) => [k, fs.statSync(`${stemOf(hi)}.${k}`).ino]));
+  const before = inodes();
+  fact(path.join(t, 's'), 'b', 'beta');
+  assert.equal(hi.refresh('fast'), 'patched');
+  const after = inodes();
+  const changed = Object.keys(after).filter((k) => after[k] !== before[k]).sort();
+  const parts = new Set(['b', 'beta'].map((term) => `p${shardOf(term)}`));
+  assert.deepEqual(changed, ['d0', 'head', ...parts].sort());
+  const v = readIndex(hi);
+  for (const [key, print] of [...v.posts.map((p, i) => [`p${i}`, p]), ['d0', v.blocks[0]]]) {
+    assert.equal(fs.readFileSync(`${stemOf(hi)}.${key}`, 'utf8').slice(0, 16), print, key);
+  }
 });
 
 test('df, avgdl and postings follow FIELD_BOOST', () => {
@@ -257,10 +323,10 @@ test('postings are run-length segments over doc ids', () => {
   runs(t);
   const hi = hiOf(t);
   assert.deepEqual(hi.cols().name, ['a', 'b', 'c', 'd']);
-  // [start, count, tf_name, tf_description, tf_keywords, ...]: a and b share one run
+  // [row, count, code, ...], code = description + 2^17 name + 2^34 keywords: a and b share one run
   assert.deepEqual(Object.fromEntries(hi.segments(['release', 'tag', 'nope'])), {
-    release: [0, 2, 0, 1, 0, 2, 1, 0, 1, 1],
-    tag: [0, 1, 0, 1, 0, 2, 1, 0, 1, 0],
+    release: [0, 2, 1, 2, 1, 1 + 2 ** 34],
+    tag: [0, 1, 1, 2, 1, 1],
   });
   assert.deepEqual(hi.query(['release']).get('release'), [
     ['a', 'description', 1],
@@ -272,7 +338,7 @@ test('postings are run-length segments over doc ids', () => {
   assert.equal(hi.docCount(), 4);
 });
 
-test("a recall reads the head's first line only", async () => {
+test('a recall reads no documents part', async () => {
   const { MemoryStore } = await import('../dist/memory/store.js');
   const t = tmp();
   runs(t);
@@ -281,43 +347,81 @@ test("a recall reads the head's first line only", async () => {
   try {
     const store = new MemoryStore(path.join(t, 's'), { create: false });
     const first = store.recall('release tag', null, false).map((f) => f.name);
-    const p = store.index().path;
-    const raw = fs.readFileSync(p);
-    const head = raw.subarray(0, raw.indexOf(0x0a));
-    assert.equal(raw.toString('utf8').split('\n').length, 2);
-    assert.ok(head.includes('"cols":') && !head.includes('"docs":'));
-    fs.writeFileSync(p, Buffer.concat([head, Buffer.from('\nnot json at all')]));
+    const d0 = `${stemOf(store.index())}.d0`;
+    fs.writeFileSync(d0, 'not a part');
     const again = new MemoryStore(path.join(t, 's'), { create: false });
     assert.deepEqual(again.recall('release tag', null, false).map((f) => f.name), first);
-    assert.equal(fs.readFileSync(p, 'utf8'), `${head.toString('utf8')}\nnot json at all`); // nothing needed line two
+    assert.equal(fs.readFileSync(d0, 'utf8'), 'not a part'); // nothing needed it
     assert.deepEqual([...again.index().docs().keys()].sort(), ['a', 'b', 'c', 'd']); // this read did: rebuilt
-    assert.ok(!fs.readFileSync(p, 'utf8').includes('not json'));
+    assert.ok(!fs.readFileSync(d0, 'utf8').includes('not a part'));
   } finally {
     if (was === undefined) delete process.env.BANTAMKIT_INDEX_DIR;
     else process.env.BANTAMKIT_INDEX_DIR = was;
   }
 });
 
-test('a one-line head is read whole and checked whole', () => {
+/** Everything asked of an index that does not depend on which row a document has. */
+const answers = (hi) => ({
+  // less the mtime, which each rewrite of the saved fact moves
+  docs: [...hi.docs()].map(([name, d]) => [name, { ...d, mtime_ns: '' }]),
+  postings: [...hi.postings()].sort(([a], [b]) => (a < b ? -1 : 1)),
+  names: [...hi.names().keys()].sort(),
+  avgdl: hi.avgdl(),
+  lens: hi.lensTotal(),
+  skipped: [...hi.skipped],
+  runs: [...hi.segments(['release', 'tag']).keys()].sort(),
+});
+
+test('one byte changed at every place of the head and of a part of each kind changes no answer', () => {
   const t = tmp();
   runs(t);
-  const hi = hiOf(t);
-  const v = readIndex(hi);
-  fs.writeFileSync(hi.path, dumpIndex(v), 'utf8');
-  assert.equal(new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home')).refresh('fast'), 'fresh');
-  v.files = { 'a.md': 5 }; // a second-line value of the wrong shape, on one line
-  fs.writeFileSync(hi.path, dumpIndex(v), 'utf8');
-  assert.equal(new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home')).refresh('fast'), 'rebuilt');
+  const source = path.join(t, 's');
+  const make = (home = 'home') => new HotIndex(source, 'facts', path.join(t, home));
+  const added = path.join(source, 'facts', 'e.md');
+  const dirAt = path.join(source, 'facts');
+  const rest = () => fs.utimesSync(dirAt, 1_700_000_000, 1_700_000_000);
+  /** A save and the answers after it; then the save taken back. */
+  const afterSave = (hi) => {
+    fact(source, 'e', 'release notes');
+    hi.refresh('fast');
+    const got = answers(hi);
+    fs.unlinkSync(added);
+    rest();
+    return got;
+  };
+  rest();
+  const hi = make();
+  hi.refresh('fast');
+  const held = keys(hi).map((k) => [`${stemOf(hi)}.${k}`, fs.readFileSync(`${stemOf(hi)}.${k}`)]);
+  const restore = () => held.forEach(([file, bytes]) => fs.writeFileSync(file, bytes));
+  const clean = answers(hi);
+  const saved = afterSave(hi);
+  let places = 0;
+  for (const key of ['head', `p${shardOf('release')}`, 'd0']) {
+    const file = `${stemOf(hi)}.${key}`;
+    const bytes = held.find(([f]) => f === file)[1];
+    for (let at = 0; at < bytes.length; at += 1) {
+      const changed = Buffer.from(bytes);
+      changed[at] ^= 1;
+      for (const [save, want] of [[false, clean], [true, saved]]) {
+        restore();
+        fs.writeFileSync(file, changed);
+        const reader = make();
+        // at once, or with the save as the first thing that meets the changed byte
+        assert.deepEqual(save ? afterSave(reader) : (reader.refresh('fast'), answers(reader)), want, `${key} byte ${at}, save ${save}`);
+      }
+      places += 1;
+    }
+  }
+  assert.ok(places > 500, `${places}`);
 });
 
 test('a head summed with other boosts is rebuilt', () => {
   const t = tmp();
   runs(t);
   const hi = hiOf(t);
-  const v = readIndex(hi);
-  assert.deepEqual(v.boost, [2, 1, 2]);
-  v.boost = [1, 1, 1];
-  fs.writeFileSync(hi.path, headText(v), 'utf8');
+  assert.deepEqual(readIndex(hi).boost, [2, 1, 2]);
+  editIndex(hi, 'boost', [1, 1, 1]);
   assert.equal(new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home')).refresh('fast'), 'rebuilt');
 });
 
@@ -325,17 +429,17 @@ test('refs hold the path references of a fact (#200)', () => {
   const t = tmp();
   fact(path.join(t, 's'), 'a', 'plain words', { kw: ['store.py#recall'], body: 'see docs/memory.md:3' });
   const hi = hiOf(t);
-  assert.equal(INDEX_VERSION, 5);
+  assert.equal(INDEX_VERSION, 6);
   assert.deepEqual(hi.docs().get('a').refs, ['store.py#recall', 'docs/memory.md']);
 });
 
-test('a version-4 head is rebuilt (#200)', () => {
+test('a head of an older version is rebuilt (#200)', () => {
   const t = tmp();
   fact(path.join(t, 's'), 'a', 'x', { body: 'see docs/memory.md' });
   const hi = hiOf(t);
   editIndex(hi, 'version', 4);
   assert.equal(hi.refresh('fast'), 'rebuilt');
-  assert.equal(readIndex(hi).version, 5);
+  assert.equal(readIndex(hi).version, 6);
   assert.deepEqual(hi.docs().get('a').refs, ['docs/memory.md']);
 });
 
@@ -353,7 +457,7 @@ test('native refs read the description, then the body (#200)', () => {
   assert.deepEqual(hi.docs().get('n').refs, ['src/a.ts', 'b.py#f']);
 });
 
-test('a persist removes its own stale temps and no other index\'s (J90-3F)', () => {
+test('a persist removes its own stale temps, no other index\'s, and nothing of the other version (J90-3F)', () => {
   // a writer killed between a temp's write and its rename left `<file>.<pid>.tmp` forever (red on
   // 2cca2564); the next persist removes this index's own once older than the lock's window
   const t = tmp();
@@ -361,16 +465,21 @@ test('a persist removes its own stale temps and no other index\'s (J90-3F)', () 
   const hi = hiOf(t);
   const d = path.dirname(hi.path);
   const head = path.basename(hi.path);
-  const sha = head.slice(0, -5);
+  const stem = path.basename(stemOf(hi));
+  const sha = stem.slice(0, -'.v6'.length);
   const old = fs.statSync(hi.path).mtimeMs / 1000 - 3600;
-  const plant = { [`${head}.2000000031.tmp`]: true, [`${sha}.postings-00.json.2000000032.tmp`]: true, [`${head}.2000000033.tmp`]: false, '0000000000000000.json.2000000034.tmp': true };
-  for (const [name, stale] of Object.entries(plant)) {
+  const kept = [`${head}.2000000033.tmp`, '0000000000000000.v6.head.2000000034.tmp'];
+  // what a 1.0.0 on the same home has: its files and the temps of its writers
+  const other = [`${sha}.json`, `${sha}.postings-00.json`, `${sha}.words-00.json`, `${sha}.json.2000000035.tmp`, `${sha}.postings-00.json.2000000036.tmp`];
+  const plant = [`${head}.2000000031.tmp`, `${stem}.p0.2000000032.tmp`, `${stem}.d0.2000000037.tmp`, ...kept, ...other];
+  for (const name of plant) {
     fs.writeFileSync(path.join(d, name), 'partial');
-    if (stale) fs.utimesSync(path.join(d, name), old, old);
+    if (name !== kept[0]) fs.utimesSync(path.join(d, name), old, old);
   }
   fact(path.join(t, 's'), 'b', 'y');
   assert.ok(['patched', 'rebuilt'].includes(hi.refresh('full')) && hi.docs().has('b'));
-  assert.deepEqual(fs.readdirSync(d).filter((n) => n.endsWith('.tmp')).sort(), ['0000000000000000.json.2000000034.tmp', `${head}.2000000033.tmp`]);
+  assert.deepEqual(fs.readdirSync(d).filter((n) => n.endsWith('.tmp')).sort(), [...kept, ...other.filter((n) => n.endsWith('.tmp'))].sort());
+  for (const name of other) assert.equal(fs.readFileSync(path.join(d, name), 'utf8'), 'partial', name);
 });
 
 test('a head replaced with the same mtime and size is reloaded (J90-P4)', () => {
@@ -386,7 +495,12 @@ test('a head replaced with the same mtime and size is reloaded (J90-P4)', () => 
   assert.equal(hi.doc('a').description, 'first fact AAAA');
   const st = fs.statSync(head, { bigint: true });
   const swap = path.join(path.dirname(head), 'swap');
-  fs.writeFileSync(swap, fs.readFileSync(head, 'latin1').replace('AAAA', 'BBBB'), 'latin1');
+  // another document and the head that names it, each as long as before
+  const d0 = `${stemOf(hi)}.d0`;
+  const part = printed(fs.readFileSync(d0, 'utf8').slice(17).replace('AAAA', 'BBBB'));
+  const next = headWith(hi, (v) => (v.blocks = [part.slice(0, 16)]));
+  fs.writeFileSync(d0, part);
+  fs.writeFileSync(swap, next, 'utf8');
   fs.utimesSync(swap, T0, T0);
   fs.renameSync(swap, head);
   const now = fs.statSync(head, { bigint: true });

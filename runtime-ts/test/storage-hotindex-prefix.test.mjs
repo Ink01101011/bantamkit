@@ -1,29 +1,24 @@
 /**
- * A head's first line is read on its own; the second is read when something asks for it, and only
- * from a file that still begins with that first line. The same tests in Python:
- * runtime-py/tests/test_storage_hotindex_prefix.py.
+ * What a query reads of an index of format 6: the head, and the postings parts its terms live in; a
+ * documents part only when a document is asked for. A file of the index that is damaged, missing or of
+ * another state costs a read of the source's files, never a wrong answer.
  *
- * The answers are compared with a whole-file reader's: the same module with the head's reads from an
- * offset refused, which reads every head whole. `BANTAMKIT_BASE_DIST=<a release's runtime-ts/dist>`
- * compares with that build instead.
+ * Every answer is compared with that of an index built from the files elsewhere. The file keeps its name
+ * from format 5, whose head was read in two prefixes.
  */
 import './_sandbox.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { HotIndex, dumpIndex, headText } from '../dist/storage/index.js';
-
-const BASE = process.env.BANTAMKIT_BASE_DIST
-  ? (await import(pathToFileURL(path.join(process.env.BANTAMKIT_BASE_DIST, 'storage/index.js')).href)).HotIndex
-  : null;
+import { HotIndex, SHARDS, shardOf } from '../dist/storage/index.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'headline-')));
-const real = { openSync: fs.openSync, readSync: fs.readSync, readFileSync: fs.readFileSync, closeSync: fs.closeSync };
+const real = { openSync: fs.openSync, closeSync: fs.closeSync };
 
 /** `fs` with `over`'s functions, for the length of `fn`. */
 function withFs(over, fn) {
@@ -47,10 +42,10 @@ function frozen(fn) {
   }
 }
 
-function fact(dir, name, desc) {
+function fact(dir, name, desc, type = 'project') {
   fs.writeFileSync(
     path.join(dir, 'facts', `${name}.md`),
-    `---\nname: ${name}\ndescription: ${desc}\ntype: project\ncreated: '2026-10-15'\nlast_recalled: null\nlinks: []\n---\n\nbody\n`,
+    `---\nname: ${name}\ndescription: ${desc}\ntype: ${type}\ncreated: '2026-10-15'\nlast_recalled: null\nlinks: []\n---\n\nbody\n`,
   );
 }
 
@@ -60,145 +55,150 @@ function bed(n, nameOf = (i) => `fact-${String(i).padStart(5, '0')}`) {
   const store = path.join(t, 's');
   fs.mkdirSync(path.join(store, 'facts'), { recursive: true });
   for (let i = 0; i < n; i += 1) fact(store, nameOf(i), `release notes topic${i % 7} ปล่อย`);
-  const make = (Class = HotIndex) => new Class(store, 'facts', path.join(t, 'home'));
+  const make = (home = 'home') => new HotIndex(store, 'facts', path.join(t, home));
   const first = make();
   frozen(() => first.refresh('full'));
-  return { t, store, make, head: first.path, dir: path.dirname(first.path), nameOf, n };
+  const head = first.path;
+  const stem = head.slice(0, -'.head'.length);
+  return { t, store, make, head, stem, dir: path.dirname(head), nameOf, n };
 }
 
-const snapshot = (dir) => new Map(fs.readdirSync(dir).map((f) => [f, fs.readFileSync(path.join(dir, f))]));
-function restore(dir, held) {
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
-  for (const [f, bytes] of held) fs.writeFileSync(path.join(dir, f), bytes);
+const TERMS = ['release', 'topic3', 'ปล', 'absent'];
+
+/** Everything a caller can ask that does not depend on which row a document has. */
+function answers(hi) {
+  return {
+    names: [...hi.names().keys()].sort(),
+    runs: [...hi.segments(TERMS).keys()].sort(),
+    lensTotal: hi.lensTotal(),
+    skipped: [...hi.skipped],
+    docs: [...hi.docs()].map(([name, d]) => [name, { ...d }]),
+    postings: [...hi.postings()].sort(([a], [b]) => (a < b ? -1 : 1)),
+    df: [...hi.df()].sort(([a], [b]) => (a < b ? -1 : 1)),
+    avgdl: hi.avgdl(),
+  };
 }
 
-/** Everything a caller can ask, first line first; then the head left on disk. */
-function observe(b, hi) {
-  const out = { refresh: hi.refresh('fast') };
-  out.names = [...hi.names()];
-  out.cols = hi.cols();
-  out.segments = [...hi.segments(['release', 'topic3', 'ปล', 'absent'])];
-  out.lensTotal = hi.lensTotal();
-  out.headPrint = hi.headPrint();
-  out.skipped = [...hi.skipped];
-  out.docs = [...hi.docs()].map(([name, d]) => [name, { ...d }]);
-  out.df = [...hi.df()];
-  out.lens = out.names.slice(0, 3).map(([name]) => hi.lens(name));
-  out.full = hi.refresh('full');
-  out.head = fs.readFileSync(hi.path, 'utf8');
-  return out;
-}
-
-/** The reader under test and the whole-file reader answer `b`'s index, as it stands, alike. */
-function same(b) {
-  const held = snapshot(b.dir);
-  const got = frozen(() => observe(b, b.make()));
-  restore(b.dir, held);
-  const want = frozen(() => {
-    if (BASE !== null) return observe(b, b.make(BASE));
-    // The first-line read alone names an offset; `readFileSync` reads on from where it is.
-    const refused = (...args) => {
-      if (args.length === 5) throw Object.assign(new Error('refused'), { code: 'EACCES' });
-      return real.readSync(...args);
-    };
-    return withFs({ readSync: refused }, () => observe(b, b.make()));
-  });
-  restore(b.dir, held);
-  assert.deepEqual(got, want);
+let builds = 0;
+/** The index of `b` as it stands answers as one built from the files. */
+function same(b, hi = b.make()) {
+  const got = frozen(() => (hi.refresh('fast'), answers(hi)));
+  builds += 1;
+  const fresh = b.make(`fresh-${builds}`);
+  assert.deepEqual(got, frozen(() => (fresh.refresh('full'), answers(fresh))));
   return got;
 }
 
-/** What a lookup reads of the head, and that every handle it opened is closed. */
-function measured(b, fn, over = {}) {
+/** The files of the index that `fn` opens, by the key after the stem; every handle it opened is closed. */
+function measured(b, fn) {
   const open = new Set();
-  const headFds = new Set();
-  let bytes = 0;
+  const read = [];
   const result = withFs(
     {
       openSync: (p, ...rest) => {
         const fd = real.openSync(p, ...rest);
         open.add(fd);
-        if (p === b.head) headFds.add(fd);
+        const flags = rest[0];
+        if (typeof p === 'string' && p.startsWith(`${b.stem}.`) && flags !== 'wx') read.push(p.slice(b.stem.length + 1));
         return fd;
       },
       closeSync: (fd) => {
         open.delete(fd);
-        headFds.delete(fd);
         real.closeSync(fd);
-      },
-      readSync: (fd, ...rest) => {
-        const got = (over.readSync ?? real.readSync)(fd, ...rest);
-        if (headFds.has(fd)) bytes += got;
-        return got;
-      },
-      readFileSync: (p, ...rest) => {
-        const got = real.readFileSync(p, ...rest);
-        if (p === b.head) bytes += got.length;
-        return got;
       },
     },
     fn,
   );
   assert.equal(open.size, 0, 'a handle was left open');
-  return { result, bytes };
+  return { result, read };
 }
 
-const lineLength = (file) => real.readFileSync(file).indexOf(0x0a) + 1;
-const block = (len) => {
-  let size = 4096;
-  while (size < len) size *= 2;
-  return size;
-};
-
-for (const n of [1, 97, 1000, 10000]) {
-  test(`${n} facts: a lookup reads the first line's blocks, and the answers are the same`, () => {
+for (const n of [1, 97, 1000]) {
+  test(`${n} facts: a query reads the head and the parts of its terms, and the answers are the same`, () => {
     const b = bed(n);
-    const size = fs.statSync(b.head).size;
-    const { result, bytes } = measured(b, () => b.make().names().size);
-    assert.equal(result, n);
-    assert.equal(bytes, Math.min(size, block(lineLength(b.head))));
+    const hi = b.make();
+    const part = (term) => `p${shardOf(term)}`;
+    assert.notEqual(part('release'), part('topic0'), 'the two terms must live apart for the count to say anything');
+    const one = measured(b, () => [...hi.view(['release']).runs.keys()]);
+    assert.deepEqual(one.result, ['release']);
+    assert.deepEqual(one.read, ['head', part('release')]);
+    assert.deepEqual(measured(b, () => hi.view(['release'])).read, [], 'held, and the head has not moved');
+    assert.deepEqual(measured(b, () => hi.view(['release', 'topic0'])).read, [part('topic0')]);
+    assert.deepEqual(measured(b, () => [hi.refresh('fast'), hi.names().size]), { result: ['fresh', n], read: [] });
+    assert.deepEqual(measured(b, () => hi.doc(b.nameOf(n - 1)).name).read, [`d${Math.floor((n - 1) / 128)}`]);
     same(b);
     fact(b.store, 'added', 'a new one');
     same(b);
   });
 }
 
-const DAMAGE = {
-  'version 4': (raw) => Buffer.from(raw.toString('utf8').replace('"version":5', '"version":4')),
-  'truncated in line 1': (raw) => raw.subarray(0, raw.indexOf(0x0a) >> 1),
-  'truncated before the newline': (raw) => raw.subarray(0, raw.indexOf(0x0a)),
-  'truncated in line 2': (raw) => raw.subarray(0, raw.indexOf(0x0a) + 40),
-  'line 1 alone': (raw) => raw.subarray(0, raw.indexOf(0x0a) + 1),
+test('10000 facts: a query still reads the head and one part', () => {
+  const b = bed(10000);
+  const { result, read } = measured(b, () => b.make().view(['topic3']).runs.has('topic3'));
+  assert.equal(result, true);
+  assert.deepEqual(read, ['head', `p${shardOf('topic3')}`]);
+});
+
+test('Thai names and terms are read as written', () => {
+  const b = bed(160, (i) => `บันทึกความจำ-${i}`);
+  assert.equal(same(b).names.length, 160);
+});
+
+const print = (body) => createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 16);
+const printed = (body) => `${print(body)}\n${body}`;
+const text = (raw) => raw.toString('utf8');
+
+const HEAD_DAMAGE = {
+  'version 5, printed right': (raw) => Buffer.from(printed(text(raw).slice(17).replace('"version":6', '"version":5'))),
+  'a column short, printed right': (raw) => Buffer.from(printed(text(raw).slice(17).replace(/\n\["[^\n]*\]\n/, '\n[]\n'))),
+  'truncated in line 2': (raw) => raw.subarray(0, 40),
+  'truncated before the last newline': (raw) => raw.subarray(0, raw.length - 1),
+  'the print alone': (raw) => raw.subarray(0, 17),
   empty: () => Buffer.alloc(0),
-  'NUL in line 1': (raw) => Buffer.concat([raw.subarray(0, 20), Buffer.alloc(3), raw.subarray(23)]),
-  'NUL in line 2': (raw) => Buffer.concat([raw.subarray(0, raw.length - 20), Buffer.alloc(3), raw.subarray(raw.length - 17)]),
+  'NUL in line 2': (raw) => Buffer.concat([raw.subarray(0, 40), Buffer.alloc(3), raw.subarray(43)]),
+  'NUL in a column': (raw) => Buffer.concat([raw.subarray(0, raw.length - 4), Buffer.alloc(3), raw.subarray(raw.length - 1)]),
   'all NUL': (raw) => Buffer.alloc(raw.length),
-  'line 1 not UTF-8': (raw) => Buffer.concat([raw.subarray(0, 20), Buffer.from([0xff]), raw.subarray(21)]),
-  'line 2 not UTF-8': (raw) => Buffer.concat([raw.subarray(0, raw.length - 20), Buffer.from([0xff]), raw.subarray(raw.length - 19)]),
-  'one line': (raw) => Buffer.from(dumpIndex(JSON.parse(raw.toString('utf8')))),
-  'one line and a newline': (raw) => Buffer.from(`${dumpIndex(JSON.parse(raw.toString('utf8')))}\n`),
-  'one line and more': (raw) => Buffer.from(`${dumpIndex(JSON.parse(raw.toString('utf8')))}\nmore`),
+  'not UTF-8': (raw) => Buffer.concat([raw.subarray(0, 40), Buffer.from([0xff]), raw.subarray(41)]),
   'not a head': () => Buffer.from('{"a":1,\n"b":2}'),
   'a newline first': (raw) => Buffer.concat([Buffer.from('\n'), raw]),
+  'a line more, printed right': (raw) => Buffer.from(printed(`${text(raw).slice(17)}more\n`)),
 };
 
-for (const [what, damage] of Object.entries(DAMAGE)) {
-  test(`${what}: the same answers as a whole read`, () => {
+for (const [what, damage] of Object.entries(HEAD_DAMAGE)) {
+  test(`head, ${what}: the same answers as from the files`, () => {
     for (const n of [1, 97]) {
       const b = bed(n);
-      fs.writeFileSync(b.head, damage(fs.readFileSync(b.head)));
-      measured(b, () => {
-        const hi = b.make();
-        hi.refresh('fast');
-      });
-      fs.writeFileSync(b.head, damage(fs.readFileSync(b.head)));
+      const raw = fs.readFileSync(b.head);
+      const bad = damage(raw);
+      assert.ok(!bad.equals(raw), 'the damage changes the head');
+      fs.writeFileSync(b.head, bad);
+      assert.equal(measured(b, () => frozen(() => b.make().refresh('fast'))).result, 'rebuilt');
+      fs.writeFileSync(b.head, bad);
       same(b);
     }
   });
 }
 
-test('a head that cannot be read, or is a folder, is as for a whole read', () => {
+const PART_DAMAGE = {
+  gone: (file) => fs.rmSync(file),
+  empty: (file) => fs.writeFileSync(file, ''),
+  'cut short': (file) => fs.writeFileSync(file, fs.readFileSync(file).subarray(0, -2)),
+  'not UTF-8': (file) => fs.appendFileSync(file, Buffer.from([0xff])),
+  // its own print is right, and it is not the one the head names
+  'of another state': (file) => fs.writeFileSync(file, printed(`${fs.readFileSync(file, 'utf8').slice(17)}zzz\t0,1,1\n`)),
+};
+
+for (const [what, damage] of Object.entries(PART_DAMAGE)) {
+  test(`a part that is ${what}: the same answers as from the files`, () => {
+    for (const key of [`p${shardOf('release')}`, 'd0']) {
+      const b = bed(97);
+      damage(`${b.stem}.${key}`);
+      same(b);
+    }
+  });
+}
+
+test('a head that cannot be read, or is a folder', () => {
   const b = bed(3);
   // platform-checked: not for root, whom no mode stops, nor on Windows, where a mode takes no read away.
   if (process.platform !== 'win32' && process.getuid?.() !== 0) {
@@ -234,160 +234,81 @@ test('a pipe at the head\'s path is a damaged head, and nobody waits for a write
   assert.equal(ask('later'), '3\n');
 });
 
-test('a first line without an end is looked for in 8 MB, then the file is read whole', () => {
-  const b = bed(3);
-  const size = 20 * 1024 * 1024;
-  fs.writeFileSync(b.head, Buffer.alloc(size, 0x20));
-  const first = [];
-  const readSync = (...args) => {
-    if (args.length === 5) first.push(args[3]);
-    return real.readSync(...args);
-  };
-  const { result } = measured(b, () => b.make().refresh('fast'), { readSync });
-  assert.equal(result, 'rebuilt');
-  assert.equal(first.reduce((sum, n) => sum + n, 0), 8 * 1024 * 1024);
-  // One longer than what is held while looking, and one past the limit, which the whole read finds.
-  const raw = bed(3);
-  const text = fs.readFileSync(raw.head, 'utf8');
-  for (const [mb, whole] of [[3, false], [9, true]]) {
-    fs.writeFileSync(raw.head, text.replace('{', `{${' '.repeat(mb * 1024 * 1024)}`));
-    fs.appendFileSync(raw.head, Buffer.alloc(20 * 1024 * 1024, 0x20));
-    const seen = measured(raw, () => raw.make().refresh('fast'));
-    assert.equal(seen.result, 'fresh');
-    assert.equal(seen.bytes > 20 * 1024 * 1024, whole);
-  }
-});
-
-test('Thai names with a character cut by the block edge are read as written', () => {
-  let cut = false;
-  // Each more `x` shifts every later byte, so some width puts a Thai character across byte 4096.
-  for (let pad = 0; pad < 3; pad += 1) {
-    const b = bed(160, (i) => `${i === 0 ? '0'.repeat(pad + 1) : 'บันทึกความจำ'}-${i}`);
-    const raw = fs.readFileSync(b.head);
-    assert.ok(raw.indexOf(0x0a) > 4096);
-    cut ||= (raw[4096] & 0xc0) === 0x80;
-    same(b);
-  }
-  assert.ok(cut, 'no width cut a character');
-});
-
-test('a short or failing read falls back to a whole read and closes the handle', () => {
-  const b = bed(97);
-  const short = (fd, buf, offset, length, position) => real.readSync(fd, buf, offset, Math.min(length, 100), position);
-  let failed = false;
-  // The first read only: the whole read that follows it reads through `readSync` too.
-  const failing = (...args) => {
-    if (failed) return real.readSync(...args);
-    failed = true;
-    throw Object.assign(new Error('boom'), { code: 'EIO' });
-  };
-  for (const readSync of [short, failing]) {
-    const { result } = measured(b, () => b.make().names().size, { readSync });
-    assert.equal(result, 97);
-  }
-});
-
-/** The head's text with `tag` as every doc's description, and as the only type when `line1`. */
-function version(text, tag, { line1 = true } = {}) {
-  const v = JSON.parse(text);
-  if (line1) v.cols.types = [tag];
-  for (const d of Object.values(v.docs)) d.description = tag;
-  return headText(v);
-}
-
-/** A head put in place as the index writes it: a new file renamed over the old. */
-function replace(file, text) {
-  fs.writeFileSync(`${file}.next`, text);
-  fs.renameSync(`${file}.next`, file);
-}
-
-/** The docs' tag and then the columns', from the data held once the second line is in. */
-function held(hi) {
-  const docs = new Set([...hi.docsUnchecked().values()].map((d) => d.description));
-  return { type: hi.cols().types[0], docs };
-}
-
-test('a head replaced between the two reads is read again as a whole', () => {
+test('a part replaced after the head was read is read under the new head', () => {
   const b = bed(5);
-  const text = fs.readFileSync(b.head, 'utf8');
-  replace(b.head, version(text, 'v1'));
   const hi = b.make();
-  assert.equal(hi.cols().types[0], 'v1');
-  replace(b.head, version(text, 'v2'));
-  assert.equal(hi.docs().values().next().value.description, 'v2');
-  assert.equal(hi.cols().types[0], 'v2');
-  assert.equal(fs.readFileSync(b.head, 'utf8'), version(text, 'v2'));
+  assert.equal(hi.cols().name.length, 5);
+  fact(b.store, b.nameOf(0), 'another description');
+  const writer = b.make();
+  assert.equal(writer.refresh('full'), 'patched');
+  assert.equal(hi.docs().get(b.nameOf(0)).description, 'another description');
+  assert.equal(hi.headPrint(), writer.headPrint());
 });
 
-test('a head with the same first line and another second is that file', () => {
+test('a refresh that patches starts from the head on disk', () => {
   const b = bed(5);
-  const text = fs.readFileSync(b.head, 'utf8');
-  replace(b.head, version(text, 'v1', { line1: false }));
-  const hi = b.make();
-  hi.cols();
-  replace(b.head, version(text, 'v2', { line1: false }));
-  const got = held(hi);
-  assert.deepEqual([got.type, [...got.docs]], ['project', ['v2']]);
-});
-
-test('a refresh that patches takes both lines from the head on disk', () => {
-  const b = bed(5);
-  const text = fs.readFileSync(b.head, 'utf8');
   const hi = b.make();
   assert.equal(hi.refresh('fast'), 'fresh');
-  replace(b.head, version(text, 'v2'));
-  assert.equal(frozen(() => hi.withTail(hi.data)).cols.types[0], 'v2');
+  fact(b.store, 'theirs', 'saved by another process');
+  assert.equal(b.make().refresh('fast'), 'patched');
+  fact(b.store, 'ours', 'saved here');
+  assert.equal(hi.refresh('full'), 'patched');
+  assert.equal(same(b, hi).names.length, 7);
 });
 
-test('a head deleted between the two reads is rebuilt from the files', () => {
+test('a head deleted while it is held is rebuilt from the files by the next refresh', () => {
   const b = bed(5);
   const hi = b.make();
   assert.equal(hi.cols().name.length, 5);
   fs.rmSync(b.head);
   assert.equal(hi.docs().size, 5);
+  assert.equal(hi.refresh('fast'), 'rebuilt');
   assert.ok(fs.existsSync(b.head));
 });
 
+/** Replaces the files of the index with those of one built state after another, parts first and the head last. */
 const WRITER = `
 const fs = require('node:fs');
-const [head, stop, ...files] = process.argv.slice(1);
-const texts = files.map((f) => fs.readFileSync(f));
+const [stem, stop, ...states] = process.argv.slice(1);
+const texts = states.map((dir) => JSON.parse(fs.readFileSync(dir)));
 const nap = new Int32Array(new SharedArrayBuffer(4));
 for (let i = 0; i < 1000; i += 1) {
-  fs.writeFileSync(head + '.next', texts[i % texts.length]);
-  fs.renameSync(head + '.next', head);
+  for (const [key, text] of texts[i % texts.length]) {
+    fs.writeFileSync(stem + '.' + key + '.next', text);
+    fs.renameSync(stem + '.' + key + '.next', stem + '.' + key);
+  }
   Atomics.wait(nap, 0, 0, 1);
 }
 fs.writeFileSync(stop, '');
 `;
 
-test('a writer replaces the head 1,000 times while a reader loads and completes it', async () => {
+test('a writer replaces the index 1,000 times while a reader asks: the columns and the runs are of one head', async () => {
   const b = bed(97);
-  const text = fs.readFileSync(b.head, 'utf8');
   const tags = ['v0', 'v1', 'v2', 'v3'];
-  const files = tags.map((tag) => {
+  const keys = [...Array.from({ length: SHARDS }, (_, i) => `p${i}`), 'd0', 'head'];
+  // each state has its tag as the only type and as a word of every description
+  const states = tags.map((tag) => {
+    for (let i = 0; i < b.n; i += 1) fact(b.store, b.nameOf(i), `release word${tag}`, tag);
+    frozen(() => b.make().refresh('full'));
     const file = path.join(b.t, tag);
-    fs.writeFileSync(file, version(text, tag));
+    fs.writeFileSync(file, JSON.stringify(keys.map((key) => [key, fs.readFileSync(`${b.stem}.${key}`, 'utf8')])));
     return file;
   });
-  replace(b.head, version(text, 'v0'));
+  const words = tags.map((tag) => `word${tag}`);
   const stop = path.join(b.t, 'stop');
-  const writer = spawn(process.execPath, ['-e', WRITER, b.head, stop, ...files], { stdio: 'inherit' });
+  const writer = spawn(process.execPath, ['-e', WRITER, b.stem, stop, ...states], { stdio: 'inherit' });
   const exit = new Promise((done) => writer.on('exit', done));
-  const nap = new Int32Array(new SharedArrayBuffer(4));
+  const seen = new Set();
   let loads = 0;
-  let moved = 0;
   const deadline = Date.now() + 120_000;
   while (!fs.existsSync(stop) && Date.now() < deadline) {
-    const hi = b.make();
-    const before = hi.cols().types[0];
-    assert.ok(tags.includes(before));
-    Atomics.wait(nap, 0, 0, 1);
-    const got = held(hi);
-    assert.deepEqual([...got.docs], [got.type], 'a first line of one version with a second of another');
+    const view = b.make().view(words);
+    if (view === null) continue; // two damaged turns: the files answer
+    assert.equal(view.cols.types.length, 1);
+    assert.deepEqual([...view.runs.keys()], [`word${view.cols.types[0]}`], 'columns of one state with runs of another');
+    seen.add(view.cols.types[0]);
     loads += 1;
-    if (got.type !== before) moved += 1;
   }
   assert.equal(await exit, 0);
-  assert.ok(loads > 20 && moved > 0, `loads ${loads}, moved ${moved}`);
+  assert.ok(loads > 20 && seen.size > 1, `loads ${loads}, states ${seen.size}`);
 });

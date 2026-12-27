@@ -70,7 +70,7 @@ const WRITERS = {
     layerTerms(dir, dir);
   }],
   'the cold index': [['manifest.json', 'seg-000001.json', 'shard-*.json'], (dir) => new ColdIndex('t', dir).addDocs(new Map([['a', doc]]))],
-  'the hot index': [['<sha>.json', '<sha>.postings-*.json'], (dir) => {
+  'the hot index': [['<sha>.v6.d*', '<sha>.v6.head', '<sha>.v6.p*'], (dir) => {
     new MemoryStore(path.join(dir, 'store')).save('project', 'a', 'the release', 'b');
     fs.rmSync(path.join(dir, 'index'), { recursive: true, force: true });
     new HotIndex(path.join(dir, 'store'), 'facts', dir, path.join(dir, 'index')).refresh('full');
@@ -90,7 +90,7 @@ const WRITERS = {
   'the touch graph': [['r.json'], (dir) => new TouchGraph(dir, { id: 'r', top: dir }).write('{}')],
 };
 
-const plain = (name) => name.replace(/^[0-9a-f]{16}\./, '<sha>.').replace(/-[0-9]{2}\.json$/, '-*.json');
+const plain = (name) => name.replace(/^[0-9a-f]{16}\./, '<sha>.').replace(/-[0-9]{2}\.json$/, '-*.json').replace(/\.v6\.([pd])[0-9]+$/, '.v6.$1*');
 
 for (const [what, [targets, write]] of Object.entries(WRITERS)) {
   test(`${what} goes through a new file with a random name`, (t) => {

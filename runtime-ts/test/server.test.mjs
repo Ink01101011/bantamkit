@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 
@@ -40,7 +40,7 @@ import {
   UPDATE_UNREADABLE,
   updateCommand,
 } from '../dist/updatecheck.js';
-import { FAMILIES, HotIndex, SHARDS } from '../dist/storage/index.js';
+import { HotIndex } from '../dist/storage/index.js';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(packageRoot);
@@ -1276,9 +1276,10 @@ test('a healthy server reports Active, and the report is the six lines docs/stat
   // `scripts/run-tests.mjs` sets the index dir for the run; the server inherits it.
   assert.ok(process.env.BANTAMKIT_INDEX_DIR, 'run through `npm test`, which sets BANTAMKIT_INDEX_DIR');
   const hot = new HotIndex(store, 'facts', tmpdir(), process.env.BANTAMKIT_INDEX_DIR);
-  const files = [hot.path];
-  for (const f of FAMILIES) for (let i = 0; i < SHARDS; i += 1) files.push(hot.shardPath(f, i));
-  const held = files.reduce((n, p) => n + (existsSync(p) ? statSync(p).size : 0), 0);
+  // every file of the index that is there: the head, the postings parts and the documents parts
+  const own = basename(hot.path).slice(0, -'head'.length);
+  const files = readdirSync(dirname(hot.path)).filter((n) => n.startsWith(own));
+  const held = files.reduce((n, f) => n + statSync(join(dirname(hot.path), f)).size, 0);
   assert.ok(held > 0, 'the report left no index on disk');
   assert.equal(rows[7], `index facts project: 1 doc, ${held} bytes, persisted`);
   // AMENDED job68 J68-6 (#199, plan Task 6 names both changes): WAS 'logs: none'. `memory_save` now appends
@@ -1858,6 +1859,7 @@ test('a real install whose `file:` origin is gone says so — on the wire, in th
     'dir',
   );
   symlinkSync(join(packageRoot, 'node_modules', 'ex-workflow'), join(project, 'node_modules', 'ex-workflow'), 'dir');
+  symlinkSync(join(packageRoot, 'node_modules', 'octopick'), join(project, 'node_modules', 'octopick'), 'dir');
   writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'host', version: '1.0.0' }), 'utf8');
   writeFileSync(
     join(project, 'node_modules', '.package-lock.json'),
