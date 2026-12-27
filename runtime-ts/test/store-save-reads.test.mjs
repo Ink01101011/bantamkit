@@ -245,6 +245,27 @@ for (const at of [2, 3]) {
     assert.doesNotMatch(gone.tree['index.md'], /copper/);
   });
 
+  test(`an edit right after pass ${at - 1} has read the file is seen by the next`, () => {
+    const got = bothWays(NEW, {
+      prepare(root, s) {
+        let pass = 0;
+        let left = 1;
+        onPass(s, (n) => { pass = n; });
+        const { parseFact } = s;
+        s.parseFact = function (path, ...rest) {
+          const read = parseFact.call(this, path, ...rest);
+          // In a later pass it is read again only if it was edited since: the first edit is made in pass 1.
+          if (path.endsWith('plain.md') && left > 0 && pass === at - 1) {
+            left -= 1;
+            sneak(root, 'plain.md', 'zebra crossing', 'llama crossing');
+          } else if (path.endsWith('plain.md') && pass < at - 1) sneak(root, 'plain.md', 'body', 'BODY');
+          return read;
+        };
+      },
+    });
+    assert.match(got.tree['index.md'], /llama crossing lights/);
+  });
+
   test(`a file deleted and one added before pass ${at}`, () => {
     const got = bothWays(NEW, {
       pass(root, n) {

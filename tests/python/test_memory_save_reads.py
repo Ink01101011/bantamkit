@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from bantamkit._generated import store as generated
 from bantamkit._generated._crabpot_adapters import lstat_stamp
 from bantamkit.memory import MemoryStore
 from bantamkit.memory.store import MemoryBudgetExceeded
@@ -135,6 +136,24 @@ def test_an_edit_that_moves_only_the_ctime_is_seen(root: Path, watch: Watch, at:
     watch.facts, watch.each = str(root / "facts"), edit
     store.save(*NEW)
     assert watch.passes == 3
+    assert "llama crossing lights" in index(root)
+
+
+def test_an_edit_right_after_the_text_was_read_is_seen_by_the_next_pass(root: Path, monkeypatch):
+    path = root / "facts" / "plain.md"
+    real, edited = generated.py_read_text, []
+
+    def reading(p, *rest):
+        text = real(p, *rest)
+        if p == str(path) and not edited:
+            edited.append(p)
+            path.write_bytes(path.read_bytes().replace(b"zebra", b"llama"))
+            os.utime(path, (LONG_AGO, LONG_AGO))
+        return text
+
+    monkeypatch.setattr(generated, "py_read_text", reading)
+    MemoryStore(root).save(*NEW)
+    assert edited
     assert "llama crossing lights" in index(root)
 
 
