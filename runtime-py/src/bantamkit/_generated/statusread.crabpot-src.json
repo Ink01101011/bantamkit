@@ -1,9 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"5023af7a843a9e2c6b32767f17687c89ae3476b48d5e91e9bba24de2c940ce26","functions":[
-{"qualname":"index_size","line":34,"text":null,"name":"indexSize","length":1},
-{"qualname":"asset_pack_state","line":50,"text":null,"name":"assetPackState","length":0},
-{"qualname":"unreadable_labels","line":64,"text":null,"name":"unreadableLabels","length":1},
-{"qualname":"fact_count","line":71,"text":null,"name":"factCount","length":1},
-{"qualname":"gone_source","line":86,"text":null,"name":"goneSource","length":1},
-{"qualname":"degraded","line":90,"text":null,"name":"degraded","length":1},
-{"qualname":"reported","line":94,"text":null,"name":"reported","length":1}
-]}

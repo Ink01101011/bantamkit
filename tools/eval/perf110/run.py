@@ -54,7 +54,7 @@ def worker(job):
         if got.returncode:
             raise RuntimeError(f"{args} exited {got.returncode}: {got.stderr}")
         if state["counting"]:
-            state["child"] = json.loads(file.read_text())
+            state["child"] = json.loads(file.read_text(encoding="utf-8"))
         return got.stdout
 
     ctx = SimpleNamespace(tree=job["tree"], bed=bed, spawn=spawn)

@@ -1,7 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"dcc2b6a4f16d59f9b776819b6be7a657b780756a96b2406e39034aeecbc66eea","functions":[
-{"qualname":"role_of","line":25,"text":null,"name":"roleOf","length":2},
-{"qualname":"has_capability","line":32,"text":null,"name":"hasCapability","length":2},
-{"qualname":"roles_with","line":36,"text":null,"name":"rolesWith","length":2},
-{"qualname":"approver_ids","line":40,"text":null,"name":"approverIds","length":4},
-{"qualname":"approvers_for","line":47,"text":null,"name":"approversFor","length":2}
-]}

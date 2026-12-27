@@ -11,7 +11,7 @@ package, see [`runtime-ts/README.md`](../runtime-ts/README.md).
 
 **Edit the TypeScript in `runtime-ts/src/`. Never edit `runtime-py/src/bantamkit/_generated/`.**
 Most of the Python runtime is compiled from that TypeScript by
-[crabpot](https://github.com/Ink01101011/crabpot) and committed, so installing the package needs
+[crabpot](https://github.com/Ink01101011/crabpot) into an ignored build directory, so installing the published package needs
 no Rust. Only `_generated/__init__.py` is hand-written there. The workflow engine is
 [ex-workflow](https://github.com/Ink01101011/ex-workflow): an npm dependency of `runtime-ts`, and
 generated code on the Python side.
@@ -19,7 +19,7 @@ generated code on the Python side.
 **Regenerate** after you edit a compiled source, `tools/crabpot-bantamkit/` or a pin:
 
 ```
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py    # write the entire runtime-py/ build
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 
@@ -29,14 +29,17 @@ It needs:
 - the TypeScript sources of the pinned packages, which `tools/crabpot/provision.sh` puts in
   `~/.cache/bantamkit-offline/sources` (`CRABPOT_SOURCES` overrides it).
 
-`tools/crabpot/modules.json` lists what is compiled. Commit the regenerated files with the source.
+`tools/crabpot/modules.json` lists what is compiled. Commit only source, pinned compiler inputs, native shims in `tools/python-package/`, and tests in `tests/python/`. The build replaces the disposable runtime-py directory only after compilation succeeds.
+
+A rebuild that would delete a file you added or changed in `runtime-py/` stops and names it (exit 1,
+nothing touched). Move it away, or run `build-python.py --discard`; edit the tracked inputs, not the copy.
 
 **What catches a stale file.**
 
 - `runtime-py/tests/test_crabpot_fresh.py`: each module's source hash, the runtime pin, the adapter
   file, and no unaccounted file. With the compiler available it also runs `regen.py --check`.
 - `node tools/conformance/run.mjs --suite crabpot` and `--suite crabpot-codec`: compile fresh
-  and compare the two runtimes' answers. The first also compares every committed generated file
+  and compare the two runtimes' answers. The first also compares every built generated file
   byte for byte.
 - A change that reaches `_generated/` also has to pass the compiled (mypyc) build:
   `tools/release/compiled-gate.sh`.
@@ -57,7 +60,7 @@ both runtimes: check the adapter, not only the TypeScript.
 
 To move the compiler, change `pin.json`, `tools/crabpot-bantamkit/Cargo.toml` with its
 `Cargo.lock`, and `tools/crabpot/crabpot-runtime.pin.txt` together, then regenerate;
-`runtime-py/pyproject.toml` requires that exact `crabpot-runtime` version. To move a package:
+`tools/python-package/pyproject.toml` requires that exact `crabpot-runtime` version. To move a package:
 write the new commit into `pin.json`, run `provision.sh`, write the content hash it names, run it
 again, then regenerate.
 
@@ -1200,7 +1203,7 @@ sources and compile calls. `regen.py` runs it.
 the repository root:
 
 ```
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py    # write the entire runtime-py/ build
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 

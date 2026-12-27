@@ -1,4 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"31575eead1621201baf26bfc77bf4955ddd0134fced27a6730fd3e0bdfac0644","functions":[
-{"qualname":"resolve_drive_config","line":31,"text":null,"name":"resolveDriveConfig","length":2},
-{"qualname":"validate_drive_config","line":48,"text":null,"name":"validateDriveConfig","length":1}
-]}

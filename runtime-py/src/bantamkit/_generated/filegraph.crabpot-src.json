@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"35f016c13191b5414d4920d3a8304715c07211ee263cd6a7e8315115f6e76f2b","functions":[
-{"qualname":"FileRead","line":37,"text":null},
-{"qualname":"ReadAccounting","line":60,"text":null},
-{"qualname":"_new_read","line":85,"text":null,"name":"newRead","length":5},
-{"qualname":"FileAccessGraph","line":89,"text":null}
-]}

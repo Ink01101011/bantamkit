@@ -1,9 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"16a8d0358ce4fb43192fddb484d81304cb5d31c88d71d80a9515f756cf37230b","functions":[
-{"qualname":"is_open","line":44,"text":null,"name":"isOpen","length":1},
-{"qualname":"dependents_of","line":52,"text":null,"name":"dependentsOf","length":2},
-{"qualname":"read_choices","line":58,"text":null,"name":"readChoices","length":1},
-{"qualname":"read_choices.<locals>._js_fn0","line":60,"text":null,"name":"of","length":2},
-{"qualname":"read_choices.<locals>._js_fn1","line":62,"text":null,"name":"assertUsed","length":0},
-{"qualname":"read_choices.<locals>._js_fn3","line":70,"text":null,"name":"of","length":2},
-{"qualname":"read_choices.<locals>._js_fn4","line":73,"text":null,"name":"assertUsed","length":0}
-]}

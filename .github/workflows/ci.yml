@@ -73,11 +73,9 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/venv"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-      # The exact files on PyPI, by hash: the runtime the committed modules were compiled with.
+      # The exact files on PyPI, by hash: the runtime the generated modules are compiled with.
       - name: Install crabpot-runtime
         run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
-      - name: Install
-        run: pip install -e "runtime-py[dev,mcp]"
       # THE NODE BUILD, in the PYTHON job, for one reason that is worth the setup time:
       # `test_served_tool_count_records.py` asks BOTH launchers for a live `tools/list` and
       # compares them. That is the parity check the whole conformance layer exists for, and
@@ -98,6 +96,12 @@ jobs:
       # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
       - name: Provide what the generated modules are written from
         uses: ./.github/actions/crabpot-inputs
+      - name: Generate Python package from source
+        run: |
+          test -z "$(git ls-files runtime-py)"
+          python tools/crabpot/build-python.py
+      - name: Install
+        run: pip install -e "runtime-py[dev,mcp]"
       - name: Lint package
         run: ruff check .
         working-directory: runtime-py
@@ -246,12 +250,16 @@ jobs:
         with:
           # One Python, pinned: this job's axis is Node. The Python axis is the job above.
           python-version: "3.12"
-      # The exact files on PyPI, by hash: the runtime the committed modules were compiled with.
+      # The exact files on PyPI, by hash: the runtime the generated modules are compiled with.
       - name: Install crabpot-runtime
         run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
       # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
       - name: Provide what the generated modules are written from
         uses: ./.github/actions/crabpot-inputs
+      - name: Generate Python package from source
+        run: |
+          test -z "$(git ls-files runtime-py)"
+          python tools/crabpot/build-python.py
       - name: Install the reference side
         run: pip install -e "runtime-py[dev,mcp]"
       - name: Name the reference interpreter

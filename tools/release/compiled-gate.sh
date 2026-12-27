@@ -122,6 +122,10 @@ PIN="$WT/tools/crabpot/crabpot-runtime.pin.txt"
 bash "$SCRIPT_DIR/stage-runtime.sh" "$VPY" "$WORK/runtime" "$PIN" || fail "no pinned crabpot-runtime"
 "$VPY" -m pip install -q --no-index --no-deps --find-links "$WORK/runtime" --require-hashes -r "$PIN" \
   >"$LOGS/runtime.log" 2>&1 || fail "pip install of the pinned crabpot-runtime (see $LOGS/runtime.log)"
+# Old tags still carry runtime-py; new checkouts must materialize it first.
+if [ -f "$WT/tools/crabpot/build-python.py" ]; then
+  "$VPY" "$WT/tools/crabpot/build-python.py" >"$LOGS/generate.log" 2>&1 || fail "Python generation failed (see $LOGS/generate.log)"
+fi
 "$VPY" -m pip install -q -e "$WT/runtime-py[dev,mcp]" >"$LOGS/venv.log" 2>&1 || fail "pip install -e (see $LOGS/venv.log)"
 
 if [ -z "$WHEEL" ]; then

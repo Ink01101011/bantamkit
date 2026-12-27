@@ -6,6 +6,14 @@ All notable changes to bantamkit are recorded here. The format follows
 [GitHub release notes](https://github.com/Ink01101011/bantamkit/releases); this file starts with
 1.0.0.
 
+## [1.1.0]
+
+### Changed
+
+- `runtime-py/` is no longer tracked in Git: it is built from the TypeScript sources. Installing
+  the Python package straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only.
+  Installing from PyPI is unchanged.
+
 ## [1.0.0] - 2026-12-27
 
 Short version, with how to update: [release notes](docs/release-notes-1.0.0.md). Compared with 0.40.0;
