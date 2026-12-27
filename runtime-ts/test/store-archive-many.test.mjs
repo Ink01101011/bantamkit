@@ -1,6 +1,6 @@
 /**
  * `merge --apply` and `candidates --apply` archive their facts under one lock with one rebuild of
- * `index.md`. Reply, exit code and files must be those of archiving the facts one at a time, so each
+ * `index.md`, the merge's save included. Reply, exit code and files must be those of archiving the facts one at a time, so each
  * case runs both ways on two equal stores. `tests/python/test_memory_archive_many.py` is the Python half.
  */
 import './_sandbox.mjs';
@@ -59,12 +59,12 @@ function tree(root) {
 
 /** Runs `body` with every fact archived on its own, as `archive` called for each name. */
 function oneByOne(body) {
-  const { archiveFirst } = proto;
-  proto.archiveFirst = () => 0;
+  const { archiveHead } = proto;
+  proto.archiveHead = () => 0;
   try {
     return body();
   } finally {
-    proto.archiveFirst = archiveFirst;
+    proto.archiveHead = archiveHead;
   }
 }
 
@@ -126,7 +126,7 @@ for (const n of [2, 3, 10]) {
 
     const merged = both(n, merge(doneNames(n), '--apply'));
     assert.equal(merged.reply.code, 0);
-    assert.deepEqual([merged.rebuilds, merged.singly], [2, n + 1]); // the save's own, then the list's
+    assert.deepEqual([merged.rebuilds, merged.singly], [1, n + 1]); // one for the save and the list together
     assert.equal(merged.files['index.md'][0].split('\n').length, 4);
   });
 }
@@ -160,6 +160,16 @@ test('a name given twice, a refused name and a malformed neighbour', () => {
   assert.equal(both(3, merge(['d-01', 'd-00', 'd-01'], '--apply')).reply.code, 0);
   const malformed = both(3, CANDIDATES, (root) => put(root, 'facts/broken.md', 'no frontmatter\n'));
   assert.deepEqual([malformed.reply.code, malformed.rebuilds], [1, 0]);
+});
+
+test('the budget of a merge counts the originals, and a merge over it writes nothing', () => {
+  const indexBytes = 400; // more than the index after the merge, less than with the originals beside it
+  const over = both(10, [...merge(doneNames(10), '--apply'), '--budget', String(indexBytes)]);
+  assert.equal(over.reply.code, 1);
+  assert.match(over.reply.err, /memory index is \d+ bytes, budget is 400/);
+  assert.equal(over.files[join('facts', 'merged-one.md')], undefined);
+  const fits = both(10, merge(doneNames(10), '--apply'));
+  assert.ok(Buffer.byteLength(fits.files['index.md'][0]) < indexBytes);
 });
 
 test('an index.md that cannot be written puts every fact back', () => {
@@ -208,31 +218,42 @@ test('a fault that comes and goes leaves the work to the one-by-one way', () => 
 /** Runs `script` in a process of its own that may use at most 20 seconds of CPU. */
 const limited = ['-c', 'ulimit -t 20; exec "$0" "$@"', process.execPath, '--input-type=module', '-e'];
 
-test('a process killed in the list loses no fact and doubles none', { skip: !posix }, () => {
+for (const [what, call, kept] of [
+  ['the list', `store.internals().archiveFirst(${JSON.stringify(doneNames(6))})`, []],
+  ['a merge', `store.merge(${JSON.stringify(doneNames(6))}, 'merged-one', 'project', 'copper kettle descaling', 'b', null, null, true)`, ['merged-one']],
+]) test(`a process killed in ${what} loses no fact and doubles none`, { skip: !posix }, () => {
   for (const after of [0, 3, 6]) {
     const root = bed(6);
     try {
-      new MemoryStore(root).index().refresh('fast');
+      const first = new MemoryStore(root);
+      first.index().refresh('fast');
+      writeFileSync(join(root, 'index.md'), first.indexText());
+      const before = readFileSync(join(root, 'index.md'), 'utf8');
       // The list asks `factPath` once per name to check it, then once per name to move it.
       const killed = spawnSync('/bin/sh', [...limited, `
         import { MemoryStore } from ${JSON.stringify(STORE_JS)};
         const store = new MemoryStore(${JSON.stringify(root)});
         const die = () => process.kill(process.pid, 'SIGKILL');
-        const { factPath } = store;
-        let asked = 0;
+        const { archiveHead, factPath } = store;
+        let asked = -100;
+        store.archiveHead = function (names) {
+          asked = 0;
+          return archiveHead.call(this, names);
+        };
         store.factPath = function (name) {
           asked += 1;
           if (asked === ${6 + after + 1}) die();
           return factPath.call(this, name);
         };
         store.rebuildIndex = die;
-        store.internals().archiveFirst(${JSON.stringify(doneNames(6))});
+        ${call};
       `]);
       assert.equal(killed.signal, 'SIGKILL', String(killed.stderr));
       const live = readdirSync(join(root, 'facts'));
       const gone = readdirSync(join(root, 'archive'));
       assert.deepEqual(gone, doneNames(after).map((name) => `${name}.md`));
-      assert.deepEqual([...live, ...gone].sort(), [...doneNames(6), 'keep-one', 'keep-two'].map((name) => `${name}.md`));
+      assert.deepEqual([...live, ...gone].sort(), [...doneNames(6), 'keep-one', 'keep-two', ...kept].map((name) => `${name}.md`));
+      assert.equal(readFileSync(join(root, 'index.md'), 'utf8'), before);
 
       rmSync(join(root, 'store.lock')); // the dead process's lock goes stale after ten seconds
       const store = new MemoryStore(root);
@@ -254,7 +275,8 @@ test('a save of another process waits for the list, and neither is lost', async 
       import { writeFileSync, existsSync } from 'node:fs';
       import { MemoryStore } from ${JSON.stringify(STORE_JS)};
       const store = new MemoryStore(${JSON.stringify(root)});
-      while (!existsSync(${JSON.stringify(join(root, 'store.lock'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+      const until = Date.now() + 10_000; // a list without a lock must not leave this process behind
+      while (Date.now() < until && !existsSync(${JSON.stringify(join(root, 'store.lock'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
       writeFileSync(${JSON.stringify(ready)}, '');
       process.exit(store.save('project', 'other-one', 'harbour tide tables', 'b').status === 'saved' ? 0 : 1);
     `], { stdio: 'inherit' });

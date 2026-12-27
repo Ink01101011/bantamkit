@@ -1,6 +1,6 @@
 """`merge --apply` and `candidates --apply` archive their facts under one lock with one rebuild of
-`index.md`. The Node half, which also compares every case with archiving the facts one at a time, is
-`runtime-ts/test/store-archive-many.test.mjs`.
+`index.md`, the merge's save included. The Node half, which also compares every case with archiving
+the facts one at a time, is `runtime-ts/test/store-archive-many.test.mjs`.
 
 The writes are seen from outside, by audit events, so the file runs on the compiled build too."""
 
@@ -93,12 +93,12 @@ def test_the_index_is_rebuilt_once_for_the_list(tmp_path, capsys, watch, n):
     assert (root / "index.md").read_text(encoding="utf-8") == MemoryStore(root).index_text()
 
 
-def test_merge_rebuilds_for_the_save_and_once_for_the_list(tmp_path, watch):
+def test_merge_rebuilds_once_for_the_save_and_the_list(tmp_path, watch):
     root = bed(tmp_path, 5)
     watch.root = str(root)
     argv = ["merge", "--names", *done_names(5), *MERGE, "--store", str(root)]
     assert memory_main(argv) == 0
-    assert watch.index_writes == 2
+    assert watch.index_writes == 1
     assert names_in(root / "archive") == done_names(5)
     assert names_in(root / "facts") == ["keep-one", "keep-two", "merged-one"]
     assert (root / "index.md").read_text(encoding="utf-8") == MemoryStore(root).index_text()
@@ -134,7 +134,7 @@ def test_an_index_that_cannot_be_written_puts_every_fact_back(tmp_path, capsys):
 KILLED = """
 import os, signal, sys
 from bantamkit.memory.__main__ import main
-root, after = sys.argv[1], int(sys.argv[2])
+root, after, argv = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 moved = 0
 def hook(event, args):
     global moved
@@ -146,21 +146,32 @@ def hook(event, args):
     if moved == after + 1 or target == os.path.join(root, "index.md"):
         os.kill(os.getpid(), signal.SIGKILL)
 sys.addaudithook(hook)
-main(["candidates", "--apply", "--store", root])
+main([*argv, "--store", root])
 """
 
 
 # platform-checked: the `skipif` leaves out Windows, which has neither SIGKILL nor `/bin/sh`.
 @pytest.mark.skipif(sys.platform == "win32", reason="no SIGKILL")
 @pytest.mark.parametrize("after", [0, 3, 6])
-def test_a_process_killed_in_the_list_loses_no_fact_and_doubles_none(tmp_path, after):
+@pytest.mark.parametrize(
+    ("argv", "new"),
+    [
+        (["candidates", "--apply"], []),
+        (["merge", "--names", *done_names(6), *MERGE], ["merged-one"]),
+    ],
+)
+def test_a_killed_process_loses_no_fact_and_doubles_none(tmp_path, argv, new, after):
     root = bed(tmp_path, 6)
+    before = MemoryStore(root).index_text()
+    (root / "index.md").write_text(before, encoding="utf-8")
     # At most 20 seconds of CPU, should the process outlive its kill.
     limited = ["/bin/sh", "-c", 'ulimit -t 20; exec "$0" "$@"', sys.executable, "-c", KILLED]
-    killed = subprocess.run([*limited, str(root), str(after)], capture_output=True, text=True)
+    command = [*limited, str(root), str(after), *argv]
+    killed = subprocess.run(command, capture_output=True, text=True)
     assert killed.returncode == -9, killed.stderr
     assert names_in(root / "archive") == done_names(after)
-    assert names_in(root / "facts") == [*done_names(6)[after:], "keep-one", "keep-two"]
+    assert names_in(root / "facts") == [*done_names(6)[after:], "keep-one", "keep-two", *new]
+    assert (root / "index.md").read_text(encoding="utf-8") == before
 
     (root / "store.lock").unlink()  # the dead process's lock goes stale after ten seconds
     store = MemoryStore(root)
@@ -174,7 +185,8 @@ import os, sys, time
 from bantamkit.memory import MemoryStore
 root, ready = sys.argv[1:]
 store = MemoryStore(root)
-while not os.path.exists(os.path.join(root, "store.lock")):
+until = time.time() + 10  # a list without a lock must not leave this process behind
+while time.time() < until and not os.path.exists(os.path.join(root, "store.lock")):
     time.sleep(0.002)
 open(ready, "w").close()
 sys.exit(store.save("project", "other-one", "harbour tide tables", "b").status != "saved")
