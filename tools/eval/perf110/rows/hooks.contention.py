@@ -66,7 +66,7 @@ if job.get("hold"):
         }
         return True
 
-    generated._update_ledger(new_run(), bed["session"], update)
+    (getattr(generated, "_update_ledger", None) or generated.update_ledger)(new_run(), bed["session"], update)
     out({"ms": ms})
 else:
     out("ready")

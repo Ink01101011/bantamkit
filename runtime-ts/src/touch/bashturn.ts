@@ -19,7 +19,7 @@ import { joinParts, type Repo, workStatus } from './repo.js';
 export type Entry = [string, string, number];
 export type Snapshot = Map<string, Entry>;
 
-const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookadapter
+const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookledger
 
 export function snapshot(repo: Repo): Snapshot | null {
   const out = workStatus(repo);

@@ -68,7 +68,7 @@ def update_row(n):
                 }
                 return True
 
-            generated._update_ledger(run_, bed.session, update)
+            (getattr(generated, "_update_ledger", None) or generated.update_ledger)(run_, bed.session, update)
 
         def after(i, _):
             if not has(bed, key(i)):
