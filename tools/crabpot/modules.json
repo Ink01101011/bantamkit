@@ -21,6 +21,7 @@
         "runtime-ts/src/memory/store.ts",
         "runtime-ts/src/memory/native.ts",
         "runtime-ts/src/memory/queries.ts",
+        "runtime-ts/src/memory/queryrows.ts",
         "runtime-ts/src/memory/layers.ts",
         "runtime-ts/src/memory/dreamre.ts",
         "runtime-ts/src/memory/dream.ts",
