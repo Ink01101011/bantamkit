@@ -67,6 +67,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "ex-workflow": "1.5.1"
+    "ex-workflow": "1.5.1",
+    "octopick": "0.1.0"
   }
 }

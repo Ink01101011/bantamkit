@@ -33,7 +33,8 @@ tests skip):
 ```
 
 The conformance suite (`node tools/conformance/run.mjs --all`) compares the Python answers with
-the Node build's, so build that first: `cd runtime-ts && npm ci && npm run build`.
+the Node build's, so build that first: `cd runtime-ts && npm ci && npm run build`. Until `octopick`
+is on npm, `npm ci` needs its tarball in npm's cache first ([Porting](porting.md), *Packages*).
 
 **Every supported CPython is a gate, not only the repo venv's 3.12** (#316 G4). Python
 must give Node's answer on 3.11, 3.12, 3.13 and 3.14, and 3.13/3.14 changed some of the answers
@@ -93,12 +94,12 @@ built compiler named by `CRABPOT_BIN`. Three places drive it:
 - the crabpot repository, at the pinned commit: the compiler, its own tests and the runtime
   package `crabpot_runtime`, which the generated modules import.
 
-`regen.py` also reads the TypeScript sources of the three packages `pin.json` names (ex-workflow,
-ex-flow, exsorted). `tools/crabpot/provision.sh --source <a local crabpot clone>` puts the pinned
+`regen.py` also reads the TypeScript sources of the four packages `pin.json` names (ex-workflow,
+ex-flow, exsorted, octopick). `tools/crabpot/provision.sh --source <a local crabpot clone>` puts the pinned
 compiler and the runtime wheel where the build finds them, and
 `--source <package>=<local clone>` (or `=fetch`, which needs the network) does the same for each
 package's sources; see [Porting → Generated modules](porting.md). The Node package takes
-`ex-workflow` 1.5.1 from npm.
+`ex-workflow` 1.5.1 and `octopick` 0.1.0 from npm.
 
 The output is deterministic: on an unchanged tree `regen.py` rewrites the same bytes. Two
 gates refuse a stale or hand-edited file: `runtime-py/tests/test_crabpot_fresh.py` and
@@ -214,7 +215,8 @@ carries three sibling `runtime-py/dist*/` directories whose artifacts are all ol
 so a glob uploads the wrong version under a green check. The script builds into a clean
 directory named for the version for exactly that reason.
 
-A release goes out in this order: crabpot and `crabpot-runtime`, then ex-workflow, then bantamkit
+A release goes out in this order: crabpot and `crabpot-runtime`, then ex-workflow and Octopick, then
+bantamkit
 ([Releasing to npm](release-npm.md#the-order-of-a-release)).
 
 The hand-run form, which is what the script automates. One version, both runtimes, one release

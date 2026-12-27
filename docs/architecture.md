@@ -52,6 +52,7 @@ import is the installed package `crabpot_runtime`:
 | `eventlog.py` | `eventlog.ts` | 5 — Composition | `bantamkit/eventlog.py` |
 | `workflow/` | `workflow/*.ts` without `host.ts` (the store and lock, the call into ex-workflow, one file per tool, the migration from Shiftwork); `host.ts` is the only file that asks the operating system, and is an adapter row | 5 — Composition | none: `mcpserver.py` calls it |
 | `ex_workflow/`, `ex_flow/`, `exsorted/` | the TypeScript of the three packages `tools/crabpot/pin.json` pins (`docs/porting.md`, *Packages*) | 2 — Contract (the rules of a job) | none |
+| `octopick/` | the TypeScript of the search package `tools/crabpot/pin.json` pins (`docs/porting.md`, *Packages*) | 1 — Core | none |
 | `workflowread.py` | `workflowread.ts`: what the hook, Retention and the skill miner read from a job file; it imports neither `workflow/` nor ex-workflow | 1 — Core | none |
 | `contract.py`, `contractdoc.py`, `contractrender.py` | `contract.ts`, `contractdoc.ts`, `contractrender.ts` | 2 — Contract | `bantamkit/contract.py` |
 | `jsondepth.py`, `schemacheck.py` | `jsondepth.ts`, `schemacheck.ts` | 1 — Core | none: the generated readers and `mcpserver.py` import them |

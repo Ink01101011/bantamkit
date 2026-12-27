@@ -21,9 +21,10 @@ files     dist, assets      plus README.md, LICENSE and package.json, which npm 
                             unconditionally
 deps      @modelcontextprotocol/sdk  pinned exactly 1.32.2
           ex-workflow                pinned exactly 1.5.1
+          octopick                   pinned exactly 0.1.0
 ```
 
-Two runtime dependencies, each pinned exactly. `devDependencies` do not ship.
+Three runtime dependencies, each pinned exactly. `devDependencies` do not ship.
 
 `files` is an allow-list: `src/`, `test/`, `tsconfig.json` and everything under `tools/` stay
 out of the tarball. That is what makes "no Python at runtime" true — the conformance harness
@@ -35,10 +36,26 @@ shells out to CPython, and it is not in the package.
    `tools/crabpot/pin.json` names.
 2. **ex-workflow**, at the version `runtime-ts/package.json` pins (1.5.1; on npm): the Node package
    installs it from there.
-3. **bantamkit**, with the script below.
+3. **Octopick** 0.1.0, before bantamkit, and that very tarball: `package-lock.json` holds the
+   integrity of its bytes, so publish the file the lock was written from
+   (`npm publish octopick-0.1.0.tgz`), not a new pack.
+4. **bantamkit**, with the script below.
 
 The script checks the first: phase 0 refuses, `--dry-run` too, until `crabpot-runtime` on PyPI is
-the pinned runtime. It does not ask about ex-workflow; `npm view ex-workflow@1.5.1 version` does.
+the pinned runtime. It does not ask about ex-workflow or Octopick; `npm view ex-workflow@1.5.1 version`
+and `npm view octopick@0.1.0 version` do.
+
+### Writing the lock for Octopick before it is on npm
+
+Any change of Octopick after the lock was written: pack and write the lock again. The pin in
+`tools/crabpot/pin.json` and the commit in `THIRD_PARTY_NOTICES.txt` move with it.
+
+1. `tools/crabpot/provision.sh --source octopick=<local clone>` packs the pinned commit.
+2. Do not `npm install <tarball>`: it writes a `file:` path. Run a registry on `127.0.0.1` that
+   answers `/octopick` with `dist.tarball` = `https://registry.npmjs.org/octopick/-/octopick-<version>.tgz`
+   and the tarball's `integrity` and `shasum`, and sends every other request on to npm.
+3. In `runtime-ts`: `npm install --save-exact --package-lock-only --registry http://127.0.0.1:<port> octopick@<version>`.
+   The lock holds the public address and no local one.
 
 ## The asset pack has to be vendored first
 
@@ -204,6 +221,8 @@ Then check, in order:
 - [ ] **The registry holds what you expect.** `npm view bantamkit-mcp version` answers the last
       release, not the version you are about to publish.
 - [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.1 version`.
+- [ ] **`octopick` is on npm**, from the tarball the lock names: `npm view octopick@0.1.0 version`, and
+      `npm view octopick@0.1.0 dist.integrity` is the one `npm ci` takes.
 
 ## Publishing
 
