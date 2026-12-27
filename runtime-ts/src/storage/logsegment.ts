@@ -237,11 +237,12 @@ export class KeptRows {
     private readonly maxBytes: number = KEPT_MAX_BYTES,
   ) {}
 
-  get(file: string): KeptFile | undefined {
+  // Not `get`: a class with a method of a Map's name makes every `Map.get` slower in the generated Python.
+  fileOf(file: string): KeptFile | undefined {
     return this.files.get(file);
   }
 
-  put(file: string, next: KeptFile): void {
+  keep(file: string, next: KeptFile): void {
     const files = new Map<string, KeptFile>(this.files);
     files.set(file, next);
     let bytes = 0;
@@ -288,7 +289,7 @@ export class LogSegment {
    */
   private fileRows(file: string, packed: boolean, kept: KeptRows | null): KeptFile {
     const raw = readRegular(file);
-    const held = kept === null ? undefined : kept.get(file);
+    const held = kept === null ? undefined : kept.fileOf(file);
     let rows: Row[] = [];
     let skipped = 0;
     let from = 0;
@@ -311,7 +312,7 @@ export class LogSegment {
     if (kept !== null) fresh = kept.wanted(fresh);
     skipped += lines.length - fresh.length;
     const next = { raw, rows: from === 0 ? fresh : rows.concat(fresh), skipped, size: from + data.length };
-    if (kept !== null) kept.put(file, next);
+    if (kept !== null) kept.keep(file, next);
     return next;
   }
 

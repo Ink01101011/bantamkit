@@ -159,7 +159,7 @@ def test_past_the_ceiling_what_is_held_stays_and_the_rest_is_read(bed):
         rows = seg.read(room)
         assert rows[0] is first
         assert rows == seg.read()
-        assert room.get(str(bed.file))["size"] == len(line)
+        assert room.fileOf(str(bed.file))["size"] == len(line)
 
 
 def _beside(bed, monkeypatch, when, act):

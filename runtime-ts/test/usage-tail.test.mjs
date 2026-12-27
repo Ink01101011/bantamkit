@@ -186,20 +186,20 @@ test('what is kept has a ceiling, and a plain read keeps nothing', () => {
     const rows = seg.read(room);
     assert.equal(rows[0], row);
     assert.deepEqual(rows, seg.read());
-    assert.equal(room.get(file).size, 2 * size);
+    assert.equal(room.fileOf(file).size, 2 * size);
   }
   writeFileSync(`${file}.1.gz`, gzipSync(ev('older') + ev('older')));
   assert.deepEqual(seg.read(room), seg.read());
-  assert.equal(room.get(`${file}.1.gz`), undefined);
+  assert.equal(room.fileOf(`${file}.1.gz`), undefined);
   // A file that shrinks gives its room back.
   writeFileSync(file, ev('omega'));
   seg.read(room);
   const [first] = seg.read(room);
   assert.equal(seg.read(room)[0], first);
-  assert.ok(room.get(`${file}.1.gz`));
+  assert.ok(room.fileOf(`${file}.1.gz`));
   const none = new KeptRows(all, size - 1);
   seg.read(none);
-  assert.equal(none.get(file), undefined);
+  assert.equal(none.fileOf(file), undefined);
 });
 
 /** `run()`, with `act` called once: before the file at `file` is opened, or after its bytes were read. */
