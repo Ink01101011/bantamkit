@@ -335,6 +335,7 @@ describe('the hook ledger', { concurrency: 4 }, () => {
   test('a killed holder: three Reads wait, a fourth finds the stale lock; four records', async () => {
     const bed = newBed();
     const dead = await holder(bed, 60_000);
+    // platform-checked: no handler is meant to run; TerminateProcess leaves the lock behind too.
     dead.child.kill('SIGKILL');
     await dead.done;
     await Promise.all(['a', 'b', 'c'].map((f) => hook(bed, readOf(bed, f))));

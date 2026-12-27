@@ -165,7 +165,7 @@ def test_as_every_pair_over_random_logs() -> None:
         top = r.choice([30, 200, 2000])
         at = 0
 
-        def seq() -> Any:
+        def seq(r: random.Random = r, n: int = n, top: int = top) -> Any:
             nonlocal at
             q = r.randrange(100)
             if q < 3:

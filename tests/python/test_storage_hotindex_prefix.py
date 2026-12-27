@@ -230,7 +230,8 @@ def test_thai_names_with_a_character_cut_by_the_block_edge(tmp_path, monkeypatch
     cut = False
     # Each more `x` shifts every later byte, so some width puts a Thai character across byte 4096.
     for pad in range(3):
-        b = Bed(tmp_path / str(pad), 160, lambda i: f"{'0' * (pad + 1) if i == 0 else 'บันทึกความจำ'}-{i}")
+        first = "0" * (pad + 1)
+        b = Bed(tmp_path / str(pad), 160, lambda i, f=first: f"{'บันทึกความจำ' if i else f}-{i}")
         raw = b.head.read_bytes()
         assert raw.index(b"\n") > 4096
         cut = cut or (raw[4096] & 0xC0) == 0x80
@@ -342,7 +343,9 @@ def test_a_writer_replaces_the_head_1000_times_while_a_reader_completes_it(tmp_p
         files[-1].write_text(_version(text, tag), encoding="utf-8", newline="")
     _replace(b.head, _version(text, "v0"))
     stop = tmp_path / "stop"
-    writer = subprocess.Popen([sys.executable, "-c", WRITER, str(b.head), str(stop), *map(str, files)])
+    writer = subprocess.Popen(
+        [sys.executable, "-c", WRITER, str(b.head), str(stop), *map(str, files)]
+    )
     loads = moved = 0
     try:
         deadline = time.monotonic() + 120

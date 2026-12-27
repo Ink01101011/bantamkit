@@ -200,7 +200,8 @@ for (const [what, damage] of Object.entries(DAMAGE)) {
 
 test('a head that cannot be read, or is a folder, is as for a whole read', () => {
   const b = bed(3);
-  if (process.getuid?.() !== 0) {
+  // platform-checked: not for root, whom no mode stops, nor on Windows, where a mode takes no read away.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
     fs.chmodSync(b.head, 0o000);
     const { result } = measured(b, () => frozen(() => b.make().refresh('fast')));
     assert.equal(result, 'rebuilt');
