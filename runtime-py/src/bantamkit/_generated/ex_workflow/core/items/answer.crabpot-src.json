@@ -1,4 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"b6202c2b61d0560a60bddcb16af9cf05da9b70f2c3ead65bbe7440e4dfb3a91a","functions":[
-{"qualname":"answer_question","line":56,"text":null,"name":"answerQuestion","length":4},
-{"qualname":"answer_to","line":78,"text":null,"name":"answerTo","length":2}
-]}

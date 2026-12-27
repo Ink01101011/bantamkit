@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -257,9 +259,24 @@ fn g2_modules_compile_together() {
     let code = |stem: &str| -> &str { &modules.iter().find(|m| m.py_module == stem).unwrap().code };
     assert!(code("eventlog").contains("from .logsegment import LogSegment\n"));
     assert!(code("tokenledger").contains("from .pricing import "));
-    assert!(code("logsegment").contains("exclusive(self.path, _js_fn"));
-    assert!(code("logsegment").contains(
-        "from .lock import LOCK_POLL_MS, LOCK_STALE_MS, exclusive as _js_bound_exclusive\n"
-    ));
+    // The segment takes its lock as a constructor argument: the compiled `exclusive` when none is
+    // given, called with the segment's path at both places that write.
+    let segment = code("logsegment");
+    assert_eq!(
+        common::imported(segment, ".lock"),
+        ["LOCK_POLL_MS", "LOCK_STALE_MS", "exclusive"]
+    );
+    let lock = common::imports_as(segment, ".lock", "exclusive");
+    assert!(
+        segment.contains(&format!("            lock = {lock}\n")),
+        "{segment}"
+    );
+    assert_eq!(
+        segment
+            .matches("\"this.lock\", 3)(self.path, _js_fn")
+            .count(),
+        2,
+        "{segment}"
+    );
     assert!(code("tokenledger").contains("class TokenLedgerError(BantamError):\n"));
 }

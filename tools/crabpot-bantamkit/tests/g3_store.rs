@@ -17,8 +17,11 @@ fn run_python(script: &str, args: &[&Path]) -> String {
     // J90-P8F: the adapters answer CPython 3.12's json and timestamp sentences through
     // `bantamkit/stdlib312.py`, found on this path WITHOUT importing the package (whose
     // `__init__` needs its dependencies), so `CRABPOT_PYTHON` may be a bare 3.13 or 3.14.
+    // That is the package's hand-written source, so no build of `runtime-py/` is needed.
+    let package = repo_root().join("tools/python-package/src");
+    assert!(package.join("bantamkit/stdlib312.py").is_file());
     let run = Command::new(&python)
-        .env("PYTHONPATH", repo_root().join("runtime-py").join("src"))
+        .env("PYTHONPATH", package)
         .arg("-c")
         .arg(script)
         .args(args)
@@ -258,6 +261,10 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/jsondepth.ts",
         // J103-U4: `BantamError` is the compiled `errors` module's class.
         "runtime-ts/src/errors.ts",
+        // The store writes one line through `oneLine`; the indexes replace a file through
+        // `replaceFile`.
+        "runtime-ts/src/textutil.ts",
+        "runtime-ts/src/storage/tempfile.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -819,6 +826,16 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/jsondepth.ts",
         // J103-U4: `BantamError` is the compiled `errors` module's class.
         "runtime-ts/src/errors.ts",
+        // The store writes one line through `oneLine`; the indexes replace a file through
+        // `replaceFile`.
+        "runtime-ts/src/textutil.ts",
+        "runtime-ts/src/storage/tempfile.ts",
+        // What dreams, the repo log and the grants reader import.
+        "runtime-ts/src/memory/dreamre.ts",
+        "runtime-ts/src/unicodetables.ts",
+        "runtime-ts/src/pyclasses.ts",
+        "runtime-ts/src/gitsafe.ts",
+        "runtime-ts/src/hostfile.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

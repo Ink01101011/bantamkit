@@ -1,9 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"5bac3d1444454f48b90337144b20e0bd3585aa216cdd23e4111280f6014f8c96","functions":[
-{"qualname":"set_via_on","line":77,"text":null,"name":"setViaOn","length":1},
-{"qualname":"_own","line":89,"text":null,"name":"own","length":2},
-{"qualname":"window","line":114,"text":null,"name":"window","length":2},
-{"qualname":"context_weights","line":160,"text":null,"name":"contextWeights","length":3},
-{"qualname":"via_pick","line":188,"text":null,"name":"viaPick","length":4},
-{"qualname":"via_label","line":207,"text":null,"name":"viaLabel","length":2},
-{"qualname":"via_enabled","line":214,"text":null,"name":"viaEnabled","length":0}
-]}

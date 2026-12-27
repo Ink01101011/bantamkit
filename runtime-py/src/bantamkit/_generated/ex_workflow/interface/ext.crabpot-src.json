@@ -1,7 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"57bf7eaec844e4298de05c583656a8604e3bd57ea5ce92a99c8e91ed56b6fb3c","functions":[
-{"qualname":"_is_legacy","line":30,"text":null,"name":"isLegacy","length":1},
-{"qualname":"read_ext","line":44,"text":null,"name":"readExt","length":2},
-{"qualname":"write_ext","line":70,"text":null,"name":"writeExt","length":3},
-{"qualname":"without_legacy_mirrors","line":89,"text":null,"name":"withoutLegacyMirrors","length":1},
-{"qualname":"with_legacy_mirrors","line":100,"text":null,"name":"withLegacyMirrors","length":1}
-]}

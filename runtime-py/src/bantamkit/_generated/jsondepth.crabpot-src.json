@@ -1,7 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"8937040509d4472022d0d3d8e34fa1a98f6e8d167d6ee0f633e81761704088db","functions":[
-{"qualname":"nested_too_deeply","line":49,"text":null,"name":"nestedTooDeeply","length":1},
-{"qualname":"nested_deeper_than","line":87,"text":null,"name":"nestedDeeperThan","length":2},
-{"qualname":"too_many_values","line":125,"text":null,"name":"tooManyValues","length":1},
-{"qualname":"_commas_and_openers","line":138,"text":null,"name":"commasAndOpeners","length":1},
-{"qualname":"holds_too_many_values","line":150,"text":null,"name":"holdsTooManyValues","length":1}
-]}

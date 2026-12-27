@@ -1,5 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"646d611e2e4149bc306b1527c1695279abeca662dd216b5e17f8ea981de99bdc","functions":[
-{"qualname":"_js_fn0","line":18,"text":null,"name":"COUNTING_SORT_RANGE_TOO_LARGE","length":1},
-{"qualname":"_js_fn1","line":20,"text":null,"name":"BUCKET_SORT_RANGE_TOO_LARGE","length":1},
-{"qualname":"_js_fn2","line":22,"text":null,"name":"PIGEONHOLE_SORT_RANGE_TOO_LARGE","length":1}
-]}

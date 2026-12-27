@@ -1,8 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"77cbf9110fce616e200790d270ed793582b963a19a1524ae7f20eccd52fbfd91","functions":[
-{"qualname":"validate_action","line":48,"text":null,"name":"validateAction","length":3},
-{"qualname":"apply_action","line":55,"text":null,"name":"applyAction","length":4},
-{"qualname":"init","line":63,"text":null,"name":"init","length":1},
-{"qualname":"init.<locals>._js_fn0","line":71,"text":null,"name":"","length":1},
-{"qualname":"change_config","line":76,"text":null,"name":"changeConfig","length":5},
-{"qualname":"change_config.<locals>._js_fn2","line":95,"text":null,"name":"","length":1}
-]}

@@ -11,7 +11,7 @@ package, see [`runtime-ts/README.md`](../runtime-ts/README.md).
 
 **Edit the TypeScript in `runtime-ts/src/`. Never edit `runtime-py/src/bantamkit/_generated/`.**
 Most of the Python runtime is compiled from that TypeScript by
-[crabpot](https://github.com/Ink01101011/crabpot) and committed, so installing the package needs
+[crabpot](https://github.com/Ink01101011/crabpot) into an ignored build directory, so installing the published package needs
 no Rust. Only `_generated/__init__.py` is hand-written there. The workflow engine is
 [ex-workflow](https://github.com/Ink01101011/ex-workflow): an npm dependency of `runtime-ts`, and
 generated code on the Python side.
@@ -19,7 +19,7 @@ generated code on the Python side.
 **Regenerate** after you edit a compiled source, `tools/crabpot-bantamkit/` or a pin:
 
 ```
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py    # write the entire runtime-py/ build
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 
@@ -29,14 +29,17 @@ It needs:
 - the TypeScript sources of the pinned packages, which `tools/crabpot/provision.sh` puts in
   `~/.cache/bantamkit-offline/sources` (`CRABPOT_SOURCES` overrides it).
 
-`tools/crabpot/modules.json` lists what is compiled. Commit the regenerated files with the source.
+`tools/crabpot/modules.json` lists what is compiled. Commit only source, pinned compiler inputs, native shims in `tools/python-package/`, and tests in `tests/python/`. The build replaces the disposable runtime-py directory only after compilation succeeds.
+
+A rebuild that would delete a file you added or changed in `runtime-py/` stops and names it (exit 1,
+nothing touched). Move it away, or run `build-python.py --discard`; edit the tracked inputs, not the copy.
 
 **What catches a stale file.**
 
 - `runtime-py/tests/test_crabpot_fresh.py`: each module's source hash, the runtime pin, the adapter
   file, and no unaccounted file. With the compiler available it also runs `regen.py --check`.
 - `node tools/conformance/run.mjs --suite crabpot` and `--suite crabpot-codec`: compile fresh
-  and compare the two runtimes' answers. The first also compares every committed generated file
+  and compare the two runtimes' answers. The first also compares every built generated file
   byte for byte.
 - A change that reaches `_generated/` also has to pass the compiled (mypyc) build:
   `tools/release/compiled-gate.sh`.
@@ -57,7 +60,7 @@ both runtimes: check the adapter, not only the TypeScript.
 
 To move the compiler, change `pin.json`, `tools/crabpot-bantamkit/Cargo.toml` with its
 `Cargo.lock`, and `tools/crabpot/crabpot-runtime.pin.txt` together, then regenerate;
-`runtime-py/pyproject.toml` requires that exact `crabpot-runtime` version. To move a package:
+`tools/python-package/pyproject.toml` requires that exact `crabpot-runtime` version. To move a package:
 write the new commit into `pin.json`, run `provision.sh`, write the content hash it names, run it
 again, then regenerate.
 
@@ -1200,7 +1203,7 @@ sources and compile calls. `regen.py` runs it.
 the repository root:
 
 ```
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py    # write the entire runtime-py/ build
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 
@@ -3847,6 +3850,42 @@ four `test_conformance_harness_resilience` failures, a different cause (the rig 
 the suites after it never ran (a suite that does not settle is now one red suite, and a run that
 dies inside a suite prints a FAIL line naming it). A real install is not affected: the group
 library is in the wheel's `RECORD` (`docs/install.md`, *The wheel and the compiled build*).
+
+**What a Python module over a generated one may not do.** Three things hold over the pure build
+and not over the compiled one; `tests/python/test_compiled_adapters.py` checks the first two on
+both, by behaviour and by reading the sources:
+
+- **Write a name or a doc on a method of a generated class.** A compiled method is no Python
+  function: `GuardedReplay.replay.__name__ = "replay"` raises `AttributeError`, at import. Put a
+  Python function that calls the compiled method on the class, and write on that
+  (`criticreplay._replay`). Attributes of the class itself (`__doc__`, `__module__`, a new method,
+  a property) are written as on any class.
+- **Leave a getter of a generated class to a Python subclass.** A method that names what it returns
+  (`def label(self) -> object`, as every getter is generated) has a typed `self`, and compiled it
+  takes an instance of that very class: `TypeError: ...EndpointDrafter object expected; got
+  bantamkit.skilldraft.EndpointDrafter`. The subclass answers the getter itself
+  (`skilldraft.EndpointDrafter.label`). A method without a return type takes any instance. A
+  subclass that a user writes of a public generated class with a getter (`Usage.total`,
+  `Usage.truncated`, `ReadAccounting.query_bytes`, `ReadAccounting.recorded_reader_calls`,
+  `GuardedReplay.tainted`, `RubricVariant.template_sha256`) meets the same refusal on the compiled
+  build; the cause is in the generated code, so no adapter hides it.
+- **Expect Python's words for a wrong call.** `f() missing 1 required positional argument: 'x'` is
+  `__call__() missing required argument 'x' (pos 2)` from a compiled method, which has no
+  `__name__`, no `__qualname__` and no signature for `inspect` either. Where the words are part of
+  the surface the constructor or the method is a Python one (`client.APIError`,
+  `agent.MaxTurnsExceeded`).
+
+**Threads and the runtime's tables.** `crabpot-runtime` 1.0.0 asks a table per compiled module what
+a compiled function takes, and stores that table before it is full: of the first calls of a server,
+one from another thread was refused ("compiled with mypyc without its .py beside it"), a
+`memory_save` included. `bantamkit._compiled` puts one lock around it; `bantamkit/__init__.py`
+imports it only where the generated modules are extensions. It can go with crabpot #106.
+
+**A test that puts a spy in a compiled module.** Compiled code calls a function of a compiled module
+directly, so one put in its place there is never called. A name that comes from
+`_crabpot_adapters`, which is not compiled, is read at each call: watch that one
+(`atomicwrite.py_replace`, `updatecheck.uc_read_record_text`, `docread.doc_stat_path`), or look at
+what the call leaves on disk.
 
 ### The compiled build's last three losses closed (#316 G4, J90-P7B)
 

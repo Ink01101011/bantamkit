@@ -1,7 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"6d819fc6aa7223f5fdb20eee15584a2fd85831a5ee2b9f3108ca8bc393ea1e0c","functions":[
-{"qualname":"move_item","line":45,"text":null,"name":"moveItem","length":5},
-{"qualname":"clear_role","line":65,"text":null,"name":"clearRole","length":2},
-{"qualname":"advance_item","line":82,"text":null,"name":"advanceItem","length":5},
-{"qualname":"strip_item_fields","line":95,"text":null,"name":"stripItemFields","length":3},
-{"qualname":"strip_item_fields.<locals>._js_fn1","line":96,"text":null,"name":"","length":1}
-]}

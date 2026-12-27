@@ -1,4 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"27430a1bbff0c597595894f437ff96f5c58626b2bcdbf7f7c7599ae45e96a7b4","functions":[
-{"qualname":"register_role","line":38,"text":null,"name":"registerRole","length":4},
-{"qualname":"retire_role","line":59,"text":null,"name":"retireRole","length":4}
-]}

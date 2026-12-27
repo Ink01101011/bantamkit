@@ -135,8 +135,8 @@ fn j93_3_each_rule_goes_red_under_a_mutation() {
         // reprValue as `str()` of the value rather than `repr()`.
         (
             "reprValue repr",
-            "    return repr(_untagged(value))",
-            "    return str(_untagged(value))",
+            "repr(_untagged(value))",
+            "str(_untagged(value))",
         ),
         // pyTruthy reading NaN as false, as JS truthiness would.
         (

@@ -1,7 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"a07cb1faacca41871d03c6f9a1b7435bc580d26dfacd20c09cc0fea774f9c637","functions":[
-{"qualname":"claimed_path","line":55,"text":null,"name":"claimedPath","length":1},
-{"qualname":"_same_part","line":94,"text":null,"name":"samePart","length":2},
-{"qualname":"_covers","line":127,"text":null,"name":"covers","length":2},
-{"qualname":"first_clash","line":142,"text":null,"name":"firstClash","length":2},
-{"qualname":"shown","line":157,"text":null,"name":"shown","length":1}
-]}

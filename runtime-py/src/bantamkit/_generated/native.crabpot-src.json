@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"71ccf36d8ba4bf71c9258584ece72a5b10423236fbad2f11e692dd32cca3a198","functions":[
-{"qualname":"NativeStore","line":74,"text":null},
-{"qualname":"_skipped_of","line":252,"text":null,"name":"skippedOf","length":1},
-{"qualname":"_base_name","line":262,"text":null,"name":"baseName","length":1},
-{"qualname":"_is_file","line":269,"text":null,"name":"isFile","length":1}
-]}

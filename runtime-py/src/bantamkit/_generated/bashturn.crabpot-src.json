@@ -1,9 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"60643692ffbc0e8811680e6c81b4525cb88a5f6d735d500085f4deabaf9baed9","functions":[
-{"qualname":"snapshot","line":65,"text":null,"name":"snapshot","length":1},
-{"qualname":"_code_point_cmp","line":105,"text":null,"name":"codePointCmp","length":2},
-{"qualname":"_same","line":120,"text":null,"name":"same","length":2},
-{"qualname":"changed","line":126,"text":null,"name":"changed","length":2},
-{"qualname":"_turn_path","line":131,"text":null,"name":"turnPath","length":2},
-{"qualname":"save_turn","line":146,"text":null,"name":"saveTurn","length":4},
-{"qualname":"load_turn","line":176,"text":null,"name":"loadTurn","length":2}
-]}
