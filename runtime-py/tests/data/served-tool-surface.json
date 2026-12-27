@@ -3,9 +3,6 @@
     "memory_save",
     "memory_recall",
     "validate_json",
-    "shiftwork_clock_in",
-    "shiftwork_clock_out",
-    "shiftwork_status",
     "build_identity",
     "bantamkit_status",
     "memory_compact",
@@ -13,9 +10,7 @@
     "memory_dream",
     "token_ledger",
     "work_plan",
-    "shiftwork_plan",
     "memory_queries",
-    "shiftwork_draft",
     "workflow_draft",
     "workflow_plan",
     "workflow_next",
@@ -29,7 +24,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Is bantamkit working, and which bantamkit? Returns a short report a person can read in the transcript: `bantamkit Active 🟢` or `bantamkit Degraded 🟠` on the first line, then the version and `build_id` of the code answering, the surfaces it serves, the memory store it is bound to with its index size against its budget, whether the event log is on, and — when degraded — every condition in full with what to do about it. Call it when the user asks whether the server is alive or working, when a bantamkit tool answered oddly and you need to know whether the server is the reason, or when a reply arrived carrying a `bantamkit degraded` footer and you want the rest of it. Every fact is observed at call time from the server's own state; nothing is a heartbeat or a cached verdict. Pass `detail: true` to list every usage and touch ledger on its own line instead of one summary line per family. Writes nothing, and never echoes another call's arguments. build_identity answers only the `build_id` fingerprint, as JSON, when all you need is to compare two installs; shiftwork_status reports a job, not the server.",
+      "description": "Is bantamkit working, and which bantamkit? Returns a short report a person can read in the transcript: `bantamkit Active 🟢` or `bantamkit Degraded 🟠` on the first line, then the version and `build_id` of the code answering, the surfaces it serves, the memory store it is bound to with its index size against its budget, whether the event log is on, and — when degraded — every condition in full with what to do about it. Call it when the user asks whether the server is alive or working, when a bantamkit tool answered oddly and you need to know whether the server is the reason, or when a reply arrived carrying a `bantamkit degraded` footer and you want the rest of it. Every fact is observed at call time from the server's own state; nothing is a heartbeat or a cached verdict. Pass `detail: true` to list every usage and touch ledger on its own line instead of one summary line per family. Writes nothing, and never echoes another call's arguments. build_identity answers only the `build_id` fingerprint, as JSON, when all you need is to compare two installs; workflow_status reports a job, not the server.",
       "inputSchema": {
         "properties": {
           "detail": {
@@ -255,108 +250,12 @@
       },
       "title": "Save a memory"
     },
-    "shiftwork_clock_in": {
-      "annotations": {
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Renamed to workflow_next. Takes any arguments, writes nothing, answers an error that says so.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object",
-        "additionalProperties": true,
-        "title": "shiftwork_clock_inArguments"
-      },
-      "outputSchema": {
-        "properties": {
-          "result": {
-            "type": "string",
-            "enum": [
-              "error"
-            ]
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "result"
-        ],
-        "type": "object",
-        "additionalProperties": true
-      },
-      "title": "Renamed: workflow_next"
-    },
-    "shiftwork_clock_out": {
-      "annotations": {
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Renamed to workflow_complete. Takes any arguments, writes nothing, answers an error that says so.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object",
-        "additionalProperties": true,
-        "title": "shiftwork_clock_outArguments"
-      },
-      "outputSchema": {
-        "properties": {
-          "result": {
-            "type": "string",
-            "enum": [
-              "error"
-            ]
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "result"
-        ],
-        "type": "object",
-        "additionalProperties": true
-      },
-      "title": "Renamed: workflow_complete"
-    },
-    "shiftwork_status": {
-      "annotations": {
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Renamed to workflow_status. Takes any arguments, writes nothing, answers an error that says so.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object",
-        "additionalProperties": true,
-        "title": "shiftwork_statusArguments"
-      },
-      "outputSchema": {
-        "properties": {
-          "result": {
-            "type": "string",
-            "enum": [
-              "error"
-            ]
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "result"
-        ],
-        "type": "object",
-        "additionalProperties": true
-      },
-      "title": "Renamed: workflow_status"
-    },
     "validate_json": {
       "annotations": {
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Validate candidate output text against a JSON Schema and say what is wrong. Answers {valid, feedback}: when invalid, hand `feedback` back to the model and retry — it says where the document fails and quotes the offending value, clipped to 200 characters; when valid, `feedback` is null. Use it on any JSON a model produced before acting on it; for a shift-work checkpoint call shiftwork_status or shiftwork_clock_in instead, which validate against the shipped checkpoint schema themselves. `output` may be a bare JSON value; otherwise the first fenced code block, else the first object or array in the text, is what gets validated. `$schema` selects draft-04, draft-06, draft-07, 2019-09 or 2020-12 (the default). `$ref` resolves only inside the one schema given (`#`, `#/...`, `#name`): a remote reference or an embedded `$id` is refused with its own sentence, never fetched. `pattern` is Python re syntax without inline flags, look-behind, backreferences, atomic, possessive or conditional groups or \\N{...}, and all of a document's patterns share 500 ms: past that the answer is one refusal sentence naming the pattern that ran out, not a partial validation. Reads nothing but its two arguments and writes nothing.",
+      "description": "Validate candidate output text against a JSON Schema and say what is wrong. Answers {valid, feedback}: when invalid, hand `feedback` back to the model and retry — it says where the document fails and quotes the offending value, clipped to 200 characters; when valid, `feedback` is null. Use it on any JSON a model produced before acting on it; for an old shift-work checkpoint call workflow_draft with `from` instead, which validates it against the shipped checkpoint schema itself. `output` may be a bare JSON value; otherwise the first fenced code block, else the first object or array in the text, is what gets validated. `$schema` selects draft-04, draft-06, draft-07, 2019-09 or 2020-12 (the default). `$ref` resolves only inside the one schema given (`#`, `#/...`, `#name`): a remote reference or an embedded `$id` is refused with its own sentence, never fetched. `pattern` is Python re syntax without inline flags, look-behind, backreferences, atomic, possessive or conditional groups or \\N{...}, and all of a document's patterns share 500 ms: past that the answer is one refusal sentence naming the pattern that ran out, not a partial validation. Reads nothing but its two arguments and writes nothing.",
       "inputSchema": {
         "properties": {
           "output": {
@@ -558,7 +457,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Work plan: turn a dependency graph you hand it into the batches that may run in parallel — pure computation over `nodes`: no file opened, no path taken, nothing mutated. Use it when the graph is in your hands (tasks with depends_on); use shiftwork_plan when the graph is a shift-work checkpoint on disk, which it reads for you under the same batching rules. Batch k holds every node whose dependencies all sit in batches below k; `sequence` is the batches flattened; `width` is the largest batch — the fan-out an orchestrator must afford. Inside a batch: priority descending, then the order the nodes were given; both halves are contract, so two implementations answer byte-identically. Empty `nodes` is an ANSWER (no batches, width 0), not a refusal. Four refusals, in this order, one sentence each: `nodes[<i>].<field> must be ...` (an id that is not a string, depends_on not a list of strings, priority not an integer — named by position, never coerced), `duplicate node id <id>`, `node <id> depends on <dep>, which no node declares`, and `the graph has a cycle: <a> -> <b> -> <a>`. `depends_on` encodes logical order, not file contention; give a node `touches` (repo-relative paths it will WRITE) and no batch ever holds two nodes sharing a path: inside a level, in the same order, a node whose path an admitted node already claims is held for the next batch, and the answer then carries `held: [{id, batch, by, path}]` (absent when no node declares `touches`). A path that is empty, absolute, holds a backslash or a `.`/`..`/empty segment is the fifth refusal, checked with the shape: `node <id> touches <json>, which is not a plain relative path`.",
+      "description": "Work plan: turn a dependency graph you hand it into the batches that may run in parallel — pure computation over `nodes`: no file opened, no path taken, nothing mutated. Use it when the graph is in your hands (tasks with depends_on); use workflow_plan when the graph is a workflow job on disk, which it reads for you. Batch k holds every node whose dependencies all sit in batches below k; `sequence` is the batches flattened; `width` is the largest batch — the fan-out an orchestrator must afford. Inside a batch: priority descending, then the order the nodes were given; both halves are contract, so two implementations answer byte-identically. Empty `nodes` is an ANSWER (no batches, width 0), not a refusal. Four refusals, in this order, one sentence each: `nodes[<i>].<field> must be ...` (an id that is not a string, depends_on not a list of strings, priority not an integer — named by position, never coerced), `duplicate node id <id>`, `node <id> depends on <dep>, which no node declares`, and `the graph has a cycle: <a> -> <b> -> <a>`. `depends_on` encodes logical order, not file contention; give a node `touches` (repo-relative paths it will WRITE) and no batch ever holds two nodes sharing a path: inside a level, in the same order, a node whose path an admitted node already claims is held for the next batch, and the answer then carries `held: [{id, batch, by, path}]` (absent when no node declares `touches`). A path that is empty, absolute, holds a backslash or a `.`/`..`/empty segment is the fifth refusal, checked with the shape: `node <id> touches <json>, which is not a plain relative path`.",
       "inputSchema": {
         "properties": {
           "nodes": {
@@ -666,38 +565,6 @@
       },
       "title": "Work plan: batch a dependency graph"
     },
-    "shiftwork_plan": {
-      "annotations": {
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Renamed to workflow_plan. Takes any arguments, writes nothing, answers an error that says so.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object",
-        "additionalProperties": true,
-        "title": "shiftwork_planArguments"
-      },
-      "outputSchema": {
-        "properties": {
-          "result": {
-            "type": "string",
-            "enum": [
-              "error"
-            ]
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "result"
-        ],
-        "type": "object",
-        "additionalProperties": true
-      },
-      "title": "Renamed: workflow_plan"
-    },
     "memory_queries": {
       "annotations": {
         "readOnlyHint": false,
@@ -785,38 +652,6 @@
         "title": "memory_queriesDictOutput"
       },
       "title": "Likely-prompt queries for saved facts"
-    },
-    "shiftwork_draft": {
-      "annotations": {
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Renamed to workflow_draft. Takes any arguments, writes nothing, answers an error that says so.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object",
-        "additionalProperties": true,
-        "title": "shiftwork_draftArguments"
-      },
-      "outputSchema": {
-        "properties": {
-          "result": {
-            "type": "string",
-            "enum": [
-              "error"
-            ]
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "result"
-        ],
-        "type": "object",
-        "additionalProperties": true
-      },
-      "title": "Renamed: workflow_draft"
     },
     "workflow_draft": {
       "annotations": {

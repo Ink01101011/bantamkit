@@ -106,11 +106,6 @@ class _ArgMetadata(FuncMetadata):
         return out
 
 
-class _AnyArguments(_ArgMetadata):
-    def validate_arguments(self, arguments_to_validate: dict[str, Any]) -> dict[str, Any]:
-        return {}
-
-
 class _Tool(SDKTool):
     async def run(
         self, arguments: dict[str, Any], context: Any, convert_result: bool = False
@@ -337,15 +332,6 @@ def reference_server(memory: Memory, log: EventLog | None = None) -> Any:
         log.record("validate_json", "invalid")
         return _noted_dict({"valid": False, "feedback": schema_retry_feedback(error)})
 
-    def renamed_tool(name: str) -> Any:
-
-        def renamed() -> dict[str, Any]:
-            return _noted_dict(
-                _record_result(log, name, lambda: workflowtools.renamed_answer(name))
-            )
-
-        return _from_manifest(renamed, name, _AnyArguments)
-
     def workflow_tool(name: str) -> Any:
 
         def call(**given: Any) -> dict[str, Any]:
@@ -462,9 +448,6 @@ def reference_server(memory: Memory, log: EventLog | None = None) -> Any:
         _from_manifest(memory_save, "memory_save"),
         _from_manifest(memory_recall, "memory_recall"),
         _from_manifest(validate_json, "validate_json"),
-        renamed_tool("shiftwork_clock_in"),
-        renamed_tool("shiftwork_clock_out"),
-        renamed_tool("shiftwork_status"),
         _from_manifest(build_identity_tool, "build_identity"),
         _from_manifest(bantamkit_status, "bantamkit_status"),
         _from_manifest(memory_compact, "memory_compact"),
@@ -472,9 +455,7 @@ def reference_server(memory: Memory, log: EventLog | None = None) -> Any:
         _from_manifest(memory_dream, "memory_dream"),
         _from_manifest(token_ledger, "token_ledger"),
         _from_manifest(work_plan, "work_plan"),
-        renamed_tool("shiftwork_plan"),
         _from_manifest(memory_queries, "memory_queries"),
-        renamed_tool("shiftwork_draft"),
         *(workflow_tool(name) for name in _WORKFLOW_ARGUMENTS),
     ]
     server = MCPServer(

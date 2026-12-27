@@ -190,17 +190,6 @@ def test_the_refusals_of_the_tools(bed, name, arguments):
     assert [r["outcome"] for r in records(bed)] == ["error"]
 
 
-@pytest.mark.parametrize("old", sorted(workflowtools.RENAMED_TOOLS))
-def test_an_old_name_says_the_new_one_and_writes_nothing(bed, tmp_path, old):
-    bed.degrade()
-    answer = bed.new(old, {"anything": 1})
-    assert answer["result"] == "error"
-    assert answer["reason"].startswith(f"{old} is now {workflowtools.RENAMED_TOOLS[old]};")
-    assert list(answer)[-1] == "bantamkit_degraded"
-    assert records(bed)[0]["outcome"] == "error"
-    assert not (tmp_path / "repo" / ".workflow").exists()
-
-
 def test_the_identity_and_its_record(bed):
     assert bed.new("build_identity", {}) == bed.old("build_identity", {})
     old, new = bed.records("old"), bed.records("new")

@@ -239,11 +239,11 @@ async def test_a_workflow_tool_records_its_own_result(tmp_path):
     async with Client(server) as client:
         await client.call_tool("workflow_draft", draft)
         await client.call_tool("workflow_plan", {"state": str(tmp_path / "none.json")})
-        await client.call_tool("shiftwork_plan", {"checkpoint": "x"})
+        await client.call_tool("workflow_next", {"state": str(tmp_path / "none.json")})
     assert [(r["tool"], r["outcome"]) for r in records(path)] == [
         ("workflow_draft", "draft"),
         ("workflow_plan", "error"),
-        ("shiftwork_plan", "error"),
+        ("workflow_next", "error"),
     ]
 
 
@@ -336,7 +336,7 @@ async def test_a_raising_handler_names_the_type_and_leaks_no_argument_value(tmp_
 
 @synchronous
 async def test_no_free_text_argument_reaches_the_file(tmp_path):
-    """Eleven of the 22 tools take an unbounded string. None of it is on disk.
+    """Eleven of the 17 tools take an unbounded string. None of it is on disk.
 
     (The count is `eventlog.py`'s rule over `assets/tools/`: a `string` parameter with no
     `enum` or `maxLength`, or an array of such.) `skill_audit`'s `root` is covered by
@@ -369,7 +369,7 @@ async def test_no_free_text_argument_reaches_the_file(tmp_path):
             "workflow_draft", {"repo": str(tmp_path), "job": job, "units": [unit]}
         )
         await client.call_tool("workflow_plan", {"state": secrets["query"]})
-        await client.call_tool("shiftwork_plan", {"checkpoint": secrets["query"]})
+        await client.call_tool("workflow_next", {"state": secrets["query"]})
     raw = path.read_bytes()
     assert b"SECRET" not in raw
     for value in secrets.values():
@@ -380,7 +380,7 @@ async def test_no_free_text_argument_reaches_the_file(tmp_path):
         "validate_json",
         "workflow_draft",
         "workflow_plan",
-        "shiftwork_plan",
+        "workflow_next",
     ]
 
 
@@ -405,9 +405,6 @@ async def test_the_only_values_written_are_from_a_closed_set(tmp_path):
         "memory_compact",
         "validate_json",
         "build_identity",
-        "shiftwork_clock_in",
-        "shiftwork_clock_out",
-        "shiftwork_status",
         "saved",
         "duplicate",
         "refused-validation",

@@ -46,8 +46,6 @@ def _call(step: dict) -> str:
     if step.get("via") == "server":
         if "raw" in step:
             args = json.loads(step["raw"])
-        if name in workflowtools.RENAMED_TOOLS:
-            return _js_json_stringify(workflowtools.renamed_answer(name))
         try:
             return _js_json_stringify(workflowtools.run_workflow_tool(name, args, now))
         except Exception as error:  # noqa: BLE001 - a tool never raises: kept as the answer, so the case is red

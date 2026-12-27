@@ -17,14 +17,14 @@
  * difference of order alone still fails, under that name.
  *
  * PATHS ARE THE SAME PATHS ON BOTH SIDES. Half the sentences on this wire embed an absolute
- * path (`checkpoint unreadable: [Errno 2] ... '/x'`, the empty-store refusal, `log`). So
+ * path (the empty-store refusal, `log`, a job's state file). So
  * Python runs first over `${scratch}/w<N>`, the directory is deleted and rebuilt, and Node
  * runs over the identical path. Two temp directories would fail this suite for a reason that
  * is not the port's.
  *
  * NOTHING TOUCHES A REAL STORE. `HOME` is redirected to a scratch directory for every
  * session, so `Memory.layered`'s profile layer is an empty scratch store and not the
- * operator's; `cwd` is a scratch project. The real checkpoint is COPIED before it is written.
+ * operator's; `cwd` is a scratch project.
  *
  * THE EVENT LOG RIDES ON THESE SESSIONS RATHER THAN ON A SUITE OF ITS OWN (`docs/eventlog.md`).
  * The log is a SIDE EFFECT of exactly the sessions above, and a second suite would mean a
@@ -43,7 +43,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pep440ToSemver } from './version.mjs';
 
 export const name = 'wire';
-export const summary = 'the MCP surface: twenty-two tools, three prompts, two templates, and the frames themselves';
+export const summary = 'the MCP surface: seventeen tools, three prompts, two templates, and the frames themselves';
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(here));
@@ -52,7 +52,7 @@ const CLI = join(repoRoot, 'runtime-ts', 'dist', 'cli.js');
 const ASSETS = join(repoRoot, 'assets');
 /**
  * The tracked template, not a live job: `.shiftwork/` is gitignored, and a live file moves while
- * its job advances. The sessions hand it to the old `shiftwork_*` names, which read nothing.
+ * its job advances. A copy of it is one of the checkpoints the skill miner reads.
  */
 const REAL_CHECKPOINT = join(repoRoot, 'tools', 'conformance', 'fixtures', 'shiftwork-examples', 'example-codefix-checkpoint.json');
 
@@ -380,7 +380,6 @@ export async function run(ctx) {
   const home = join(scratch, 'home');
   const project = join(scratch, 'project');
   const store = join(scratch, 'store');
-  const checkpoint = join(scratch, 'cp.json');
   const missing = join(scratch, 'nope', 'gone.json');
 
   /**
@@ -437,9 +436,6 @@ export async function run(ctx) {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
     }
-    rmSync(checkpoint, { force: true });
-    rmSync(`${checkpoint}.log.jsonl`, { force: true });
-    cpSync(REAL_CHECKPOINT, checkpoint);
     rmSync(PYCACHE_ASSETS, { recursive: true, force: true });
     cpSync(ASSETS, PYCACHE_ASSETS, { recursive: true });
     mkdirSync(PYCACHE_DIR, { recursive: true });
@@ -1047,14 +1043,6 @@ export async function run(ctx) {
     workflow_status: { state: JOB_STATE, bogus: 1 },
     workflow_change: { state: JOB_STATE, op: 'close', args: {}, bogus: 1 },
   };
-  // #375: the old names take any arguments and answer their new name; nothing else runs.
-  const RENAMED = {
-    shiftwork_clock_in: 'workflow_next',
-    shiftwork_clock_out: 'workflow_complete',
-    shiftwork_plan: 'workflow_plan',
-    shiftwork_status: 'workflow_status',
-    shiftwork_draft: 'workflow_draft',
-  };
   add('j67-1-unknown-args', [
     INIT(),
     INITIALIZED,
@@ -1077,7 +1065,6 @@ export async function run(ctx) {
     callTool(38, 'memory_recall', { query: 'a', constructor: 1 }),
     // The unitId trap the issue names.
     callTool(39, 'workflow_next', { state: JOB_STATE, unitId: 'U1' }),
-    ...Object.keys(RENAMED).map((old, i) => callTool(50 + i, old, { checkpoint, bogus: 1, write: true })),
   ]);
 
   // job67/J67-2 (#182): every served tool's `title` and `annotations`, with the event log off
@@ -1199,7 +1186,7 @@ export async function run(ctx) {
       callTool(10, 'workflow_draft', { ...JOB_DRAFT, write: true }),
       callTool(11, 'workflow_status', { state: missing }),
       callTool(12, 'workflow_next', { state: JOB_STATE }),
-      callTool(13, 'shiftwork_status', { checkpoint }),
+      callTool(13, 'workflow_plan', { state: missing }),
     ],
   });
 
@@ -1409,6 +1396,8 @@ export async function run(ctx) {
    * perform (`{"conformance":"write",...}`) stays supported for the next session that needs
    * a file rewritten mid-session; nothing here uses it today.
    */
+  // #403: the five names that left the roster.
+  const OLD_NAMES = ['clock_in', 'clock_out', 'draft', 'plan', 'status'].map((verb) => `shiftwork_${verb}`);
   add('retired', [
     INIT(),
     INITIALIZED,
@@ -1416,6 +1405,7 @@ export async function run(ctx) {
     callTool(3, 'bantamkit_read', { path: notesMd }),
     callTool(4, 'bantamkit_read', {}),
     callTool(5, 'no_such_tool', {}),
+    ...OLD_NAMES.map((old, i) => callTool(6 + i, old, { checkpoint: 'cp.json', bogus: 1, write: true })),
   ], { env: { ...baseEnv, [EVENT_LOG_ENV]: '1' } });
 
   /**
@@ -2174,17 +2164,6 @@ export async function run(ctx) {
           jobs: frameOf(side, 31)?.result?.structuredContent?.jobs ?? 'missing',
         },
       });
-      Object.entries(RENAMED).forEach(([old, now], i) => {
-        cases.push({
-          name: `#375 ${label}: ${old} takes any arguments and answers ${now} (literal)`,
-          kind: 'json',
-          expected: {
-            result: 'error',
-            reason: `${old} is now ${now}; convert an open checkpoint once with workflow_draft {"from": "<checkpoint>", "write": true}`,
-          },
-          actual: frameOf(side, 50 + i)?.result?.structuredContent ?? 'missing',
-        });
-      });
       cases.push({
         name: `j67-1: #133 ${label}: first unknown key in arrival order, before a type error, after a lone surrogate (literal)`,
         kind: 'json',
@@ -2209,10 +2188,9 @@ export async function run(ctx) {
         actual: frameOf(side, 35)?.result?.isError ?? 'missing',
       });
     }
-    // The old names alone advertise an open schema: they take whatever an old caller sends.
-    const closedness = Object.fromEntries([...tools.map((t) => [t, false]), ...Object.keys(RENAMED).map((t) => [t, true])]);
+    const closedness = Object.fromEntries(tools.map((t) => [t, false]));
     cases.push({
-      name: 'j67-1: #133 every served inputSchema advertises additionalProperties false but the old names, on each side (literal)',
+      name: 'j67-1: #133 every served inputSchema advertises additionalProperties false, on each side (literal)',
       kind: 'json',
       expected: { python: closedness, node: closedness },
       actual: { python: looseOf(pyAds), node: looseOf(nodeAds) },
@@ -2238,9 +2216,6 @@ export async function run(ctx) {
       memory_save: ['Save a memory', { destructiveHint: true, openWorldHint: false, readOnlyHint: false }],
       memory_recall: ['Recall memories', { openWorldHint: false, readOnlyHint: false }],
       validate_json: ['Validate JSON against a schema', RO],
-      shiftwork_clock_in: ['Renamed: workflow_next', RO],
-      shiftwork_clock_out: ['Renamed: workflow_complete', RO],
-      shiftwork_status: ['Renamed: workflow_status', RO],
       build_identity: ['Build identity', RO],
       bantamkit_status: ['bantamkit status', RO],
       memory_compact: ['Compact the memory store', { destructiveHint: true, openWorldHint: false, readOnlyHint: false }],
@@ -2248,10 +2223,8 @@ export async function run(ctx) {
       memory_dream: ['Dream: consolidate the memory store', { destructiveHint: true, openWorldHint: false, readOnlyHint: false }],
       token_ledger: ['Token ledger', RO],
       work_plan: ['Work plan: batch a dependency graph', RO],
-      shiftwork_plan: ['Renamed: workflow_plan', RO],
-      // #207 amendment 3: the fifteenth tool writes the queries sidecar, never a fact.
+      // #207 amendment 3: this tool writes the queries sidecar, never a fact.
       memory_queries: ['Likely-prompt queries for saved facts', { destructiveHint: false, openWorldHint: false, readOnlyHint: false }],
-      shiftwork_draft: ['Renamed: workflow_draft', RO],
       // #375: the six workflow tools. A draft writes only with write: true and never overwrites.
       workflow_draft: ['Open a job', { destructiveHint: false, idempotentHint: false, openWorldHint: false, readOnlyHint: false }],
       workflow_plan: ['See what could start', RO],
@@ -2681,8 +2654,9 @@ export async function run(ctx) {
    * behind `token_ledger` — a different fourteen, and the order of those last two is
    * contract, not alphabetising: `runtime-py/tests/data/served-tool-surface.json` pins it as
    * a golden too. It is FIFTEEN as of #207 amendment 3 (job72), which APPENDED `memory_queries`
-   * behind `shiftwork_plan` on both servers. It is TWENTY-TWO as of #375, which appended the six
-   * `workflow_*` tools behind `shiftwork_draft`. The count alone would not have noticed the swap, which is why the names in
+   * behind `shiftwork_plan` on both servers. It was TWENTY-TWO as of #375, which appended the six
+   * `workflow_*` tools behind `shiftwork_draft`. It is SEVENTEEN as of #403, which took the five
+   * Shiftwork names off both rosters. The count alone would not have noticed the swap, which is why the names in
    * order are the literal and the count is a separate case beside it. A tool re-added on ONE
    * side fails `advertisement: id 2` and the literal; a tool re-added on BOTH fails only the
    * literal, which is why it exists.
@@ -2692,9 +2666,6 @@ export async function run(ctx) {
       'memory_save',
       'memory_recall',
       'validate_json',
-      'shiftwork_clock_in',
-      'shiftwork_clock_out',
-      'shiftwork_status',
       'build_identity',
       'bantamkit_status',
       'memory_compact',
@@ -2702,9 +2673,7 @@ export async function run(ctx) {
       'memory_dream',
       'token_ledger',
       'work_plan',
-      'shiftwork_plan',
       'memory_queries',
-      'shiftwork_draft',
       'workflow_draft',
       'workflow_plan',
       'workflow_next',
@@ -2721,15 +2690,15 @@ export async function run(ctx) {
     });
     cases.push({ name: 'roster: the tool names, in order, side to side', kind: 'json', expected: toolNames(python), actual: toolNames(node) });
     cases.push({
-      name: 'roster: the twenty-two served tool names, in order, as a literal on each side',
+      name: 'roster: the seventeen served tool names, in order, as a literal on each side',
       kind: 'json',
       expected: { python: ROSTER, node: ROSTER },
       actual: { python: toolNames(python), node: toolNames(node) },
     });
     cases.push({
-      name: 'roster: twenty-two tools, and neither repo_map nor bantamkit_read among them, on each side',
+      name: 'roster: seventeen tools, and neither repo_map nor bantamkit_read among them, on each side',
       kind: 'json',
-      expected: { python: { count: 22, retired: [] }, node: { count: 22, retired: [] } },
+      expected: { python: { count: 17, retired: [] }, node: { count: 17, retired: [] } },
       actual: { python: rosterOf(python), node: rosterOf(node) },
     });
   }
@@ -2760,6 +2729,7 @@ export async function run(ctx) {
       [3, 'bantamkit_read over a readable file — a dispatcher still wired to its model would have answered a manifest', 'Unknown tool: bantamkit_read'],
       [4, 'bantamkit_read with no arguments — the roster is checked before the validator', 'Unknown tool: bantamkit_read'],
       [5, 'a name that never existed, the control', 'Unknown tool: no_such_tool'],
+      ...['clock_in', 'clock_out', 'draft', 'plan', 'status'].map((verb, i) => [6 + i, `an old name, with arguments`, `Unknown tool: shiftwork_${verb}`]),
     ];
     const ids = table.map(([id]) => id);
     for (const [id, label, sentence] of table) {
@@ -2780,7 +2750,7 @@ export async function run(ctx) {
       expected: { python: ids, node: ids },
       actual: { python: ids.filter((id) => refusalShaped(python, id)), node: ids.filter((id) => refusalShaped(node, id)) },
     });
-    notes.push(`retired: ${table.length} calls to names off the roster, refused on both sides as ${JSON.stringify(toolTextOf(node, 2))} and its two siblings`);
+    notes.push(`retired: ${table.length} calls to names off the roster, refused on both sides as ${JSON.stringify(toolTextOf(node, 2))} and the like`);
   }
 
   // ----------------------------------------------------------- build_identity, in parts
