@@ -16,7 +16,6 @@ import inspect
 import pkgutil
 import subprocess
 import sys
-import threading
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
@@ -147,34 +146,41 @@ def test_the_runtime_is_put_right_on_a_compiled_build_alone():
     assert set(ran.stdout.split()) == (set(asked[:2]) if COMPILED else set())
 
 
-@pytest.mark.parametrize("name", ["store", "toolrun", "dream", "skillfile", "hotindex"])
-def test_threads_that_ask_at_once_find_every_function(name):
-    """The first answers of a server come from several threads. On a pure build the table is empty
-    for all of them, and nothing asks for it."""
-    from crabpot_runtime import _modern
-
+ASK_AT_ONCE = """
+import importlib, sys, threading
+import bantamkit
+from crabpot_runtime import _modern
+sys.setswitchinterval(1e-6)
+for name in sys.argv[1:]:
     module = f"bantamkit._generated.{name}"
     importlib.import_module(module)
-    interval = sys.getswitchinterval()
-    sys.setswitchinterval(1e-6)
-    try:
-        for _ in range(20):
-            _modern._js_md_tables.pop(module, None)
-            together, sizes = threading.Barrier(4), []
+    seen = set()
+    for _ in range(20):
+        _modern._js_md_tables.pop(module, None)
+        together = threading.Barrier(4)
+        def ask():
+            together.wait()
+            seen.add(len(_modern._js_md_table(module)))
+        threads = [threading.Thread(target=ask) for _ in range(4)]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join()
+    print(name, *sorted(seen))
+"""
 
-            def ask(together=together, sizes=sizes):
-                together.wait()
-                sizes.append(len(_modern._js_md_table(module)))
 
-            threads = [threading.Thread(target=ask) for _ in range(4)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-            assert len(sizes) == 4 and len(set(sizes)) == 1, sizes
-            assert (sizes[0] > 0) == COMPILED
-    finally:
-        sys.setswitchinterval(interval)
+def test_threads_that_ask_at_once_find_every_function():
+    """The first answers of a server come from several threads. A process of its own: a test that
+    imports every module puts the lock in place. A pure build has no table to fill."""
+    names = ["store", "toolrun", "dream", "skillfile", "hotindex"]
+    ran = subprocess.run(
+        [sys.executable, "-c", ASK_AT_ONCE, *names],
+        capture_output=True, encoding="utf-8", check=True,
+    )  # fmt: skip
+    seen = {name: sizes for name, *sizes in map(str.split, ran.stdout.splitlines())}
+    assert list(seen) == names
+    for name, sizes in seen.items():
+        assert len(sizes) == 1, f"{name}: a thread found {sizes} functions"
+        assert (sizes != ["0"]) == COMPILED
 
 
 def test_a_runtime_without_the_table_is_left_as_it_is(monkeypatch):
