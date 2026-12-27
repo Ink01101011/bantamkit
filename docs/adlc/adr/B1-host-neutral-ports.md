@@ -10,8 +10,7 @@ ownership boundary (A2)" section of `docs/architecture.md` on `main` (PR #383). 
 (stable npm and PyPI 1.0.0 with parity artifacts) closes. Every name below is a sketch for review. None of them is
 a promised export until the gated tasks land and the owner approves the public change.
 
-Baseline: `release/1.0.0` at `7a760ea6` (the A2 pinned revision). `runtime-ts/package.json` there still says
-`0.40.1`; the 1.0.0 version bump belongs to #318.
+Historical inventory: `7a760ea6` (the A2 pinned revision, 0.40.1). Production baseline is now tag `v1.0.0`, merged to main by #402. Recapture the API inventory in T1 before implementation.
 
 ## 1. Context
 
@@ -21,8 +20,8 @@ a standalone legacy path. B1 has to turn the A2 "Proposed host SDK seam" table i
 TypeScript surface:
 
 - ex-workflow (and any other host) can inject that surface without importing Bantamkit internals.
-- Bantamkit never imports ex-workflow.
-- The ts2py pipeline compiles the surface to Python, as it already does for the 1.0.0 core.
+- B1 pure ports must not import ex-workflow or depend on its lifecycle. The released 1.0.0 already consumes ex-workflow for legacy compatibility; B1 must not expand that dependency or break its existing users.
+- The Crabpot pipeline compiles the surface to Python, as it already does for the 1.0.0 core.
 
 ## 2. Inventory: what `runtime-ts/src/index.ts` exports today
 
@@ -81,10 +80,10 @@ in comments. So the pure modules already avoid host SDKs, and B1 must keep it th
    - Interface modules import nothing but other interface modules.
    - Nothing in `ports/` imports `@modelcontextprotocol/sdk`, `node:*` (except inside `ports/adapters/`), ex-workflow,
      or `shiftwork*.ts`.
-3. **Python is generated, never hand-written.** The interface-free parts of `ports/` go through ts2py under the
+3. **Python business logic is generated, never hand-written.** The interface-free parts of `ports/` go through Crabpot under the
    existing host file, into `runtime-py/src/bantamkit/_generated/ports/`. Those parts are the value types, error
    codes, `FakeRunner`, result validation and the deterministic clock. Python consumers get `bantamkit.ports`. The
-   existing hand-written `bantamkit.Agent` is not ported or reimplemented, and stays the old API. Where ts2py refuses
+   existing hand-written `bantamkit.Agent` is not ported or reimplemented, and stays the old API. Where Crabpot refuses
    a construct, the task records it on the charter as a new prerequisite. It does not fall back to a hand port.
 4. **No workflow decisions in ports.** The ports carry no scheduler, no dispatch selection, no budget admission, no
    gate verdict and no approval. Those belong to ex-workflow (E in A2). A port reports facts, and it may refuse on a
@@ -93,7 +92,7 @@ in comments. So the pure modules already avoid host SDKs, and B1 must keep it th
 ## 4. Minimal stable port set (sketches)
 
 Every port method that does I/O returns a `Promise` and takes an optional `CallOptions` (§5.3). Every result is a
-plain JSON-compatible object (a `PyValue` subset), so it compiles through ts2py and crosses process boundaries.
+plain JSON-compatible object (a `PyValue` subset), so it compiles through Crabpot and crosses process boundaries.
 
 ```ts
 // ports/common.ts
@@ -350,7 +349,7 @@ export class PortError extends BantamError { readonly data: PortErrorData; }
   difference is listed in the suite as a named, owner-approved divergence. It is never skipped quietly. Under the
   single-source definition, cost alone is not a reason to rule a difference.
 - **Target-specific I/O.** Only `ports/adapters/*` touch the filesystem, network or clock. The TS adapters use
-  `node:*`. The Python adapters are generated through existing ts2py `[[adapter]]` rows, each with its stated "why".
+  `node:*`. The Python adapters are generated through existing Crabpot `[[adapter]]` rows, each with its stated "why".
   Dependency injection is constructor injection of `Ports` members, with no globals and no module-level singletons.
 
 ## 8. Where the MCP and CLI adapters sit
