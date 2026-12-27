@@ -67,12 +67,12 @@ import {
   type NativeExport,
   type SkippedFact,
 } from './hooknative.js';
-import { type Ledger, ledgerPath, readLedger, updateLedger, writeLedger } from './hookledger.js';
+import { hasLedger, type Ledger, readLedger, resetLedger, seenIn, updateLedger } from './hookledger.js';
 import { message } from './hookmessage.js';
 import { pyExpanduser, pyIsAbsolute, pyRealpath } from './memory/pyfs.js';
 import { renameSync } from './osfs.js';
 import { contextWeight } from './memory/retrieval.js';
-import { exclusive } from './storage/lock.js';
+import { exclusive, removeStaleTemps } from './storage/lock.js';
 import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
 import { dropGitAnswers, keepGitAnswers } from './gitsafe.js';
 import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
@@ -180,15 +180,14 @@ const CHECKPOINT_LINE_MAX = 600; // one checkpoint line: an absolute path, a cur
  * per event and this module is handed whatever arrives — including, on a malformed line,
  * nothing at all. Narrowing happens in the arm that needs the field, never here.
  */
-/** J95-7: fields named like a compiled class's METHOD (`facts`, `index`, `weights`, `count`, `at`,
- * `store`) are read through a binding: crabpot takes `x.count` for the method of that name (J86-R,
+/** J95-7: fields named like a compiled class's METHOD (`facts`, `index`, `weights`, `at`,
+ * `store`) are read through a binding: crabpot takes `x.index` for the method of that name (J86-R,
  * J94-5's `labelOf`); the same own-property read. */
 /** `fs.constants.R_OK` (4 wherever Node runs, as `access(2)` defines it), spelled out as hooknative does. */
 const R_OK = 4;
 const FACTS = 'facts';
 const INDEX = 'index';
 const WEIGHTS = 'weights';
-const COUNT = 'count';
 const AT = 'at';
 const STORE = 'store';
 
@@ -245,6 +244,8 @@ export interface HookRun {
   readonly dreamState: string;
   /** The scope whose entry pinned the store this process binds, for the log. */
   storeScope: string | null;
+  /** What is left of this process's wait for the ledger lock, in ms; absent before the first wait. */
+  ledgerWaitMs?: number;
 }
 
 export function newRun(host: HookHost = {}): HookRun {
@@ -318,29 +319,6 @@ function capLines(text: string, max: number): string {
     size += n;
   }
   return out.join('\n');
-}
-
-// ------------------------------------------------------------------- the ledger
-
-/**
- * The fact names this CONTEXT has already been shown, `name -> ISO stamp` (job64, J64-2).
- *
- * Lives under `ledger.injected[<transcript>]`, beside `reads`, so it inherits the ledger's
- * reset points: `PostCompact` and `SessionStart source=compact` unlink the file, which is
- * exactly when the model's window has been rebuilt and a name it was shown is gone again.
- * The context key is the same one `reads` uses — `transcript_path` when the host sends it,
- * `session_id` otherwise — because a subagent shares the parent's `session_id` (J64-0, Q3
- * step 11) and therefore this FILE, while its window has never held what the parent was
- * shown. A missing or malformed entry is "nothing seen", never an exception, for the reason
- * `readLedger` gives. Both lookups here answer for OWN keys only (job64, J64-8): the objects
- * are plain, read back from JSON, and keyed by user data, so a bare `[key]` read would hand
- * back `Object.prototype`'s members for a key that happens to be one of its names.
- */
-function injectedSeen(ledger: Ledger, transcript: string): Record<string, string> {
-  const everyone = ledger.injected;
-  if (!everyone || typeof everyone !== 'object' || Array.isArray(everyone)) return {};
-  const mine = Object.hasOwn(everyone, transcript) ? everyone[transcript] : undefined;
-  return mine && typeof mine === 'object' && !Array.isArray(mine) ? mine : {};
 }
 
 // The rule a capped session block keeps facts by, in the words the block, the log and
@@ -481,9 +459,7 @@ function firstShowing(run: HookRun, sessionId: string | undefined, notice: strin
   try {
     updateLedger(run, sessionId, (ledger) => {
       first = ledger.grantsNotice !== notice;
-      if (!first) return false;
-      ledger.grantsNotice = notice;
-      return true;
+      return first ? { op: 'grants', notice } : null;
     });
   } catch {
     first = true;
@@ -597,11 +573,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   let ctx = parts.join('\n\n');
   if (input.source === 'compact') {
     // context was just rebuilt: earlier reads are gone, so the read ledger must not refuse them
-    try {
-      fs.unlinkSync(ledgerPath(run, input.session_id));
-    } catch {
-      /* none */
-    }
+    resetLedger(run, input.session_id);
   } else if (input.source === 'clear') {
     // `/clear` empties the window the way a compaction does, and the host MAY keep the
     // `session_id` across it (the real log cannot settle this: 4 kept, 12 changed, 15 unknown
@@ -611,16 +583,12 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     // seen-set: whether a re-read after `/clear` should still be refused is the read ledger's
     // own question, and `resume` restores the window, so it resets nothing. No ledger is
     // created when none exists (job64, J64-2).
-    const ledger = readLedger(run, input.session_id);
-    let dropped = false;
-    for (const key of ['injected', 'replyNative'] as const) {
-      if (key in ledger) {
-        delete ledger[key];
-        dropped = true;
-      }
+    if (hasLedger(run, input.session_id)) {
+      updateLedger(run, input.session_id, (ledger) => ('injected' in ledger || 'replyNative' in ledger ? { op: 'clear' } : null));
     }
-    if (dropped) writeLedger(run, input.session_id, ledger);
   }
+  // Temps of the ledger files that a killed hook left: nothing else ever takes them away.
+  removeStaleTemps(run.state, (base) => base.startsWith('ledger-') && base.endsWith('.json'));
   // #292 mode 3: after the ledger reset, outside SESSION_INJECT_MAX.
   const [reply, replyRec] = replyNativeSession(run, input);
   if (reply) ctx = ctx ? `${ctx}\n\n${reply}` : reply;
@@ -959,20 +927,10 @@ function replyInject(run: HookRun, input: HookInput, m: ReplyMode, lang: string,
   let planned: ReplyPlan | null = null;
   try {
     updateLedger(run, input.session_id, (ledger) => {
-      const everyone =
-        ledger.replyNative && typeof ledger.replyNative === 'object' && !Array.isArray(ledger.replyNative) ? ledger.replyNative : {};
-      // OWN keys only, and an own-property write: a transcript key of `__proto__` must read and
-      // write a ledger entry like any other, not Object.prototype (g1 F2, as job64 J64-8).
-      const own = fresh || !Object.hasOwn(everyone, transcript) ? null : everyone[transcript];
-      const seen: Record<string, string> = own && typeof own === 'object' && !Array.isArray(own) ? own : {};
-      const p = plan(m, lang, Object.keys(seen));
+      const p = plan(m, lang, fresh ? [] : Object.keys(seenIn(ledger, 'replyNative', transcript)));
       planned = p;
-      if (p.parts.length === 0) return false;
-      const at = new Date().toISOString();
-      for (const part of p.parts) seen[part] = at;
-      assignOwn(everyone, Object.fromEntries([[transcript, seen]])); // an own data property, `__proto__` a key like any other
-      ledger.replyNative = everyone;
-      return true;
+      if (p.parts.length === 0) return null;
+      return { op: 'seen', field: 'replyNative', transcript, names: [...p.parts], at: new Date().toISOString(), fresh };
     });
   } catch {
     /* fall through */
@@ -1043,6 +1001,46 @@ function userPromptSubmit(run: HookRun, input: HookInput): void {
   if (parts.length) emit(run, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 }
 
+/** Which picked headers a context has not been shown, and the block that shows them. */
+interface Shown {
+  fresh: string[];
+  suppressed: string[];
+  ctx: string;
+  injected: ScoredHeader[];
+}
+
+function unseen(heads: string[], seen: Record<string, string>, queryTokens: Set<string>): Shown {
+  const fresh: string[] = [];
+  const suppressed: string[] = [];
+  for (const line of heads) {
+    const name = RECALL_HEADER.exec(line)?.[2] ?? '';
+    // OWN keys only (job64, J64-8). `seen` is a plain object read back from JSON, and `in`
+    // walks `Object.prototype` — so `name in seen` was true for a fact named `constructor`
+    // (the one prototype key `NAME_RE` admits) on a context that had been shown nothing, and
+    // the port withheld it on the first prompt while the reference injected it.
+    if (Object.hasOwn(seen, name)) suppressed.push(name);
+    else fresh.push(line);
+  }
+  if (fresh.length === 0) return { fresh, suppressed, ctx: '', injected: [] };
+  const ctx = capLines(
+    `[bantamkit recall — memories that match this prompt; call mcp__bantamkit__memory_recall with {"query":"<name>"} for the body]\n${fresh.join('\n')}`,
+    PROMPT_INJECT_MAX,
+  );
+  // `injected` is read back off `ctx`, NOT off `heads`. The byte cap drops whole lines, so a
+  // header that `recallOutcome` picked need not have left the process — and roadmap #6 asks
+  // "was an INJECTED name later used", a question a name the model never saw would poison.
+  // `hits` keeps its old meaning (headers picked, pre-cap) so the 487 records written before
+  // this change stay comparable; `dropped` is the difference the old shape could not show,
+  // counted over the unseen headers only, so that `hits == injected + dropped + suppressed`
+  // on every record. The names remembered are these too: one the cap cut never reached the
+  // window and must be eligible next time.
+  const injected = ctx
+    .split('\n')
+    .map((l) => scoreHeader(l, queryTokens))
+    .filter((x): x is ScoredHeader => x !== null);
+  return { fresh, suppressed, ctx, injected };
+}
+
 function recallContext(run: HookRun, input: HookInput, prompt: string): string | null {
   if (prompt.length < PROMPT_MIN_CHARS || prompt.startsWith('/')) {
     log(run, { event: 'UserPromptSubmit', action: 'skip', reason: 'short-or-command' });
@@ -1096,19 +1094,16 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
   // says nothing rather than walking down the ranking on every repeat. The seen-set is the
   // session ledger's, so it is forgotten exactly when the window is (compaction, `/clear`).
   const transcript = String(input.transcript_path || input.session_id || '');
-  const ledger = readLedger(run, input.session_id);
-  const seen = injectedSeen(ledger, transcript);
-  const fresh: string[] = [];
-  const suppressed: string[] = [];
-  for (const line of heads) {
-    const name = RECALL_HEADER.exec(line)?.[2] ?? '';
-    // OWN keys only (job64, J64-8). `seen` is a plain object read back from JSON, and `in`
-    // walks `Object.prototype` — so `name in seen` was true for a fact named `constructor`
-    // (the one prototype key `NAME_RE` admits) on a context that had been shown nothing, and
-    // the port withheld it on the first prompt while the reference injected it.
-    if (Object.hasOwn(seen, name)) suppressed.push(name);
-    else fresh.push(line);
-  }
+  // Decided on the ledger the names are then written to: two prompts at once show a name once.
+  const queryTokens = tokens(prompt);
+  let shown: Shown = { fresh: [], suppressed: [], ctx: '', injected: [] };
+  updateLedger(run, input.session_id, (ledger) => {
+    shown = unseen(heads, seenIn(ledger, 'injected', transcript), queryTokens);
+    if (shown.fresh.length === 0) return null;
+    const names = shown.injected.map((x) => x.name);
+    return { op: 'seen', field: 'injected', transcript, names, at: new Date().toISOString(), fresh: false };
+  });
+  const { fresh, suppressed, ctx, injected } = shown;
   if (fresh.length === 0) {
     // Everything picked was already in the window. Nothing is emitted, and the record says
     // WHY with the names, so an audit can count what dedupe withheld.
@@ -1124,29 +1119,6 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
     });
     return null;
   }
-  const ctx = capLines(
-    `[bantamkit recall — memories that match this prompt; call mcp__bantamkit__memory_recall with {"query":"<name>"} for the body]\n${fresh.join('\n')}`,
-    PROMPT_INJECT_MAX,
-  );
-  // `injected` is read back off `ctx`, NOT off `heads`. The byte cap drops whole lines, so a
-  // header that `recallOutcome` picked need not have left the process — and roadmap #6 asks
-  // "was an INJECTED name later used", a question a name the model never saw would poison.
-  // `hits` keeps its old meaning (headers picked, pre-cap) so the 487 records written before
-  // this change stay comparable; `dropped` is the difference the old shape could not show,
-  // counted over the unseen headers only, so that `hits == injected + dropped + suppressed`
-  // on every record.
-  const queryTokens = tokens(prompt);
-  const injected = ctx
-    .split('\n')
-    .map((l) => scoreHeader(l, queryTokens))
-    .filter((x): x is ScoredHeader => x !== null);
-  // Remembered AFTER the cap, off `injected`: a name the cap cut never reached the window and
-  // must be eligible next time.
-  const at = new Date().toISOString();
-  for (const x of injected) seen[x.name] = at;
-  if (!ledger.injected || typeof ledger.injected !== 'object' || Array.isArray(ledger.injected)) ledger.injected = {};
-  ledger.injected[transcript] = seen;
-  writeLedger(run, input.session_id, ledger);
   log(run, {
     event: 'UserPromptSubmit',
     action: 'inject',
@@ -1243,30 +1215,16 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
     action: 'record',
     refusedAt: '',
   };
-  // The whole read-modify-write under the ledger lock (#167); the decision is emitted after.
+  // Decided on the ledger the record is then written to (#167); the decision is emitted after.
   updateLedger(run, input.session_id, (ledger) => {
     const prev = ledger.reads[key];
-    if (prev && prev.sig === sig) {
-      prev[COUNT] = prev[COUNT] + 1;
-      if (!prev.refused) {
-        prev.refused = true;
-        decision.action = 'refuse';
-        decision.refusedAt = prev[AT];
-      } else {
-        decision.action = 'allow-after-refuse-or-change'; // refused once already; every later repeat goes through
-      }
-      return true;
-    }
-    ledger.reads[key] = {
-      sig,
-      at: new Date().toISOString(),
-      count: (prev ? prev[COUNT] : 0) + 1,
-      refused: false,
-      transcript,
-      file,
-    };
+    const same = !!prev && prev.sig === sig;
     decision.action = prev ? 'allow-after-refuse-or-change' : 'record';
-    return true;
+    if (same && !prev.refused) { // refused once only; every later repeat goes through
+      decision.action = 'refuse';
+      decision.refusedAt = prev[AT];
+    }
+    return { op: 'read', key, sig, at: new Date().toISOString(), transcript, file, refused: same };
   });
   if (decision.action === 'refuse') {
     const reason = `bantamkit filegraph: ${oneLine(file)}${offset != null ? ` (offset ${offset}${limit != null ? `, limit ${limit}` : ''})` : ''} was already read in this context at ${decision.refusedAt} and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file.`;
@@ -1748,9 +1706,7 @@ function applyRegistrationStorePin(run: HookRun, cwd: string): void {
 
 // ---------------------------------------------- PostToolUse memory_save → compact
 function postSave(run: HookRun, input: HookInput): void {
-  const ledger = readLedger(run, input.session_id);
-  ledger.saved = (ledger.saved || 0) + 1;
-  writeLedger(run, input.session_id, ledger);
+  updateLedger(run, input.session_id, () => ({ op: 'saved' }));
   const cwd = input.cwd || process.cwd();
   const configured = configuredIndexBudget(run, cwd);
   const m = Memory.layered(cwd, configured.budget !== undefined ? { indexBudget: configured.budget } : {});
@@ -2114,11 +2070,7 @@ function preCompact(run: HookRun, input: HookInput): void {
 
 // ------------------------------------------------------------------- PostCompact
 function postCompact(run: HookRun, input: HookInput): void {
-  try {
-    fs.unlinkSync(ledgerPath(run, input.session_id));
-  } catch {
-    /* none */
-  }
+  resetLedger(run, input.session_id);
   log(run, { event: 'PostCompact', action: 'ledger-reset' });
 }
 
@@ -2579,9 +2531,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
     log(run, { action: 'mirror-refused', ...base, name, reason: message(e) });
     return;
   }
-  const ledger = readLedger(run, input.session_id);
-  ledger.saved = (ledger.saved || 0) + 1;
-  writeLedger(run, input.session_id, ledger);
+  updateLedger(run, input.session_id, () => ({ op: 'saved' }));
   const action = result.status === 'saved' ? 'mirrored' : 'mirror-duplicate';
   compactIfNeeded(run, input, cwd, m, { action, file: fp, name, nativeBranch: native.branch });
 }
@@ -2606,8 +2556,18 @@ function stop(run: HookRun, input: HookInput): void {
     log(run, { event: 'Stop', action: 'pass', toolUses, saved });
     return;
   }
-  ledger.stopNudged = true;
-  writeLedger(run, input.session_id, ledger);
+  // Asked again where it is written: a save or another Stop may have come while the transcript was read.
+  const last = { nudged: false, saved: false };
+  updateLedger(run, input.session_id, (now) => {
+    last.nudged = !!now.stopNudged;
+    last.saved = (now.saved || 0) > 0;
+    return last.nudged || last.saved ? null : { op: 'nudged' };
+  });
+  if (last.nudged) return;
+  if (last.saved) {
+    log(run, { event: 'Stop', action: 'pass', toolUses, saved: true });
+    return;
+  }
   log(run, { event: 'Stop', action: 'nudge', toolUses });
   emit(run, {
     decision: 'block',
