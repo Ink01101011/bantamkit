@@ -22,8 +22,9 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
-import bantamkit
 import pytest
+
+import bantamkit
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="SIGKILL; this matrix is not run on Windows"
