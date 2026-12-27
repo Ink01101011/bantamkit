@@ -36,6 +36,7 @@ from test_install_shape import _names_reached_by
 import bantamkit
 from bantamkit import selfupdate, updatecheck
 from bantamkit._generated import selfupdatecore as core
+from bantamkit._generated import updatecheck as generated_updatecheck
 from bantamkit.selfupdate import Origin, UpdateRefused, compare_versions, update
 
 SRC = Path(selfupdate.__file__)
@@ -1157,10 +1158,10 @@ def test_the_record_is_read_and_replaced_under_one_lock(record_home, monkeypatch
     path = record_home / ".bantamkit" / "update-check.json"
     lock = path.with_name(path.name + ".lock")
     seen = []
-    for name in ("load_record", "rename_sync"):
-        real = getattr(core, name)
+    for module, name in ((generated_updatecheck, "uc_read_record_text"), (core, "rename_sync")):
+        real = getattr(module, name)
         monkeypatch.setattr(
-            core, name, lambda *a, real=real: (seen.append(lock.exists()), real(*a))[1]
+            module, name, lambda *a, real=real: (seen.append(lock.exists()), real(*a))[1]
         )
     assert _write_record() is True
     assert seen == [True, True]

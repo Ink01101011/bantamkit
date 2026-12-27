@@ -1119,12 +1119,18 @@ class _GuardedReplay:
 
 # `replay` is a field of `ReplayRow` and crabpot has one of each name, so compiled code calls
 # `replayOn`. It goes through `replay` as it is at each call: one put in its place is used.
-criticrun.GuardedReplay.replay = criticrun.GuardedReplay.replayOn
-criticrun.GuardedReplay.replayOn = lambda self, client: self.replay(client)
-criticrun.GuardedReplay.replay.__name__ = "replay"
-GuardedReplay = _public(criticrun.GuardedReplay, _GuardedReplay)
+# `replay` is a function of this module: a method compiled with mypyc takes no name and no doc.
+_compiled_replay = criticrun.GuardedReplay.replayOn
 
-GuardedReplay.replay.__doc__ = """Replay this unit as often as the bar does, taint stamped.
+
+def _replay(self, client):
+    return _compiled_replay(self, client)
+
+
+_replay.__name__ = "replay"
+_replay.__qualname__ = "GuardedReplay.replayOn"
+_replay.__module__ = criticrun.__name__
+_replay.__doc__ = """Replay this unit as often as the bar does, taint stamped.
 
     `guarded_family` puts the verdict in the consumer's HAND; this puts it in their
     ARTIFACT. A consumer who calls `replay_verdicts` off the unit still has to choose
@@ -1133,7 +1139,9 @@ GuardedReplay.replay.__doc__ = """Replay this unit as often as the bar does, tai
     to stop. Every `Verdict` this returns carries the pair's verdict under both
     readings, so the default is recorded rather than dropped.
     """
-
+criticrun.GuardedReplay.replay = _replay
+criticrun.GuardedReplay.replayOn = lambda self, client: self.replay(client)
+GuardedReplay = _public(criticrun.GuardedReplay, _GuardedReplay)
 
 
 @dataclass

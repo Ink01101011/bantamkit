@@ -27,6 +27,7 @@ NAMES = {
         "SUPPRESS ZERO_OR_MORE"
     ),
     "bantamkit._codecs312": "CODEC_ALIASES_312 CODEC_MODULES_312",
+    "bantamkit._compiled": "fill_tables_under_a_lock",
     "bantamkit._htmlparser312": "HTMLParser",
     "bantamkit._httpx_transport": "HttpxTransport open_http",
     "bantamkit._launch": "HOSTED holds_the_folder named_by_m",

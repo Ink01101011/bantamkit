@@ -1,6 +1,7 @@
 """The job, state and document tools of the compiled runner (`mcp/tools/jobtools.ts`,
 `statetools.ts`), run in the bed of `test_mcp_runner.py`."""
 
+import gzip
 import json
 
 import pytest
@@ -10,7 +11,7 @@ pytest.importorskip("mcp")
 from test_mcp_runner import Bed  # noqa: E402
 
 from bantamkit import _mcp_runner, docmanifest, docread, workflowtools  # noqa: E402
-from bantamkit._generated import jobtools, statetools  # noqa: E402
+from bantamkit._generated import docread as generated_docread  # noqa: E402
 from bantamkit.contract import (  # noqa: E402
     bantamkit_read_unknown_part,
     document_error,
@@ -102,23 +103,20 @@ def test_a_late_report_and_a_link_out_of_the_project_are_refused(bed, tmp_path):
 
 
 def test_a_search_is_joined_with_the_finished_jobs(bed, tmp_path, monkeypatch):
-    asked = []
-    for name in ("search_jobs", "search_archived"):
-
-        def found(where, search, home, name=name):
-            asked.append((name, where, search, home))
-            return [{"job": name, "file": "f", "line": 1}]
-
-        monkeypatch.setattr(jobtools, name, found)
-    repo, home = str(tmp_path / "repo"), str(tmp_path / "home")
+    monkeypatch.delenv("BANTAMKIT_INDEX_DIR", raising=False)
+    for project, job in (("repo", "ours"), ("other", "theirs")):
+        archive = tmp_path / project / ".shiftwork" / "archive" / f"{job}.json.gz"
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(gzip.compress(json.dumps({"brief.md": "one\na word\n"}).encode()))
+    home = tmp_path / "home" / ".bantamkit"
     bed.new("workflow_draft", {**JOB, "write": True})
-    here = bed.new("workflow_status", {"search": "word"})
-    there = bed.new("workflow_status", {"state": STATE, "search": "word"})
-    assert [a["matches"][0]["job"] for a in (here, there)] == ["search_jobs", "search_archived"]
-    assert asked == [
-        ("search_jobs", repo, "word", home),
-        ("search_archived", f"{repo}/{STATE}", "word", home),
-    ]
+    ours = [{"job": "ours", "file": "brief.md", "line": 2}]
+    assert bed.new("workflow_status", {"search": "word"})["matches"] == ours
+    assert bed.new("workflow_status", {"state": STATE, "search": "word"})["matches"] == ours
+    there = bed.new("workflow_status", {"repo": str(tmp_path / "other"), "search": "word"})
+    assert there["matches"] == [{**ours[0], "job": "theirs"}]
+    assert bed.new("workflow_status", {"search": "nowhere"})["matches"] == []
+    assert len(list(home.rglob("shiftwork-*"))) == 2, "an index per project, in this HOME"
     assert "matches" not in bed.new("workflow_status", {"state": STATE})
 
 
@@ -211,15 +209,24 @@ def test_the_status_report_has_no_record_and_no_notice(bed):
 
 
 @pytest.fixture
-def parses(monkeypatch):
-    seen = []
-    extract = statetools.extract
+def parses(bed, monkeypatch):
+    """The tool calls that read a document anew, by the first thing `extract` asks of one: compiled
+    code calls `extract` itself directly, and past anything put in its place."""
+    seen, stats = [], []
+    stat, new = generated_docread.doc_stat_path, bed.new
 
     def counted(path):
-        seen.append(path)
-        return extract(path)
+        stats.append(path)
+        return stat(path)
 
-    monkeypatch.setattr(statetools, "extract", counted)
+    def call(*args):
+        stats.clear()
+        answer = new(*args)
+        seen.extend(stats[:1])
+        return answer
+
+    monkeypatch.setattr(generated_docread, "doc_stat_path", counted)
+    monkeypatch.setattr(bed, "new", call)
     return seen
 
 
