@@ -16,8 +16,8 @@ nothing lost.
 
 | Path | What | Who writes it | Safe to delete? |
 |---|---|---|---|
-| `~/.bantamkit/index/<sha16>.json` | Hot-index HEAD for one fact source | recall, lookup, every store write (write-through) | yes, rebuilt on the next read |
-| `~/.bantamkit/index/<sha16>.postings-NN.json`, `.words-NN.json` | 16 + 16 term-hash shards of that index | same | yes |
+| `~/.bantamkit/index/<sha16>.v6.head` | Hot-index head for one fact source | recall, lookup, every store write (write-through) | yes, rebuilt on the next read |
+| `~/.bantamkit/index/<sha16>.v6.p0` to `.p15`, `.v6.d0`, `.v6.d1`, ... | 16 postings parts, and the documents in parts of 128 rows | same | yes |
 | `~/.bantamkit/index/<sha16>.qterms.json` | #207's term cache: the store's queries sidecar (`~/.bantamkit/queries/<sha16>.json`) with every qdoc already tokenized, stamped with the sha1 of the sidecar bytes it came from (J72-30) | any recall of a store that has a sidecar, in both runtimes, byte for byte | yes; a cache whose sha1 is not the sidecar's is never used, and the next recall rebuilds it |
 | `~/.bantamkit/cold/<name>/` | Cold index: `manifest.json`, `seg-<id>.json`, `shard-NN.json` | `memory_recall(include_archived)`, `workflow_status(search)`, Retention | yes, rebuilt from the archives on the next search |
 | `~/.bantamkit/hooks/hook-log.jsonl` + `.N.gz` | The hook log and its rotated segments | the hook | the `.gz` files are history; see *Logs* |
@@ -45,7 +45,7 @@ nothing lost.
 two checkouts of one repo get two indexes and a symlinked path gets the same one. The index is
 never written inside a store, because the project store is committed and the index must not be.
 
-**`BANTAMKIT_INDEX_DIR`** moves both the hot indexes (`<dir>/<sha16>*.json`) and the cold
+**`BANTAMKIT_INDEX_DIR`** moves both the hot indexes (`<dir>/<sha16>*`) and the cold
 indexes (`<dir>/cold/<name>/`) to another directory. Nothing else moves: stores, logs and
 `retention.json` stay where they are. The test runners on both sides and the conformance harness
 set it to a scratch directory, so no test writes the operator's `~/.bantamkit/index`. An
@@ -67,39 +67,70 @@ is already there keeps its mode. Logs and fact files get the usual mode of your 
 
 `bantamkit_status` names them on its storage line (`storage: core on; hooks on|off; host data
 on|off`) and follows it with one `index` line per memory layer, one `logs` line and one
-`retention` line. See `docs/status.md`. The `storage-tiers` suite drives every one of the 22
+`retention` line. See `docs/status.md`. The `storage-tiers` suite drives every one of the 17
 served tools on an MCP-only profile (no hook, no host data) to pin that tier 1 runs complete alone.
 
 ## The hot index
 
 Recall used to parse every fact file on every call, and the hook calls it on every prompt. It
-now reads a derived index:
+now reads a derived index. The fact Markdown files stay the only truth. A document keeps its
+**row**, a number, for as long as it is there; a row that was left is given to the next new
+name. The index is version 6, and all its files are named `<stem>.<suffix>`, with `<stem>` =
+`<sha16>.v6`:
 
-- **HEAD** (`<sha16>.json`): version, source, kind, the directory's mtime, per-file
-  `(mtime_ns, size)`, per-doc metadata, `df`, `avgdl`, and the fingerprints of 32 shards. Since
-  index version 4 (#199, J68-5) it is ONE JSON object written in TWO LINES: the first holds what
-  a recall reads (the stamps, the shard fingerprints, `skipped`, `loose`, and `cols`: per doc, in
-  name order, its name, file, BM25 length, type and staleness); the second holds `files`,
-  `docs`, `df` and `lens`, and is parsed only by a patch or a full read. At 5,000 facts the
-  second line is 1.5 MB of JSON a hook never parses.
-- **Shards**: `postings-00..15` (#199's `tokenize_v2` postings, the ranker's input) and
-  `words-00..15` (the v1 recall words; nothing reads them since J68-5). A posting list is
-  run-length segments over doc ids, `[start, count, tf_name, tf_description, tf_keywords, ...]`,
-  so a term every doc holds the same way is five numbers. A term's shard is
-  `int(sha256(term)[:8], 16) % 16`, the same on both runtimes. A query loads the HEAD's first
-  line and only the shards its words hash to.
-- **Refresh.** `fast` is one `stat` of the source directory: every writer bantamkit ships writes
-  temp-then-rename, which moves the directory's mtime. `full` stats every file and catches an
-  editor that writes in place; it runs when the HEAD's `full_at` is more than 600 s old.
+| file | content |
+|---|---|
+| `<stem>.head` | six lines: a print; one JSON object (the directory's mtime, `full_at`, the prints of all parts, the token totals, `skipped`, `loose`, `stale`, the types); then one JSON array per column, by row: `name` (`""` = a free row), `file` (`""` = `<name>.md`), `length` (BM25's, with the field boosts) and `type` |
+| `<stem>.p0` to `.p15` | the postings: a print, then one line per term, `<term>`, a tab, `row,count,code,...`. `count` rows from `row` hold the term the same way. `code` is description count + 2^17 × name count + 2^34 × keywords count. A term's part is `int(sha256(term)[:8], 16) % 16` |
+| `<stem>.d<n>` | 128 rows of documents: a print, a line with each file's `mtime_ns` and size, then one line per row with the whole document (or `null` for a free row) |
+
+A **print** is the first 16 hex characters of SHA-256 over everything after its line. Every file
+carries one, and the head names the print of every part. All files are UTF-8, and Node and Python
+write the same bytes for the same steps, so either runtime reads what the other wrote.
+
+A recall reads the head (only when its file has changed since it was last read) and the postings
+parts its words hash to. It parses no fact file but the ones it answers with.
+
+- **Refresh.** `fast` compares the head's file and the source directory's mtime with what is held;
+  if both stand and `full_at` is less than 600 s old, nothing else is done. Every writer bantamkit
+  ships writes temp-then-rename, which moves that mtime. Otherwise, under the lock
+  `<stem>.head.lock`, the files are listed and their `mtime_ns` and size compared. `full` does that
+  also when the directory did not move, which catches an editor that writes in place; it is due
+  600 s after the last one. Only changed files are parsed.
+- **What a change writes.** The postings parts in which a term of a changed row moved, the
+  document parts of the changed rows, then the head. A part nothing changed in is not rewritten.
+- **The order of writes, and a crash.** All texts are made before the first is written: the
+  postings parts, then the document parts, then the head that names them. A writer that dies
+  before the first part leaves the old index whole. One that dies after a part and before the head
+  leaves an old head beside some new parts: whoever needs such a part finds another print than the
+  head names and builds the index whole. A dead writer also leaves its lock: a change waits 2 s for
+  it and then goes on without it, until the lock is 10 s old and is removed. Writers without the
+  lock cannot make a wrong answer, because a mixed set of files fails the print check. There is no
+  `fsync`.
+- **A damaged file.** The head's print is checked every time the head is read from disk, a part's
+  print the first time it is read. A head that fails is no head. A part that fails is mended from
+  the files: the newer head on disk is taken if there is one, else the index is built whole.
+- **When the index is built whole.** There is no head, or its version, kind, source or field boosts
+  differ, or a print fails; more files moved than an eighth of the rows plus eight; a document
+  is named `""` (no row can hold it, so it is kept apart and recall reads the files while it is
+  there); or more than half of over 256 rows would be free.
 - **Write-through.** `save`, `compact`, `archive`, `restore`, `dream` and a recall's stamp refresh
-  an existing index in the same process. A write-through that fails drops the in-memory copy; the
-  next reader patches from disk.
+  an existing index in the same process. Where there is no index yet they make none; the next
+  recall builds it. A write-through that fails drops the in-memory copy, and the next reader reads
+  the disk.
 - **When the index is NOT used.** If any fact file is unreadable, a name is held by two files, or
   a name is not a string, recall and lookup read the files as before, so the answer never
   changes. That store pays the old cost on every call; `bantamkit_status` still prints its line.
-- **Failure.** A missing, corrupt or wrong-version HEAD, or a shard whose fingerprint does not
-  match the HEAD, is rebuilt. An index directory that cannot be written gives an index built per
-  call (the old speed), and `bantamkit_status` prints `in-memory` instead of `persisted`.
+- **Failure.** An index directory that cannot be written gives an index held in memory alone, and
+  `bantamkit_status` prints `in-memory` instead of `persisted`.
+
+**Beside bantamkit 1.0.0.** 1.0.0's index of a source is `<sha16>.json` with
+`<sha16>.postings-NN.json` and `<sha16>.words-NN.json`. This version has files of its own and
+neither reads, changes nor removes those, so there is nothing to do: the first recall after the
+update builds the new index once, and a 1.0.0 that still runs on the same home, or that you go
+back to, keeps using its own files. Each sees the other's saves through the directory's mtime, as
+it sees any outside edit. When no 1.0.0 is left you may delete its files by hand; a 1.0.0 that
+runs again would rebuild them.
 
 **Coarse-mtime filesystems.** `fast` trusts the directory mtime. On a filesystem whose mtime
 resolution is a second or more (HFS+, FAT/exFAT), a second write in the same second as the
@@ -108,15 +139,14 @@ later). APFS, ext4 and NTFS have sub-microsecond mtimes and are not affected. Th
 is (J69-3 open item 2, J69-8): the stale window is bounded and the files still decide every
 exact-name lookup.
 
-### Index version 5: `refs` (#200)
+### `refs` (#200)
 
-Since `INDEX_VERSION = 5` (job70, #200) every doc's reserved `refs` list is filled: the path
-references its text names (a fact: description, each keyword, then body; a `[native]` doc:
-description and body), as `extract_refs` finds them (`docs/touch.md`, *References*). The touch
-graph reads them from the index and never parses a fact file. A version-4 head is rebuilt on its
-next read. `HotIndex.head_print()` (the head's `dir_mtime_ns`, `full_at` and shard prints,
-dumped) is the graph's per-layer print: a body-only edit moves no posting but does move `refs`,
-so the shard prints alone would leave the graph stale.
+Every document's `refs` list holds the path references its text names (a fact: description, each
+keyword, then body; a `[native]` doc: description and body), as `extract_refs` finds them
+(`docs/touch.md`, *References*). The touch graph reads them from the index and never parses a fact
+file. `HotIndex.head_print()` (the prints of the document parts, the head's `dir_mtime_ns` and
+`full_at`, dumped) is the graph's per-layer print: a body-only edit moves no posting but does move
+`refs`, and so a document part's print.
 
 ## The cold tier
 
@@ -307,7 +337,8 @@ neither drafts, installs, edits nor promotes a skill (job73 C15: promotion follo
 
 ## Numbers, and where they come from
 
-The bar was declared before any number existed (spec, *Bar*).
+The bar was declared before any number existed (spec, *Bar*). The numbers of this section were
+measured on the index of the release named beside them, before version 6.
 
 | Bar | Measured | Where |
 |---|---|---|
@@ -330,8 +361,8 @@ the recall path), this Mac, load average about 2, three runs of `bench_recall` e
 | full build, 5,000 facts (`bench_hotindex`, median of 5) | 723.0 ms | 430.9 ms | ≤ 1,000 ms |
 
 The 5,000-fact margin is about 2.4 ms (Python) and 3.2 ms (Node): thin, but every run held it.
-Most of the cost is parsing the HEAD's `docs` (1.84 MB at 5,000 facts), which recall needs only
-for its `k` hits; that is the next lever if a slower machine misses the bar.
+Most of the cost then was parsing the head's `docs` (1.84 MB at 5,000 facts), which recall needs
+only for its `k` hits; since version 6 the documents are in parts that a recall does not parse.
 
 ```sh
 TMPDIR=$(mktemp -d) .venv/bin/python tools/eval/storage/bench_recall.py
@@ -370,7 +401,7 @@ that the file holds 10,000 parseable lines.
 
 ## The SQLite trigger (S5)
 
-`HotIndex` and `ColdIndex` are interfaces with a JSON backend. They switch to SQLite + FTS5 only
+`HotIndex` and `ColdIndex` are interfaces with a file backend. They switch to SQLite + FTS5 only
 when both hold: `engines.node >= 24` in `runtime-ts/package.json`, and `node:sqlite` documented as
 stable in Node's own docs. Consumers (#199's ranker, #200's touch graph) do not change when it
 switches.

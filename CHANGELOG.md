@@ -14,6 +14,18 @@ All notable changes to bantamkit are recorded here. The format follows
   0.1.0. It has no dependencies of its own. No new Python dependency: the Python package holds the
   code compiled from its TypeScript.
 
+### Changed
+
+- Recall scores only the facts that can match the query, so it costs less on a large store. The
+  replies, their order and their scores are those of a walk over every fact. (#396) NUMBERS-TBD
+- The index that recall reads has a new format, and a save writes only the parts of it that
+  changed. The first recall after the update builds it once. The index files of 1.0.0 are not read,
+  changed or removed, so a 1.0.0 on the same home keeps working; the fact files stay the only
+  truth. (#400) NUMBERS-TBD
+- `runtime-py/` is no longer tracked in Git: it is built from the TypeScript sources. Installing
+  the Python package straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only.
+  Installing from PyPI is unchanged.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
@@ -24,12 +36,6 @@ All notable changes to bantamkit are recorded here. The format follows
   - `shiftwork_status`: call `workflow_status`.
 - An old checkpoint still converts: `workflow_draft {"from": "<file>"}` (add `"write": true` to write
   the job).
-
-### Changed
-
-- `runtime-py/` is no longer tracked in Git: it is built from the TypeScript sources. Installing
-  the Python package straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only.
-  Installing from PyPI is unchanged.
 
 ## [1.0.0] - 2026-12-27
 

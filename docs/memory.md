@@ -430,6 +430,15 @@ query ─► tokenize_v2 ─► BM25F over every layer at once ─► gate ─�
   layer's hot index (`docs/storage.md`). Scores are rounded to 9 decimals, Python's
   `round(x, 9)` exactly on both sides, before anything compares them. The body is not
   scored.
+- **Only the facts that can score are scored (#396).** A score is above 0 only if the fact holds
+  a term of the query, or its saved queries hold a term of the prompt. Those rows are picked from
+  the runs of the index, and only they are scored: every other row would score 0, and the gate
+  drops it. The counts stay those of the whole pool (facts, document frequencies, token totals),
+  so each score, weight and place is the one a walk over every fact gives. When the picked rows
+  would be more than 0.7 of the pool, a run is damaged, or a saved-query token total passes 2^53,
+  every row is scored by the same function. A recall in which nothing can score returns before the
+  usage log is read. The fact count such an answer names lists `facts/` again only when that
+  directory has moved.
 - **The gate decides eligibility on relevance alone** (D2, D3): a fact is eligible iff
   `score > 0`, `score >= GATE_FLOOR` and `score >= min_ratio * best`, where `best` is the
   best score **of the whole recall, across layers** (it was per layer; see the gate
@@ -584,14 +593,14 @@ append that fails is still lost, but `bantamkit_status` now counts it (`, <n> mi
 
 **AMENDED 2026-10-16 (job69, #204): recall reads a derived index, not every file.**
 The score, the gate, the order and the stamp are unchanged; what changed is where the
-words come from. Each store keeps a hot index at `~/.bantamkit/index/<sha16>.json`
-plus 32 shard files (outside the store, which is committed), refreshed with one
-directory `stat` per call and a full file `stat` every 10 minutes, and patched by every
-`save`, `compact`, `archive`, `restore` and `dream` in the same process. Only the `k`
+words come from. Each store keeps a hot index under `~/.bantamkit/index/` (`<sha16>.v6.*`,
+outside the store, which is committed; `docs/storage.md`), refreshed with one `stat` of the
+directory and one of the index's head per call and a full file `stat` every 10 minutes, and
+patched by every `save`, `compact`, `archive`, `restore` and `dream` in the same process. Only the `k`
 hits are parsed. A store holding an unreadable file, a name used twice or a name that
 is not a string is read file by file as before, so the answer never depends on the
 index. `BANTAMKIT_INDEX_DIR` moves the indexes; deleting them loses nothing. Measured at
-`d2a14d0`: 5,000 facts, hook-style recall p50 Python 239 → 13.2 ms, Node 105 → 12.5 ms.
+`d2a14d0`, on the index of that time: 5,000 facts, hook-style recall p50 Python 239 → 13.2 ms, Node 105 → 12.5 ms.
 See `docs/storage.md`.
 
 **`include_archived` (job69, #204).** `memory_recall(query, k, include_archived=true)`

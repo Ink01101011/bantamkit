@@ -303,8 +303,10 @@ reason: it is a Node library that would have worked, and was rejected anyway.
 unsatisfied dependency, emit them, repeat. `ex-flow`/`exsorted` do that, and taking them
 would have removed on the order of a hundred hand-written lines from `runtime-ts`.
 
-**Why it was rejected.** `runtime-ts` carries **exactly one runtime dependency**,
-`@modelcontextprotocol/sdk`. That is not a style preference; it is load-bearing, and three
+**Why it was rejected.** At the time `runtime-ts` carried **exactly one runtime dependency**,
+`@modelcontextprotocol/sdk`. (It now has three, with `ex-workflow` and `octopick`, so the argument
+from the count below no longer holds. `workplan` stays as written; whether the three refusals
+quoted below should be looked at again has not been decided.) That was not a style preference; it was load-bearing, and three
 rows of [Where the two runtimes deliberately differ](#where-the-two-runtimes-deliberately-differ)
 cite it *by name* as the reason the port refuses a format the reference reads:
 
@@ -1228,6 +1230,9 @@ commit from the url, which needs the network) puts the sources into
 into `<cache>/npm`, for `npm install --no-save` in `runtime-ts` without the network. To
 move a pin: write the new commit into `pin.json`, run `provision.sh`, write the content hash it
 names, run it again, then `regen.py`.
+
+`ex-workflow` and `octopick` are also npm dependencies of `runtime-ts`, at the exact versions in
+`package.json`: Node runs the npm package, Python the code compiled from the pinned source.
 
 **Octopick** is compiled in a call of its own, so that its method names (`add`, `delete`) do not
 change how other modules are compiled. TypeScript code imports it from `runtime-ts/src/octopick.ts`,
@@ -3310,6 +3315,28 @@ ensure_ascii=False, separators=(",", ":"))` because the UNGENERATED modules writ
 `_loads` / `_iso` stayed for the hand-written cold index until J90-3 generated it (retired then). `no_gc` is Python-only (the table above). One test
 reached a private: `test_touch_graph.py` reads `idx._loaded()["shards"]`, which the shim keeps as the
 generated head's `shards` (no test was rewritten).
+
+The paragraph above is J90-2's. The index of rows (below) changed what the front answers.
+
+### The index of rows (#400): the modules, and what the Python front answers
+
+The hot index is compiled from `storage/hotindex.ts` with `indexdoc`, `indexhead`, `rowparts`,
+`rowpatch` and `rowindex` beside it; the recall over it from `memory/queryrows.ts` and
+`memory/sparserank.ts`. `octopick` (the posting and row tables) is compiled in its own call
+(*Packages*). The files are described in `docs/storage.md`, *The hot index*.
+
+`bantamkit.storage.hotindex` keeps its public names. What changed in what they answer:
+
+- A document keeps its row, and a row whose name is `""` is free. `cols()` answers columns by row,
+  in no order, and `segments(terms)` answers `{term: [row, count, code, ...]}`.
+- `docs()` is in name order, always. `postings()`, `query()`, `df()`, `lens()`, `avgdl()` and
+  `query_words()` answer by name, worked out from the parts when asked.
+- `SEG` is 3. `decode(names, segment)` reads `(start, count, code)` triples and `encode(rows)` takes
+  `(row, tf_name, tf_description, tf_keywords)`.
+- There is one family of parts: `shard_path("postings", i)` is `<sha16>.v6.p<i>`, and any other
+  family is a `ValueError`.
+- `head_text(data)` takes a dict of `HEAD_KEYS`; `TAIL_KEYS` is empty.
+- `head_print()` is made from the prints of the document parts, `dir_mtime_ns` and `full_at`.
 
 **What the generated index reads through an adapter.** `parseNative` stays the adapter onto
 `divergence.parse_fact` (**J103-B1: retired; `storage/nativefact.ts` is compiled and reads with the codec, as Node does**) (the #228 row above: the reference's index keeps reading a native file with
