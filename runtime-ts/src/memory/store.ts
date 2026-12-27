@@ -1854,7 +1854,7 @@ export class MemoryStore {
    *
    * Until that rebuild `index.md` is the one from before the merge: it does not name the new fact,
    * and it names originals that have moved. A reader of `facts/` sees the new fact from its write
-   * on. A process killed in between leaves it so until the next write; no fact is lost or doubled.
+   * on. A process killed in between leaves it so until the next write; no fact is lost.
    */
   merge(
     names: readonly string[],
@@ -2499,10 +2499,14 @@ export class MemoryStore {
   /** `archiveHead` under a lock of its own; one name is `archive`'s. */
   private archiveFirst(names: readonly string[]): number {
     if (names.length < 2) return 0;
+    let began = false;
     try {
-      return this.locked(() => this.archiveHead(names));
+      return this.locked(() => {
+        began = true;
+        return this.archiveHead(names);
+      });
     } catch (e) {
-      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      if (began || !(e instanceof BantamError || e instanceof PyOSError)) throw e;
       return 0; // the store takes no writes: `archive` says why
     }
   }
@@ -2514,46 +2518,63 @@ export class MemoryStore {
    * the count and the files are those of `archive` called for each name.
    *
    * The head ends before the first name `archive` would refuse, a name given twice, and a name
-   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). When
-   * a move or the rebuild fails, every moved file goes back and the answer is 0. A file that has
-   * come to `facts/` under a moved name since, from a writer that did not wait for the lock, is
-   * kept, and the older one stays in `archive/`.
+   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). The move
+   * itself refuses a taken place, so a copy that a writer without the lock puts there at any moment
+   * is kept and ends the head.
    *
-   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in both or in
-   * neither, and `index.md` still naming the facts that have moved, until the next write. `archive`
-   * has that window for one fact; here it spans the list.
+   * When a move or the rebuild fails, every moved file goes back and the answer is 0. A file that has
+   * come to `facts/` under a moved name since, from a writer that did not wait for the lock, is
+   * kept, and the older one stays in `archive/`. A file that cannot be put back stays in `archive/`
+   * and its error is thrown once the others are back.
+   *
+   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in neither, and
+   * `index.md` still naming the facts that have moved, until the next write. `archive` has that
+   * window for one fact; here it spans the list. Killed inside one move, it can leave that one fact
+   * under both names (`moveToNew`), as `compact` can: it is still live.
    */
   private archiveHead(names: readonly string[]): number {
     const facts = pyJoin(this.root, 'facts');
     const archive = pyJoin(this.root, 'archive');
+    const places = (name: string): [string, string] => [this.factPath(name), pyJoin(archive, `${name}.md`)];
     const moved: string[] = [];
     try {
       const head = new Set<string>();
       for (const name of names) {
-        if (!NAME_RE.test(name) || head.has(name)) break;
-        if (!this.reachable(this.factPath(name), facts, FACT_UNREACHABLE)) break;
-        if (pyLexists(pyJoin(archive, `${name}.md`))) break;
+        const [live, kept] = places(name);
+        if (!NAME_RE.test(name) || head.has(name) || !this.reachable(live, facts, FACT_UNREACHABLE) || pyLexists(kept)) break;
         head.add(name);
       }
       if (head.size === 0) return 0;
       pyMkdirParents(archive);
-      try {
-        for (const name of head) {
-          pyReplace(this.factPath(name), pyJoin(archive, `${name}.md`));
-          moved.push(name);
+      for (const name of head) {
+        const [live, kept] = places(name);
+        try {
+          if (!moveToNew(live, kept)) break;
+        } catch (e) {
+          // Linked, and then `facts/` did not let the old name go: the new name is the same file.
+          if ((lstatStamp(live) ?? '') === lstatStamp(kept)) pyUnlink(kept);
+          throw e;
         }
-        this.rebuildIndex();
-      } catch (error) {
-        for (const name of moved) {
-          const source = this.factPath(name);
-          if (!pyLexists(source)) pyReplace(pyJoin(archive, `${name}.md`), source);
-        }
-        if (moved.length > 0) this.rebuildIndex();
-        throw error;
+        moved.push(name);
       }
-      return head.size;
+      if (moved.length > 0) this.rebuildIndex();
+      return moved.length;
     } catch (e) {
-      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      let fault: unknown = e instanceof BantamError || e instanceof PyOSError ? null : e;
+      for (const name of moved) {
+        const [live, kept] = places(name);
+        try {
+          if (!pyLexists(live)) pyReplace(kept, live);
+        } catch (x) {
+          if (fault === null) fault = x;
+        }
+      }
+      try {
+        if (moved.length > 0) this.rebuildIndex();
+      } catch {
+        /* the next write rebuilds it */
+      }
+      if (fault !== null) throw fault;
       return 0; // `archive` meets the same fault and names it
     }
   }

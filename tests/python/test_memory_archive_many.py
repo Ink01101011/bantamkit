@@ -30,10 +30,17 @@ class Watch:
         self.root: str | None = None
         self.index_writes = 0
         self.at_index: Callable[[], None] | None = None
+        self.moving: tuple[str, Callable[[], object]] | None = None
+        self.stuck: str | None = None
 
     def hook(self, event: str, args: tuple) -> None:
-        if self.root is None or event != "os.rename":
+        if self.root is None or event not in ("os.rename", "os.link"):
             return
+        if self.moving is not None and os.fsdecode(args[1]).endswith(self.moving[0]):
+            (_, act), self.moving = self.moving, None
+            act()
+        if self.stuck is not None and os.fsdecode(args[0]).endswith(self.stuck):
+            raise OSError(5, "stuck", self.stuck)
         if os.fsdecode(args[1]) == os.path.join(self.root, "index.md"):
             self.index_writes += 1
             if self.at_index is not None:
@@ -119,6 +126,51 @@ def test_a_taken_archive_name_stops_the_list_there(tmp_path, capsys, at):
     assert names_in(root / "facts") == [*done_names(5)[at:], "keep-one", "keep-two"]
 
 
+@pytest.mark.parametrize("at", ["d-00", "d-02"])
+@pytest.mark.parametrize("command", ["candidates", "merge"])
+def test_a_copy_that_comes_to_archive_during_the_list_is_kept(tmp_path, capsys, watch, command, at):
+    argv = {
+        "candidates": ["candidates", "--apply"],
+        "merge": ["merge", "--names", *done_names(4), *MERGE],
+    }[command]
+    root = bed(tmp_path, 4)
+    copy = root / "archive" / "d-02.md"
+    # Before the move of `at`: the check of the whole list is over, this move is not made yet.
+    watch.root, watch.moving = str(root), (f"{at}.md", lambda: copy.write_bytes(b"an older copy"))
+    assert memory_main([*argv, "--store", str(root)]) == 1
+    assert "fact 'd-02' is already archived; refusing to overwrite it" in capsys.readouterr().err
+    assert copy.read_bytes() == b"an older copy"
+    assert names_in(root / "archive") == done_names(3)
+    new = ["merged-one"] if command == "merge" else []
+    assert names_in(root / "facts") == ["d-02", "d-03", "keep-one", "keep-two", *new]
+    assert (root / "index.md").read_text(encoding="utf-8") == MemoryStore(root).index_text()
+
+
+def test_a_fact_that_cannot_be_put_back_stays_and_the_others_go_back(tmp_path, capsys, watch):
+    root = bed(tmp_path, 3)
+    (root / "index.md").unlink(missing_ok=True)
+    (root / "index.md").mkdir()
+    watch.root, watch.stuck = str(root), os.path.join("archive", "d-00.md")
+    assert memory_main(["candidates", "--apply", "--store", str(root)]) == 1
+    assert "stuck" in capsys.readouterr().err
+    assert names_in(root / "archive") == ["d-00"]
+    assert names_in(root / "facts") == ["d-01", "d-02", "keep-one", "keep-two"]
+
+
+# platform-checked: the `skipif` leaves out root, whom no mode stops, and Windows.
+@pytest.mark.skipif(getattr(os, "getuid", lambda: 0)() == 0, reason="modes stop nobody here")
+def test_a_facts_folder_that_gives_no_name_up_is_left_as_it_was(tmp_path, capsys):
+    root = bed(tmp_path, 3)
+    (root / "facts").chmod(0o555)
+    try:
+        assert memory_main(["candidates", "--apply", "--store", str(root)]) == 1
+    finally:
+        (root / "facts").chmod(0o755)
+    assert "Permission denied" in capsys.readouterr().err
+    assert names_in(root / "archive") == []
+    assert names_in(root / "facts") == [*done_names(3), "keep-one", "keep-two"]
+
+
 def test_an_index_that_cannot_be_written_puts_every_fact_back(tmp_path, capsys):
     root = bed(tmp_path, 3)
     (root / "index.md").unlink(missing_ok=True)
@@ -138,7 +190,7 @@ root, after, argv = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 moved = 0
 def hook(event, args):
     global moved
-    if event != "os.rename":
+    if event not in ("os.rename", "os.link"):
         return
     source, target = os.fsdecode(args[0]), os.fsdecode(args[1])
     if os.path.dirname(source) == os.path.join(root, "facts") and "archive" in target:

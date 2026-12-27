@@ -249,6 +249,13 @@ export class KeptRows {
     for (const kept of files.values()) bytes += kept.size;
     if (bytes <= this.maxBytes) this.files = files;
   }
+
+  /** Of the files of `log` hold none but `files`: the share of one that no longer reads is free. */
+  holdOnly(log: string, files: readonly string[]): void {
+    const held = new Map<string, KeptFile>();
+    for (const [file, kept] of this.files) if (files.includes(file) || !`${file}.`.startsWith(`${log}.`)) held.set(file, kept);
+    this.files = held;
+  }
 }
 
 export class LogSegment {
@@ -334,6 +341,7 @@ export class LogSegment {
     for (let left = 2; left >= 0; left -= 1) {
       this.skipped = 0;
       parts = [];
+      const good: string[] = [];
       const segments = this.segments();
       let last: KeptFile | null = null;
       for (const seg of segments) {
@@ -343,6 +351,7 @@ export class LogSegment {
           last = this.fileRows(seg, true, kept);
           this.skipped += last.skipped;
           parts.push(last.rows);
+          good.push(seg);
         } catch {
           this.skipped += 1;
         }
@@ -352,9 +361,11 @@ export class LogSegment {
         live = this.fileRows(this.path, false, kept);
         this.skipped += live.skipped;
         parts.push(live.rows);
+        good.push(this.path);
       } catch {
         /* no live file reads as no lines */
       }
+      kept?.holdOnly(this.path, good);
       if (left === 0 || !this.moved(segments.length, last, live)) break;
     }
     return parts.length === 1 ? parts[0]! : ([] as Row[]).concat(...parts);
