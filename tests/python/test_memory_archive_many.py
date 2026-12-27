@@ -167,7 +167,7 @@ def test_a_killed_process_loses_no_fact_and_doubles_none(tmp_path, argv, new, af
     # At most 20 seconds of CPU, should the process outlive its kill.
     limited = ["/bin/sh", "-c", 'ulimit -t 20; exec "$0" "$@"', sys.executable, "-c", KILLED]
     command = [*limited, str(root), str(after), *argv]
-    killed = subprocess.run(command, capture_output=True, text=True)
+    killed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     assert killed.returncode == -9, killed.stderr
     assert names_in(root / "archive") == done_names(after)
     assert names_in(root / "facts") == [*done_names(6)[after:], "keep-one", "keep-two", *new]
