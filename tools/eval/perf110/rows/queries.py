@@ -3,9 +3,8 @@
 import hashlib
 import json
 import re
-from pathlib import Path
-
 from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 _spec = spec_from_file_location("bench_read_rows", Path(__file__).with_name("read.py"))
 read = module_from_spec(_spec)
@@ -19,7 +18,7 @@ def tag_reach(bed):
         words = " ".join(f"reach{p}" for p in REACH if i % 100 < p)
         file = Path(bed.store) / "facts" / f"{name}.md"
         text = file.read_text(encoding="utf-8")
-        file.write_text(re.sub(r"^(description: .*)$", rf"\1 {words}", text, count=1, flags=re.M), encoding="utf-8")
+        file.write_text(re.sub(r"^(description: .*)$", rf"\1 {words}", text, count=1, flags=re.MULTILINE), encoding="utf-8")
 
 
 def sidecar(bed):
