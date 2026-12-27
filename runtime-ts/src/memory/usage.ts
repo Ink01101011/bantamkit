@@ -25,7 +25,7 @@
 import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
-import { LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
+import { KeptRows, LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
 import { pyPow } from '../pysem.js';
 import { pyPathSha256, pyRealpath } from './pyfs.js';
 
@@ -177,6 +177,9 @@ function valid(e: unknown): e is UsageEvent {
   return true;
 }
 
+/** The events every ledger of this process has read, by file: a read parses the new lines only. */
+const KEPT = new KeptRows((row) => valid(row));
+
 function weightsOf(events: UsageEvent[], now: string): Map<string, number> {
   const tNow = mustParse(now);
   const w = new Map<string, number>();
@@ -270,13 +273,12 @@ export class UsageLedger {
 
   // ------------------------------------------------------------------------- reading
 
-  /** Every valid event, rotated segments first; `skipped` counts the rest. */
+  /** Every valid event, rotated segments first; `skipped` counts the rest. Shared: never changed. */
   private events(): UsageEvent[] {
     const seg = this.segment();
-    const rows = seg.read();
-    const out = rows.filter((e): e is Row & UsageEvent => valid(e));
-    this.skipped = seg.skipped + rows.length - out.length;
-    return out;
+    const rows = seg.read(KEPT) as Array<Row & UsageEvent>;
+    this.skipped = seg.skipped;
+    return rows;
   }
 
   /** `Σ 0.5 ** (age_days / USAGE_HALF_LIFE_DAYS)` over use events, plus folded weights. */
