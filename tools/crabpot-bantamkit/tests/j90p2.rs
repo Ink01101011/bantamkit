@@ -13,6 +13,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -85,7 +87,7 @@ fn j90p2_lowerings_are_taken_and_answer_like_node() {
     let modules =
         crabpot::compile_modules(&[("runtime-ts/src/j90p2_probe.ts", source)], &options())
             .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
-    let code = &modules[0].code;
+    let code = &common::by_row_name(&modules[0].code);
     for taken in [
         // The chain key sorts: two differences, a difference then a code point, a code point alone.
         "_js_sort_lex(rows, ((lambda p, *_: _js_get(p, \"k\"), True, False), (lambda p, *_: _js_get(p, \"j\"), False, False),), ",

@@ -70,9 +70,17 @@ fn package(dir: &Path, modules: &[crabpot::Compiled]) {
     }
 }
 
+/// bantamkit's host with one more `[[rebound]]` row, for the probe's rebound name.
 fn compiled() -> Vec<crabpot::Compiled> {
+    let mut host = crabpot::Host::clone(&crabpot_bantamkit::host());
+    host.rebound.push(crabpot::Rebound {
+        module: "j93_lib.ts".to_string(),
+        name: "exclusive".to_string(),
+        why: "the probe's counter-example".to_string(),
+    });
     let options = crabpot::Options {
         runtime_module: Some("._crabpot_runtime".to_string()),
+        host: std::sync::Arc::new(host),
         ..crabpot_bantamkit::options()
     };
     crabpot::compile_modules(
