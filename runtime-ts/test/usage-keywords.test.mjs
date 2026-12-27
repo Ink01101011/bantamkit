@@ -18,6 +18,10 @@ import { UsageLedger } from '../dist/memory/usage.js';
 const NOW = '2026-10-15T00:00:00Z';
 const tmp = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-keywords-')));
 
+// A home of its own: the cases below delete and list the whole usage folder, and `npm test` gives all files one home.
+process.env.HOME = tmp();
+process.env.USERPROFILE = process.env.HOME;
+
 /** The same questions, each answered by a new ledger: one read of the log for every hit. */
 class PerHit extends UsageLedger {
   constructor(home, root, options) {
