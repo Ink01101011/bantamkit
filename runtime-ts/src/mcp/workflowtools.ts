@@ -14,8 +14,6 @@ import { absoluteOf, workflowPlan } from '../workflow/plan.js';
 import { workflowStatus } from '../workflow/status.js';
 import { runWorkflowTool as run, type WorkflowPort } from './tools/jobtools.js';
 
-export { RENAMED_TOOLS, renamedAnswer } from './tools/jobtools.js';
-
 export const WORKFLOW_PORT: WorkflowPort = {
   draft: workflowDraft,
   plan: workflowPlan,

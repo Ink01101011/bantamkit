@@ -225,8 +225,7 @@ export const ARG_MODELS: Readonly<Record<string, ArgModel>> = {
   // `listDict` `work_plan` uses, optional; omitted or null lists the facts missing queries.
   memory_queries: { model: 'memory_queriesArguments', fields: [opt('facts', 'listDict')] },
   // The six workflow tools (J105): their top-level arguments. What is inside one is checked against
-  // the advertised schema in `workflowtools.ts`. The five `shiftwork_*` names have no model: they
-  // take any arguments.
+  // the advertised schema in `workflowtools.ts`.
   workflow_draft: {
     model: 'workflow_draftArguments',
     fields: [opt('repo', 'str'), opt('job', 'dict'), opt('units', 'listDict'), opt('config', 'dict'), opt('from', 'str'), opt('write', 'bool')],

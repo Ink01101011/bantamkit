@@ -33,17 +33,12 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 /** The tools that write NOTHING while the event log is off; spelled, not derived. */
 const READ_ONLY = new Set([
   'validate_json',
-  'shiftwork_status',
   'build_identity',
   'bantamkit_status',
   'skill_audit',
   'token_ledger',
   'work_plan',
-  'shiftwork_plan',
-  // J105: the five old names are stubs that write nothing, and two workflow tools only read
-  'shiftwork_clock_in',
-  'shiftwork_clock_out',
-  'shiftwork_draft',
+  // two workflow tools only read
   'workflow_plan',
   'workflow_status',
 ]);
@@ -51,7 +46,7 @@ const HINT_KEYS = new Set(['readOnlyHint', 'destructiveHint', 'idempotentHint', 
 const asset = (name) => JSON.parse(readFileSync(join(ASSETS, 'tools', `${name}.json`), 'utf8'));
 
 test('every served asset carries a title and only MCP hint keys, openWorldHint false', () => {
-  assert.equal(MCP_TOOLS.length, 22); // the six workflow tools (J105-BA7) beside the sixteen
+  assert.equal(MCP_TOOLS.length, 17);
   const readOnly = new Set();
   for (const name of MCP_TOOLS) {
     const a = asset(name);
@@ -159,7 +154,7 @@ for (const eventLog of [false, true]) {
   test(`tools/list advertises each title and the asset hints whatever the log state (log ${eventLog ? 'on' : 'off'})`, async () => {
     const [line] = await exchange([{ jsonrpc: '2.0', id: 1, method: 'tools/list' }], { eventLog });
     const tools = JSON.parse(line).result.tools;
-    assert.equal(tools.length, 22); // the six workflow tools (J105-BA7) beside the sixteen
+    assert.equal(tools.length, 17);
     for (const tool of tools) {
       const a = asset(tool.name);
       assert.equal(tool.title, a.title, tool.name);

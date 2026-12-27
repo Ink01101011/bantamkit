@@ -48,9 +48,6 @@ const SERVED_ORDER = [
   'memory_save',
   'memory_recall',
   'validate_json',
-  'shiftwork_clock_in',
-  'shiftwork_clock_out',
-  'shiftwork_status',
   'build_identity',
   'bantamkit_status',
   'memory_compact',
@@ -67,8 +64,8 @@ const SERVED_ORDER = [
  * request re-sent its description. Every node here drives the tool THROUGH the server by
  * design (see the module docstring), so none can run while the handler is DORMANT in
  * `server.ts`. The module stays as the record of what the surface promised and what will have
- * to hold again if the roster line returns — `SERVED_ORDER` above and the "thirteenth" pin
- * below are left as they were served, not silently renumbered; the skip is the honest state.
+ * to hold again if the roster line returns — `SERVED_ORDER` above and the "tenth" pin
+ * below are kept for that day; the skip is the honest state.
  * `repomap.test.mjs`, the engine's own suite, is untouched and still runs. `server.test.mjs`'s
  * retired-tools node pins that `repo_map` is off; this file mirrors the reference's
  * `test_repo_map_tool.py`, which is skipped the same way.
@@ -145,17 +142,17 @@ function tree(dir) {
 
 // ------------------------------------------------------------------ registration
 
-test('repo_map is served thirteenth and its schema is the asset', RETIRED, async () => {
+test('repo_map is served tenth and its schema is the asset', RETIRED, async () => {
   // The index is pinned rather than `at(-1)`: this node is about where `repo_map` sits, and
   // a later tool moving in behind it must not be able to satisfy it.
   const { memory, log } = make(room());
   const client = await connect(memory, log);
   const listed = (await client.listTools()).tools;
   assert.deepEqual(listed.map((t) => t.name), SERVED_ORDER);
-  assert.equal(listed[12].name, 'repo_map');
-  assert.equal(listed.length, 14);
+  assert.equal(listed[9].name, 'repo_map');
+  assert.equal(listed.length, 11);
   const asset = JSON.parse(readFileSync(join(repoRoot, 'assets', 'tools', 'repo_map.json'), 'utf8'));
-  const served = listed[12];
+  const served = listed[9];
   assert.equal(served.description, asset.description);
   assert.deepEqual(served.inputSchema, asset.parameters);
   assert.deepEqual(served.outputSchema, asset.output_schema);

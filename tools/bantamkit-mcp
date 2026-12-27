@@ -13,7 +13,7 @@
 # `[Conflicting scopes]` prints in both cases and says nothing about which endpoint is
 # reachable, so the failure looks like the scope warning everyone has learned to ignore.
 # This program runs implementation units in worktrees as a matter of course and
-# `CLAUDE.md` requires them to be orchestrated through the `shiftwork_*` tools this
+# `CLAUDE.md` requires them to be orchestrated through the `workflow_*` tools this
 # registration serves, so a subagent in a worktree had no bantamkit tools at all.
 #
 # THE TWO HALVES COME FROM DIFFERENT PLACES, ON PURPOSE.
