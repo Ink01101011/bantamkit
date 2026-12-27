@@ -1,0 +1,105 @@
+/**
+ * The head of an index of rows: its text, and what is read back from it. No file is read or written here.
+ *
+ * Six lines, each with its newline: the print of all that follows; one object with everything but the columns; then a
+ * column each, by row: `name` (`''` = a free row), `file`, `length`, `type`. A patch copies the columns on, so a head that
+ * is not to the byte what was written is no head.
+ */
+import { FIELD_BOOST } from '../memory/retrieval.js';
+import { SHARDS, dumpIndex } from './indexdoc.js';
+import { printed } from './rowparts.js';
+
+export const ROW_VERSION = 6;
+/** Rows of one documents part. */
+export const BLOCK = 128;
+
+/** A document as its row holds it; the last three are the token counts of name, description and keywords. */
+export type DocRow = [
+  file: string, name: string, description: string, type: string, keywords: string[], links: string[], tags: string[],
+  refs: string[], mtimeNs: string, size: number, nameTokens: number, descriptionTokens: number, keywordTokens: number,
+];
+
+/** What a recall reads of the documents, by row. */
+export interface RowCols {
+  /** `''` = a free row. */
+  name: string[];
+  /** `''` when the file is `<name>.md`. */
+  file: string[];
+  /** `Σ boost·count` over FIELD_BOOST. */
+  length: number[];
+  /** An index into `types`. */
+  type: number[];
+  types: string[];
+  /** The rows whose description opens with a stale word, ascending. */
+  stale: number[];
+}
+
+/** What the listing of the source says beside the documents. */
+export interface HeadStamps {
+  dir_mtime_ns: string | null;
+  full_at: string;
+  /** Files whose fact name is not a string. */
+  loose: string[];
+  /** file -> [why it is no document, or `null` for the one kept apart; mtime_ns; size]. */
+  skipped: Map<string, [string | null, string, number]>;
+}
+
+/** One state of the index. Never changed once made: a view reads on in the head it was given. */
+export interface IndexHead extends HeadStamps {
+  cols: RowCols;
+  /** The document named `''`, which no row can hold. */
+  apart: DocRow | null;
+  /** Token counts of name, description and keywords over all documents, the one apart too. */
+  lens_total: [number, number, number];
+  /** The print of each postings part, and of each documents part. */
+  posts: string[];
+  blocks: string[];
+}
+
+const boosts = (): number[] => FIELD_BOOST.map(([, b]) => b);
+
+export function headText(h: IndexHead, kind: string, source: string): string {
+  const rest = dumpIndex({
+    apart: h.apart, blocks: h.blocks, boost: boosts(), dir_mtime_ns: h.dir_mtime_ns, full_at: h.full_at, kind,
+    lens_total: h.lens_total, loose: h.loose, posts: h.posts, skipped: h.skipped, source, stale: h.cols.stale,
+    types: h.cols.types, version: ROW_VERSION,
+  });
+  const columns = [h.cols.name, h.cols.file, h.cols.length, h.cols.type].map((c) => `${JSON.stringify(c)}\n`);
+  return printed(`${rest}\n${columns.join('')}`);
+}
+
+/** The second line as parsed. */
+interface Rest extends Omit<IndexHead, 'cols' | 'skipped'> {
+  boost: number[];
+  kind: string;
+  skipped: Record<string, [string | null, string, number]>;
+  source: string;
+  stale: number[];
+  types: string[];
+  version: number;
+}
+
+const isList = (v: unknown, length: number): boolean => Array.isArray(v) && v.length === length;
+
+/**
+ * The head `text` is, for this kind of source and this source; `null` when it is none. The print vouches for every byte,
+ * so of the values only the outline is looked at: the lists, and how long they are.
+ */
+export function headOf(text: string, kind: string, source: string): IndexHead | null {
+  const lines = text.split('\n');
+  if (text !== printed(text.slice(17)) || lines.length !== 7) return null;
+  try {
+    const m = JSON.parse(lines[1]!) as Rest;
+    if (m.version !== ROW_VERSION || m.kind !== kind || m.source !== source || String(m.boost) !== String(boosts())) return null;
+    const [name, file, length, type] = lines.slice(2, 6).map((l) => JSON.parse(l) as unknown[]);
+    const n = name!.length;
+    if (
+      ![name, file, length, type].every((c) => isList(c, n)) || ![m.loose, m.types, m.stale].every((v) => Array.isArray(v)) ||
+      !isList(m.lens_total, 3) || !isList(m.posts, SHARDS) || !isList(m.blocks, Math.ceil(n / BLOCK)) || typeof m.full_at !== 'string'
+    ) return null;
+    const cols = { name, file, length, type, types: m.types, stale: m.stale } as RowCols;
+    return { ...m, skipped: new Map(Object.entries(m.skipped)), cols };
+  } catch {
+    return null; // not JSON, or no object where one was written
+  }
+}
