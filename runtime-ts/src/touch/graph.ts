@@ -103,23 +103,70 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
   }
   const out = new Map<string, Map<string, string[]>>();
   for (const [touches, uses] of bySession.values()) {
+    const count = uses.length;
+    const seqs: number[] = []; // as the rows come, as are `names` and `stamps`
+    const names: string[] = [];
+    const stamps: string[] = [];
+    let ranged = true; // every ordinal is a safe integer, so a touch's uses are one range of them
+    let inOrder = true;
+    for (const [useq, u] of uses) {
+      if (!Number.isSafeInteger(useq)) ranged = false;
+      if (seqs.length > 0 && useq < seqs[seqs.length - 1]!) inOrder = false;
+      seqs.push(useq);
+      names.push(u['fact'] as string);
+      stamps.push(u['ts'] as string);
+    }
+    for (const [tseq, t] of touches) {
+      if (!Number.isSafeInteger(tseq)) ranged = false;
+      if (t['via'] === 'bash-turn') {
+        const frm = seqOf(t['from']);
+        if (frm !== null && !Number.isSafeInteger(frm)) ranged = false;
+      }
+    }
+    const order: number[] = []; // the rows' positions by `seq`
+    for (let i = 0; i < count; i++) order.push(i);
+    if (ranged && !inOrder) order.sort((a, b) => seqs[a]! - seqs[b]!);
+    const sorted: number[] = [];
+    for (let i = 0; i < count; i++) sorted.push(seqs[order[i]!]!);
     for (const [tseq, t] of touches) {
       const frm = seqOf(t['from']);
       const turn = t['via'] === 'bash-turn' && frm !== null;
-      for (const [useq, u] of uses) {
-        const hit = turn ? frm! < useq && useq <= tseq : Math.abs(useq - tseq) <= WEAK_SPAN;
-        if (!hit) continue;
-        let facts = out.get(t['path'] as string);
-        if (facts === undefined) {
-          facts = new Map();
-          out.set(t['path'] as string, facts);
+      const hits: number[] = []; // as the rows come: the order facts and paths enter the maps in
+      if (ranged) {
+        const low = turn ? frm! + 1 : tseq - WEAK_SPAN;
+        const high = turn ? tseq : tseq + WEAK_SPAN;
+        let i = 0;
+        let end = count;
+        while (i < end) {
+          const mid = Math.floor((i + end) / 2);
+          if (sorted[mid]! < low) i = mid + 1;
+          else end = mid;
         }
-        let list = facts.get(u['fact'] as string);
+        while (i < count && sorted[i]! <= high) {
+          hits.push(order[i]!);
+          i++;
+        }
+        if (!inOrder) hits.sort((a, b) => a - b);
+      } else {
+        for (let i = 0; i < count; i++) {
+          const useq = seqs[i]!;
+          if (turn ? frm! < useq && useq <= tseq : Math.abs(useq - tseq) <= WEAK_SPAN) hits.push(i);
+        }
+      }
+      if (hits.length === 0) continue;
+      let facts = out.get(t['path'] as string);
+      if (facts === undefined) {
+        facts = new Map();
+        out.set(t['path'] as string, facts);
+      }
+      for (const i of hits) {
+        const fact = names[i]!;
+        let list = facts.get(fact);
         if (list === undefined) {
           list = [];
-          facts.set(u['fact'] as string, list);
+          facts.set(fact, list);
         }
-        list.push(u['ts'] as string);
+        list.push(stamps[i]!);
       }
     }
   }
