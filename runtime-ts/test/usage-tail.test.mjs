@@ -172,22 +172,84 @@ test('segments: replaced, damaged, mended, gone', () => {
 
 test('what is kept has a ceiling, and a plain read keeps nothing', () => {
   const { file } = bed(ev('alpha'));
-  const size = statSync(file).size;
+  const { size } = statSync(file);
   const seg = new LogSegment(file);
-  const all = () => true;
+  const all = (rows) => rows;
   assert.notEqual(seg.read()[0], seg.read()[0]);
-  const room = new KeptRows(all, 2 * size);
+  const room = new KeptRows(all, 3 * size);
   const [row] = seg.read(room);
-  assert.equal(seg.read(room)[0], row);
   appendFileSync(file, ev('bravo'));
   assert.equal(seg.read(room)[0], row);
-  appendFileSync(file, ev('delta'));
-  assert.equal(seg.read(room).length, 3);
-  assert.equal(room.get(file), undefined);
+  // Past it: what is held stays, the rest is read each time.
+  appendFileSync(file, ev('delta') + ev('gamma'));
+  for (let i = 0; i < 2; i += 1) {
+    const rows = seg.read(room);
+    assert.equal(rows[0], row);
+    assert.deepEqual(rows, seg.read());
+    assert.equal(room.fileOf(file).size, 2 * size);
+  }
+  writeFileSync(`${file}.1.gz`, gzipSync(ev('older') + ev('older')));
   assert.deepEqual(seg.read(room), seg.read());
+  assert.equal(room.fileOf(`${file}.1.gz`), undefined);
+  // A file that shrinks gives its room back.
+  writeFileSync(file, ev('omega'));
+  seg.read(room);
+  const [first] = seg.read(room);
+  assert.equal(seg.read(room)[0], first);
+  assert.ok(room.fileOf(`${file}.1.gz`));
   const none = new KeptRows(all, size - 1);
   seg.read(none);
-  assert.equal(none.get(file), undefined);
+  assert.equal(none.fileOf(file), undefined);
+});
+
+/** `run()`, with `act` called once: before the file at `file` is opened, or after its bytes were read. */
+function beside(file, when, act, run) {
+  const { openSync, readFileSync: real } = fs;
+  let fd = null;
+  let left = 1;
+  const once = (now) => {
+    if (now === when && left > 0) {
+      left -= 1;
+      act();
+    }
+  };
+  fs.openSync = (p, ...rest) => {
+    if (p !== file) return openSync(p, ...rest);
+    once('before');
+    fd = openSync(p, ...rest);
+    return fd;
+  };
+  fs.readFileSync = (p, ...rest) => {
+    const got = real(p, ...rest);
+    if (p === fd) once('after');
+    return got;
+  };
+  syncBuiltinESMExports();
+  try {
+    return run();
+  } finally {
+    Object.assign(fs, { openSync, readFileSync: real });
+    syncBuiltinESMExports();
+    assert.equal(left, 0);
+  }
+}
+
+test('a read that a rotation comes between misses no row and counts none twice', () => {
+  for (const older of [false, true]) {
+    for (const read of [(file) => new LogSegment(file).read(), (file, events) => events()]) {
+      const { file, events } = bed();
+      if (older) writeFileSync(`${file}.1.gz`, gzipSync(ev('older')));
+      const want = read(file, events);
+      assert.deepEqual(beside(file, 'before', () => assert.ok(new LogSegment(file).rotate(0)), () => read(file, events)), want);
+      // The segment is there and the live file not yet emptied: a rotation half done.
+      writeFileSync(file, ev('charlie'));
+      const more = read(file, events);
+      writeFileSync(`${file}.${older ? 3 : 2}.gz`, gzipSync(readFileSync(file)));
+      const twice = [...more, ...JSON.parse(`[${ev('charlie')}]`)];
+      assert.deepEqual(read(file, events), twice); // it never ends: read as it stands
+      assert.deepEqual(beside(file, 'after', () => writeFileSync(file, ''), () => read(file, events)), more);
+    }
+  }
 });
 
 const USAGE = new URL('../dist/memory/usage.js', import.meta.url).href;
@@ -219,13 +281,18 @@ async function writers(count, home, root, options, work) {
   }
 }
 
-/** `run()` and the bytes of every whole file it read. */
+/** `run()` and the bytes of every whole file its last pass read: each pass ends with the live file. */
 function watched(run) {
   const { readFileSync: real } = fs;
-  const read = [];
+  let read = [];
+  let ended = false;
   fs.readFileSync = (...args) => {
     const got = real(...args);
-    if (typeof args[0] === 'number') read.push(Buffer.from(got));
+    if (typeof args[0] === 'number') {
+      if (ended) read = [];
+      read.push(Buffer.from(got));
+      ended = got[0] !== 0x1f;
+    }
     return got;
   };
   syncBuiltinESMExports();

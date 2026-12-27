@@ -217,37 +217,37 @@ interface KeptFile {
   raw: Buffer;
   rows: Row[];
   skipped: number;
+  /** Its bytes of log text, unpacked. */
+  size: number;
 }
 
 /**
  * The rows a process keeps between two reads of the same logs, by file. `LogSegment.read` still
  * reads every file and compares its bytes with the kept ones, so a change by anybody is seen; it
- * parses only what is new. A kept file is replaced whole, never changed: two threads may read at
- * once. What is taken in is counted, not what is replaced; past `maxBytes` all of it is let go.
+ * parses only what is new. A kept file and the map are replaced whole, never changed: two threads
+ * may read at once. A file that would take the text past `maxBytes` (in Python its rows take about
+ * seven times that) is not kept, and is parsed at each read from what is kept of it.
  */
 export class KeptRows {
   private files = new Map<string, KeptFile>();
-  private bytes = 0;
 
-  /** A row `wanted` refuses is skipped, as a damaged line is; its answer may depend on the row alone. */
+  /** `wanted` answers the rows to keep; the others are skipped, as damaged lines are. */
   constructor(
-    readonly wanted: (row: Row) => boolean,
+    readonly wanted: (rows: Row[]) => Row[],
     private readonly maxBytes: number = KEPT_MAX_BYTES,
   ) {}
 
-  get(file: string): KeptFile | undefined {
+  // Not `get`: a class with a method of a Map's name makes every `Map.get` slower in the generated Python.
+  fileOf(file: string): KeptFile | undefined {
     return this.files.get(file);
   }
 
-  /** `size`: the bytes of text parsed for `next`. */
-  put(file: string, next: KeptFile, size: number): void {
-    this.bytes += size;
-    if (this.bytes > this.maxBytes) {
-      this.files = new Map<string, KeptFile>();
-      this.bytes = 0;
-      return;
-    }
-    this.files.set(file, next);
+  keep(file: string, next: KeptFile): void {
+    const files = new Map<string, KeptFile>(this.files);
+    files.set(file, next);
+    let bytes = 0;
+    for (const kept of files.values()) bytes += kept.size;
+    if (bytes <= this.maxBytes) this.files = files;
   }
 }
 
@@ -284,55 +284,78 @@ export class LogSegment {
   // ------------------------------------------------------------------------- reading
 
   /**
-   * The rows of `file`, a gzipped segment when `packed`; `skipped` counts its other lines. The kept
-   * rows stand when the kept bytes are all of the file, or, in the live file, its first whole lines.
+   * What `file` holds, a gzipped segment when `packed`. The kept rows stand when the kept bytes are
+   * all of the file, or, in the live file, its first whole lines.
    */
-  private rowsOf(file: string, packed: boolean, kept: KeptRows | null): Row[] {
+  private fileRows(file: string, packed: boolean, kept: KeptRows | null): KeptFile {
     const raw = readRegular(file);
-    const held = kept === null ? undefined : kept.get(file);
-    const before = this.skipped;
+    const held = kept === null ? undefined : kept.fileOf(file);
     let rows: Row[] = [];
+    let skipped = 0;
     let from = 0;
     if (held !== undefined) {
       const { length } = held.raw;
       const more = raw.length > length && !packed && held.raw[length - 1] === 10;
       if ((more || raw.length === length) && raw.subarray(0, length).equals(held.raw)) {
-        this.skipped += held.skipped;
-        if (!more) return held.rows;
-        rows = held.rows.slice();
+        if (!more) return held;
+        ({ rows, skipped } = held);
         from = length;
       }
     }
     const data = packed ? zlib.gunzipSync(raw, { maxOutputLength: SEGMENT_MAX_BYTES }) : raw.subarray(from);
-    for (const line of split(data)) {
+    const lines = split(data);
+    let fresh: Row[] = [];
+    for (const line of lines) {
       const row = load(line);
-      if (row === null || (kept !== null && !kept.wanted(row))) this.skipped += 1;
-      else rows.push(row);
+      if (row !== null) fresh.push(row);
     }
-    if (kept !== null) kept.put(file, { raw, rows, skipped: this.skipped - before }, data.length);
-    return rows;
+    if (kept !== null) fresh = kept.wanted(fresh);
+    skipped += lines.length - fresh.length;
+    const next = { raw, rows: from === 0 ? fresh : rows.concat(fresh), skipped, size: from + data.length };
+    if (kept !== null) kept.keep(file, next);
+    return next;
+  }
+
+  /** Whether a rotation came between: a segment more than `segments`, or the last of them still in `live`. */
+  private moved(segments: number, last: KeptFile | null, live: KeptFile | null): boolean {
+    if (fs.existsSync(`${this.path}.${segments + 1}.gz`)) return true;
+    if (last === null || live === null || last.size === 0 || live.size < last.size) return false;
+    return zlib.gunzipSync(last.raw).equals(live.raw.subarray(0, last.size));
   }
 
   /**
    * Every segment in order, then the live file. Never throws an `fs` error. A segment that is, or
-   * unpacks to, more than `SEGMENT_MAX_BYTES` is one skip, as an unreadable one is. With `kept` the
-   * rows and the array are shared with the next read: the caller changes neither.
+   * unpacks to, more than `SEGMENT_MAX_BYTES` is one skip, as an unreadable one is. A read that a
+   * rotation came between is done again, twice at most. With `kept` the rows and the array are
+   * shared with the next read: the caller changes neither.
    */
   read(kept: KeptRows | null = null): Row[] {
-    this.skipped = 0;
-    const parts: Row[][] = [];
-    for (const seg of this.segments()) {
-      try {
-        if (fs.statSync(seg).size > SEGMENT_MAX_BYTES) throw new RangeError('the segment is too large');
-        parts.push(this.rowsOf(seg, true, kept));
-      } catch {
-        this.skipped += 1;
+    let parts: Row[][] = [];
+    for (let left = 2; left >= 0; left -= 1) {
+      this.skipped = 0;
+      parts = [];
+      const segments = this.segments();
+      let last: KeptFile | null = null;
+      for (const seg of segments) {
+        last = null;
+        try {
+          if (fs.statSync(seg).size > SEGMENT_MAX_BYTES) throw new RangeError('the segment is too large');
+          last = this.fileRows(seg, true, kept);
+          this.skipped += last.skipped;
+          parts.push(last.rows);
+        } catch {
+          this.skipped += 1;
+        }
       }
-    }
-    try {
-      parts.push(this.rowsOf(this.path, false, kept));
-    } catch {
-      /* no live file reads as no lines */
+      let live: KeptFile | null = null;
+      try {
+        live = this.fileRows(this.path, false, kept);
+        this.skipped += live.skipped;
+        parts.push(live.rows);
+      } catch {
+        /* no live file reads as no lines */
+      }
+      if (left === 0 || !this.moved(segments.length, last, live)) break;
     }
     return parts.length === 1 ? parts[0]! : ([] as Row[]).concat(...parts);
   }

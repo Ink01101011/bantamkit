@@ -178,7 +178,7 @@ function valid(e: unknown): e is UsageEvent {
 }
 
 /** The events every ledger of this process has read, by file: a read parses the new lines only. */
-const KEPT = new KeptRows((row) => valid(row));
+const KEPT = new KeptRows((rows) => rows.filter((e) => valid(e)));
 
 function weightsOf(events: UsageEvent[], now: string): Map<string, number> {
   const tNow = mustParse(now);

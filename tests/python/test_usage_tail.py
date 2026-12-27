@@ -149,6 +149,50 @@ def test_segments_replaced_damaged_mended_gone(bed):
     assert bed.same()[-1] == 3  # the second is behind a gap now
 
 
+def test_past_the_ceiling_what_is_held_stays_and_the_rest_is_read(bed):
+    seg, line = generated.LogSegment(str(bed.file)), _ev("alpha")
+    bed.file.write_bytes(line)
+    room = generated.KeptRows(lambda rows, *_: rows, 2 * len(line))
+    first = seg.read(room)[0]
+    bed.append(line * 2)
+    for _ in range(2):
+        rows = seg.read(room)
+        assert rows[0] is first
+        assert rows == seg.read()
+        assert room.fileOf(str(bed.file))["size"] == len(line)
+
+
+def _beside(bed, monkeypatch, when, act):
+    """The rows a read answers, with `act` called once before or after it reads the live file."""
+    real, left = generated.read_regular, [act]
+
+    def reading(path, *rest):
+        if path == str(bed.file) and left and when == "before":
+            left.pop()()
+        data = real(path, *rest)
+        if path == str(bed.file) and left and when == "after":
+            left.pop()()
+        return data
+
+    with monkeypatch.context() as m:
+        m.setattr(generated, "read_regular", reading)
+        got = list(bed.events())
+    assert not left
+    return got
+
+
+def test_a_read_that_a_rotation_comes_between_misses_no_row_and_counts_none_twice(bed, monkeypatch):
+    want = list(bed.events())
+    rotate = generated.LogSegment(str(bed.file)).rotate
+    assert _beside(bed, monkeypatch, "before", lambda: rotate(0)) == want
+    # The segment is there and the live file not yet emptied: a rotation half done.
+    bed.file.write_bytes(_ev("charlie"))
+    more = list(bed.events())
+    Path(f"{bed.file}.2.gz").write_bytes(gzip.compress(_ev("charlie"), mtime=0))
+    assert bed.events() == [*more, more[-1]]  # it never ends: read as it stands
+    assert _beside(bed, monkeypatch, "after", lambda: bed.file.write_bytes(b"")) == more
+
+
 WRITER = f"""
 import os, sys, time
 from bantamkit.memory import usage
@@ -184,12 +228,15 @@ def test_200_reads_while_8_processes_append(bed, monkeypatch, fold, rotate):
         for p in running:
             assert p.stdout.readline().strip() == b"on"
         monkeypatch.setattr(generated, "read_regular", watched)
+        live = str(bed.file)
         sizes = set()
         for i in range(200):
             read.clear()
             led = bed.ledger()
             got = [*led.weights(NOW).items()], led.skipped
-            seen = list(read)
+            # The last pass: each one ends with the live file.
+            ends = [n + 1 for n, (path, _) in enumerate(read[:-1]) if path == live]
+            seen = read[max(ends, default=0) :]
             sizes.add(sum(len(data) for _, data in seen))
             again = UsageLedger(bed.tmp / f"again{i}", bed.tmp / "store")
             again.path.parent.mkdir(parents=True)
