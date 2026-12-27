@@ -34,6 +34,7 @@
         "runtime-ts/src/storage/hotindex.ts",
         "runtime-ts/src/storage/rowparts.ts",
         "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
         "runtime-ts/src/storage/rowindex.ts",
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/memory/grantconfig.ts",
