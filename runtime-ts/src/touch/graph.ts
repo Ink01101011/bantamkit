@@ -104,6 +104,7 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
   const out = new Map<string, Map<string, string[]>>();
   for (const [touches, uses] of bySession.values()) {
     const count = uses.length;
+    if (count === 0) continue;
     const seqs: number[] = []; // as the rows come, as are `names` and `stamps`
     const names: string[] = [];
     const stamps: string[] = [];
@@ -131,17 +132,22 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
     for (const [tseq, t] of touches) {
       const frm = seqOf(t['from']);
       const turn = t['via'] === 'bash-turn' && frm !== null;
-      const hits: number[] = []; // as the rows come: the order facts and paths enter the maps in
+      let first = 0; // the first use of the range, in `sorted`
+      let high = 0;
       if (ranged) {
         const low = turn ? frm! + 1 : tseq - WEAK_SPAN;
-        const high = turn ? tseq : tseq + WEAK_SPAN;
-        let i = 0;
+        high = turn ? tseq : tseq + WEAK_SPAN;
         let end = count;
-        while (i < end) {
-          const mid = Math.floor((i + end) / 2);
-          if (sorted[mid]! < low) i = mid + 1;
+        while (first < end) {
+          const mid = Math.floor((first + end) / 2);
+          if (sorted[mid]! < low) first = mid + 1;
           else end = mid;
         }
+        if (first === count || sorted[first]! > high) continue;
+      }
+      const hits: number[] = []; // as the rows come: the order facts and paths enter the maps in
+      if (ranged) {
+        let i = first;
         while (i < count && sorted[i]! <= high) {
           hits.push(order[i]!);
           i++;
