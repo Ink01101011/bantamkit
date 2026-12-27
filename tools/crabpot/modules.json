@@ -312,6 +312,21 @@
         "exsorted/utils/keySelector.ts",
         "exsorted/utils/separateNegative.ts"
       ]
+    },
+    {
+      "package_root": "runtime-ts/src",
+      "packages": {
+        "octopick": "src"
+      },
+      "sources": [
+        "octopick/delta.ts",
+        "octopick/index.ts",
+        "octopick/postings.ts",
+        "octopick/project.ts",
+        "octopick/route.ts",
+        "octopick/rows.ts",
+        "octopick/types.ts"
+      ]
     }
   ]
 }

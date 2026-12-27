@@ -3159,3 +3159,31 @@ name = "sortedIds"
 py_name = "cv_sorted_ids"
 kind = "function"
 why = "J105-PT64: Python is the reference: the adapter is `sorted(ids)`. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."
+
+[[facade]]
+module = "runtime-ts/src/octopick.ts"
+of = "octopick"
+why = "octopick.ts is Node-only: it re-exports the names of the npm package and nothing else. A bare package name resolves in a package call only, so a module of the flat call imports this file, and its names are the `octopick` rows."
+
+[[adapter]]
+module = "octopick"
+name = "projectRuns"
+py_name = "project_runs"
+kind = "function"
+why = "The same TypeScript, compiled in the package call (`_generated/octopick/`): the adapter module hands the compiled function on and adds nothing."
+
+[[adapter]]
+module = "octopick"
+name = "RowTable"
+py_name = "RowTable"
+kind = "imported-class"
+methods = ["row", "id", "add", "delete", "entries"]
+why = "The same TypeScript, compiled in the package call (`_generated/octopick/`): the class the adapter module names is the compiled class itself."
+
+[[adapter]]
+module = "octopick"
+name = "PostingTable"
+py_name = "PostingTable"
+kind = "imported-class"
+methods = ["runs", "df", "change", "entries"]
+why = "The same TypeScript, compiled in the package call (`_generated/octopick/`): the class the adapter module names is the compiled class itself."
