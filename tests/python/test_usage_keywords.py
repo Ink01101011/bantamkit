@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+
 from bantamkit.memory import component
 from bantamkit.memory.usage import UsageLedger
 
@@ -27,7 +28,8 @@ def _fact(name, description, stamp="null", more=""):
     )
 
 
-# The stamped one ranks first: its `seed` append (and a fold it starts) comes before the others are asked.
+# The stamped one ranks first: its `seed` append (and a fold it starts) comes before the others
+# are asked.
 FACTS = {
     "stamped": _fact("stamped", "walnut walnut walnut walnut", "'2026-10-01'"),
     "alpha": _fact("alpha", "walnut zebra crossing lights"),
@@ -83,13 +85,18 @@ def _pass(monkeypatch, root, make, log=LOG, segment=False):
     memory = component.Memory(root)
     memory.store._now = lambda: NOW
     reply = memory.recall_outcome("walnut", 10, 0, stamp=True)
-    files = {p.name: p.read_bytes() for d in (root / "facts", file.parent) for p in sorted(d.iterdir())}
+    folders = (root / "facts", file.parent)
+    files = {p.name: p.read_bytes() for d in folders for p in sorted(d.iterdir())}
     assert files[file.name].count(NOW.encode()) == files[file.name].count(b"recall_hit") > 0
     return str(reply), memory.repaired, files
 
 
-@pytest.mark.parametrize(("log", "segment", "repaired"), [(LOG, False, 3), (LOG, True, 3), ("", False, 1)])
-def test_one_read_for_all_hits_writes_what_a_read_for_every_hit_writes(tmp_path, monkeypatch, log, segment, repaired):
+@pytest.mark.parametrize(
+    ("log", "segment", "repaired"), [(LOG, False, 3), (LOG, True, 3), ("", False, 1)]
+)
+def test_one_read_for_all_hits_writes_what_a_read_for_every_hit_writes(
+    tmp_path, monkeypatch, log, segment, repaired
+):
     root = tmp_path / "store"
     want = _pass(monkeypatch, root, per_hit, log, segment)
     got = _pass(monkeypatch, root, REAL, log, segment)
@@ -100,8 +107,12 @@ def test_one_read_for_all_hits_writes_what_a_read_for_every_hit_writes(tmp_path,
 
 def test_another_processs_save_between_the_read_and_the_write_is_kept(tmp_path, monkeypatch):
     root = tmp_path / "store"
-    # Saved again while the pass runs, with unlike descriptions so that neither is taken for a duplicate.
-    others = {"alpha": "saved meanwhile: orchard frost warning", "bravo": "saved meanwhile: violin string gauge"}
+    # Saved again while the pass runs, with unlike descriptions so that neither is taken for a
+    # duplicate.
+    others = {
+        "alpha": "saved meanwhile: orchard frost warning",
+        "bravo": "saved meanwhile: violin string gauge",
+    }
     code = (
         "import sys\nfrom bantamkit.memory import MemoryStore\n"
         f"store = MemoryStore(sys.argv[1], now=lambda: {NOW!r}, today=lambda: '2026-10-15')\n"
@@ -121,7 +132,8 @@ def test_another_processs_save_between_the_read_and_the_write_is_kept(tmp_path, 
                 asked.append(fact)
                 src = str(Path(component.__file__).resolve().parents[2])
                 env = {**os.environ, "PYTHONPATH": src}
-                subprocess.run([sys.executable, "-c", code, str(root)], env=env, check=True, timeout=60)
+                command = [sys.executable, "-c", code, str(root)]
+                subprocess.run(command, env=env, check=True, timeout=60)
             return found
 
         led.keywordsCopy = then_save
