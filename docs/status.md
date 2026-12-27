@@ -49,81 +49,72 @@ still refused with `Unknown prompt: <name>` and `-32602`. The table keeps its ti
 Six lines plus the four-line storage block when healthy (see the 2026-10-16 amendment below),
 `\n`-joined, no trailing newline:
 
-*(RE-CAPTURED 2026-10-28 by job73 C14 from a live run of this tree at `67cb0a8` (#206), the same
-way, with `BANTAMKIT_SKILL_AUTO` unset, which adds the last line, `skills:`. Before that,
-captured 2026-10-27 by job73 A7 from a live run of this tree at `649edf4` (#205) —
-both runtimes, over stdio, `tools/call bantamkit_status`, in a scratch `HOME` with no
-`~/.bantamkit`, with `BANTAMKIT_RETENTION=off`, `BANTAMKIT_SKILL_AUDIT=off` and
-`BANTAMKIT_INDEX_DIR=<scratch>/index`, against a two-fact project store
-(`BANTAMKIT_RETENTION=off BANTAMKIT_SKILL_AUDIT=off TMPDIR=<scratch> node
-.shiftwork/notes-job67/J67-7-probe.mjs <node|py> status`). Previously captured at `f780012`
- and `1928ae0`. The two captures are byte-identical except the `build` digest on
-line 2, which [porting.md](porting.md) already rules divergent, the version spelling on line 2
-(`0.37.0-beta.2` on the port, the PEP 440 `0.37.0b2` on the reference), and the store id in
-the `usage ledger` path, which hashes the scratch directory; the scratch directory is shown as
-`<project>` and the scratch home as `<home>`. **Line 3 is re-captured and
-never hand-edited**: the tool count is a live claim this repo gates
-(`runtime-py/tests/test_served_tool_count_records.py`), so it tracks the surface rather than
-the capture date. Its current value is the one
-`test_the_status_tool_is_served_and_answers_active_on_a_healthy_server` asserts against a
-real server, and a marker would only hide it from the gate. **Line 6 reads the machine's
-own update record**: it is one of five sentences, and which one you see depends on what the
-record last held — a scratch `HOME` has no record, so it says `update: never checked.`)*
+*(Captured from a live run of this tree, both runtimes over stdio, `tools/call bantamkit_status`,
+in a scratch `HOME` with no `~/.bantamkit`, with `BANTAMKIT_RETENTION=off`,
+`BANTAMKIT_SKILL_AUDIT=off` and `BANTAMKIT_INDEX_DIR=<scratch>/index`, against a made-up project
+store of two facts. The two captures are byte-identical except the `build` digest on line 2, which
+[porting.md](porting.md) already rules divergent, and the store id in the `usage ledger` path,
+which hashes the scratch directory; the scratch directory is shown as `<project>` and the scratch
+home as `<home>`. **Line 3 is re-captured and never hand-edited**: the tool count is a live claim
+this repo gates (`runtime-py/tests/test_served_tool_count_records.py`), so it tracks the surface
+rather than the capture date. Its current value is the one
+`test_the_status_tool_is_served_and_answers_active_on_a_healthy_server` asserts against a real
+server, and a marker would only hide it from the gate. **Line 6 reads the machine's own update
+record**: it is one of five sentences, and which one you see depends on what the record last held
+— a scratch `HOME` has no record, so it says `update: never checked.`)*
 
 ```
 bantamkit Active 🟢
-version 0.37.0-beta.2, build sha256:7d76bc782599961f1e8037ec9a8c59850098e93d1b9c8d7e6855090d9510c896
+version 1.0.0, build sha256:4a178a49dc68631030fcb2196cbc4ec3b0e66995f66f487cf8d32b3dfd28af25
 serving 17 tools, 3 prompts, 2 resource templates
-memory: 2 facts in the project store, index 87 of 24000 bytes; bound to <project>/.bantamkit/memory
+memory: 2 facts in the project store, index 123 of 24000 bytes; bound to <project>/.bantamkit/memory
 event log: off
 update: never checked.
 storage: core on; hooks off; host data off
-index facts project: 2 docs, 3443 bytes, persisted
+index facts project: 2 docs, 1490 bytes, persisted
 logs: none
 touch: none
 retention: off; last ran never; refused 0
 read-repaired: 0 this process
-usage ledger: <home>/.bantamkit/usage/c79e5e6f461683a2.jsonl (0 lines, 0 skipped)
+usage ledger: <home>/.bantamkit/usage/153c97041babcc7a.jsonl (0 lines, 0 skipped)
 queries: 0 of 2 facts
 skill audit: off; never ran; usage adapter none
 skills: off; miner never ran; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)
 reply-native: off
 ```
 
-(The Node capture; the `reply-native:` line is newer than it and was added from a run of the
-Python server. With `BANTAMKIT_RETENTION` unset the retention line reads
+(The Node capture. With `BANTAMKIT_RETENTION` unset the retention line reads
 `retention: last ran never; refused 0`, and with `BANTAMKIT_SKILL_AUDIT` unset the `skill audit`
 line reads `skill audit: never ran; usage adapter none` — this scratch `HOME` has no `~/.claude`, so the
 Null adapter answers — and the last line drops its `off; ` too:
 `skills: miner never ran; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)`.
-With `BANTAMKIT_SKILL_AUTO=on` the last clause reads `auto on`. All three variants were captured
-on both runtimes at `67cb0a8` and are byte-identical across them.)
+With `BANTAMKIT_SKILL_AUTO=on` the last clause reads `auto on`.)
 
 When something is wrong, line 1 changes and a block is appended:
 
 ```
 bantamkit Degraded 🟠
-version 0.37.0-beta.2, build sha256:7d76bc782599961f1e8037ec9a8c59850098e93d1b9c8d7e6855090d9510c896
+version 1.0.0, build sha256:4a178a49dc68631030fcb2196cbc4ec3b0e66995f66f487cf8d32b3dfd28af25
 serving 17 tools, 3 prompts, 2 resource templates
-memory: 2 facts in the project store, index 87 of 70 bytes; bound to <project>/.bantamkit/memory
+memory: 2 facts in the project store, index 123 of 70 bytes; bound to <project>/.bantamkit/memory
 event log: off
 update: never checked.
 storage: core on; hooks off; host data off
-index facts project: 2 docs, 3443 bytes, persisted
+index facts project: 2 docs, 1490 bytes, persisted
 logs: none
 touch: none
 retention: off; last ran never; refused 0
 read-repaired: 0 this process
-usage ledger: <home>/.bantamkit/usage/5d0bab52f9bbee88.jsonl (0 lines, 0 skipped)
+usage ledger: <home>/.bantamkit/usage/a9685e5c9152f72c.jsonl (0 lines, 0 skipped)
 queries: 0 of 2 facts
 skill audit: off; never ran; usage adapter none
 skills: off; miner never ran; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)
 reply-native: off
 1 problem:
-- the memory index is 87 bytes of a 70-byte budget, so it is full and every save is refused until it is compacted — archive or shorten facts with `bantamkit-memory compact`.
+- the memory index is 123 bytes of a 70-byte budget, so it is full and every save is refused until it is compacted — archive or shorten facts with `bantamkit-memory compact`.
 ```
 
-(It is the same 2026-10-27 capture with `--index-budget 70`. Both runtimes name
+(The same store, bound again with `--index-budget 70`. Both runtimes name
 `bantamkit-memory compact` since J103-A1; the reference named `python -m bantamkit.memory compact`
 before — the `index-budget-low` row of [porting.md](porting.md).)
 
@@ -142,7 +133,7 @@ Field by field:
 | 5 | `log.enabled` | `on` / `off` |
 | 6 | `updatecheck.update_line(version)` | one of **five** sentences, read off `<homedir>/.bantamkit/update-check.json`. Never absent — there is no silent state. See below. |
 | 7 `storage` | `storage.tiers.tiers(home, cwd)` | `storage: core on; hooks on\|off; host data on\|off` (#204, S2) — see the amendment below |
-| `index` | one per memory layer whose `facts/` is a directory | `index facts <layer kind>: <n> doc(s), <bytes> bytes, persisted\|in-memory` |
+| `index` | one per memory layer whose `facts/` is a directory | `index facts <layer kind>: <n> doc(s), <bytes> bytes, persisted\|in-memory`; `<bytes>` is the sum of the index's files: the head, the 16 postings parts and the document parts |
 | `logs` | `~/.bantamkit/hooks/hook-log.jsonl`, `~/.bantamkit/usage/*.jsonl`, `~/.bantamkit/touch/*.jsonl` | `logs: hook-log <bytes> (<n> rotated, <n> skipped)`, then one `logs: usage/* <n> file(s) <bytes> (<r> rotated, <s> skipped)` and one `logs: touch/* …` line per family that has a log; with `detail: true`, `logs: <name> <bytes> (<n> rotated, <n> skipped)` per log instead; `logs: none` when there is no log |
 | `retention` | `~/.bantamkit/retention.json`, `BANTAMKIT_RETENTION` | `retention: [off; ]last ran <iso>\|never; refused <n>` |
 | `skill audit` | `~/.bantamkit/skill-audit.json`, `BANTAMKIT_SKILL_AUDIT` (#205, job73 A4; the LAST line, after `queries`) | `skill audit: [off; ]never ran; usage adapter <claude-code\|none>`, `…the last record is unreadable; the next run recomputes it`, `…last ran <ts>; no report — <error>`, or `…last ran <ts> on <host>; <n> skill(s)[ (<k> in bantamkit's [skill] layer only, not in the bytes)], <b> catalogue bytes; findings <h> high, <m> medium, <l> low; <usage clause>`. The `<usage clause>` is one of `usage: none — <host> has no usage adapter, so nothing is called never-invoked`, `usage over <d> days (a proposed change needs 30)` or `usage over 30 days; <n> change(s) proposed`. The `off; ` prefix reads the AUDIT switch, not retention's. Never a condition |
@@ -159,7 +150,7 @@ native directory, no log, no retention record) and a store with facts it is four
 
 ```
 storage: core on; hooks off; host data off
-index facts project: 1 doc, 3241 bytes, persisted
+index facts project: 1 doc, 1227 bytes, persisted
 logs: none
 retention: off; last ran never; refused 0
 ```

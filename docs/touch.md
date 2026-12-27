@@ -5,7 +5,7 @@ What the agent touched, linked to what it remembers. Spec:
 `docs/superpowers/plans/2026-10-16-touch-graph.md`. Both runtimes implement every part below
 (`runtime-py/src/bantamkit/touch/`, `runtime-ts/src/touch/`), and six conformance suites compare
 them (`touch-log`, `touch-refs`, `touch-turn`, `touch-graph`, `touch-context`, `touch-summary`,
-plus the `memory-recall-file` session in `wire` and the v5 rows in `storage-index`).
+plus the `memory-recall-file` session in `wire` and the `refs` rows in `storage-index`).
 
 Every number on this page was measured on the branch `feat/199-recall-by-meaning`; the commit is
 named next to it. **Every gold number is UNVALIDATED**: gold pass 2 was labelled by a model judge
@@ -100,7 +100,8 @@ before 2.31, neither has a repository whose configuration may name a program und
 ## References: strong edges
 
 The hot index (#204) fills its reserved `refs` slot, so the graph never parses a fact file. The
-index version is **5**; a version-4 head is rebuilt on its next read. A fact's refs are
+index is version **6** (`docs/storage.md`, *The hot index*); files of an earlier version are not
+read. A fact's refs are
 extracted from its description, each keyword, then its body (a `[native]` doc: description and
 body).
 

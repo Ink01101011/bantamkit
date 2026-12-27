@@ -48,6 +48,8 @@ import is the installed package `crabpot_runtime`:
 | `pricing.py`, `tokenledger.py` | `pricing.ts`, `tokenledger.ts` | 1 — Core (token accounting) | `bantamkit/<name>.py` |
 | `logsegment.py` | `storage/logsegment.ts` | 1 — Core | `bantamkit/storage/logsegment.py` |
 | `lock.py`, `hotindex.py`, `nativefact.py`, `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names; `storage/appendseams.ts` (an append that takes no link) and `regularfile.ts` (a read that takes regular files only) are adapter rows | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
+| `indexdoc.py`, `indexhead.py`, `rowparts.py`, `rowpatch.py`, `rowindex.py` | `storage/*.ts`, same names: the hot index as rows (the shared document and hashes, the head, a postings part, build and patch, the index itself; `docs/storage.md`, *The hot index*) | 1 — Core (the storage layer) | none: `bantamkit/storage/hotindex.py` is the front |
+| `factmemo.py`, `queryrows.py`, `sparserank.py` | `memory/*.ts`, same names: the facts already parsed, the saved queries over a pool's rows, and the ranking of only the rows that can score | 1 — Core | none: the generated store and component import them |
 | `index.py` | `storage/index.ts` (the re-export table) | 1 — Core | none: `bantamkit/storage/__init__.py` stays the hand-written package file over the shims |
 | `eventlog.py` | `eventlog.ts` | 5 — Composition | `bantamkit/eventlog.py` |
 | `workflow/` | `workflow/*.ts` without `host.ts` (the store and lock, the call into ex-workflow, one file per tool, the migration from Shiftwork); `host.ts` is the only file that asks the operating system, and is an adapter row | 5 — Composition | none: `mcpserver.py` calls it |
