@@ -6,10 +6,11 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync,
+import fs, {
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync,
   utimesSync, writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -112,6 +113,7 @@ function both(done, argv, prepare = () => {}) {
     assert.deepEqual(got.files, want.files);
     return { ...got, singly: want.rebuilds };
   } finally {
+    for (const root of [together, single]) chmodSync(join(root, 'facts'), 0o755);
     rmSync(together, { recursive: true, force: true });
     rmSync(single, { recursive: true, force: true });
   }
@@ -178,6 +180,69 @@ test('an index.md that cannot be written puts every fact back', () => {
   assert.equal(reply.code, 1);
   for (const name of doneNames(3)) assert.ok(files[join('facts', `${name}.md`)][1], `${name} is back, with its date`);
   assert.equal(both(3, merge(doneNames(3), '--apply'), asFolder).reply.code, 1);
+});
+
+/** `body()` with `fs`'s `link` and `rename` handed to `around`, which makes the call by `go()`. */
+function moves(around, body) {
+  const real = { linkSync: fs.linkSync, renameSync: fs.renameSync };
+  for (const [name, call] of Object.entries(real)) {
+    fs[name] = (from, to) => around(String(from), String(to), () => call(from, to));
+  }
+  syncBuiltinESMExports();
+  try {
+    return body();
+  } finally {
+    Object.assign(fs, real);
+    syncBuiltinESMExports();
+  }
+}
+
+test('a copy that comes to archive/ while the list moves is kept, and the list ends there', () => {
+  const taken = (root) => join(root, 'archive', 'd-02.md');
+  // As soon as the first fact has moved, and right before the move of the fact ahead of it.
+  for (const [at, before] of [['d-00.md', false], ['d-01.md', true]]) {
+    const root = bed(4);
+    const late = (from, to, go) => {
+      const now = to === join(root, 'archive', at);
+      if (now && before) writeFileSync(taken(root), 'an older copy');
+      go();
+      if (now && !before) writeFileSync(taken(root), 'an older copy');
+    };
+    const { reply, files } = moves(late, () => run(root, CANDIDATES));
+    assert.deepEqual([reply.code, files[join('archive', 'd-02.md')][0]], [1, 'an older copy']);
+    assert.equal(reply.err, "candidates failed at 'd-02': fact 'd-02' is already archived; refusing to overwrite it; 2 already archived\n");
+    assert.deepEqual(readdirSync(join(root, 'archive')), ['d-00.md', 'd-01.md', 'd-02.md']);
+    assert.deepEqual(readdirSync(join(root, 'facts')), ['d-02.md', 'd-03.md', 'keep-one.md', 'keep-two.md']);
+    assert.equal(files['index.md'][0], new MemoryStore(root).indexText());
+    rmSync(root, { recursive: true, force: true });
+  }
+  // A merge, and the same moment as when each fact is archived on its own.
+  for (const argv of [CANDIDATES, merge(doneNames(4), '--apply')]) {
+    const late = (from, to, go) => {
+      go();
+      if (to.endsWith(join('archive', 'd-00.md'))) writeFileSync(to.replace('d-00', 'd-02'), 'an older copy');
+    };
+    assert.equal(moves(late, () => both(4, argv)).reply.code, 1);
+  }
+});
+
+test('a fact that cannot be put back stays in archive/, the others go back', () => {
+  const asFolder = (root) => mkdirSync(join(root, 'index.md'));
+  const stuck = (from, to, go) => {
+    if (from.endsWith(join('archive', 'd-00.md'))) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO', errno: -5, syscall: 'rename' });
+    go();
+  };
+  const { reply, files } = moves(stuck, () => both(3, CANDIDATES, asFolder));
+  assert.match(reply.err, /^bantamkit-memory: \[Errno 5\] .*d-00\.md/);
+  assert.deepEqual(['d-00', 'd-01', 'd-02'].map((name) => join('facts', `${name}.md`) in files), [false, true, true]);
+  assert.ok(join('archive', 'd-00.md') in files);
+});
+
+// platform-checked: no mode stops root, and on Windows a folder's mode stops nobody.
+test('a facts/ that gives no name up is left as it was', { skip: !posix || process.getuid() === 0 }, () => {
+  const { reply, files } = both(3, CANDIDATES, (root) => chmodSync(join(root, 'facts'), 0o555));
+  assert.equal(reply.code, 1);
+  assert.deepEqual(Object.keys(files).filter((name) => name.startsWith('archive')), ['archive']);
 });
 
 test('a dangling link in archive/ is left alone unless its fact is archived', { skip: !posix }, () => {
