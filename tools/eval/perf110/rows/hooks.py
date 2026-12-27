@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from datetime import UTC, datetime, timedelta
+from importlib.util import find_spec
 from pathlib import Path
 
 SIZES = [1, 55, 1000, 10000]
@@ -49,6 +50,8 @@ def update_row(n):
         from bantamkit import hookadapter
         from bantamkit._generated import hookadapter as generated
 
+        # An arm with a ledger module is given a change to make, an older one a ledger to rewrite.
+        takes_changes = find_spec("bantamkit._generated.hookledger") is not None
         bed = ctx.bed
         text = seed_ledger(bed, n)
         run_ = hookadapter._js_run(hookadapter._new_run())
@@ -60,15 +63,24 @@ def update_row(n):
         def run(i):
             k = key(i)
 
-            def update(ledger, *_):
-                now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-                ledger["reads"][k] = {
-                    "sig": "1790000000000.5|600", "at": now, "count": 1, "refused": False,
-                    "transcript": bed.transcript, "file": file,
-                }
+            now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            record = {
+                "sig": "1790000000000.5|600", "at": now, "count": 1, "refused": False,
+                "transcript": bed.transcript, "file": file,
+            }
+
+            def rewrite(ledger, *_):
+                ledger["reads"][k] = record
                 return True
 
-            (getattr(generated, "_update_ledger", None) or generated.update_ledger)(run_, bed.session, update)
+            def change(*_):
+                return {"op": "read", "key": k, **record}
+
+            if takes_changes:  # the wait is per hook process, and this run object is used again
+                run_["ledgerWaitMs"] = generated._JS_UNDEFINED
+            (getattr(generated, "_update_ledger", None) or generated.update_ledger)(
+                run_, bed.session, change if takes_changes else rewrite
+            )
 
         def after(i, _):
             if not has(bed, key(i)):
