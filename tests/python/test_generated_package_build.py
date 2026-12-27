@@ -312,6 +312,7 @@ def test_a_build_killed_at_any_step_is_repaired(tmp_path, capsys):
         process.communicate(timeout=60)
         if process.returncode == 0:
             break
+        # platform-checked: `NEEDS_KILL` above is a skip on Windows, where there is no SIGKILL.
         assert process.returncode == -signal.SIGKILL
         if out.exists():
             now = snapshot(out)

@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -218,9 +220,17 @@ fn g1_modules_compile_and_answer_like_node() {
         .map(|(p, s)| (*p, s.as_str()))
         .collect();
     let modules = compile_package(&pairs);
-    assert!(modules[0].code.contains(
-        "from ._crabpot_adapters import cmp_codepoint, exists_sync, path_join, process_env, py_repr, read_file_sync\n"
-    ));
+    assert_eq!(
+        common::imported(&modules[0].code, common::ADAPTERS),
+        [
+            "cmp_codepoint",
+            "exists_sync",
+            "path_join",
+            "process_env",
+            "py_repr",
+            "read_file_sync",
+        ]
+    );
     assert!(
         modules[0]
             .code

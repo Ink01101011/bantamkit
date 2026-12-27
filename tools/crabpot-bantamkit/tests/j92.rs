@@ -19,6 +19,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -94,7 +96,7 @@ fn function<'c>(code: &'c str, name: &str) -> &'c str {
 #[test]
 fn lowerings_answer_like_node() {
     let modules = compiled();
-    let code = &modules[0].code;
+    let code = &common::by_row_name(&modules[0].code);
     // Every N in [1, 13], both algorithms: one call each, and the index it answers added plainly.
     let fast = function(code, "hash_fast");
     for form in [
