@@ -561,8 +561,9 @@ function updateFile(
   const own = decided(seen, epoch, decide);
   if (own === null || own.op === 'renew') return 'done';
   // The flag first: a late file nobody looks for would outlive a reset that saw no sign of it.
+  // An old one is written again, or Retention takes it by its age while a late file still waits.
   const flag = beside(file, 'late');
-  if (!fs.existsSync(flag)) put(run, flag, '{}', always);
+  if (!fs.existsSync(flag) || (isOld(flag) && fs.statSync(flag).isFile())) put(run, flag, '{}', always);
   const name = `${process.pid}.${run.randomBytes(4).toString('hex')}.late`;
   const late: LateChange = { epoch, n, ...own };
   if (gen !== '') late.gen = gen;
@@ -570,10 +571,10 @@ function updateFile(
   return 'done';
 }
 
-/** Whether the ledger was last written so long ago that a Read, which leaves it alone, has to renew it. */
-function isOld(main: string): boolean {
+/** Whether a file was last written so long ago that it has to be written again, or Retention may take it. */
+function isOld(file: string): boolean {
   try {
-    return Date.now() - fs.statSync(main).mtimeMs > RENEW_MS;
+    return Date.now() - fs.statSync(file).mtimeMs > RENEW_MS;
   } catch {
     return false; // forgotten meanwhile
   }

@@ -475,7 +475,7 @@ A bantamkit 1.0.0 hook running in the same session knows none of this:
 | Situation | What happens |
 |---|---|
 | up to 128 reads, no compaction, no lock trouble | one file, the same lock; only a 1.0.0 hook that writes without the lock can lose a change |
-| above 128 reads | 1.0.0 does not see the 16 files: it allows a Read once more and records it in the ledger, where the new hook reads it. A 1.0.0 hook that writes an unsplit copy back loses the reads made since the split; the next Read splits again |
+| above 128 reads | 1.0.0 does not see the 16 files: it allows a Read once more and records it in the ledger, where the new hook reads it. A 1.0.0 hook that writes an unsplit copy back loses the reads made since the split; the next Read splits again. Its `PreCompact` lists only the reads it finds in the ledger, not those in the 16 files |
 | compaction by the new hook | what 1.0.0 then writes into a ledger it makes itself is ignored, so a Read is allowed once more, and a second Stop nudge is possible. When the old ledger could not be deleted because its lock was taken, 1.0.0 still reads it and can refuse by it |
 | compaction by 1.0.0 | it deletes the ledger, and the 16 files are dead with it. A late file not yet folded stays alive: the new hook can refuse that one Read although its content left the window |
 | 1.0.0 writes an old copy back after its own compaction | the old reads count again, as they do between two 1.0.0 hooks |

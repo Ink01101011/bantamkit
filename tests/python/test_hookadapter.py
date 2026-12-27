@@ -1422,7 +1422,7 @@ def test_an_open_checkpoint_steers_and_names_the_cursor_unit(tmp_path):
     assert "Open shiftwork checkpoint" in out
     assert "checkpoint-job62.json" in out
     assert 'cursor "J62-3B" → unit J62-3B (in_progress) — the five arms.' in out
-    assert "Preserve unit status and the next unit to clock in." in out
+    assert "Preserve unit status and the next unit to start." in out
     line = [x for x in _log_lines(home) if x["event"] == "PreCompact"][0]
     assert line["cursor"] == "J62-3B"
     assert line["cpScanned"] == 1

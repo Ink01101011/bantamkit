@@ -297,6 +297,21 @@ describe('the hook ledger', { concurrency: 4 }, () => {
     assert.deepEqual(recorded(await settle(bed)), ['a', 'd', 'settle']);
   });
 
+  test('an old flag of the late files is written again with the next late file; a young one is left alone', async () => {
+    for (const [days, renewed] of [[6, true], [0, false]]) {
+      const bed = newBed();
+      const flag = beside(bed, 'late');
+      writeFileSync(flag, '{}');
+      const then = new Date(Date.now() - days * 86_400_000 - 60_000);
+      utimesSync(flag, then, then);
+      const slow = await holder(bed);
+      assert.equal((await hook(bed, readOf(bed, 'a'))).denied, false);
+      assert.equal(statSync(flag).mtimeMs > then.getTime() + 1000, renewed);
+      await slow.done;
+      assert.equal((await hook(bed, readOf(bed, 'a'))).denied, true);
+    }
+  });
+
   test('names that every object has: odd late files are ignored and deleted, such a key in the ledger is one like any other', async () => {
     const bed = newBed();
     writeFileSync(beside(bed, 'late'), '{}');

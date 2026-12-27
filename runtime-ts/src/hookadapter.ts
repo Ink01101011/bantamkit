@@ -2027,7 +2027,7 @@ function preCompact(run: HookRun, input: HookInput): void {
       ? `unit ${unit.id} (${unit.status})${unit.title ? ` — ${unit.title}` : ''}`
       : `unit ${cp.cursor}, which is not present in plan.units`;
     fixed.push(
-      `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to clock in.`,
+      `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to start.`,
     );
   }
   if (wf) fixed.push(jobLine(wf.file, wf.view));
