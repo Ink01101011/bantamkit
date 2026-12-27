@@ -49,7 +49,7 @@ def worker(job):
             more["BENCH_COUNT_FILE"] = str(file)
         got = subprocess.run(
             [sys.executable, *pre, *args], input=input, cwd=bed.project, env={**os.environ, **more},
-            capture_output=True, encoding="utf-8",
+            check=False, capture_output=True, encoding="utf-8",
         )
         if got.returncode:
             raise RuntimeError(f"{args} exited {got.returncode}: {got.stderr}")

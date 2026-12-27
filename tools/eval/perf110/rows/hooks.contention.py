@@ -55,7 +55,7 @@ if job.get("hold"):
         global ms
         t0 = time.perf_counter()
         got = subprocess.run(
-            job["hook"], input=json.dumps(read_event(offset(1, 0))), capture_output=True, encoding="utf-8", cwd=bed["project"]
+            job["hook"], input=json.dumps(read_event(offset(1, 0))), check=False, capture_output=True, encoding="utf-8", cwd=bed["project"]
         )
         ms = (time.perf_counter() - t0) * 1000
         if got.returncode or got.stdout:

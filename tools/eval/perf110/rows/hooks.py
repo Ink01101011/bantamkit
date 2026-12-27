@@ -3,7 +3,7 @@
 import json
 import os
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 SIZES = [1, 55, 1000, 10000]
@@ -61,7 +61,7 @@ def update_row(n):
             k = key(i)
 
             def update(ledger, *_):
-                now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
                 ledger["reads"][k] = {
                     "sig": "1790000000000.5|600", "at": now, "count": 1, "refused": False,
                     "transcript": bed.transcript, "file": file,
@@ -130,7 +130,7 @@ REAL_SESSIONS = [
 
 
 def stamp(i):
-    return (datetime(2026, 11, 1, tzinfo=timezone.utc) + timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime(2026, 11, 1, tzinfo=UTC) + timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def touch_rows(shape):

@@ -10,7 +10,7 @@ def tag_facts(bed):
         file = Path(bed.store) / "facts" / f"{name}.md"
         text = file.read_text(encoding="utf-8")
         file.write_text(
-            re.sub(r"^(description: .*)$", rf"\1 topic{i % 100} service{i % 50}", text, count=1, flags=re.M), encoding="utf-8"
+            re.sub(r"^(description: .*)$", rf"\1 topic{i % 100} service{i % 50}", text, count=1, flags=re.MULTILINE), encoding="utf-8"
         )
 
 
