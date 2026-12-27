@@ -215,6 +215,36 @@ class SourceFiles implements RowSource {
   }
 }
 
+// How the rows of a names column stand in name order, the free ones left out.
+export interface NameOrder {
+  // `[row, rows, new row]` of rows that stand together in both orders, by new row.
+  readonly parts: ReadonlyArray<readonly [number, number, number]>;
+  // The columns in this order, once a pool was asked for them (`store.inNameOrder`).
+  kept: object | null;
+}
+
+// The order of `names` by code point; `rowOf` gives the row of each that is not free.
+export function nameOrderOf(names: readonly string[], rowOf: (name: string) => number | undefined): NameOrder {
+  const sorted = [...names].sort(cmpCodepoint);
+  const parts: Array<[number, number, number]> = [];
+  let free = 0;
+  while (sorted[free] === '') free += 1;
+  const m = sorted.length;
+  let from = free;
+  let next = -1;
+  for (let i = free; i < m; i += 1) {
+    const name = sorted[i]!;
+    if (name !== names[next]) {
+      if (i > from) parts.push([next - i + from, i - from, from - free]);
+      from = i;
+      next = rowOf(name)!;
+    }
+    next += 1;
+  }
+  if (from < m) parts.push([next - m + from, m - from, from - free]);
+  return { parts, kept: null };
+}
+
 export class HotIndex {
   readonly source: string;
   readonly kind: IndexKind;
@@ -225,8 +255,8 @@ export class HotIndex {
   readonly dir: string;
   private readonly files: SourceFiles;
   private rows: RowIndex;
-  /** A names column, and its `places`. */
-  private order: [string[], number[] | null] = [[], null];
+  /** A names column, and its `nameOrder`. */
+  private order: [string[], NameOrder | null] = [[], null];
 
   constructor(source: string, kind: IndexKind, home: string, indexDir: string | null = null) {
     if (kind !== 'facts' && kind !== 'native') throw new Error(`unknown index kind: ${String(kind)}`);
@@ -279,21 +309,12 @@ export class HotIndex {
     return got === null || this.rows.fileOf('') !== null ? null : got;
   }
 
-  /**
-   * Where each row of `names`, a column of `view`, stands in code-point order; `null` when they stand in that order
-   * with no free row, as after a whole build. Made once for a head: a recall with many ties compares no names.
-   */
-  places(names: string[]): readonly number[] | null {
+  // How the rows of `names`, a column of `view`, stand in name order; `null` when they do already with no free row, as
+  // after a whole build. `rowOf` is that view's. Made once for a head: a recall with many ties compares no names.
+  nameOrder(names: string[], rowOf: (name: string) => number | undefined): NameOrder | null {
     if (this.order[0] !== names) {
-      const sorted = [...names].sort(cmpCodepoint);
-      let same = sorted[0] !== '';
-      for (let i = 0; same && i < names.length; i += 1) same = sorted[i] === names[i];
-      if (same) this.order = [names, null];
-      else {
-        const at = new Map<string, number>();
-        for (let i = 0; i < sorted.length; i += 1) at.set(sorted[i]!, i);
-        this.order = [names, names.map((name) => at.get(name)!)];
-      }
+      const order = nameOrderOf(names, rowOf);
+      this.order = [names, (order.parts[0]?.[1] ?? 0) === names.length ? null : order];
     }
     return this.order[1];
   }

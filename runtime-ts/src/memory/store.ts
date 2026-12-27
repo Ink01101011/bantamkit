@@ -46,7 +46,7 @@ import { basename } from 'node:path';
 import { BantamError } from '../errors.js';
 import { pySearchWord } from '../pysem.js';
 import { ColdIndex, ColdIndexError } from '../storage/coldindex.js';
-import { HotIndex, INDEX_DIR_ENV, type IndexDoc } from '../storage/hotindex.js';
+import { HotIndex, INDEX_DIR_ENV, nameOrderOf, type IndexDoc, type NameOrder } from '../storage/hotindex.js';
 import { CODE_KEYWORDS, CODE_NAME } from '../storage/rowparts.js';
 import type { Fact, FactValue } from './factfile.js';
 import {
@@ -77,7 +77,7 @@ import {
   tokenizeV2,
   weightOf,
 } from './retrieval.js';
-import { sparseRanking } from './sparserank.js';
+import { inParts, type Part, sparseRanking } from './sparserank.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
 import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
@@ -585,8 +585,8 @@ export interface Pool {
    * nor `total` counts it. Not set, `''` is a name like another.
    */
   rowOf?: ((name: string) => number | undefined) | null;
-  /** Beside `rowOf`, when they are known: where each row stands in name order. */
-  places?: readonly number[] | null;
+  /** Beside `rowOf`, when it is known; `pooledRanking` finds it for a pool without. */
+  order?: NameOrder | null;
 }
 
 /** One layer's saved queries laid over the rows of its pool: what the ranking reads of a `QuerySide`. */
@@ -620,7 +620,8 @@ export function allNames(pool: Pool): readonly string[] {
  */
 export function poolWithout(pool: Pool, drop: ReadonlySet<string>): Pool {
   const free = (pool.rowOf ?? null) !== null;
-  const keep: number[] = [];
+  const parts: Array<[number, number, number]> = [];
+  let to = 0;
   let gone = 0;
   let total = pool.total;
   pool.names.forEach((name, i) => {
@@ -628,10 +629,15 @@ export function poolWithout(pool: Pool, drop: ReadonlySet<string>): Pool {
     if (drop.has(name)) {
       gone += 1;
       total -= pool.lengths[i]!;
-    } else keep.push(i);
+    } else {
+      const last = parts.at(-1);
+      if (last !== undefined && last[0] + last[1] === i) last[1] += 1;
+      else parts.push([i, 1, to]);
+      to += 1;
+    }
   });
   if (gone === 0) return pool;
-  const out = takeRows(pool, keep, pool.n - gone, total);
+  const out = takeRows(pool, columnsOf(pool, parts), pool.n - gone, total);
   if (free) out.rowOf = rowsByName(out.names);
   return out;
 }
@@ -647,67 +653,92 @@ export function rowsByName(names: readonly string[]): (name: string) => number |
 
 /** `pool` with its rows in name order and no free row; `pool` itself when it has no `rowOf`. */
 export function inNameOrder(pool: Pool): Pool {
-  if ((pool.rowOf ?? null) === null) return pool;
-  const keep: number[] = [];
-  pool.names.forEach((name, i) => {
-    if (name !== '') keep.push(i);
-  });
-  keep.sort((a, b) => cmpCodepoint(pool.names[a]!, pool.names[b]!));
-  return takeRows(pool, keep, pool.n, pool.total);
+  const rowOf = pool.rowOf ?? null;
+  if (rowOf === null) return pool;
+  const order = pool.order ?? nameOrderOf(pool.names, rowOf);
+  order.kept ??= columnsOf(pool, order.parts);
+  return takeRows(pool, order.kept as KeptRows, pool.n, pool.total);
 }
 
-/** The rows `keep` of `pool`, in that order, as a pool of `n` facts and `total` tokens. */
-function takeRows(pool: Pool, keep: readonly number[], n: number, total: number): Pool {
-  const newId = new Map<number, number>(keep.map((old, i) => [old, i]));
+/** Some rows of a pool in a new order: their columns, and the parts that stayed together. */
+interface KeptRows {
+  readonly cols: Pick<Pool, 'names' | 'lengths' | 'types' | 'stale' | 'files'>;
+  /** By old row. */
+  readonly parts: readonly Part[];
+  /** The runs of each term asked so far, and the rows they hold: all pools that share these rows are of one index head. */
+  readonly terms: Map<string, readonly [number[], number]>;
+}
+
+/** The rows of `pool` that `parts` name, in the order of `parts`. */
+function columnsOf(pool: Pool, parts: readonly Part[]): KeptRows {
+  const byRow = [...parts].sort((a, b) => a[0] - b[0]);
+  const old = pool.names.map(() => 0);
+  for (const row of pool.stale) old[row] = 1;
+  const stale: number[] = [];
+  inParts(old, parts).forEach((x, row) => {
+    if (x > 0) stale.push(row);
+  });
+  return {
+    cols: {
+      names: inParts(pool.names, parts),
+      lengths: inParts(pool.lengths, parts),
+      types: inParts(pool.types, parts),
+      stale,
+      files: pool.files === null ? null : inParts(pool.files, parts),
+    },
+    parts: byRow,
+    terms: new Map(),
+  };
+}
+
+/** The rows `kept` of `pool` as a pool of `n` facts and `total` tokens. */
+function takeRows(pool: Pool, kept: KeptRows, n: number, total: number): Pool {
+  const parts = kept.parts;
   const segs = new Map<string, number[]>();
   const df = new Map<string, number>();
   for (const t of pool.df.keys()) {
-    let out: number[] = [];
-    let sorted = true;
+    const held = kept.terms.get(t);
+    if (held !== undefined) {
+      segs.set(t, held[0]);
+      df.set(t, held[1]);
+      continue;
+    }
+    const runs: Array<[number, number, number]> = [];
     const seg = pool.segs.get(t) ?? [];
+    let d = 0;
+    let first = 0; // the first part that ends after the run before starts: runs go by row
     for (let j = 0; j < seg.length; j += 3) {
       const start = seg[j]!;
-      const count = seg[j + 1]!;
-      const weight = seg[j + 2]!;
-      for (let old = start; old < start + count; old += 1) {
-        const nid = newId.get(old);
-        if (nid === undefined) continue;
-        const k = out.length;
-        if (k > 0 && out[k - 3]! + out[k - 2]! === nid && out[k - 1] === weight) out[k - 2] = out[k - 2]! + 1;
-        else {
-          if (k > 0 && nid < out[k - 3]!) sorted = false;
-          out.push(nid, 1, weight);
-        }
+      const end = start + seg[j + 1]!;
+      if (j > 0 && start < seg[j - 3]!) first = 0;
+      while (first < parts.length && parts[first]![0] + parts[first]![1] <= start) first += 1;
+      for (let at = first; at < parts.length && parts[at]![0] < end; at += 1) {
+        const [old, count, row] = parts[at]!;
+        const lo = Math.max(start, old);
+        const rows = Math.min(end, old + count) - lo;
+        runs.push([row + lo - old, rows, seg[j + 2]!]);
+        d += rows;
       }
     }
-    if (!sorted) {
-      const runs: number[][] = [];
-      for (let j = 0; j < out.length; j += 3) runs.push(out.slice(j, j + 3));
-      runs.sort((a, b) => a[0]! - b[0]!);
-      out = [];
-      for (const [row, count, weight] of runs as Array<[number, number, number]>) {
-        const k = out.length;
-        if (k > 0 && out[k - 3]! + out[k - 2]! === row && out[k - 1] === weight) out[k - 2] = out[k - 2]! + count;
-        else out.push(row, count, weight);
-      }
+    runs.sort((a, b) => a[0] - b[0]);
+    const out: number[] = [];
+    for (const [row, count, weight] of runs) {
+      const k = out.length;
+      if (k > 0 && out[k - 3]! + out[k - 2]! === row && out[k - 1] === weight) out[k - 2] = out[k - 2]! + count;
+      else out.push(row, count, weight);
     }
+    if (kept.terms.size < 4096) kept.terms.set(t, [out, d]);
     segs.set(t, out);
-    let d = 0;
-    for (let j = 1; j < out.length; j += 3) d += out[j]!;
     df.set(t, d);
   }
   return {
     n,
     total,
     df,
-    names: keep.map((i) => pool.names[i]!),
-    lengths: keep.map((i) => pool.lengths[i]!),
-    types: keep.map((i) => pool.types[i]!),
+    ...kept.cols,
     typeNames: pool.typeNames,
-    stale: pool.stale.filter((i) => newId.has(i)).map((i) => newId.get(i)!).sort((a, b) => a - b),
     segs,
     facts: null,
-    files: pool.files === null ? null : keep.map((i) => pool.files![i]!),
     indexed: pool.indexed,
     every: null,
   };
@@ -850,6 +881,11 @@ export function* pooledRanking(
   pools.forEach((p, i) => {
     if (p !== null) live.push([i, p]);
   });
+  for (const pair of live) {
+    const p = pair[1];
+    const rowOf = p.rowOf ?? null;
+    if (rowOf !== null && (p.order ?? null) === null) pair[1] = { ...p, order: nameOrderOf(p.names, rowOf) };
+  }
   if (!scorer.dense || saved !== null) {
     const best = scorer.dense ? scorer.floor() : BM25F.floor();
     const got = sparseRanking(live, q, saved, ratio, best, usage, context, poolWeights);
@@ -1839,7 +1875,7 @@ export class MemoryStore {
     const got = idx.view(q);
     if (got === null) return null;
     const cols = got.cols;
-    const places = idx.places(cols.name);
+    const order = idx.nameOrder(cols.name, got.rowOf);
     const [bn, bd, bk] = FIELD_BOOST.map(([, b]) => b) as [number, number, number];
     const segs = new Map<string, number[]>();
     const df = new Map<string, number>(q.map((t) => [t, 0]));
@@ -1877,8 +1913,8 @@ export class MemoryStore {
       files: cols.file,
       indexed: true,
       every: null,
-      rowOf: places === null ? null : got.rowOf,
-      places,
+      rowOf: order === null ? null : got.rowOf,
+      order,
     };
   }
 

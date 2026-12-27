@@ -90,6 +90,14 @@ def test_the_public_pool_of_an_index_is_the_one_of_the_files(worn, q):
         assert len(ranks[0]) == sum(want.df[t] for t in q if t == "alpha") or "alpha" not in q
 
 
+def test_what_a_caller_does_to_the_runs_of_a_pool_stays_in_that_pool(worn):
+    want = fields(worn.pool(["alpha", "w1"]))
+    first = worn.pool(["alpha", "w1"])
+    first.segs["alpha"].clear()
+    first.df["w1"] = 99
+    assert fields(worn.pool(["alpha", "w1"])) == want
+
+
 def test_a_row_of_the_public_pool_stands_for_its_fact(worn):
     pool = worn.pool(["alpha"])
     assert [worn.resolve(pool, i).name for i in range(pool.n)] == pool.names

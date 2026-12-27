@@ -453,12 +453,13 @@ def _pool_out(g: Any, known: Mapping[int, Fact] | None = None) -> Pool:
     cannot say: they are put in name order first, without the free ones, and the types likewise."""
     ordered = _g.in_name_order(g)
     if ordered is not g:
-        g = ordered
-        kinds = sorted({g["typeNames"][t] for t in g["types"]})
-        code = {t: kinds.index(name) for t, name in enumerate(g["typeNames"]) if name in kinds}
-        # A term nobody holds has no segments, as in the index.
-        segs = [[t, s] for t, s in g["segs"] if s]
-        g = {**g, "types": [code[t] for t in g["types"]], "typeNames": kinds, "segs": segs}
+        # A term nobody holds has no segments, as in the index. The runs are held for the next pool.
+        g = {**ordered, "segs": [[t, s[:]] for t, s in ordered["segs"] if s]}
+        names = g["typeNames"]
+        kinds = sorted({names[t] for t in set(g["types"])})
+        if kinds != names:
+            code = {t: kinds.index(name) for t, name in enumerate(names) if name in kinds}
+            g.update(types=[code[t] for t in g["types"]], typeNames=kinds)
     facts = g["facts"]
     if facts is not None:
         facts = [
