@@ -432,7 +432,8 @@ them until then, so nothing is lost and a refusal is still given once only.
 **A compaction** (`PostCompact`, `SessionStart source=compact`) writes a new *epoch*, a random text. The
 ledger and the late files name the epoch they were written in and count only while it is the current
 one, so a slow hook that writes an old copy back afterwards brings nothing back. The old files are then
-deleted, under the lock. `/clear` is not a reset: it takes out the names shown, the reads stay.
+deleted, under the lock. A session with no ledger gets no epoch, unless a lock or an older epoch says that
+a hook may be about to write its first record. `/clear` is not a reset: it takes out the names shown, the reads stay.
 
 **A long session keeps its reads in 16 files.** Up to 128 reads there is the one file. The update that
 leaves more moves them into `ledger-<session>.r0.json` to `.rf.json`, by the first hex digit of the
@@ -455,9 +456,18 @@ Retention's 7-day ledger rule prunes all of them; a Read of a split session writ
 it is a day old, so it does not go before the session does. `SessionStart` removes the `.tmp` files of ledgers
 whose process died more than 10 seconds ago.
 
-What stays possible: a hook that stands still for over 10 seconds exactly between its last look at the
-lock and its rename can overwrite changes made meanwhile. That loses records; it cannot bring back what
-a compaction forgot. A clock set back during a session of more than 128 reads can change which 40 files
+What stays possible:
+
+- A hook that stands still for over 10 seconds exactly between its last look at the lock and its rename
+  can overwrite changes made meanwhile. That loses records; it does not bring back what a compaction forgot.
+- A lock file that another process deletes and makes again between its creation and its maker's first
+  look at it is taken for the maker's own by both, and one of their two changes can be lost.
+- A hook already running when a compaction finds no ledger, no lock and no epoch (it has not taken the
+  lock yet, or gave up waiting for one that is gone by now) writes its record after the compaction, and
+  the next same Read is refused once. It needs a Read under way during the first compaction of a session
+  that has recorded nothing.
+
+A clock set back during a session of more than 128 reads can change which 40 files
 `PreCompact` lists.
 
 A bantamkit 1.0.0 hook running in the same session knows none of this:

@@ -263,6 +263,52 @@ describe('the hook ledger', { concurrency: 4 }, () => {
     });
   }
 
+  test('a compaction in the middle of a Read, with no ledger, after an earlier compaction, or with 16 shards: the next Read is allowed', async () => {
+    const none = newBed();
+    const again = newBed();
+    await hook(again, readOf(again, 'b'));
+    await hook(again, POST_COMPACT);
+    const split = newBed();
+    const reads = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`${split.transcript}|/old${i}||`, recordFor(split, 'd')]));
+    writeFileSync(split.ledger, JSON.stringify({ reads }));
+    await hook(split, SAVE);
+    assert.ok(existsSync(beside(split, 'rf')));
+    for (const bed of [none, again, split]) {
+      await inTheMiddle(bed, readOf(bed, 'a'), POST_COMPACT);
+      assert.equal((await hook(bed, readOf(bed, 'a'))).denied, false, 'its content left the window');
+      assert.deepEqual(recorded(await settle(bed)), ['a', 'settle']);
+    }
+  });
+
+  test('a folder at the flag of the late files, and the lock is busy: the change is kept', async () => {
+    const bed = newBed();
+    mkdirSync(beside(bed, 'late'));
+    const slow = await holder(bed);
+    assert.equal((await hook(bed, readOf(bed, 'a'))).denied, false);
+    await slow.done;
+    assert.equal((await hook(bed, readOf(bed, 'a'))).denied, true);
+    assert.deepEqual(recorded(await settle(bed)), ['a', 'd', 'settle']);
+  });
+
+  test('names that every object has: odd late files are ignored and deleted, such a key in the ledger is one like any other', async () => {
+    const bed = newBed();
+    writeFileSync(beside(bed, 'late'), '{}');
+    const { count: _c, ...rec } = recordFor(bed, 'b');
+    const seen = { epoch: '', n: 1, op: 'seen', field: 'injected', transcript: 't', at: AT };
+    const bad = [...['__proto__', 'constructor', 'toString'].map((key) => ({ epoch: '', n: 1, op: 'read', ...rec, key })),
+      { ...seen, names: ['x', '__proto__'] }, { ...seen, field: 'replyNative', names: ['__proto__'] }];
+    bad.forEach((c, i) => writeFileSync(beside(bed, `${i}.0000000${i}.late`), JSON.stringify(c)));
+    writeFileSync(beside(bed, '9.00000009.late'), JSON.stringify({ ...seen, names: ['constructor'], transcript: 'toString' })); // a fact may have that name
+    const odd = JSON.stringify(recordFor(bed, 'c'));
+    writeFileSync(bed.ledger, `{"reads":{"__proto__":${odd},"constructor":${odd}}}`);
+    assert.equal((await hook(bed, readOf(bed, 'a'))).denied, false);
+    assert.equal((await hook(bed, readOf(bed, 'a'))).denied, true);
+    assert.deepEqual(lateOf(bed), []);
+    const ledger = doc(bed.ledger);
+    assert.deepEqual(Object.keys(ledger.reads), ['__proto__', 'constructor', keyOf(bed, 'a')]);
+    assert.deepEqual(ledger.injected, { toString: { constructor: AT } });
+  });
+
   test('the lock taken away in the middle: both changes are kept, and the lock of the other is left alone', async () => {
     const bed = newBed();
     await hook(bed, readOf(bed, 'a'));

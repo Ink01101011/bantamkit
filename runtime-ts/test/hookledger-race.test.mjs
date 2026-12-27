@@ -152,6 +152,28 @@ async function killed(bed, event, point) {
   assert.equal(r.stdout, '', 'it died before it answered');
 }
 
+/** A Node hook that runs `code` right before it first reads a file whose name ends in `end`. */
+function beforeReading(end, code) {
+  const preload = join(scratch, `before-${preloads++}.mjs`);
+  writeFileSync(preload, `
+import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const { readFileSync } = fs;
+let ran = false;
+fs.readFileSync = (p, ...more) => {
+  if (!ran && String(p).endsWith(${JSON.stringify(end)})) {
+    ran = true;
+    ${code};
+  }
+  return readFileSync(p, ...more);
+};
+syncBuiltinESMExports();
+`);
+  return [process.execPath, '--import', pathToFileURL(preload).href, ...NODE.slice(1)];
+}
+let preloads = 0;
+
 /** After a kill: a session start takes the temps away, and nothing older is missing. */
 async function recovered(bed, older) {
   for (const n of temps(bed)) age(join(bed.hooks, n));
@@ -245,6 +267,30 @@ describe('the hook ledger, processes at once and killed', options, () => {
     age(`${bed.ledger}.lock`);
     const ledger = await recovered(bed, [...older, keyOf(bed, 'victim')]);
     assert.equal(ledger.saved, 1);
+  });
+
+  test('a late file folded while PreCompact looks: its record is in the list', async () => {
+    const bed = newBed();
+    seed(bed, 1);
+    const file = readOf(bed, 'b').tool_input.file_path;
+    writeFileSync(join(bed.hooks, `ledger-${SID}.9.aaaaaaaa.late.json`),
+      JSON.stringify({ epoch: '', n: 1, op: 'read', key: keyOf(bed, 'b'), sig: '1|1', at: AT, transcript: bed.transcript, file, refused: false }));
+    writeFileSync(join(bed.hooks, `ledger-${SID}.late.json`), '{}');
+    // Another Read, whole, right before the first late file is read: it folds and deletes it.
+    const input = JSON.stringify({ cwd: bed.cwd, session_id: SID, transcript_path: bed.transcript, ...readOf(bed, 'c') });
+    const other = `spawnSync(${JSON.stringify(NODE[0])}, ${JSON.stringify(NODE.slice(1))}, { input: ${JSON.stringify(input)} })`;
+    const out = await hook(bed, { hook_event_name: 'PreCompact', trigger: 'manual' }, beforeReading('.aaaaaaaa.late.json', other));
+    assert.deepEqual(lateFiles(bed), [], 'the other Read ran');
+    assert.ok(out.includes(`- ${file}\n`), out);
+  });
+
+  test('a hook with nothing to change leaves a lock alone that is another\'s by now', async () => {
+    const bed = newBed();
+    seed(bed, 1);
+    const lock = JSON.stringify(`${bed.ledger}.lock`);
+    const taken = `fs.rmSync(${lock}); fs.writeFileSync(${lock} + '.keep', ''); fs.writeFileSync(${lock}, '')`;
+    await hook(bed, { hook_event_name: 'SessionStart', source: 'clear' }, beforeReading(`ledger-${SID}.json`, taken));
+    assert.ok(existsSync(`${bed.ledger}.lock`));
   });
 
   test('a compaction killed while it tidies: what it forgot stays forgotten', async () => {

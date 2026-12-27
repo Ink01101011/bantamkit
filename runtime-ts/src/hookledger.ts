@@ -185,10 +185,11 @@ function parseLate(p: string): LateChange | null {
   try {
     const c = JSON.parse(fs.readFileSync(p, 'utf8')) as LateChange;
     if (!isObject(c) || typeof c.epoch !== 'string' || typeof c.n !== 'number') return null;
-    if (c.op === 'read') return allText([c.key, c.sig, c[AT], c.transcript, c.file]) ? c : null;
+    // The key of a Read holds a `|`, and no fact is named `__proto__`: neither may reach an inherited member.
+    if (c.op === 'read') return allText([c.key, c.sig, c[AT], c.transcript, c.file]) && c.key!.includes('|') ? c : null;
     if (c.op === 'seen') {
       const known = c.field === 'injected' || c.field === 'replyNative';
-      return known && allText([c.transcript, c[AT]]) && Array.isArray(c.names) && allText(c.names) ? c : null;
+      return known && allText([c.transcript, c[AT]]) && Array.isArray(c.names) && allText(c.names) && !c.names.includes('__proto__') ? c : null;
     }
     if (c.op === 'grants') return typeof c.notice === 'string' ? c : null;
     return c.op === 'saved' || c.op === 'nudged' || c.op === 'clear' ? c : null;
@@ -426,6 +427,11 @@ function takeLock(run: HookRun, lock: string): string {
  */
 type Outcome = 'done' | 'reset' | 'lost' | 'elsewhere';
 
+/** Let go of the lock, unless it is another process's by now. */
+function release(lock: string, stamp: string): void {
+  releaseLock(lock, lockStamp(lock) === stamp);
+}
+
 /** The decision on `seen`, and the change to write: none when a reset came after `epoch` was read. */
 function decided(seen: Look, epoch: string, decide: (ledger: Ledger) => Change | null): Change | null {
   if (seen.epoch === '' || seen.epoch === epoch) return decide(seen.ledger);
@@ -465,18 +471,16 @@ function writeShards(run: HookRun, main: string, stamp: string, gen: string, rea
     const lock = `${file}.lock`;
     const own = takeLock(run, lock);
     if (own === '') return false;
-    let mine = true;
     let both = false;
     try {
       put(run, file, JSON.stringify({ gen, reads: Object.fromEntries(rows) }), () => {
-        mine = lockStamp(lock) === own;
-        both = mine && lockStamp(`${main}.lock`) === stamp;
+        both = lockStamp(lock) === own && lockStamp(`${main}.lock`) === stamp;
         return both;
       });
     } catch {
       return false; // the ledger stays whole, as it would without shards
     } finally {
-      releaseLock(lock, mine);
+      release(lock, own);
     }
     if (!both) return false;
   }
@@ -547,7 +551,7 @@ function updateFile(
     try {
       for (let i = 0; outcome === 'reset' && i < LOOKS; i++) outcome = updateHeld(run, to, stamp, epoch, n, decide);
     } finally {
-      releaseLock(lock, outcome !== 'lost'); // a lost lock is another process's by now
+      release(lock, stamp);
     }
     if (outcome === 'done' || outcome === 'elsewhere') return outcome;
   }
@@ -557,7 +561,8 @@ function updateFile(
   const own = decided(seen, epoch, decide);
   if (own === null || own.op === 'renew') return 'done';
   // The flag first: a late file nobody looks for would outlive a reset that saw no sign of it.
-  put(run, beside(file, 'late'), '{}', always);
+  const flag = beside(file, 'late');
+  if (!fs.existsSync(flag)) put(run, flag, '{}', always);
   const name = `${process.pid}.${run.randomBytes(4).toString('hex')}.late`;
   const late: LateChange = { epoch, n, ...own };
   if (gen !== '') late.gen = gen;
@@ -627,18 +632,16 @@ function tidyShards(run: HookRun, main: string, stamp: string): void {
     const lock = `${file}.lock`;
     const own = takeLock(run, lock);
     if (own === '') continue;
-    let mine = true;
     try {
       const late = lateFiles(file);
       const dead = late.filter((p) => parseLate(p)?.gen !== gen);
       const isDead = gen === '' || genOf(parseLedger(file)) !== gen;
-      mine = lockStamp(lock) === own;
-      if (!mine) continue;
+      if (lockStamp(lock) !== own) continue;
       if (lockStamp(`${main}.lock`) !== stamp) return;
       dead.forEach((p) => discard(p));
       if (isDead) discard(file);
     } finally {
-      releaseLock(lock, mine);
+      release(lock, own);
     }
   }
 }
@@ -649,8 +652,10 @@ function tidyShards(run: HookRun, main: string, stamp: string): void {
  * Without the lock the dead files stay until the next writer. Never throws.
  */
 export function resetLedger(run: HookRun, sessionId: string | undefined): void {
-  if (!hasLedger(run, sessionId)) return;
   const file = ledgerPath(run, sessionId);
+  const lock = `${file}.lock`;
+  // A lock is a hook that may be about to write the first record; an epoch, a session that may have one under way.
+  if (!hasLedger(run, sessionId) && !fs.existsSync(lock) && !fs.existsSync(beside(file, 'epoch'))) return;
   try {
     put(run, beside(file, 'epoch'), JSON.stringify(run.randomBytes(8).toString('hex')), always);
   } catch {
@@ -658,24 +663,20 @@ export function resetLedger(run: HookRun, sessionId: string | undefined): void {
     for (const h of HEX) discard(beside(file, `r${h}`));
     return;
   }
-  const lock = `${file}.lock`;
   const stamp = takeLock(run, lock);
   if (stamp === '') return;
-  let mine = true;
   try {
     const late = lateFiles(file);
     const changes = late.map((p) => parseLate(p));
     const ledger = parseLedger(file);
     const epoch = epochOf(file); // after the files: what does not carry it now never will
-    mine = lockStamp(lock) === stamp;
-    if (!mine) return;
+    if (lockStamp(lock) !== stamp) return;
     if (ledger.epoch !== epoch) discard(file);
     late.forEach((p, i) => {
       if (changes[i]?.epoch !== epoch) discard(p);
     });
     if (fs.existsSync(beside(file, 'r0'))) tidyShards(run, file, stamp);
-    mine = lockStamp(lock) === stamp;
   } finally {
-    releaseLock(lock, mine);
+    release(lock, stamp);
   }
 }

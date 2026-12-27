@@ -143,7 +143,7 @@ function records(bed) {
     const shard = existsSync(p) ? doc(p) : {};
     if (shard.gen !== main.gen) continue;
     for (const [key, rec] of Object.entries(shard.reads)) {
-      assert.equal(shardOf(key), `r${h}`);
+      if (key.includes('|')) assert.equal(shardOf(key), `r${h}`);
       rows.push([key, rec]);
     }
   }
@@ -508,6 +508,26 @@ describe('the read ledger in shards', { concurrency: 4 }, () => {
     const name = Array.from({ length: 200 }, (_, i) => `f${i}`).find((f) => shardOf(keyOf(bed, f)) !== 'r0');
     assert.equal(denied(await hook(bed, readOf(bed, name))), true);
     assert.deepEqual(doc(bed.ledger).reads, {});
+  });
+
+  test('names that every object has, as keys: moved into the shards and listed like any other', async () => {
+    const bed = newBed();
+    seed(bed, 'f', 130);
+    const { reads } = doc(bed.ledger);
+    const [odd, more] = [recordFor(bed, 'p'), recordFor(bed, 'q')];
+    writeFileSync(bed.ledger, `{"reads":{"__proto__":${JSON.stringify(odd)},"constructor":${JSON.stringify(more)},${JSON.stringify(reads).slice(1)}}`);
+    const before = await hook(bed, PRE_COMPACT);
+    assert.ok(before.includes('/p\n') && before.includes('/q\n'));
+    await hook(bed, SAVE);
+    assertSplit(bed);
+    assert.equal(await hook(bed, PRE_COMPACT), before);
+    // One written into every shard by hand: Reads of all of them go on.
+    for (const h of HEX) {
+      const p = beside(bed, `r${h}`);
+      writeFileSync(p, readFileSync(p, 'utf8').replace('"reads":{', '"reads":{"__proto__":{"sig":"q","at":"t","count":1,"refused":false},').replace(',}', '}'));
+    }
+    await series(bed, readsOf(bed, 'g', 40));
+    assert.deepEqual(missing(bed, keysFor(bed, 'g', 40)), []);
   });
 
   test('Reads renew a ledger they no longer write, once a day', async () => {
