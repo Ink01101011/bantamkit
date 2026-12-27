@@ -76,6 +76,7 @@ import {
   tokenizeV2,
   weightOf,
 } from './retrieval.js';
+import { sparseRanking } from './sparserank.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
 import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
@@ -579,6 +580,23 @@ export interface Pool {
   every: readonly string[] | null;
 }
 
+/** One layer's saved queries laid over the rows of its pool: what the ranking reads of a `QuerySide`. */
+export interface SavedSide {
+  readonly total: number;
+  lengthOf(row: number): number;
+  lengths(into: number[]): void;
+  runs(t: string, offset: number, into: number[]): number;
+}
+
+/**
+ * The terms of the bare prompt, and each layer's `LayerQueries` to score them on. Structural, so the
+ * published declarations name neither class.
+ */
+export interface SavedQueries {
+  readonly prompt: readonly string[];
+  readonly sides: ReadonlyArray<{ side(names: readonly string[]): SavedSide } | null>;
+}
+
 /** Every name a pool's layer holds, whether or not it holds a query term (`Pool.all_names`). */
 export function allNames(pool: Pool): readonly string[] {
   return pool.every === null ? pool.names : pool.every;
@@ -663,7 +681,7 @@ function bisectName(names: readonly string[], name: string, right: boolean): num
  * `retrieval.weight` per row of `p`: once per (type, staleness), then per used name, then per
  * name with file context (#200: `context[name] > 0`, the usage kept).
  */
-function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: ReadonlyMap<string, number> | null = null): number[] {
+export function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: ReadonlyMap<string, number> | null = null): number[] {
   const plain = p.typeNames.map((t) => weightOf(t, false, 0.0));
   const out = p.types.map((c) => plain[c]!);
   for (const i of p.stale) out[i] = weightOf(p.typeNames[p.types[i]!]!, true, 0.0);
@@ -752,6 +770,10 @@ export function poolOf(facts: readonly Fact[], q: readonly string[], everyRow = 
  * A dense scorer (`scorer.dense`) skips the term-hit early exit, reads one vector per row
  * through `rows(layer, pool)`, and when its `column` cannot score every row (`null`) the whole
  * recall is ranked by BM25F, with BM25F's floor: scores are never mixed (#207 D1, D6).
+ *
+ * BM25F, and the saved queries of `saved` beside it, are scored by `sparseRanking` over the rows
+ * that can score at all. `saved` says that `scorer` is the `QueryScorer` of those same queries;
+ * its `column` is asked only when `sparseRanking` cannot answer.
  */
 export function* pooledRanking(
   pools: ReadonlyArray<Pool | null>,
@@ -761,11 +783,20 @@ export function* pooledRanking(
   context: ReadonlyMap<string, number> | null = null,
   scorer: Scorer = BM25F,
   rows: RowsOf | null = null,
+  saved: SavedQueries | null = null,
 ): Generator<[number, number]> {
   const live: Array<[number, Pool]> = [];
   pools.forEach((p, i) => {
     if (p !== null) live.push([i, p]);
   });
+  if (!scorer.dense || saved !== null) {
+    const best = scorer.dense ? scorer.floor() : BM25F.floor();
+    const got = sparseRanking(live, q, saved, ratio, best, usage, context, poolWeights);
+    if (got !== null) {
+      for (const at of got) yield at;
+      return;
+    }
+  }
   const anyHit = (): boolean => live.some(([, p]) => q.some((t) => (p.segs.get(t)?.length ?? 0) > 0));
   if (!scorer.dense && !anyHit()) return;
   let n = 0;
@@ -853,6 +884,7 @@ export function pickHits(
   context: ReadonlyMap<string, number> | null = null,
   scorer: Scorer = BM25F,
   rows: RowsOf | null = null,
+  saved: SavedQueries | null = null,
 ): Array<[number, Fact]> {
   let memo: ReadonlyMap<string, number> | null = null;
   const weights = (): ReadonlyMap<string, number> => {
@@ -864,7 +896,7 @@ export function pickHits(
     const out: Array<[number, Fact]> = [];
     const seen = new Set<string>();
     let redo: number | null = null;
-    for (const [layer, row] of pooledRanking(live, q, ratio, weights, context, scorer, rows)) {
+    for (const [layer, row] of pooledRanking(live, q, ratio, weights, context, scorer, rows, saved)) {
       if (k >= 0 && out.length >= k) break;
       const fact = stores[layer]!.resolve(live[layer]!, row);
       if (fact === null) {
