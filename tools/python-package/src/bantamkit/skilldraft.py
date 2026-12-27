@@ -252,6 +252,14 @@ class EndpointDrafter(_g.EndpointDrafter):
         self.max_retries = max_retries
         self.transport = transport
 
+    @property
+    def label(self) -> str:
+        # A getter compiled with mypyc takes an instance of the generated class itself, not of
+        # this one, so one of those answers.
+        plain = _g.EndpointDrafter("", "")
+        plain.model = self.model
+        return plain.label
+
     def connect(self) -> _client.OpenAICompatible:
         return _client.OpenAICompatible(
             self.url, self.model, max_retries=self.max_retries, transport=self.transport

@@ -107,10 +107,12 @@ def bed(tmp_path: Path, *, trap: bool = True, units: int = 6) -> tuple[Path, Pat
     return home, proj
 
 
-def session_bed(tmp_path: Path, *, trap: bool = False, n: int = 10) -> tuple[Path, Path]:
+def session_bed(
+    tmp_path: Path, *, trap: bool = False, n: int = 10, extras: int = 14
+) -> tuple[Path, Path]:
     """The same work, asked for in the user's own sessions: `n` turns, then one per filler."""
     home, proj = bed(tmp_path, trap=trap)
-    words = FILLERS + [f"extra{i}" for i in range(14)]
+    words = FILLERS + [f"extra{i}" for i in range(extras)]
     prompts = ["fix the lexer crash"] * n + [f"{w} {w}notes" for w in words]
     lines: list[str] = []
     for i, prompt in enumerate(prompts):
@@ -121,7 +123,8 @@ def session_bed(tmp_path: Path, *, trap: bool = False, n: int = 10) -> tuple[Pat
         turn = [("user", prompt, {}), ("assistant", [use], {}), done]
         for s, (kind, content, extra) in enumerate(turn):
             rec = {"type": kind, "sessionId": SID, "cwd": str(proj), "uuid": f"u{i}-{s}"}
-            rec |= {"timestamp": f"2026-10-10T00:{i:02d}:{s:02d}.000Z", "isSidechain": False}
+            at = f"2026-10-10T{i // 60:02d}:{i % 60:02d}:{s:02d}.000Z"
+            rec |= {"timestamp": at, "isSidechain": False}
             rec |= {"message": {"role": kind, "content": content}, **extra}
             lines.append(json.dumps(rec))
     _put(home / ".claude" / "projects" / "-p" / f"{SID}.jsonl", "\n".join(lines) + "\n", 1)
@@ -473,29 +476,19 @@ def test_a_bad_stamp_is_recorded_as_a_value_error(tmp_path: Path) -> None:
     assert sm.read_proposals(home)["miner"]["error"] == "ValueError"
 
 
-def test_the_daily_run_backfills_triggers_on_an_older_install(tmp_path: Path, monkeypatch) -> None:
+def test_the_daily_run_backfills_triggers_on_an_older_install(tmp_path: Path) -> None:
     """#301: a skill installed before the miner had triggers gets them from its cluster's record
-    on the next daily run, as a new version, and the run logs the event. The bed's own phrases
-    are each in 10 of 31 pieces (over 1/8), so the record's triggers are put in by hand."""
-    home, proj = session_bed(tmp_path)
+    on the next daily run, as a new version, and the run logs the event. The bed's phrases are
+    each in 10 of 87 pieces (under 1/8), so the record has triggers; the install is of a record
+    without them."""
+    home, proj = session_bed(tmp_path, extras=70)
     assert child(home, proj) == 0
     [c] = [c for c in sm.read_proposals(home)["clusters"] if c["successes"] == 10]
-    assert c["triggers"] == []
-    si.install(c, good_draft(), None, home, NOW, auto=False)
+    assert c["triggers"] == ["fix lexer crash"]
+    si.install({**c, "triggers": []}, good_draft(), None, home, NOW, auto=False)
     skill = proj / ".bantamkit" / "skills" / NAME / "SKILL.md"
     assert si.TRIGGERS_KEY not in sf.parse_skill(skill.read_text(encoding="utf-8")).metadata
 
-    # the daily run is generated: its `str` home and `now` take the typed specialisation of `mine`
-    real = sm._g._mine__typed
-
-    def mine(*a: object, **k: object) -> dict:
-        doc = real(*a, **k)
-        for r in doc["clusters"]:
-            if r["id"] == c["id"]:
-                r["triggers"] = ["fix lexer crash"]
-        return doc
-
-    monkeypatch.setattr(sm._g, "_mine__typed", mine)
     later = "2026-10-28T00:00:00.000Z"
     sm.daily(home, str(proj), later)
     text = skill.read_text(encoding="utf-8")

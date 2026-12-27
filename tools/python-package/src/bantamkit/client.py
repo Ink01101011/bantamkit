@@ -57,6 +57,20 @@ APIError = _g.APIError
 APIError.__module__ = __name__
 APIError.__doc__ = "Non-retryable, non-success response from the model endpoint."
 
+_compiled_init = APIError.__init__
+
+
+def _api_error_init(self, status_code, body, *_):
+    # In Python, so that a wrong call is refused in Python's words: code compiled with mypyc has
+    # its own.
+    _compiled_init(self, status_code, body)
+
+
+_api_error_init.__name__ = "__init__"
+_api_error_init.__qualname__ = "APIError.__init__"
+_api_error_init.__module__ = _g.__name__
+APIError.__init__ = _api_error_init
+
 # The four states of `Usage.prompt_tokens_verdict`; client.ts says what each one means.
 MEASURED = _g.MEASURED
 UNREPORTED = _g.UNREPORTED

@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,11 @@ def run(code: str, stdin: str = "", home: Path | None = None, *argv: str) -> tup
 def test_import_bantamkit_loads_only_the_path_guard_and_the_runtime():
     _, names = run("import bantamkit")
     ours = {name for name in names if name.startswith("bantamkit.")}
-    assert ours == {"bantamkit._launch", "bantamkit._generated"}
+    expected = {"bantamkit._launch", "bantamkit._generated"}
+    # a build compiled with mypyc puts its runtime right first; a pure one loads nothing for it
+    if (SRC / "bantamkit" / "_generated" / f"errors{EXTENSION_SUFFIXES[0]}").exists():
+        expected.add("bantamkit._compiled")
+    assert ours == expected
     assert not names & NOT_FOR_A_HOOK
 
 

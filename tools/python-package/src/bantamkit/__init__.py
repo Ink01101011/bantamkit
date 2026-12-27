@@ -5,12 +5,18 @@ A hook, the server and a script that wants one name load what they use and nothi
 
 # ruff: noqa: I001 - the first import settles the module path, before any other module is looked for
 from bantamkit import _launch  # noqa: F401
+import _imp
+import os as _os
 import sys as _sys
 import typing as _typing
 from importlib import import_module as _import_module
 
 # every module needs the runtime of the compiled ones: an install that lost it says so here
 from bantamkit import _generated  # noqa: F401
+
+# compiled with mypyc, each generated module is an extension beside its `.py`
+if _os.path.exists(f"{_generated.__path__[0]}/errors{_imp.extension_suffixes()[0]}"):
+    from bantamkit import _compiled  # noqa: F401
 
 if _typing.TYPE_CHECKING:
     from bantamkit.agent import Agent, AgentResult, MaxTurnsExceeded, ToolDef

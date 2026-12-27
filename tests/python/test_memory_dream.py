@@ -1152,7 +1152,7 @@ def test_every_writer_of_a_store_holds_its_lock(
     project, profile = _stores(tmp_path)
     locks = [s.root / "store.lock" for s in (project, profile)]
     seen: list[list[bool]] = []
-    for module, name in ((store_core, "py_write_text_atomic"), (store_core, "py_replace")):
+    for module, name in ((atomicwrite, "py_replace"), (store_core, "py_replace")):
         real = getattr(module, name)
         monkeypatch.setattr(
             module,
