@@ -538,6 +538,13 @@ why = "Node builtin: `lstatStamp(p)` is `${st.dev}:${st.ino}:${st.size}:${st.mti
 
 [[adapter]]
 module = "runtime-ts/src/storage/statstamp.ts"
+name = "dirStamp"
+py_name = "dir_stamp"
+kind = "function"
+why = "Node builtin: `dirStamp(p)` is `[`${st.dev}:${st.ino}:${st.mtimeNs}:${st.ctimeNs}`, settled]` of `fs.statSync(p, {bigint: true})`, null for any failure; `settled` is that both times are more than 2 s before `Date.now()`. The adapter is `os.stat` (symlinks followed), the decimals of the four integers and `time.time_ns()` floored to milliseconds as `Date.now` is; the path reaches the OS as `statSync`'s does (`_node_path`). The memory component keys its held count of `facts/` on it. Pinned in `tests/j90pf.rs` against `os.stat`."
+
+[[adapter]]
+module = "runtime-ts/src/storage/statstamp.ts"
 name = "statMtimeNs"
 py_name = "stat_mtime_ns"
 kind = "function"
