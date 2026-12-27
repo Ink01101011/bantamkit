@@ -220,7 +220,7 @@ fn g3_modules_compile_together() {
     let modules = crabpot::compile_modules(&pairs, &options)
         .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
     let code = |stem: &str| -> &str { &modules.iter().find(|m| m.py_module == stem).unwrap().code };
-    assert!(code("usage").contains("from .logsegment import ROTATE_BYTES, LogSegment\n"));
+    assert!(code("usage").contains("from .logsegment import ROTATE_BYTES, KeptRows, LogSegment\n"));
     // J90-P2: `createHash(..).update(.., 'utf8').digest('hex')` is one adapter call.
     // The hot index hashes that way; the usage ledger names a store by the hash of its real path.
     assert!(common::by_row_name(code("hotindex")).contains("hash_hex(\"sha256\", "));
