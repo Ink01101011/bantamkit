@@ -233,23 +233,21 @@ export interface Shape {
 
 // The order of `names` by code point; `rowOf` gives the row of each that is not free.
 export function nameOrderOf(names: readonly string[], rowOf: (name: string) => number | undefined): NameOrder {
-  const sorted = [...names].sort(cmpCodepoint);
+  const sorted = names.filter((name) => name !== '').sort(cmpCodepoint);
+  const rows = sorted.map((name) => rowOf(name)!);
+  const m = rows.length;
   const parts: Array<[number, number, number]> = [];
-  let free = 0;
-  while (sorted[free] === '') free += 1;
-  const m = sorted.length;
-  let from = free;
-  let next = -1;
-  for (let i = free; i < m; i += 1) {
-    const name = sorted[i]!;
-    if (name !== names[next]) {
-      if (i > from) parts.push([next - i + from, i - from, from - free]);
+  let from = 0;
+  let next = m === 0 ? 0 : rows[0]!;
+  for (let i = 0; i < m; i += 1) {
+    if (rows[i]! !== next) {
+      parts.push([next - i + from, i - from, from]);
       from = i;
-      next = rowOf(name)!;
+      next = rows[i]!;
     }
     next += 1;
   }
-  if (from < m) parts.push([next - m + from, m - from, from - free]);
+  if (m > 0) parts.push([next - m + from, m - from, from]);
   return { parts, kept: null };
 }
 
@@ -323,8 +321,8 @@ export class HotIndex {
     if (this.held[0] !== name) {
       const got = nameOrderOf(name, rowOf);
       const order = (got.parts[0]?.[1] ?? 0) === name.length ? null : got;
-      const used = new Set(order === null ? type : order.parts.flatMap(([from, rows]) => type.slice(from, from + rows)));
-      const kinds = [...used].map((c) => types[c]!).sort(cmpCodepoint);
+      const used = order === null ? type : order.parts.flatMap(([from, rows]) => type.slice(from, from + rows));
+      const kinds = types.filter((_, c) => used.includes(c)).sort(cmpCodepoint);
       const code = types.map((t) => Math.max(kinds.indexOf(t), 0)); // a free row's is read by nobody
       const same = kinds.length === types.length && code.every((c, i) => c === i);
       this.held = [name, { order, type: same ? type : type.map((c) => code[c]!), types: same ? types : kinds }];
