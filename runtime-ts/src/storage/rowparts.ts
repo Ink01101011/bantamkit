@@ -17,6 +17,7 @@ export class DamagedPart extends Error {}
 export const CODE_DESCRIPTION = 1;
 export const CODE_NAME = 131072; // 2^17
 export const CODE_KEYWORDS = 17179869184; // 2^34
+const TOO_BIG = 9007199254740992; // 2^53
 
 /** The terms of one row, each with its code, as the index holds them and as they are to be. */
 export interface RowChange {
@@ -43,15 +44,47 @@ export function termRun(text: string, term: string): string | null {
   return text.slice(from, end);
 }
 
-/** The numbers of a run: whole triples. Their order and size are `PostingTable`'s to check. */
-export function parseRun(run: string): number[] {
+/**
+ * Whether `run` is triples: rows that ascend and are all among `rows`, a count and a code; it holds whole numbers, none
+ * below 0. On the way of every recall: one number a turn, so that the loop is plain arithmetic on Python too.
+ */
+function isRun(run: readonly number[], rows: number): boolean {
+  const n = run.length;
+  let end = 0;
+  let k = 0;
+  for (let i = 0; i < n; i += 1) {
+    const x = run[i]!;
+    if (k === 0) {
+      if (x < end) return false;
+      end = x;
+      k = 1;
+    } else if (x < 1) return false;
+    else if (k === 1) {
+      end = end + x;
+      k = 2;
+    } else {
+      if (x >= TOO_BIG) return false;
+      k = 0;
+    }
+  }
+  return n > 0 && k === 0 && end <= rows;
+}
+
+/** Whether `run` names a row that is free. */
+function namesFree(run: readonly number[], names: readonly string[]): boolean {
+  for (let j = 0; j < run.length; j += 3) if (names.slice(run[j]!, run[j]! + run[j + 1]!).includes('')) return true;
+  return false;
+}
+
+/** The numbers of a run over the rows of `names`; `free` = some of those are free. */
+export function parseRun(run: string, names: readonly string[], free: boolean): number[] {
   let out: number[] = [];
   try {
     if (!/[^0-9,]/.test(run)) out = JSON.parse(`[${run}]`) as number[];
   } catch {
     // Not a list of numbers: `out` stays empty.
   }
-  if (out.length === 0 || out.length % 3 !== 0) throw new DamagedPart('postings');
+  if (!isRun(out, names.length) || (free && namesFree(out, names))) throw new DamagedPart('postings');
   return out;
 }
 
@@ -67,20 +100,22 @@ export function touchedParts(changes: readonly RowChange[], shardOf: (term: stri
 
 /**
  * `text`, the whole text of part `part`, after `changes` in their order; its print is made anew. Only the lines of the
- * changed rows' terms are parsed. Throws `DamagedPart` when `text` is not what its print says or does not hold what
- * `before` says, and `TypeError` for a term no line can hold.
+ * changed rows' terms are parsed. `names` is the column `text` was written for. Throws `DamagedPart` when `text` is not
+ * what its print says, has a run that is none or does not hold what `before` says, and `TypeError` for a term no line can hold.
  */
 export function patchPart(
   text: string,
   changes: readonly RowChange[],
   shardOf: (term: string) => number,
   part: number,
+  names: readonly string[],
 ): string {
   const head = text.indexOf('\n') + 1;
   if (!text.endsWith('\n') || text !== printed(text.slice(head))) throw new DamagedPart('postings');
   /** Each term of the changed rows with the place of its line, start and end; a new one's place is the end of the text. */
   const places = new Map<string, [number, number]>();
   const entries: PostingEntry[] = [];
+  const free = names.includes('');
   const mine = (t: string): boolean => {
     if (shardOf(t) !== part) return false;
     if (places.has(t)) return true;
@@ -90,7 +125,7 @@ export function patchPart(
     else {
       const end = text.indexOf('\n', at) + 1;
       places.set(t, [at, end]);
-      entries.push([t, parseRun(text.slice(at + t.length + 1, end - 1))]);
+      entries.push([t, parseRun(text.slice(at + t.length + 1, end - 1), names, free)]);
     }
     return true;
   };

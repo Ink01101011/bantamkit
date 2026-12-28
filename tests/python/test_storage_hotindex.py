@@ -519,3 +519,65 @@ def test_the_front_answers_as_release_1_0_0(tmp_path):
     assert hi.size() == 60
     got = {key: hashlib.sha256(text.encode()).hexdigest() for key, text in _asked(hi).items()}
     assert got == _RELEASE_1_0_0
+
+
+def _edit_run(hi, term, run):
+    """The run of `term` made `run`, its part and the head printed anew."""
+    part = shard_of(term)
+    file = _file(hi, f"p{part}")
+    lines = file.read_text(encoding="utf-8").split("\n")[1:]
+    text = _printed("\n".join(f"{term}\t{run}" if x.startswith(f"{term}\t") else x for x in lines))
+    file.write_text(text, encoding="utf-8", newline="")
+    meta, columns = _read_head(hi)
+    meta["posts"][part] = text[:16]
+    _write_head(hi, meta, columns)
+
+
+@pytest.mark.parametrize(
+    "run",
+    ["4,1,1", "3,2,1", "0,1,1,9,1,1", "9007199254740993,1,1", "0,0,1", "2,1,1", "1,2,1", "0,4,1"],
+)
+@pytest.mark.parametrize("met_by", ["a query", "all postings", "a patch"])
+def test_a_run_that_names_no_row_or_a_free_one_makes_the_index_anew(tmp_path, run, met_by):
+    """Rows a, b, a free one, d; the print of the part and of the head are right."""
+    _runs(tmp_path)
+    hi = _hi(tmp_path)
+    (tmp_path / "s" / "facts" / "c.md").unlink()
+    assert hi.refresh("fast") == "patched"
+    assert hi.cols()["name"] == ["a", "b", "", "d"]
+    clean = hi.query(["release", "tag"])
+    _edit_run(hi, "release", run)
+    other = HotIndex(tmp_path / "s", "facts", tmp_path / "home")
+    if met_by != "a patch":
+        assert other.refresh("fast") == "fresh"
+        if met_by == "all postings":
+            assert other.postings()["release"] == clean["release"]
+        assert other.query(["release", "tag"]) == clean
+        assert other.cols()["name"] == ["a", "b", "d"]
+    else:
+        _fact(tmp_path / "s", "e", "release notes")
+        assert other.refresh("fast") == "rebuilt"
+        assert [row[0] for row in other.query(["release"])["release"]] == ["a", "b", "e"]
+
+
+@pytest.mark.parametrize(
+    ("stamp", "seen"),
+    [
+        *[(s, True) for s in ["junk", "", "z", "2999-01-01t00:00:00z", "2999-02-30T00:00:00Z"]],
+        *[(s, True) for s in ["2999-01-01T24:00:00Z", "2999-01-01T00:00:00.000Z"]],
+        ("2999-01-01T00:00:00Z\n", True),
+        ("2999-01-01T00:00:00Z", False),  # one to come is waited for, as in 1.0.0
+    ],
+)
+def test_a_full_at_that_is_no_stamp_makes_fast_behave_as_full(tmp_path, stamp, seen):
+    _fact(tmp_path / "s", "a", "old words")
+    hi = _hi(tmp_path, "full")
+    folder = tmp_path / "s" / "facts"
+    st = os.stat(folder)
+    _fact(tmp_path / "s", "a", "words edited in place")
+    os.utime(folder, ns=(st.st_atime_ns, st.st_mtime_ns))
+    meta, columns = _read_head(hi)
+    meta["full_at"] = stamp
+    _write_head(hi, meta, columns)
+    assert ("edited" in _hi(tmp_path).postings()) is seen
+    assert (_read_head(hi)[0]["full_at"] == stamp) is not seen

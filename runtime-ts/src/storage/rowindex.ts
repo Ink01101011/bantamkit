@@ -16,7 +16,7 @@ import { lengthOf, pyRound9 } from '../memory/retrieval.js';
 import * as fs from '../osfs.js';
 import { cmpCodepoint } from '../pysem.js';
 import { readRegular } from '../regularfile.js';
-import { BLOCK, headOf, headText, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
+import { BLOCK, headOf, headText, isoAt, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { SHARDS, dumpIndex, shardOf, type Field, type IndexDoc } from './indexdoc.js';
 import { exclusive, removeStaleTemps } from './lock.js';
 import { CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, printed, termRun } from './rowparts.js';
@@ -26,9 +26,6 @@ import { replaceFile } from './tempfile.js';
 
 /** An index whose last full refresh is older takes its next one full: an edit in place moves no directory. */
 const FULL_REFRESH_EVERY_MS = 600_000;
-
-/** `ms` as the index stamps it, whole seconds; as text it orders as the times do. */
-const isoAt = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19)}Z`;
 
 /** What a recall reads: columns, runs and rows of one and the same head, whatever the index holds by then. */
 export interface IndexView {
@@ -207,6 +204,8 @@ export class RowIndex {
 
   private viewOf(terms: readonly string[]): IndexView {
     const h = this.held();
+    const names = h.cols.name;
+    const rows = this.rowsOf(names);
     const runs = new Map<string, number[]>();
     for (const t of terms) {
       const i = shardOf(t);
@@ -214,13 +213,12 @@ export class RowIndex {
       let got = this.runs.get(t);
       if (got === undefined || got[0] !== print) {
         const run = termRun(this.part(`p${i}`, print), t);
-        got = [print, run === null ? null : parseRun(run)];
+        got = [print, run === null ? null : parseRun(run, names, rows.size < names.length)];
         if (this.runs.size >= 4096) this.runs = new Map();
         this.runs.set(t, got);
       }
       if (got[1] !== null) runs.set(t, got[1]);
     }
-    const rows = this.rowsOf(h.cols.name);
     return { cols: h.cols, live: this.docCount(), total: h.lens_total, runs, rowOf: (name) => rows.get(name) };
   }
 
@@ -287,6 +285,8 @@ export class RowIndex {
   /** term -> `[name, field, count]`, by name in code-point order, then by field; read from the postings parts. */
   postings(): Map<string, Array<[string, Field, number]>> {
     const h = this.held();
+    const names = h.cols.name;
+    const free = names.includes('');
     const out = new Map<string, Array<[string, Field, number]>>();
     const add = (t: string, name: string, code: number): void => {
       if (!out.has(t)) out.set(t, []);
@@ -301,9 +301,9 @@ export class RowIndex {
     for (let i = 0; i < SHARDS; i += 1) {
       for (const line of this.part(`p${i}`, h.posts[i]!).split('\n').slice(1, -1)) {
         const cut = line.indexOf('\t');
-        const run = parseRun(line.slice(cut + 1));
+        const run = parseRun(line.slice(cut + 1), names, free);
         for (let j = 0; j < run.length; j += 3) {
-          for (let k = 0; k < run[j + 1]!; k += 1) add(line.slice(0, cut), h.cols.name[run[j]! + k]!, run[j + 2]!);
+          for (let k = 0; k < run[j + 1]!; k += 1) add(line.slice(0, cut), names[run[j]! + k]!, run[j + 2]!);
         }
       }
     }

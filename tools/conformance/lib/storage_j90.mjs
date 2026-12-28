@@ -139,6 +139,31 @@ async function index(runtimeTs, d) {
     rmSync(home, { recursive: true });
     return got;
   });
+  // The same over a row that is free: beta's file goes, its row 1 is left.
+  [root, home] = bed('free', 'facts', facts.slice(0, 3));
+  out.free = FREE_TEXTS.map((text) => {
+    writeFileSync(join(root, 'facts', 'beta.md'), facts[1][1], 'utf8');
+    new h.HotIndex(root, 'facts', home).refresh('full');
+    unlinkSync(join(root, 'facts', 'beta.md'));
+    const x = new h.HotIndex(root, 'facts', home);
+    const freed = x.refresh('full');
+    forge(x, alphaPart, (s) => s.replace(/alpha\t[^\n]*/, `alpha\t${text}`));
+    const y = new h.HotIndex(root, 'facts', home);
+    const got = attempt(() => [freed, y.refresh('fast'), byKey(y.query(['alpha'])), y.cols().name]);
+    rmSync(home, { recursive: true });
+    return got;
+  });
+  // A stamp of the last full refresh in many shapes, and an edit in place only a full refresh sees.
+  out.stamps = STAMPS.map((stamp, i) => {
+    [root, home] = bed(`stamp-${i}`, 'facts', facts.slice(0, 2));
+    hi = new h.HotIndex(root, 'facts', home);
+    hi.refresh('fast');
+    forge(hi, 'head', (s) => s.replace(/"full_at":"[^"]*"/, `"full_at":"${stamp}"`));
+    writeFileSync(join(root, 'facts', 'beta.md'), FACT('beta', 'beta edited in place'), 'utf8');
+    utimesSync(join(root, 'facts'), T, T);
+    const x = new h.HotIndex(root, 'facts', home);
+    return [x.refresh('fast'), x.doc('beta')?.description ?? null];
+  });
   for (const mode of Object.keys(SHAPES)) {
     [root, home] = bed(mode, 'facts', facts.slice(0, 2));
     hi = new h.HotIndex(root, 'facts', home);
@@ -596,22 +621,30 @@ const COLD_TEMPS_AFTER = {
   query: [['alpha', '000004', 1], ['beta', '000004', 1], ['gamma', '000004', 1]],
 };
 
+const D1 = (n) => [n, 'description', 1];
+/** Runs over three rows of which the second is free (storage_ref.py holds the same lists). */
+const FREE_TEXTS = ['0,1,1', '0,1,1,1,1,1', '1,1,1', '0,3,1', '2,2,1'];
+/** The first is a run there can be; the others are built anew, with no row to spare. */
+const FREE_ANSWERS = [
+  ['patched', 'fresh', [['alpha', [D1('alpha')]]], ['alpha', '', 'gamma']],
+  ...Array(4).fill(['patched', 'fresh', [['alpha', [['alpha', 'name', 1], D1('alpha')]]], ['alpha', 'gamma']]),
+];
+const STAMPS = [
+  'junk', '', '2999-01-01t00:00:00z', '2999-02-30T00:00:00Z', '2999-01-01T24:00:00Z', '2999-01-01T00:00:00.000Z', ' 2999-01-01T00:00:00Z',
+  '2999-13-01T00:00:00Z', '2000-01-01T00:00:00Z', '2999-01-01T00:00:00Z',
+];
+/** Only the last is a stamp, and one to come: 1.0.0 too waits for the ten minutes after it. */
+const STAMP_ANSWERS = [...Array(9).fill(['patched', 'beta edited in place']), ['fresh', 'beta alpha words, stale? no']];
+
 /** A rebuild's answer is the true one; else what was made of the text; of a raise, its class. */
 const runAnswer = (v) => {
   if (v.raised) return v.raised;
   const text = JSON.stringify(v[1]);
   return text === JSON.stringify(Q_ALPHA) ? 'rebuilt' : v[1].flatMap(([, rows]) => rows);
 };
-const D1 = (n) => [n, 'description', 1];
-/**
- * What is no list of whole numbers in threes is refused and the index rebuilt. A list that is one is
- * read as it stands, rows past the last included: only a right print over a wrong run gets there,
- * and no writer makes one.
- */
+/** A run that is no list of triples over the rows there are, ascending, is refused: the index is rebuilt. */
 const RUN_ANSWERS = [
-  'rebuilt', 'rebuilt', 'rebuilt', [D1(null)], 'rebuilt', 'rebuilt', 'rebuilt', 'TypeError', 'rebuilt',
-  [D1('alpha'), D1('alpha')], 'rebuilt', 'rebuilt', [], [D1('alpha'), D1('beta'), D1('gamma')], 'rebuilt', 'rebuilt',
-  'rebuilt', 'rebuilt', [], [D1('alpha'), D1('beta')], 'rebuilt', 'rebuilt',
+  ...Array(13).fill('rebuilt'), [D1('alpha'), D1('beta'), D1('gamma')], ...Array(5).fill('rebuilt'), 'rebuilt', 'rebuilt', 'rebuilt',
   [['alpha', 'name', 1]], [['alpha', 'keywords', 1]],
   [['alpha', 'name', 1], D1('alpha'), ['alpha', 'keywords', 1]], [['alpha', 'keywords', 131072]],
 ];
@@ -655,7 +688,11 @@ export function j90Cases(section, { py, nd, dirs }) {
     same('HotIndex public reads (names, doc, cols, fileOf, lens, lensTotal, size, exists, headPrint, docsUnchecked, parseFile, invalidate)', P(py.reads), N(nd.reads));
     lit('HotIndex names / fileOf / size', [L.names, L.file_of, L.size], [py.reads.names, py.reads.file_of, py.reads.size], [nd.reads.names, nd.reads.file_of, nd.reads.size]);
     same('a postings run in every wrong way, and some right ones, each under a right print: what the query answers, and of a raise its class', py.runs.map(runAnswer), nd.runs.map(runAnswer));
-    lit('a postings run that is no list of whole numbers in threes is never answered: the index is rebuilt', RUN_ANSWERS, py.runs.map(runAnswer), nd.runs.map(runAnswer));
+    lit('a postings run that is none, or is not among the rows, is never answered: the index is rebuilt', RUN_ANSWERS, py.runs.map(runAnswer), nd.runs.map(runAnswer));
+    same('a postings run that names a free row, under a right print', py.free, nd.free);
+    lit('a postings run that names a free row is never answered: the index is rebuilt', FREE_ANSWERS, py.free, nd.free);
+    same('a full_at that is no stamp, an old one and one to come: the fast refresh after an edit in place', py.stamps, nd.stamps);
+    lit('a full_at that is no stamp makes the next fast refresh a full one', STAMP_ANSWERS, py.stamps, nd.stamps);
     same('hotindex constants', py.units.constants, nd.units.constants);
     lit('hotindex constants', L.constants, py.units.constants, nd.units.constants);
     cases.push({
@@ -668,7 +705,7 @@ export function j90Cases(section, { py, nd, dirs }) {
     const modes = Object.keys(SHAPES);
     const why = {
       lens_total_float: 'a head whose lens_total holds 1.0 is read as 1 and trusted (was: python rebuilt)',
-      full_at_lower: 'a head whose full_at is spelled with a lowercase t and z is kept by a fast refresh, and a full one rewrites it',
+      full_at_lower: 'a head whose full_at is spelled with a lowercase t and z is unreadable: the fast refresh goes full and rewrites it',
       shard_invalid_utf8: 'a postings shard with an invalid UTF-8 byte in a term is refused and rebuilt, the term found (was: node lost it)',
       shard_seg_float: 'a postings shard whose run length is 1.0 reads as 1 and answers (was: python raised malformed postings)',
       head_invalid_utf8: 'a head whose first line holds an invalid UTF-8 byte is refused and rebuilt (was: node trusted a U+FFFD name)',
@@ -680,8 +717,7 @@ export function j90Cases(section, { py, nd, dirs }) {
       // Only a refused FIRST line is seen by the fast refresh (it rebuilds); a bad second line,
       // shard or stamp is met later (`_complete`, `_shard`, the full-refresh test).
       const refresh = m === 'head_invalid_utf8' ? 'rebuilt' : 'fresh';
-      const sep = m === 'full_at_lower' ? { full_at_sep: ['t', 'T'] } : {};
-      lit(`${why[m]}`, { refresh, ...SETTLED_INDEX, ...sep }, pick(py[m]), pick(nd[m]));
+      lit(`${why[m]}`, { refresh, ...SETTLED_INDEX }, pick(py[m]), pick(nd[m]));
     }
     // #5: was ruled under #228 (the reference read native files with `divergence.parse_fact`,
     // PyYAML, and indexed a flow mapping Node skips). Since J103-B1 (owner ruling R5) Python reads
