@@ -723,8 +723,8 @@ def _index_bed(bed: dict) -> tuple:
             p = _part(hi, op["part"])
             whole = p.read_bytes()
 
-            def answers(x) -> tuple:
-                return pairs(x.docs()), pairs(x.query(op["query"])), pairs(x.skipped), x.loose
+            def answers(x, query=op["query"]) -> tuple:
+                return pairs(x.docs()), pairs(x.query(query)), pairs(x.skipped), x.loose
 
             right, rebuilt, wrong = answers(hi), 0, 0
             for at in range(len(whole)):
