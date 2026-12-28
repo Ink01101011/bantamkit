@@ -566,6 +566,20 @@ def test_a_run_that_names_no_row_or_a_free_one_makes_the_index_anew(tmp_path, ru
         assert [row[0] for row in other.query(["release"])["release"]] == ["a", "b", "e"]
 
 
+def test_a_run_that_names_a_free_row_is_met_by_a_patch_that_leaves_it_free(tmp_path):
+    _runs(tmp_path)
+    hi = _hi(tmp_path)
+    (tmp_path / "s" / "facts" / "c.md").unlink()
+    assert hi.refresh("fast") == "patched"
+    start, _, code = hi.segments(["release"])["release"][:3]
+    assert start == 0
+    _edit_run(hi, "release", f"0,4,{code}")
+    _fact(tmp_path / "s", "a", "other words")
+    other = HotIndex(tmp_path / "s", "facts", tmp_path / "home")
+    assert other.refresh("full") == "rebuilt"
+    assert [row[0] for row in other.query(["release"])["release"]] == ["b"]
+
+
 @pytest.mark.parametrize(
     ("stamp", "seen"),
     [

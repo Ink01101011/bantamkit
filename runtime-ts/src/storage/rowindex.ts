@@ -19,7 +19,7 @@ import { readRegular } from '../regularfile.js';
 import { BLOCK, headOf, headText, isoAt, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { SHARDS, dumpIndex, shardOf, type Field, type IndexDoc } from './indexdoc.js';
 import { exclusive, removeStaleTemps } from './lock.js';
-import { CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, printed, termRun } from './rowparts.js';
+import { CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, parseRun, printed, termRun } from './rowparts.js';
 import { docOfRow, patchedIndex, readAll, rowOfDoc, rowsIn, wholeIndex, type RowSource } from './rowpatch.js';
 import { statStamp } from './statstamp.js';
 import { replaceFile } from './tempfile.js';
@@ -57,8 +57,8 @@ export class RowIndex {
   private parts = new Map<string, string>();
   /** term -> [print of its part, its run]. */
   private runs = new Map<string, [string, number[] | null]>();
-  /** A names column, and name -> row in it. */
-  private rowTable: [string[], Map<string, number>] | null = null;
+  /** A names column, name -> row in it, and its free rows. */
+  private rowTable: [string[], Map<string, number>, number[]] | null = null;
   /** What the documents were read from, and they. */
   private docTable: [string, Map<string, IndexDoc>] | null = null;
 
@@ -205,7 +205,7 @@ export class RowIndex {
   private viewOf(terms: readonly string[]): IndexView {
     const h = this.held();
     const names = h.cols.name;
-    const rows = this.rowsOf(names);
+    const [, rows, free] = this.tableOf(names);
     const runs = new Map<string, number[]>();
     for (const t of terms) {
       const i = shardOf(t);
@@ -213,7 +213,7 @@ export class RowIndex {
       let got = this.runs.get(t);
       if (got === undefined || got[0] !== print) {
         const run = termRun(this.part(`p${i}`, print), t);
-        got = [print, run === null ? null : parseRun(run, names, rows.size < names.length)];
+        got = [print, run === null ? null : parseRun(run, names, free)];
         if (this.runs.size >= 4096) this.runs = new Map();
         this.runs.set(t, got);
       }
@@ -286,7 +286,7 @@ export class RowIndex {
   postings(): Map<string, Array<[string, Field, number]>> {
     const h = this.held();
     const names = h.cols.name;
-    const free = names.includes('');
+    const free = this.tableOf(names)[2];
     const out = new Map<string, Array<[string, Field, number]>>();
     const add = (t: string, name: string, code: number): void => {
       if (!out.has(t)) out.set(t, []);
@@ -369,11 +369,15 @@ export class RowIndex {
   }
 
   private rowsOf(names: string[]): Map<string, number> {
-    if (this.rowTable !== null && this.rowTable[0] === names) return this.rowTable[1];
+    return this.tableOf(names)[1];
+  }
+
+  private tableOf(names: string[]): [string[], Map<string, number>, number[]] {
+    if (this.rowTable !== null && this.rowTable[0] === names) return this.rowTable;
     const rows = new Map<string, number>();
     for (let i = 0; i < names.length; i += 1) if (names[i] !== '') rows.set(names[i]!, i);
-    this.rowTable = [names, rows];
-    return rows;
+    this.rowTable = [names, rows, freeRows(names)];
+    return this.rowTable;
   }
 
   private rowNamed(name: string): DocRow | null {

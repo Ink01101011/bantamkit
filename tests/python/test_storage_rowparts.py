@@ -25,12 +25,13 @@ CODES = [1, 131072, 17179869184]
 # Names columns: no row free, and rows 2 and 5 of seven free.
 NAMES = ["x"] * 1000
 FREE = ["a", "b", "", "d", "e", "", "g"]
+FREE_ROWS = [2, 5]
 
 NODE = """
 const { pathToFileURL } = await import('node:url');
 const load = (name) => import(pathToFileURL(`${process.argv[1]}/${name}.js`).href);
 const { shardOf } = await load('indexdoc');
-const { parseRun, patchPart, printed, termRun, touchedParts } = await load('rowparts');
+const { freeRows, parseRun, patchPart, printed, termRun, touchedParts } = await load('rowparts');
 let input = '';
 process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) input += chunk;
@@ -57,7 +58,7 @@ const series = given.series.map((steps) => {
 });
 const patches = given.patches.map(([body, reprint, changes]) =>
   attempt(() => patchPart(reprint ? printed(body) : body, read(changes), () => 3, 3, NAMES)));
-const runs = given.runs.map((run) => attempt(() => parseRun(run, FREE, true)));
+const runs = given.runs.map((run) => attempt(() => parseRun(run, FREE, freeRows(FREE))));
 const found = given.found.map(([text, term]) => attempt(() => termRun(text, term)));
 process.stdout.write(JSON.stringify({ series, patches, runs, found }));
 """
@@ -216,7 +217,7 @@ def test_node_and_python_write_the_same_texts():
     for case, mine, other in zip(given["patches"], here, node["patches"], strict=True):
         assert mine == other, case
     read_here = json.dumps(
-        [attempt(functools.partial(rowparts.parse_run, run, FREE, True)) for run in RUNS]
+        [attempt(functools.partial(rowparts.parse_run, run, FREE, FREE_ROWS)) for run in RUNS]
     )
     # JSON writes the infinity 400 digits are as `null`.
     assert json.loads(read_here.replace("Infinity", "null")) == node["runs"]
@@ -240,7 +241,7 @@ def test_node_and_python_write_the_same_texts():
 )
 def test_a_run_that_is_none_of_the_rows_there_are_is_refused(run):
     with pytest.raises(rowparts.DamagedPart):
-        rowparts.parse_run(run, FREE, True)
+        rowparts.parse_run(run, FREE, FREE_ROWS)
     text = rowparts.printed(f"a\t{run}\n")
     with pytest.raises(rowparts.DamagedPart):
         rowparts.patch_part(text, read([[3, [], [["a", 1]]]]), lambda *_: 3, 3, FREE)
@@ -248,7 +249,25 @@ def test_a_run_that_is_none_of_the_rows_there_are_is_refused(run):
 
 def test_a_run_over_rows_that_are_there_is_read():
     for run in ["0,2,1,3,2,1,6,1,1", "6,1,1", "0,1,1,1,1,2"]:
-        assert rowparts.parse_run(run, FREE, True) == [int(x) for x in run.split(",")]
+        assert rowparts.parse_run(run, FREE, FREE_ROWS) == [int(x) for x in run.split(",")]
+
+
+def test_a_free_row_is_found_in_a_run_of_any_length_wherever_it_is():
+    """200 triples with rows between them; few of those free, or all."""
+    run = [n for i in range(200) for n in (2 + 5 * i + (i % 3 == 1), 3 - i % 3, 1)]
+    taken = {run[j] + k for j in range(0, len(run), 3) for k in range(run[j + 1])}
+    text = ",".join(map(str, run))
+    rows = range(1010)
+    for spare in (set(), {0, 1, 7, 1009}, set(rows) - taken):
+        for row in rows:
+            names = ["" if i == row or i in spare else "n" for i in rows]
+            free = rowparts.free_rows(names)
+            assert free == sorted({row, *spare})
+            if row in taken:
+                with pytest.raises(rowparts.DamagedPart):
+                    rowparts.parse_run(text, names, free)
+            else:
+                assert rowparts.parse_run(text, names, free) == run
 
 
 def test_the_hot_index_module_hands_on_the_helpers():

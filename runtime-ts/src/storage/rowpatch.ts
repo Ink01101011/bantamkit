@@ -8,7 +8,7 @@ import { cmpCodepoint } from '../pysem.js';
 import { BLOCK, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { DUPLICATE, SHARDS, shardOf, type IndexDoc } from './indexdoc.js';
 import {
-  CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, patchPart, printed, touchedParts, type RowChange,
+  CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, patchPart, printed, touchedParts, type RowChange,
 } from './rowparts.js';
 
 /** What the source reads off one file: a document without its stat, and whether its name is not text. */
@@ -248,8 +248,9 @@ export function patchedIndex(
   now.cols.stale.sort((a, b) => a - b);
 
   const texts: Array<[string, string]> = [];
+  const free = freeRows(names);
   for (const i of touchedParts(changes, shardOf)) {
-    const text = patchPart(part(`p${i}`, h.posts[i]!), changes, shardOf, i, names);
+    const text = patchPart(part(`p${i}`, h.posts[i]!), changes, shardOf, i, names, free);
     now.posts[i] = text.slice(0, 16);
     texts.push([`p${i}`, text]);
   }
