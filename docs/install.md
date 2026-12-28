@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- **Python >= 3.11** (declared in `runtime-py/pyproject.toml`).
+- **Python >= 3.11** (declared in `tools/python-package/pyproject.toml`).
 - An **OpenAI-compatible chat-completions endpoint**. Anything that speaks
   `POST {base_url}/chat/completions` works: Ollama, vLLM, LM Studio,
   llama.cpp's server, OpenRouter.
@@ -14,11 +14,14 @@ Runtime dependencies (`httpx`, `jsonschema`, `pyyaml`, `crabpot-runtime`) are in
 ## Editable install from a clone
 
 bantamkit is on PyPI (`pip install bantamkit`, or `pip install "bantamkit[mcp]"` for the MCP
-server). To work on it, install it editable from the repo:
+server). To work on it, install it editable from the repo. The Python package folder `runtime-py/` is not in
+Git: build it first. The build needs a Rust compiler and the pinned package sources, once
+([Porting → For a contributor](porting.md#for-a-contributor-start-here)).
 
 ```bash
 git clone <repo-url> bantamkit
 cd bantamkit
+python3 tools/crabpot/build-python.py    # writes runtime-py/
 python -m venv .venv
 .venv/bin/pip install -e runtime-py
 ```
@@ -70,14 +73,15 @@ context, references, summaries, repository facts, turn snapshot and graph, `memo
 reply-native, the host's native memory resolver and the hook's dispatch). The agent
 library, the model client, the drafters and the MCP server's handlers are compiled the same way. What
 stays hand-written is the public module over each of them and what only Python can do (starting a
-process, the HTTP connection, stdin and stdout). The generated files are committed, so
-installing, testing and building the wheel need no Rust. You need `cargo` only to regenerate.
+process, the HTTP connection, stdin and stdout). Git does not hold the generated files. Installing
+from PyPI needs no Rust; a clone needs `cargo` to build `runtime-py/` before anything runs or tests
+it.
 
-To change one of these modules, edit the TypeScript, never `_generated/`, and regenerate from the
+To change one of these modules, edit the TypeScript, never `_generated/`, and build again from the
 repository root:
 
 ```bash
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py     # write runtime-py/, _generated/ included
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 
@@ -85,7 +89,8 @@ It needs Python 3.11 or later and cargo (`~/.cargo/bin/cargo` when cargo is not 
 built compiler named by `CRABPOT_BIN`. Three places drive it:
 
 - `tools/crabpot/`: the pin (`pin.json`: the compiler and the runtime that goes with it), the one
-  list of TypeScript sources and compile calls (`modules.json`) and `regen.py`.
+  list of TypeScript sources and compile calls (`modules.json`), `build-python.py` and `regen.py`,
+  which the build runs.
 - `tools/crabpot-bantamkit/`: bantamkit's host file (#337; `crabpot.toml`, every adapter row and
   its reason), the adapter module (`adapters.py`, the source of `_crabpot_adapters.py`), the census
   (`census.mjs`) and the tests that compile bantamkit's own modules
@@ -101,10 +106,10 @@ compiler and the runtime wheel where the build finds them, and
 package's sources; see [Porting → Generated modules](porting.md). The Node package takes
 `ex-workflow` 1.5.1 and `octopick` 0.1.0 from npm.
 
-The output is deterministic: on an unchanged tree `regen.py` rewrites the same bytes. Two
-gates refuse a stale or hand-edited file: `runtime-py/tests/test_crabpot_fresh.py` and
+The output is deterministic: on an unchanged tree the build writes the same bytes. Two
+gates refuse a stale or hand-edited file: `tests/python/test_crabpot_fresh.py` and
 `node tools/conformance/run.mjs --suite crabpot`. Both recompile everything and byte-compare it with
-the committed files, so a hand-edited body is refused even when its header still matches. The
+the built files, so a hand-edited body is refused even when its header still matches. The
 pytest file also checks each module's `source-sha256` header against its TypeScript, which needs no
 Rust; on a machine without cargo it runs only that check and skips the byte compare, saying so. Each Python module keeps its public API through a hand-written shim
 beside it; see [Architecture → Generated modules](architecture.md#generated-modules-where-they-sit)
@@ -170,7 +175,7 @@ answers real events.
   aarch64 natively on Apple silicon, x86_64 under emulation, which is most of the time.
   GitHub Actions is not used.
 - Every wheel is built **from the sdist** with `BANTAMKIT_MYPYC=1`, which turns on the compile
-  in `runtime-py/hatch_build.py` (isolated builds fetch `mypy==2.4.1` and `setuptools`). Without
+  in `tools/python-package/hatch_build.py` (isolated builds fetch `mypy==2.4.1` and `setuptools`). Without
   that variable the build is the pure wheel, byte for byte what it was before the hook existed;
   `pip install -e` never compiles.
 
@@ -223,10 +228,11 @@ The hand-run form, which is what the script automates. One version, both runtime
 commit:
 
 1. Bump `runtime-ts/package.json` `version`, **both** root `version` fields of
-   `runtime-ts/package-lock.json` (`.version` and `.packages[""].version`), `__version__` in
-   `runtime-py/src/bantamkit/__init__.py`, and the `bantamkit[mcp]==<version>` pins in the
-   offline-wheelhouse block of `runtime-py/README.md` — to the same number. Those five are the
-   version *sites*, and `publish.sh` preflight refuses on any one of them left behind; a
+   `runtime-ts/package-lock.json` (`.version` and `.packages[""].version`), and the
+   `bantamkit[mcp]==<version>` pins in the offline-wheelhouse block of
+   `tools/python-package/README.md` — to the same number, then run
+   `python3 tools/crabpot/build-python.py`, which writes `__version__` from `package.json`. Those
+   are the version *sites*, and `publish.sh` preflight refuses on any one of them left behind; a
    version literal that *reports* what some artifact did on a date is a record, not a site, and
    is deliberately not checked.
 2. Run the four gates: `.venv/bin/python -m pytest runtime-py/tests -q`,
@@ -478,7 +484,7 @@ claude` then runs `claude mcp remove bantamkit -s user` and `claude mcp add` aga
 **What the writer promises about YOUR file (#118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,
 `install-broken-json`, `install-symlink` and `install-twice-same-day` cases) and in both
-runtimes' own suites (`runtime-py/tests/test_hostinstall.py`, `runtime-ts/test/hostinstall.test.mjs`):
+runtimes' own suites (`tests/python/test_hostinstall.py`, `runtime-ts/test/hostinstall.test.mjs`):
 
 - **Your other entries come back as they went in (#118).** The file is parsed losslessly on
   both runtimes — the port through its own CPython-decoder port, `pyjson.parseJson`, never
@@ -930,7 +936,7 @@ exit-code interface for it (`0` REACHABLE, `1` UNREACHABLE, `2` FOREIGN, `3` UND
 NO_ENV). **That program has never existed** — `git log --all --diff-filter=A -- '*mcpreach*'` is
 empty across every ref, and `docs/eval.md` records the decision not to ship it, the half-built
 checker having "never been seen to fire". Both citations were rewritten on 2026-08-24, and
-`runtime-py/tests/test_doc_commands_gate.py` is red if any fenced shell block names a `tools/`
+`tests/python/test_doc_commands_gate.py` is red if any fenced shell block names a `tools/`
 program that is not in the tree.
 
 #### `bantamkit-memory`, measured

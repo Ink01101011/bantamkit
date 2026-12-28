@@ -1,6 +1,6 @@
 # The statusLine adapter — the one surface nobody has to ask for
 
-**This file is the contract.** `runtime-py/src/bantamkit/statusline.py` and
+**This file is the contract.** `tools/python-package/src/bantamkit/statusline.py` and
 `runtime-ts/src/statusline.ts` both emit these bytes and
 `tools/conformance/suites/statusline.mjs` compares them as two processes. Change it here and
 in both runtimes, or not at all — the same rule [eventlog.md](eventlog.md) and

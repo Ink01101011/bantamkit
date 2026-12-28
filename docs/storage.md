@@ -2,7 +2,7 @@
 
 Issue #204, milestone 0.37.0-beta, built in job69 (commits `3fa3f06`..`f780012`, reviewed in
 J69-8). Spec: `docs/superpowers/specs/2026-10-15-storage-layer-design.md`. Both runtimes carry
-the same layer, `runtime-py/src/bantamkit/storage/` and `runtime-ts/src/storage/`, and six
+the same layer, `tools/python-package/src/bantamkit/storage/` and `runtime-ts/src/storage/`, and six
 conformance suites compare them (`storage-log`, `storage-lock`, `storage-index`, `storage-cold`,
 `storage-retention`, `storage-tiers`; see `docs/conformance.md`). Since #316 G4 the Python
 modules are shims over `bantamkit/_generated/`, compiled from the TypeScript by crabpot
@@ -417,7 +417,7 @@ What was checked statically (J69-8) is listed here so the manual run knows what 
   `detached: true, stdio: 'ignore'` (Node).
 
 **The manual step** (the plan's Task 8): on Windows, run `.venv\Scripts\python -m pytest
-runtime-py/tests/test_storage_retention.py runtime-py/tests/test_storage_log.py -q`, `cd
+tests/python/test_storage_retention.py tests/python/test_storage_log.py -q`, `cd
 runtime-ts && npm test`, and `node tools/conformance/run.mjs --suite storage-retention --suite
 storage-log`, then 20 parallel appenders on one `LogSegment` (each appending 500 lines) and check
 that the file holds 10,000 parseable lines.

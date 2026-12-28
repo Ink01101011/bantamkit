@@ -411,7 +411,7 @@ recalled nothing: every token weighed the same, and `[a-z0-9]+` tokenised Thai t
 empty set. The design is `docs/superpowers/specs/2026-10-15-recall-by-meaning-design.md`
 (decisions D1–D8, agreed with the user 2026-10-15). `memory_recall`, the memory CLI,
 `Memory.recall` and the `UserPromptSubmit` hook share one pipeline
-(`runtime-py/src/bantamkit/memory/retrieval.py`, `runtime-ts/src/memory/retrieval.ts`,
+(`tools/python-package/src/bantamkit/memory/retrieval.py`, `runtime-ts/src/memory/retrieval.ts`,
 compared by the `recall-retrieval` conformance suite):
 
 ```
@@ -637,7 +637,7 @@ exact-name literals in `tools/conformance/suites/recall-strings.mjs`.
 `recall` takes a fourth argument in both runtimes: keep a fact only if its score
 is at least `min_ratio` of the **best score in that same recall**. Its default is
 the constant `RECALL_MIN_SCORE_RATIO`, spelled with that name in
-`runtime-py/src/bantamkit/memory/store.py` and `runtime-ts/src/memory/store.ts`,
+`tools/python-package/src/bantamkit/memory/store.py` and `runtime-ts/src/memory/store.ts`,
 and it is **0.0 — a deliberate no-op**. At 0.0 the comparison `score >= 0.0 * best`
 holds for every fact the scoring loop kept (it keeps only `score > 0`), so the
 gate as shipped changes no recall, no injected header and no byte of any reply.
@@ -862,7 +862,7 @@ Two things about that target matter, and both were measured defects:
 
 **The eviction order is class first, then staleness:**
 `(1 if type in DURABLE_TYPES else 0, last_recalled or created, name)`, with
-`DURABLE_TYPES = ("feedback", "user")` (`runtime-py/src/bantamkit/memory/store.py`,
+`DURABLE_TYPES = ("feedback", "user")` (`tools/python-package/src/bantamkit/memory/store.py`,
 `runtime-ts/src/memory/store.ts`). **Amended by #199 (job68):** the staleness term is now
 `ledger.last_used(name) or last_recalled or created`. The usage ledger's last intentional
 use comes first, because `last_recalled` is no longer written.

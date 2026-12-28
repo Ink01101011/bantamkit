@@ -56,7 +56,7 @@ store of two facts. The two captures are byte-identical except the `build` diges
 [porting.md](porting.md) already rules divergent, and the store id in the `usage ledger` path,
 which hashes the scratch directory; the scratch directory is shown as `<project>` and the scratch
 home as `<home>`. **Line 3 is re-captured and never hand-edited**: the tool count is a live claim
-this repo gates (`runtime-py/tests/test_served_tool_count_records.py`), so it tracks the surface
+this repo gates (`tests/python/test_served_tool_count_records.py`), so it tracks the surface
 rather than the capture date. Its current value is the one
 `test_the_status_tool_is_served_and_answers_active_on_a_healthy_server` asserts against a real
 server, and a marker would only hide it from the gate. **Line 6 reads the machine's own update

@@ -37,7 +37,7 @@ nothing touched). Move it away, or run `build-python.py --discard`; edit the tra
 
 **What catches a stale file.**
 
-- `runtime-py/tests/test_crabpot_fresh.py`: each module's source hash, the runtime pin, the adapter
+- `tests/python/test_crabpot_fresh.py`: each module's source hash, the runtime pin, the adapter
   file, and no unaccounted file. With the compiler available it also runs `regen.py --check`.
 - `node tools/conformance/run.mjs --suite crabpot` and `--suite crabpot-codec`: compile fresh
   and compare the two runtimes' answers. The first also compares every built generated file
@@ -499,10 +499,10 @@ functions `evalMain` and `criticMain`. Nothing forces this; no ruling has been m
 
 **Policy, not a divergence: the two runtimes answer alike, so this adds no row to the table above.** A handler that raises answers `isError: true` with the text `Error executing tool <name>: <exc>` on the reference and on the port. The user ruled option (b) of #274 on 2026-11-05: the #268 override stays, and the SDK's bare-envelope policy is declined.
 
-- **Where it lives.** Python: `_answer_tool` in `runtime-py/src/bantamkit/mcpserver.py` raises `ToolError` with that text. Node: the `Error executing tool ${name}: ${message}` envelope in `runtime-ts/src/mcp/server.ts`, which the Node SDK gives every exception.
+- **Where it lives.** Python: `_answer_tool` in `tools/python-package/src/bantamkit/mcpserver.py` raises `ToolError` with that text. Node: the `Error executing tool ${name}: ${message}` envelope in `runtime-ts/src/mcp/server.ts`, which the Node SDK gives every exception.
 - **What `mcp` 2.1+ does instead.** It hides a crash from the client: any exception that is not `ToolError`, `ResourceError` or `MCPError` becomes `UnexpectedToolError("Error executing tool <name>")` with no suffix, and the traceback goes to the server log. That was considered and declined on 2026-11-05.
 - **Why.** (1) Both runtimes answer alike, and the suffixed text is what 0.37.2 sent, so no client sees a change. (2) Adopting the SDK policy needs a deliberate-versus-crash split: every Python handler that refuses with `ValueError`/`KeyError` (`memory_recall needs a query or a file.`, the #133 `unknown argument '<key>'; known: …` sentence) would have to be converted to `ToolError` so its text still reaches the client, and the port would need the same split, which the Node SDK does not make for us. (3) The conformance cases below would change on both sides in one job.
-- **The trade-off, stated plainly.** The suffix can leak an exception message to the client (for a `KeyError` it is the key, `'id'`). The server's own log already carries the traceback, and `eventlog` records the exception type and no argument value (`test_a_raising_handler_names_the_type_and_leaks_no_argument_value` in `runtime-py/tests/test_eventlog.py`), so the client-visible suffix is the only extra exposure.
+- **The trade-off, stated plainly.** The suffix can leak an exception message to the client (for a `KeyError` it is the key, `'id'`). The server's own log already carries the traceback, and `eventlog` records the exception type and no argument value (`test_a_raising_handler_names_the_type_and_leaks_no_argument_value` in `tests/python/test_eventlog.py`), so the client-visible suffix is the only extra exposure.
 - **What pins it.** `node tools/conformance/run.mjs --suite workplan`: `tool/no-id` (a node without `id` answers `Error executing tool work_plan: 'id'`, compared as the whole frame). `--suite wire`: the per-tool `unknown argument '<key>'` refusal cases, the lone-surrogate refusals for `memory_recall` and `memory_save`, and `#200 memory_recall file: PINNED PER SIDE …` (the neither-argument refusal `Error executing tool memory_recall: memory_recall needs a query or a file.`). `--suite mcpreport` pins the `validate_json` envelope. `mcpreport.py`/`mcpreport.ts` parse the prefix with `^Error executing tool ([a-z0-9_]{1,64}):`, so dropping the colon would also change the report.
 - **Reversing it** means ruling again, then doing (a) of #274 in both runtimes at once, with cases for both the bare crash and the suffixed refusal.
 
@@ -680,7 +680,7 @@ named above now carries the two COMMANDS and the two document shapes (the refere
 interpreter masked as `<sys.executable>`); `update/every arm asked its package manager through
 the seam` compares, unruled, that every arm reached the seam on both sides; and the real
 package managers are measured against loopback indexes in `runtime-ts/test/selfupdate.test.mjs`
-and `runtime-py/tests/test_selfupdate.py`. `tools/hooks/update-probe.mjs` was NOT changed by this
+and `tests/python/test_selfupdate.py`. `tools/hooks/update-probe.mjs` was NOT changed by this
 amendment; it fetched both registries by URL until #201 (job67 J67-9), and now asks through the
 same two commands — `selfupdate.indexCommand` / `fetchIndex` from the built port for npm, and the
 checkout venv running `bantamkit.selfupdate`'s `index_command()` / `fetch_index` for PyPI.
@@ -734,7 +734,7 @@ J51-5 (`01cee52`)**, which gave `runUpdate` an `install` option (default `curren
 the port's shape can be handed in. The reference's `_run_update` still takes no arguments; it
 is reached by replacing `mcpserver.current_install`, `mcpserver._version` and
 `selfupdate.update` (bound to a stub `fetch` and `installer`) for one call — the idiom
-`runtime-py/tests/test_selfupdate.py` already uses on the same function, and no product
+`tests/python/test_selfupdate.py` already uses on the same function, and no product
 surface: there is still deliberately no environment variable on either runtime that redirects
 the lookup. So the `cli` suite's `update-dispatch/…` block now drives both dispatchers over
 eight arms with the shape, the index, the installer and HOME handed in on both sides, and

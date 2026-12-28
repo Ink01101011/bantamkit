@@ -221,7 +221,7 @@ is is the failure this whole job is about.
 
 - **Nothing runs the checker automatically.** RB-P41's CI half still holds:
   `grep -rl eval-data .github/` returns nothing, and `.github/workflows/ci.yml` has three
-  run steps, none of which is this program. `runtime-py/tests/test_amendguard.py` guards
+  run steps, none of which is this program. `tests/python/test_amendguard.py` guards
   the checker's **logic**; the checker guards the **repository**, by hand.
 - **A stamped, plausible, wrong cross-artifact count.** §2. Open.
 - **A pointer correction that is wrong.** The checker sees that a pin changed and that the
