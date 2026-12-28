@@ -86,13 +86,13 @@ function namesFree(run: readonly number[], names: readonly string[], free: reado
   // Few against the run: each is looked up, in the last triple that starts at it or before.
   for (const row of free) {
     let low = 0;
-    let high = run.length / 3;
+    let high = run.length;
     while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (run[3 * mid]! <= row) low = mid + 1;
-      else high = mid;
+      const j = Math.floor((low + high) / 6) * 3;
+      if (run[j]! <= row) low = j + 3;
+      else high = j;
     }
-    if (low > 0 && row < run[3 * low - 3]! + run[3 * low - 2]!) return true;
+    if (low > 0 && row < run[low - 3]! + run[low - 2]!) return true;
   }
   return false;
 }

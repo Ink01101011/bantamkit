@@ -19,7 +19,7 @@ import { readRegular } from '../regularfile.js';
 import { BLOCK, headOf, headText, isoAt, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { SHARDS, dumpIndex, shardOf, type Field, type IndexDoc } from './indexdoc.js';
 import { exclusive, removeStaleTemps } from './lock.js';
-import { CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, parseRun, printed, termRun } from './rowparts.js';
+import { CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, printed, termRun } from './rowparts.js';
 import { docOfRow, patchedIndex, readAll, rowOfDoc, rowsIn, wholeIndex, type RowSource } from './rowpatch.js';
 import { statStamp } from './statstamp.js';
 import { replaceFile } from './tempfile.js';
@@ -375,8 +375,12 @@ export class RowIndex {
   private tableOf(names: string[]): [string[], Map<string, number>, number[]] {
     if (this.rowTable !== null && this.rowTable[0] === names) return this.rowTable;
     const rows = new Map<string, number>();
-    for (let i = 0; i < names.length; i += 1) if (names[i] !== '') rows.set(names[i]!, i);
-    this.rowTable = [names, rows, freeRows(names)];
+    const free: number[] = [];
+    for (let i = 0; i < names.length; i += 1) {
+      if (names[i] === '') free.push(i);
+      else rows.set(names[i]!, i);
+    }
+    this.rowTable = [names, rows, free];
     return this.rowTable;
   }
 
