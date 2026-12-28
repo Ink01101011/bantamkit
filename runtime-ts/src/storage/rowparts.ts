@@ -70,21 +70,42 @@ function isRun(run: readonly number[], rows: number): boolean {
   return n > 0 && k === 0 && end <= rows;
 }
 
-/** Whether `run` names a row that is free. */
-function namesFree(run: readonly number[], names: readonly string[]): boolean {
-  for (let j = 0; j < run.length; j += 3) if (names.slice(run[j]!, run[j]! + run[j + 1]!).includes('')) return true;
+/** The free rows of `names`, ascending. */
+export function freeRows(names: readonly string[]): number[] {
+  const out: number[] = [];
+  for (let i = names.indexOf(''); i >= 0; i = names.indexOf('', i + 1)) out.push(i);
+  return out;
+}
+
+/** Whether `run`, whose rows ascend, names one of `free`, the free rows of `names`. */
+function namesFree(run: readonly number[], names: readonly string[], free: readonly number[]): boolean {
+  if (free.length * 48 > run.length) {
+    for (let j = 0; j < run.length; j += 3) if (names.slice(run[j]!, run[j]! + run[j + 1]!).includes('')) return true;
+    return false;
+  }
+  // Few against the run: each is looked up, in the last triple that starts at it or before.
+  for (const row of free) {
+    let low = 0;
+    let high = run.length;
+    while (low < high) {
+      const j = Math.floor((low + high) / 6) * 3;
+      if (run[j]! <= row) low = j + 3;
+      else high = j;
+    }
+    if (low > 0 && row < run[low - 3]! + run[low - 2]!) return true;
+  }
   return false;
 }
 
-/** The numbers of a run over the rows of `names`; `free` = some of those are free. */
-export function parseRun(run: string, names: readonly string[], free: boolean): number[] {
+/** The numbers of a run over the rows of `names`, of which `free` are free. */
+export function parseRun(run: string, names: readonly string[], free: readonly number[]): number[] {
   let out: number[] = [];
   try {
     if (!/[^0-9,]/.test(run)) out = JSON.parse(`[${run}]`) as number[];
   } catch {
     // Not a list of numbers: `out` stays empty.
   }
-  if (!isRun(out, names.length) || (free && namesFree(out, names))) throw new DamagedPart('postings');
+  if (!isRun(out, names.length) || namesFree(out, names, free)) throw new DamagedPart('postings');
   return out;
 }
 
@@ -100,8 +121,9 @@ export function touchedParts(changes: readonly RowChange[], shardOf: (term: stri
 
 /**
  * `text`, the whole text of part `part`, after `changes` in their order; its print is made anew. Only the lines of the
- * changed rows' terms are parsed. `names` is the column `text` was written for. Throws `DamagedPart` when `text` is not
- * what its print says, has a run that is none or does not hold what `before` says, and `TypeError` for a term no line can hold.
+ * changed rows' terms are parsed. `names` is the column `text` was written for, `free` its free rows. Throws
+ * `DamagedPart` when `text` is not what its print says, has a run that is none or does not hold what `before` says, and
+ * `TypeError` for a term no line can hold.
  */
 export function patchPart(
   text: string,
@@ -109,13 +131,13 @@ export function patchPart(
   shardOf: (term: string) => number,
   part: number,
   names: readonly string[],
+  free: readonly number[] = freeRows(names),
 ): string {
   const head = text.indexOf('\n') + 1;
   if (!text.endsWith('\n') || text !== printed(text.slice(head))) throw new DamagedPart('postings');
   /** Each term of the changed rows with the place of its line, start and end; a new one's place is the end of the text. */
   const places = new Map<string, [number, number]>();
   const entries: PostingEntry[] = [];
-  const free = names.includes('');
   const mine = (t: string): boolean => {
     if (shardOf(t) !== part) return false;
     if (places.has(t)) return true;

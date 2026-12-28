@@ -14,7 +14,7 @@ import * as hotindex from '../dist/storage/hotindex.js';
 import * as indexdoc from '../dist/storage/indexdoc.js';
 import { PostingTable } from '../dist/octopick.js';
 import {
-  CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, patchPart, printed, termRun, touchedParts,
+  CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, parseRun, patchPart, printed, termRun, touchedParts,
 } from '../dist/storage/rowparts.js';
 
 /** A names column of 2,000 rows, none free. */
@@ -142,17 +142,17 @@ test('a new term comes last, a term that lost its last row is gone', () => {
 test('a run is read out of a text as numbers', () => {
   const text = printed('ab\t0,1,2\nb\t4,2,1,9,1,17179869184\n');
   assert.equal(termRun(text, 'b'), '4,2,1,9,1,17179869184');
-  assert.deepEqual(parseRun(termRun(text, 'b'), NAMES, false), [4, 2, 1, 9, 1, CODE_KEYWORDS]);
+  assert.deepEqual(parseRun(termRun(text, 'b'), NAMES, []), [4, 2, 1, 9, 1, CODE_KEYWORDS]);
   for (const none of ['a', '', 'ab\t0', body(text).slice(0, 1), text.slice(0, 16)]) assert.equal(termRun(text, none), null);
   for (const bad of ['', '1', '1,1', '1,1,1,1', '1,1,', ',1,1', '1,,1', '01,1,1', '-1,1,1', '1.5,1,1', '1e2,1,1', '1, 1,1', '1,1,x', 'null,1,1', '[1],1,1', '1,1,1\r']) {
-    assert.throws(() => parseRun(bad, NAMES, false), DamagedPart, JSON.stringify(bad));
+    assert.throws(() => parseRun(bad, NAMES, []), DamagedPart, JSON.stringify(bad));
   }
   assert.throws(() => termRun(text.slice(0, -1), 'b'), DamagedPart);
 });
 
 test('a run that is none of the rows there are is refused, read or patched', () => {
   const names = ['a', 'b', '', 'd', 'e', '', 'g'];
-  const read = (run, free = true) => parseRun(run, names, free);
+  const read = (run) => parseRun(run, names, freeRows(names));
   for (const [run, what] of [
     ['7,1,1', 'starts past the last row'], ['6,2,1', 'ends past it'], ['0,8,1', 'is longer than the rows'], ['0,1,1,9,1,1', 'its second is past it'],
     ['9007199254740993,1,1', 'no safe row'], ['0,9007199254740993,1', 'no safe count'], ['0,1,9007199254740992', 'no safe code'],
@@ -165,7 +165,30 @@ test('a run that is none of the rows there are is refused, read or patched', () 
     assert.throws(() => patchPart(text, one(3, [], [['a', 1]]), all, 3, names), DamagedPart, `patched: ${what}`);
   }
   for (const run of ['0,2,1,3,2,1,6,1,1', '6,1,1', '0,1,1,1,1,2']) assert.equal(read(run).join(','), run);
-  assert.deepEqual(parseRun('0,7,1', names.map((n) => n || 'x'), false), [0, 7, 1], 'every row, none free');
+  assert.deepEqual(parseRun('0,7,1', names.map((n) => n || 'x'), []), [0, 7, 1], 'every row, none free');
+});
+
+test('a free row is found in a run of any length, wherever it is', () => {
+  // 200 triples: rows 2-4, 8-9, 13, 16-18, ...; what is between is free, or all but a few of it is not
+  const run = [];
+  for (let at = 2, i = 0; i < 200; i += 1, at += 5) run.push(at + (i % 3 === 1 ? 1 : 0), 3 - (i % 3), 1);
+  const taken = new Set();
+  for (let j = 0; j < run.length; j += 3) for (let k = 0; k < run[j + 1]; k += 1) taken.add(run[j] + k);
+  const text = run.join(',');
+  const rows = 1010;
+  const column = (free) => Array.from({ length: rows }, (_, i) => (free.has(i) ? '' : `n${i}`));
+  const others = Array.from({ length: rows }, (_, i) => i).filter((i) => !taken.has(i));
+  for (const spare of [new Set(), new Set([0, 1, 7, rows - 1]), new Set(others)]) {
+    const names = column(spare);
+    assert.deepEqual(freeRows(names), [...spare]);
+    assert.deepEqual(parseRun(text, names, freeRows(names)), run, `${spare.size} free rows, none in the run`);
+    for (let row = 0; row < rows; row += 1) {
+      const more = column(new Set([...spare, row]));
+      const read = () => parseRun(text, more, freeRows(more));
+      if (taken.has(row)) assert.throws(read, DamagedPart, `row ${row} beside ${spare.size}`);
+      else assert.deepEqual(read(), run, `row ${row} beside ${spare.size}`);
+    }
+  }
 });
 
 test('only the terms of the changed rows are parsed', () => {
@@ -243,7 +266,7 @@ test('the largest counts fit in a code', () => {
   const code = most * CODE_DESCRIPTION + most * CODE_NAME + most * CODE_KEYWORDS;
   assert.ok(code < 2 ** 53);
   const text = patchPart(printed(''), one(0, [], [['a', code], ['b', most * CODE_KEYWORDS + 1]]), all, 3, NAMES);
-  const got = parseRun(termRun(text, 'a'), NAMES, false)[2];
+  const got = parseRun(termRun(text, 'a'), NAMES, [])[2];
   assert.equal(got, code);
   assert.deepEqual([got % CODE_NAME, Math.floor(got / CODE_NAME) % (CODE_KEYWORDS / CODE_NAME), Math.floor(got / CODE_KEYWORDS)], [most, most, most]);
   assert.equal(termRun(text, 'b'), '0,1,562949953421313');

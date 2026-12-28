@@ -577,3 +577,18 @@ test('a full_at that is no stamp makes fast behave as full; one to come is waite
   }
   assert.equal(seen('2999-01-01T00:00:00Z'), false, 'as 1.0.0');
 });
+
+test('a run that names a free row is met by a patch that leaves that row free', () => {
+  const t = tmp();
+  runs(t);
+  const hi = hiOf(t);
+  fs.unlinkSync(path.join(t, 's', 'facts', 'c.md'));
+  assert.equal(hi.refresh('fast'), 'patched');
+  const [start, , code] = hi.segments(['release']).get('release');
+  assert.equal(start, 0);
+  editRun(hi, 'release', `0,4,${code}`);
+  fact(path.join(t, 's'), 'a', 'other words');
+  const saved = hiOf(t, 'full');
+  assert.deepEqual(saved.cols().name, ['a', 'b', 'd'], 'made anew');
+  assert.deepEqual(saved.query(['release']).get('release').map(([n]) => n), ['b']);
+});
