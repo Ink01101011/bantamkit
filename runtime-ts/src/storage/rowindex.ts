@@ -248,7 +248,7 @@ export class RowIndex {
     if (this.docTable !== null && this.docTable[0] === key) return this.docTable[1];
     const all: DocRow[] = h.apart === null ? [] : [h.apart];
     for (let i = 0; i < h.blocks.length; i += 1) {
-      for (const d of rowsIn(this.part(`d${i}`, h.blocks[i]!))) if (d !== null) all.push(d);
+      for (const d of rowsIn(h, i, this.part(`d${i}`, h.blocks[i]!))) if (d !== null) all.push(d);
     }
     all.sort((a, b) => cmpCodepoint(a[1], b[1]));
     const out = new Map<string, IndexDoc>();
@@ -380,6 +380,7 @@ export class RowIndex {
       if (names[i] === '') free.push(i);
       else rows.set(names[i]!, i);
     }
+    if (rows.size + free.length !== names.length) throw new DamagedPart('head'); // a name twice
     this.rowTable = [names, rows, free];
     return this.rowTable;
   }
@@ -390,6 +391,6 @@ export class RowIndex {
     const row = this.rowsOf(h.cols.name).get(name);
     if (row === undefined) return null;
     const i = Math.floor(row / BLOCK);
-    return JSON.parse(this.part(`d${i}`, h.blocks[i]!).split('\n')[2 + (row % BLOCK)]!) as DocRow;
+    return rowsIn(h, i, this.part(`d${i}`, h.blocks[i]!))[row % BLOCK]!;
   }
 }

@@ -22,6 +22,10 @@ All notable changes to bantamkit are recorded here. The format follows
   changed. The first recall after the update builds it once. The index files of 1.0.0 are not read,
   changed or removed, so a 1.0.0 on the same home keeps working; the fact files stay the only
   truth. (#400) NUMBERS-TBD
+- For code that imports the Python module `bantamkit.storage.hotindex`: `cols()` and `segments()` go
+  by row, in no order, and a row named `""` is free; a segment is `(row, count, code)`; `docs()` goes
+  by name; `encode`, `decode`, `head_text`, `HEAD_KEYS` and `head_print()` speak the new format; `SEG`
+  is 3, `TAIL_KEYS` is empty, and `shard_path` takes no family but `"postings"`. (#400)
 - `runtime-py/` is no longer tracked in Git: it is built from the TypeScript sources. Installing
   the Python package straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only.
   Installing from PyPI is unchanged.

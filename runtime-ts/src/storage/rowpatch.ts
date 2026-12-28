@@ -5,7 +5,7 @@
 import { lengthOf, stale, tokenizeV2 } from '../memory/retrieval.js';
 import { RowTable } from '../octopick.js';
 import { cmpCodepoint } from '../pysem.js';
-import { BLOCK, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
+import { BLOCK, DOC_PART, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { DUPLICATE, SHARDS, shardOf, type IndexDoc } from './indexdoc.js';
 import {
   CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, patchPart, printed, touchedParts, type RowChange,
@@ -55,9 +55,27 @@ export function blockText(rows: ReadonlyArray<DocRow | null>): string {
   return printed(`${JSON.stringify(stats)}\n${rows.map((d) => `${JSON.stringify(d)}\n`).join('')}`);
 }
 
-/** The rows of a documents part. */
-export function rowsIn(text: string): Array<DocRow | null> {
-  return JSON.parse(`[${text.slice(0, -1).split('\n').slice(2).join(',')}]`) as Array<DocRow | null>;
+/** `json`, of documents part `i` of `h`, as the list it is, `each` values for a row. */
+function listIn(h: IndexHead, i: number, json: string, each: number): unknown[] {
+  try {
+    const out = JSON.parse(json) as unknown;
+    if (Array.isArray(out) && out.length === each * Math.min(BLOCK, h.cols.name.length - i * BLOCK)) return out;
+  } catch {
+    // Not JSON: no list.
+  }
+  throw new DamagedPart('documents');
+}
+
+// The rows of `text`, documents part `i` of `h`; throws `DamagedPart` when they are not what the head says they are.
+export function rowsIn(h: IndexHead, i: number, text: string): Array<DocRow | null> {
+  const names = h.cols.name.slice(i * BLOCK);
+  const files = h.cols.file.slice(i * BLOCK);
+  const rows = listIn(h, i, `[${text.slice(0, -1).split('\n').slice(2).join(',')}]`, 1) as Array<DocRow | null>;
+  if (!DOC_PART.test(text) || !rows.every((d, k) => {
+    const name = names[k]!;
+    return d === null ? name === '' : name !== '' && d[1] === name && d[0] === (files[k] || `${name}.md`);
+  })) throw new DamagedPart('documents');
+  return rows;
 }
 
 function recount(h: IndexHead, was: DocRow, d: DocRow): void {
@@ -156,12 +174,16 @@ export function patchedIndex(
   h: IndexHead, files: RowSource, part: (key: string, print: string) => string,
 ): [IndexHead, Array<[string, string]>] | null {
   const { name: names, file: fileCol } = h.cols;
+  // A number of the right form that is not true: too dear to look for at every recall, and seen here before it is written on.
+  let sum = h.apart === null ? 0 : lengthOf(h.apart.slice(10) as number[]);
+  for (const n of h.cols.length) sum += n;
+  if (sum !== lengthOf(h.lens_total)) throw new DamagedPart('head');
   const fileAt = (row: number): string => fileCol[row] || `${names[row]!}.md`;
   /** file -> its stat when it was read, and its row; -1 = it holds no document of a row. */
   const known = new Map<string, [string, number, number]>();
   for (const [file, [, mtimeNs, size]] of h.skipped) known.set(file, [mtimeNs, size, -1]);
   for (let i = 0; i < h.blocks.length; i += 1) {
-    const stats = JSON.parse(part(`d${i}`, h.blocks[i]!).split('\n')[1]!) as Array<string | number>;
+    const stats = listIn(h, i, part(`d${i}`, h.blocks[i]!).split('\n')[1]!, 2) as Array<string | number>;
     for (let k = 0; k < stats.length; k += 2) {
       const row = i * BLOCK + k / 2;
       if (names[row] !== '') known.set(fileAt(row), [stats[k] as string, stats[k + 1] as number, row]);
@@ -236,9 +258,10 @@ export function patchedIndex(
   const blocks = new Map<number, Array<DocRow | null>>();
   for (const row of [...new Set([...left, ...next.keys()])].sort((a, b) => a - b)) {
     const i = Math.floor(row / BLOCK);
-    const rows = blocks.get(i) ?? (i < h.blocks.length ? rowsIn(part(`d${i}`, h.blocks[i]!)) : []);
+    const rows = blocks.get(i) ?? (i < h.blocks.length ? rowsIn(h, i, part(`d${i}`, h.blocks[i]!)) : []);
     blocks.set(i, rows);
     const was = (left.has(row) ? rows[row % BLOCK] : null) ?? FREE;
+    if (left.has(row) && lengthOf(was.slice(10) as number[]) !== h.cols.length[row]) throw new DamagedPart('documents');
     const [d, after] = next.get(row) ?? [FREE, new Map<string, number>()];
     changes.push({ row, before: rowOfDoc(docOfRow(was))[1], after });
     recount(now, was, d);

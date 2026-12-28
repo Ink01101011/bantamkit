@@ -592,3 +592,263 @@ test('a run that names a free row is met by a patch that leaves that row free', 
   assert.deepEqual(saved.cols().name, ['a', 'b', 'd'], 'made anew');
   assert.deepEqual(saved.query(['release']).get('release').map(([n]) => n), ['b']);
 });
+
+/** A store with the rows a, b, d (in `other.md`, not live), a file that is no fact and one outside of it; and what is asked of it. */
+function valued() {
+  const t = tmp();
+  const d = path.join(t, 's');
+  fact(d, 'a', 'release tag notes');
+  fact(d, 'b', 'release notes');
+  fact(d, 'd', 'SUPERSEDED tag');
+  fs.renameSync(path.join(d, 'facts', 'd.md'), path.join(d, 'facts', 'other.md'));
+  fs.writeFileSync(path.join(d, 'facts', 'q.md'), 'no fact');
+  fs.writeFileSync(path.join(d, 'outside.md'), fs.readFileSync(path.join(d, 'facts', 'a.md'), 'utf8').replace('\nb\n', '\nOUTSIDE\n'));
+  return t;
+}
+/** The lines of the head after its print, as values. */
+const headValues = (hi) => headLines(hi).slice(1, -1).map((l) => JSON.parse(l));
+const putHead = (hi, values) => fs.writeFileSync(hi.path, printed(values.map((v) => `${dumpIndex(v)}\n`).join('')), 'utf8');
+const told = (hi) => ({ ...answers(hi), files: ['a', 'b', 'd', ''].map((n) => hi.fileOf(n)), skipped: [...hi.skipped] });
+/** `value` put at the place `keys` of `values`. */
+const put = (values, keys, value) => {
+  let at = values;
+  for (const k of keys.slice(0, -1)) at = at[k];
+  at[keys.at(-1)] = value;
+};
+
+// [place in the lines, values]: a name is of line 1, a file of 2, a length of 3, a type of 4. test_storage_hotindex.py has the same.
+const NO_HEAD = [
+  [[1, 0], [null, 5, ['a']]], [[1, 0], ['../../outside', '../outside', 'x\0']],
+  [[2, 0], [5, null, 'a', 'a.txt', '../outside.md', 'x/../a.md', '/a.md', 'x\0.md', '..']],
+  [[3, 0], ['x', 1e300, -1, 1.5, null, true]], [[4, 0], ['0', 99, 1, -1, 0.5, null]],
+  [[0, 'types'], [[], [5], 'user']], [[0, 'loose'], [[5], [null]]],
+  [[0, 'stale'], [[99], [-1], [0.5], ['2'], [null], [2, 2], [2, 0]]],
+  [[0, 'skipped'], [
+    { 'q.md': 5 }, { 'q.md': null }, { 'q.md': [5, '5', 1] }, { 'q.md': [null, '5', 1] }, { 'q.md': ['w', 5, 1] }, { 'q.md': ['w', '5', -1] },
+    { 'q.md': ['w', '5'] },
+  ]],
+  [[0, 'lens_total'], [[-1, 0, 0], [1.5, 0, 0], ['1', 0, 0], [1e300, 0, 0]]],
+  [[0, 'posts'], [Array(16).fill(5), Array(16).fill('')]], [[0, 'blocks'], [[''], [5]]], [[0, 'dir_mtime_ns'], [5, {}]],
+  [[0, 'apart'], [5, [], 'x', ['z.md', '', '', '', [], [], [], [], '5', 1, 0, 0, 0]]],
+  // Another kind of value in the place of a list or an object: it is asked nothing.
+  ...['types', 'loose', 'stale', 'lens_total', 'posts', 'blocks', 'apart'].map((key) => [[0, key], [5, 'abc', {}, true]]),
+  ...[0, 1, 2, 3, 4].map((line) => [[line], [null, 5, 'abc', {}, [], true]]), [[0, 'skipped'], [null, 5, 'abc', ['x']]],
+];
+
+test('a head that holds a value no document could have given it is no head, whatever its print', () => {
+  const t = valued();
+  const clean = told(hiOf(t));
+  for (const [keys, values] of NO_HEAD) {
+    for (const value of values) {
+      const what = `${keys} = ${JSON.stringify(value)}`;
+      const hi = hiOf(t, 'full');
+      const lines = headValues(hi);
+      put(lines, keys, value);
+      putHead(hi, lines);
+      const asked = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));
+      assert.equal(asked.refresh('fast'), 'rebuilt', what);
+      assert.deepEqual(told(asked), clean, what);
+    }
+  }
+});
+
+test('a name twice, or lengths that do not add up to the total, make the index anew', () => {
+  const t = valued();
+  const clean = told(hiOf(t));
+  let hi = hiOf(t);
+  let lines = headValues(hi);
+  lines[1][1] = 'a';
+  putHead(hi, lines);
+  assert.deepEqual([...hiOf(t).names().keys()].sort(), clean.names, 'a name twice: no documents part is read');
+  assert.deepEqual(told(hiOf(t)), clean);
+  for (const keys of [[3, 0], [0, 'lens_total', 1]]) {
+    hi = hiOf(t, 'full');
+    lines = headValues(hi);
+    put(lines, keys, 1);
+    putHead(hi, lines);
+    const asked = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));
+    assert.equal(asked.refresh('fast'), 'fresh', 'of the right form: seen where it would be written on');
+    assert.equal(asked.refresh('full'), 'rebuilt', String(keys));
+    assert.deepEqual(told(asked), clean, String(keys));
+  }
+});
+
+test('the document without a name is judged as the rows are', () => {
+  const t = valued();
+  const file = path.join(t, 's', 'facts', 'z.md');
+  fs.writeFileSync(file, "---\nname: ''\ndescription: release\ntype: project\n---\n\nb\n");
+  const clean = told(hiOf(t));
+  assert.equal(clean.files[3], 'z.md');
+  assert.equal(new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home')).refresh('fast'), 'fresh');
+  for (const [k, value] of [[0, '../outside.md'], [0, 'a.md'], [0, 5], [1, 'z'], [4, 'x'], [9, -1], [10, 'x']]) {
+    const hi = hiOf(t, 'full');
+    const lines = headValues(hi);
+    lines[0].apart[k] = value;
+    if (value === '../outside.md') lines[0].skipped = { ...lines[0].skipped, [value]: [null, '5', 1], 'z.md': ['w', '5', 1] }; // it agrees
+    putHead(hi, lines);
+    const asked = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));
+    assert.equal(asked.refresh('fast'), 'rebuilt', `${k} = ${JSON.stringify(value)}`);
+    assert.deepEqual(told(asked), clean);
+  }
+});
+
+/** The lines of the first documents part changed by `edit`, it and the head printed anew. */
+function editDocs(hi, edit) {
+  const file = `${stemOf(hi)}.d0`;
+  const lines = edit(fs.readFileSync(file, 'utf8').split('\n').slice(1, -1));
+  const text = printed(lines.map((l) => `${l}\n`).join(''));
+  fs.writeFileSync(file, text);
+  fs.writeFileSync(hi.path, headWith(hi, (v) => (v.blocks[0] = text.slice(0, 16))), 'utf8');
+}
+const at = (i, line) => (lines) => lines.map((l, k) => (k === i ? line : l));
+const field = (k, value) => (lines) => {
+  const row = JSON.parse(lines[1]);
+  row[k] = value;
+  return at(1, JSON.stringify(row))(lines);
+};
+const NO_ROW = {
+  'no object': at(1, '5'), 'not JSON': at(1, '{'), 'free, and the head names one': at(1, 'null'), short: at(1, '["a.md","a"]'),
+  'another name': field(1, 'b'), 'another file': field(0, '../outside.md'), 'a number for a text': field(2, 5), 'a text for a list': field(4, 'x'),
+  'a number in a list': field(5, [5]), 'a number for a time': field(8, 5), 'a size below 0': field(9, -1), 'a count that is none': field(10, 'x'),
+  'a row less': (l) => l.slice(0, -1), 'a row more': (l) => [...l, 'null'],
+};
+const NO_STATS = { 'no list': at(0, '{}'), 'not JSON': at(0, '['), short: at(0, '["5",1]') };
+
+test('a documents part whose rows are not those the head names is damaged, whatever its print', () => {
+  const t = valued();
+  const clean = told(hiOf(t));
+  for (const [what, edit] of Object.entries(NO_ROW)) {
+    editDocs(hiOf(t, 'full'), edit);
+    assert.deepEqual(told(hiOf(t)), clean, `${what}: a read`);
+    editDocs(hiOf(t, 'full'), edit);
+    assert.equal(hiOf(t).doc('a').description, 'release tag notes', `${what}: one document`);
+  }
+  for (const [what, edit] of Object.entries({ ...NO_ROW, ...NO_STATS, 'counts that are not the length': field(10, 7) })) {
+    editDocs(hiOf(t, 'full'), edit);
+    fact(path.join(t, 's'), 'a', 'release tag notes', { body: `for ${what}` });
+    fact(path.join(t, 's'), 'e', 'release');
+    const saved = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));
+    assert.equal(saved.refresh('full'), 'rebuilt', `${what}: a patch`);
+    const whole = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'whole'));
+    whole.refresh('full');
+    assert.deepEqual(told(saved), told(whole), what);
+    fs.unlinkSync(path.join(t, 's', 'facts', 'e.md'));
+    fact(path.join(t, 's'), 'a', 'release tag notes');
+  }
+});
+
+/** `body` with the indexes of its stores under `home`. */
+async function under(home, body) {
+  const { MemoryStore } = await import('../dist/memory/store.js');
+  const was = process.env.BANTAMKIT_INDEX_DIR;
+  process.env.BANTAMKIT_INDEX_DIR = home;
+  try {
+    return body((d) => new MemoryStore(d, { create: false }));
+  } finally {
+    if (was === undefined) delete process.env.BANTAMKIT_INDEX_DIR;
+    else process.env.BANTAMKIT_INDEX_DIR = was;
+  }
+}
+
+test('no head sends a recall or a lookup out of the facts folder', async () => {
+  const t = valued();
+  await under(path.join(t, 'home'), (open) => {
+    const d = path.join(t, 's');
+    fs.unlinkSync(path.join(d, 'facts', 'q.md')); // a recall names it
+    const ask = () => [open(d).recall('release tag', null, false).map((f) => [f.name, f.body]), open(d).lookup('a', false)?.body];
+    const clean = ask();
+    for (const edit of [(l) => (l[2][0] = '../outside.md'), (l) => (l[1][0] = '../../outside'), (l) => (l[1][0] = '../outside')]) {
+      const hi = open(d).index();
+      hi.refresh('full');
+      const lines = headValues(hi);
+      edit(lines);
+      putHead(hi, lines);
+      assert.deepEqual(ask(), clean);
+    }
+  });
+});
+
+test('a caller who changes every list of a pool changes no index and no later pool', async () => {
+  const { inNameOrder, MemoryStore } = await import('../dist/memory/store.js');
+  const t = tmp();
+  const d = path.join(t, 's');
+  const spoil = (pool) => {
+    for (const list of [pool.names, pool.lengths, pool.types, pool.typeNames, pool.stale, pool.files, ...pool.segs.values()]) {
+      list.reverse();
+      list.push(list[0]);
+      list[0] = 7;
+    }
+    pool.segs.clear();
+    pool.df.clear();
+  };
+  await under(path.join(t, 'home'), (open) => {
+    for (const [name, text] of [['c', 'release tag'], ['a', 'SUPERSEDED release'], ['b', 'notes tag']]) fact(d, name, text);
+    fs.renameSync(path.join(d, 'facts', 'a.md'), path.join(d, 'facts', 'x.md')); // so the rows are not in name order
+    const store = open(d);
+    const seen = (pool) => JSON.stringify({ ...pool, order: null, df: [...pool.df], segs: [...pool.segs] });
+    const asked = ['release', 'tag'];
+    const clean = [seen(store.pool(asked)), seen(inNameOrder(store.pool(asked)))];
+    spoil(store.pool(asked));
+    spoil(inNameOrder(store.pool(asked)));
+    assert.deepEqual([seen(store.pool(asked)), seen(inNameOrder(store.pool(asked)))], clean);
+    const other = open(d);
+    spoil(inNameOrder(other.pool(asked))); // the first of its head
+    assert.equal(seen(inNameOrder(other.pool(asked))), clean[1]);
+    spoil(store.pool(asked));
+    fact(d, 'e', 'release notes'); // a save, from the index this store holds
+    assert.equal(store.index().refresh('fast'), 'patched');
+    const whole = new HotIndex(d, 'facts', '', path.join(t, 'whole'));
+    whole.refresh('fast');
+    const opened = new HotIndex(d, 'facts', '', path.join(t, 'home'));
+    assert.equal(opened.refresh('fast'), 'fresh');
+    assert.deepEqual(answers(opened), answers(whole));
+    const byName = (hi) => seen(inNameOrder(MemoryStore.poolIndexed(hi, asked)));
+    assert.equal(byName(opened), byName(whole));
+  });
+});
+
+test('a file that lands while the folder is listed is seen by the next look, after a build and after a patch', () => {
+  for (const first of ['rebuilt', 'patched']) {
+    const t = tmp();
+    const d = path.join(t, 's');
+    fact(d, 'a', 'release tag');
+    if (first === 'patched') hiOf(t);
+    fact(d, 'b', 'release notes');
+    const hi = new HotIndex(d, 'facts', path.join(t, 'home'));
+    const files = hi.rows.files;
+    const listing = files.listing.bind(files);
+    files.listing = () => {
+      const got = listing();
+      fact(d, 'late', 'release late');
+      return got;
+    };
+    assert.equal(hi.refresh('fast'), first);
+    assert.deepEqual([...hi.names().keys()], ['a', 'b']);
+    const next = new HotIndex(d, 'facts', path.join(t, 'home'));
+    assert.equal(next.refresh('fast'), 'patched', `after it was ${first}`);
+    assert.deepEqual([...next.names().keys()], ['a', 'b', 'late']);
+  }
+});
+
+test('a head that lands right after the read of the one before is read at the next look', () => {
+  const t = tmp();
+  fact(path.join(t, 's'), 'a', 'release tag');
+  hiOf(t);
+  const hi = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));
+  const rows = hi.rows;
+  const onDisk = rows.onDisk.bind(rows);
+  let landed = false;
+  rows.onDisk = (key) => {
+    const text = onDisk(key);
+    if (key === 'head' && !landed) {
+      landed = true;
+      fact(path.join(t, 's'), 'b', 'release notes');
+      assert.equal(hiOf(t).refresh('fast'), 'fresh'); // another process: its head is there now
+    }
+    return text;
+  };
+  rows.load();
+  assert.deepEqual([...hi.names().keys()], ['a']);
+  assert.equal(hi.refresh('fast'), 'fresh', 'the head on disk is taken, not patched');
+  assert.deepEqual([...hi.names().keys()], ['a', 'b']);
+});
