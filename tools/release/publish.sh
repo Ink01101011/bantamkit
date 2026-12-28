@@ -52,6 +52,7 @@
 #
 #   --dry-run   run phases 0-3 (preflight, test, build, prepublish) and STOP before the first
 #               publish. Nothing leaves the machine. Exit 0 means: this tree is publishable.
+#               Exit 3: every check that ran passed, and a package of ours is not on npm yet.
 #   --yes       skip the interactive confirmation before the first publish. Without it and
 #               without a TTY, the script refuses rather than publishing unattended.
 #   --platform-wheels
@@ -80,6 +81,15 @@
 # tools/crabpot/pin.json, and its generated modules refuse a runtime that declares another hash.
 # That package is released from its own repository, BEFORE this script runs: phase 0 downloads it
 # from PyPI and refuses when it is not there or is not the pinned runtime. So --dry-run refuses too.
+#
+# OUR OWN NPM PACKAGES. bantamkit-mcp depends on `ex-workflow` and `octopick` at exact versions, and
+# a user's npm takes whatever stands under those names: no lock of ours is in the tarball. They are
+# released from their own repositories, BEFORE this script runs. Phase 0 asks npm for the integrity of
+# each and refuses unless it is the `npm_integrity` of tools/crabpot/pin.json. No flag skips it. One
+# that is not on npm yet stops a release; --dry-run names it as open and goes on. The two steps that
+# install the npm tarball need it all the same: BANTAMKIT_OCTOPICK_TARBALL=/path/to/octopick.tgz (the
+# pinned bytes, or it is refused) lets a registry on 127.0.0.1 answer for it there; without that
+# --dry-run leaves those two steps out and says so. A release never uses that registry.
 #
 # WHAT IT DOES NOT DO: it does not tag, it does not create a GitHub release, and it does not
 # write release notes. Those are decisions, and the summary at the end says so.
@@ -277,11 +287,112 @@ print(f"{wanted} on {index} is the pinned runtime"
 PY
 }
 
+# Whether npm serves our own packages as pin.json has them: every package that is both under
+# `packages` there and a dependency in package.json. One line each, `<word> TAB <name@version> TAB
+# <sentence>`; the word is right, open (not published yet) or wrong.
+# tests/python/test_release_scripts.py reads this function and the next two out of this file.
+own_on_npm() { # python, pin.json, package.json, registry URL
+  "$1" -I - "${@:2}" <<'PY'
+import json, pathlib, re, subprocess, sys
+
+pin, package = (json.loads(pathlib.Path(p).read_text(encoding="utf-8")) for p in sys.argv[1:3])
+registry = sys.argv[3].rstrip("/")
+ours = [name for name in pin["packages"] if name in package["dependencies"]]
+if not ours:
+    sys.exit("pin.json and package.json have no package in common, so none was checked")
+
+
+def look(name, version):
+    want = pin["packages"][name].get("npm_integrity")
+    what = f"{name}@{version}"
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-[\w.]+)?", version):
+        return "wrong", f"{what}: package.json has to name one exact version. Pin it, then rerun."
+    if not want:
+        return "wrong", (f"{what}: pin.json has no npm_integrity for {name}, so nothing says which bytes "
+                         "are ours. Write it there from the released tarball, then rerun.")
+    url = f"{registry}/{name}/{version}"
+    done = subprocess.run(["curl", "-sS", "--max-time", "30", "-w", "\n%{http_code}", url],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    body, _, code = done.stdout.rpartition("\n")
+    if done.returncode == 0 and code == "404":
+        return "open", f"{what} is not on npm. Publish it first, the tarball with the integrity {want}, then rerun."
+    try:
+        got = json.loads(body)["dist"]["integrity"] if done.returncode == 0 and code == "200" else None
+    except (ValueError, KeyError, TypeError):
+        got = None
+    if not isinstance(got, str):
+        why = done.stderr.strip() or f"HTTP {code}, without an integrity"
+        return "wrong", (f"{what}: {registry} gave no usable answer ({why}), so nobody can say whose it is. "
+                         "Rerun when the registry answers.")
+    if got != want:
+        return "wrong", (f"{what} on npm is NOT the package this release was tested with: npm has {got}, "
+                         f"pin.json has {want}. Do not publish. Find out who published it; if it is ours, "
+                         "test that one and move the pin and the lock.")
+    return "right", f"{what} on npm is the pinned package"
+
+
+for name in ours:
+    version = package["dependencies"][name]
+    word, sentence = look(name, version)
+    print(word, f"{name}@{version}", " ".join(sentence.split()), sep="\t")
+PY
+}
+
+OWN_OPEN="" # what is not on npm yet; only a dry run gets past phase 0 with it
+check_own_on_npm() { # as own_on_npm
+  local answer word what sentence
+  if ! answer="$(own_on_npm "$@" 2>&1)" || [ -z "$answer" ]; then
+    problem "our own packages on npm could not be checked: ${answer:-no answer}"
+    return 0
+  fi
+  while IFS=$'\t' read -r word what sentence; do
+    case "$word" in
+      right) ok "$sentence" ;;
+      open)
+        OWN_OPEN="${OWN_OPEN:+$OWN_OPEN }$what"
+        if [ "$DRY_RUN" -eq 1 ]; then note "OPEN: $sentence"; else problem "$sentence"; fi
+        ;;
+      *) problem "${sentence:-$word $what}" ;;
+    esac
+  done <<<"$answer"
+}
+
+# A registry on 127.0.0.1 for a dry run: it serves the tarball of ONE package and sends every other
+# request on to npm. Refuses a tarball without the pinned integrity. Its address is the first line of
+# standard output; it runs until it is killed.
+own_stand_in() { # name@version, pin.json, tarball
+  exec node - "$@" <<'JS'
+  const { createHash } = require('node:crypto');
+  const { readFileSync } = require('node:fs');
+  const [what, pinFile, tarball] = process.argv.slice(2);
+  const [name, version] = what.split('@');
+  const bytes = readFileSync(tarball);
+  const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+  const want = JSON.parse(readFileSync(pinFile, 'utf8')).packages[name].npm_integrity;
+  if (integrity !== want) {
+    console.error(`${tarball} has the integrity ${integrity}, pin.json has ${want}`);
+    process.exit(1);
+  }
+  const server = require('node:http').createServer((request, response) => {
+    if (request.url === `/${name}/-/${name}-${version}.tgz`) return response.end(bytes);
+    if (request.url !== `/${name}`) return response.writeHead(307, { location: `https://registry.npmjs.org${request.url}` }).end();
+    const dist = { integrity, tarball: `http://127.0.0.1:${server.address().port}/${name}/-/${name}-${version}.tgz` };
+    response.setHeader('content-type', 'application/json');
+    return response.end(JSON.stringify({ name, 'dist-tags': { latest: version }, versions: { [version]: { name, version, dist } } }));
+  });
+  server.listen(0, '127.0.0.1', () => console.log(`http://127.0.0.1:${server.address().port}`));
+JS
+}
+
 PROBLEM_COUNT=0
 problem() { PROBLEM_COUNT=$((PROBLEM_COUNT + 1)); bad "$1"; }
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/bk-release-XXXXXX")"
-cleanup() { rm -rf "$SCRATCH"; }
+STAND_IN_PID=""
+cleanup() {
+  if [ -n "$STAND_IN_PID" ]; then kill "$STAND_IN_PID" 2>/dev/null || true; fi
+  rm -rf "$SCRATCH"
+}
 trap cleanup EXIT
 
 VENV_PY="$REPO/.venv/bin/python"
@@ -535,6 +646,36 @@ if [ -x "$VENV_PY" ]; then
   fi
 fi
 
+# --- our own npm packages every install of this release will take ------------------------------
+if [ -x "$VENV_PY" ]; then
+  check_own_on_npm "$VENV_PY" "$REPO/tools/crabpot/pin.json" "$REPO/runtime-ts/package.json" https://registry.npmjs.org
+fi
+
+# What the two install steps of phase 3 take an open package from. Asked here, so that a wrong
+# tarball stops the dry run before the long phases.
+STAND_IN_URL=""
+if [ -n "$OWN_OPEN" ] && [ "$DRY_RUN" -eq 1 ] && [ -n "${BANTAMKIT_OCTOPICK_TARBALL:-}" ]; then
+  case "$OWN_OPEN" in
+    octopick@*' '* | [!o]*) note "BANTAMKIT_OCTOPICK_TARBALL is not enough: open are $OWN_OPEN" ;;
+    octopick@*)
+      own_stand_in "$OWN_OPEN" "$REPO/tools/crabpot/pin.json" "$BANTAMKIT_OCTOPICK_TARBALL" \
+        </dev/null >"$SCRATCH/stand-in.url" 2>"$SCRATCH/stand-in.err" &
+      STAND_IN_PID=$!
+      disown "$STAND_IN_PID" # or bash reports its end
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if [ -s "$SCRATCH/stand-in.url" ] || ! kill -0 "$STAND_IN_PID" 2>/dev/null; then break; fi
+        sleep 0.5
+      done
+      STAND_IN_URL="$(head -1 "$SCRATCH/stand-in.url")"
+      if [ -n "$STAND_IN_URL" ]; then
+        note "$OWN_OPEN comes from BANTAMKIT_OCTOPICK_TARBALL in phase 3 (the pinned bytes, at $STAND_IN_URL)"
+      else
+        problem "BANTAMKIT_OCTOPICK_TARBALL cannot stand in for $OWN_OPEN: $(tail -1 "$SCRATCH/stand-in.err")"
+      fi
+      ;;
+  esac
+fi
+
 if [ "$PROBLEM_COUNT" -gt 0 ]; then
   die "preflight found $PROBLEM_COUNT problem(s), each named above.
          Nothing has been built and nothing has been published. Fix them and rerun."
@@ -694,12 +835,22 @@ fi
 
 phase "phase 3/7  prepublish -- what the artifacts actually contain and serve"
 
+# npm's registry for the two steps that install the tarball: npm itself, but for a dry run with an
+# open package of ours.
+installing() { if [ -n "$STAND_IN_URL" ]; then npm_config_registry="$STAND_IN_URL" "$@"; else "$@"; fi; }
+NOT_RUN=""
+if [ -n "$OWN_OPEN" ] && [ -z "$STAND_IN_URL" ]; then
+  NOT_RUN="the npx cold start and smoke-tarball.mjs"
+  note "NOT RUN: $NOT_RUN. They install $OWN_OPEN, which is not on npm yet;"
+  note "with BANTAMKIT_OCTOPICK_TARBALL=<the tarball to be published> a dry run does them too."
+else
 say "  --- npx cold start (a real npm pack, installed through npx, driven over stdio)"
-node "$REPO/tools/conformance/npx-cold-start.mjs" || die "the npx cold-start gate failed. Nothing has been published."
+installing node "$REPO/tools/conformance/npx-cold-start.mjs" || die "the npx cold-start gate failed. Nothing has been published."
 ok "npx cold start: 0 failed checks"
 
 say "  --- the tarball in an empty folder: exports, declarations, commands (smoke-tarball.mjs)"
-node "$SCRIPT_DIR/smoke-tarball.mjs" "$TGZ" || die "the npm tarball does not do what it declares."
+installing node "$SCRIPT_DIR/smoke-tarball.mjs" "$TGZ" || die "the npm tarball does not do what it declares."
+fi
 
 # The asset pack, BY BYTES. Both packaging gates compare asset NAMES, and job56 measured a pack
 # with the right names and the wrong bytes going all the way through a green build, a green
@@ -767,7 +918,13 @@ MANIFEST="$OUT_DIR/manifest.json"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   phase "--dry-run: stopping before the first publish"
-  say "  This tree is publishable: built, gated and checked, and nothing left the machine."
+  if [ -n "$OWN_OPEN" ]; then
+    say "  NOT PUBLISHABLE YET: $OWN_OPEN is not on npm. Publish it first, then rerun."
+    say "  not run       : ${NOT_RUN:-nothing}"
+    say "  The checks that ran passed, and nothing left the machine."
+  else
+    say "  This tree is publishable: built, gated and checked, and nothing left the machine."
+  fi
   say "  artifacts     : $OUT_DIR"
   say "  manifest      : $MANIFEST"
   if [ "$NPM_ALREADY" = "yes" ]; then
@@ -784,6 +941,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     say "  would do PyPI : upload bantamkit==$VERSION, ${#PYPI_ARTIFACTS[@]} files:"
     for artifact in "${PYPI_ARTIFACTS[@]}"; do say "                  $(basename "$artifact")"; done
   fi
+  if [ -n "$OWN_OPEN" ]; then exit 3; fi
   say "  rerun without --dry-run to publish."
   exit 0
 fi

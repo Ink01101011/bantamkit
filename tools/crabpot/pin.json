@@ -9,7 +9,8 @@
     "ex-workflow": {
       "url": "https://github.com/Ink01101011/ex-workflow",
       "rev": "7c1bafdf5e35878d585a58bbe3ddf6d600705205",
-      "sha256": "ff7d7aef4481ff12e7f5d6c72277e51a745ebdf5dca01620e45740da8d36b256"
+      "sha256": "ff7d7aef4481ff12e7f5d6c72277e51a745ebdf5dca01620e45740da8d36b256",
+      "npm_integrity": "sha512-1KT+Axt7OiN/LUFMoIlnqpCEk51FxusJMOOhVR2zkQdzI0L5dNap42PJjkkKeigzi24+GcZtyO1uM4XfrSf3PQ=="
     },
     "ex-flow": {
       "url": "https://github.com/Ink01101011/ex-flow",
@@ -24,7 +25,8 @@
     "octopick": {
       "url": "https://github.com/Ink01101011/octopick",
       "rev": "2cefe4acc452b893dfead6e87f48f19c3cfcc0db",
-      "sha256": "fc269b01ddc11fba8da83a87baccd47a1c7d2b3d81b08491f79f4ef214e41df2"
+      "sha256": "fc269b01ddc11fba8da83a87baccd47a1c7d2b3d81b08491f79f4ef214e41df2",
+      "npm_integrity": "sha512-IcHuEsALs22kl0n6/RAbVRJAJEl+dxeCCjOHDgS4aB4CRCQo48o+jH8+F2z8TqRAXEVAFWGhi8W0at8PkDegiw=="
     }
   }
 }
