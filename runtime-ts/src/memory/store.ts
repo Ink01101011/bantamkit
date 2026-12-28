@@ -741,7 +741,7 @@ function takeRows(pool: Pool, kept: KeptRows, n: number, total: number): Pool {
     lengths: lengths.slice(),
     types: types.slice(),
     stale: stale.slice(),
-    files: files === null ? null : files.slice(),
+    files: files && files.slice(),
     typeNames: pool.typeNames,
     segs,
     facts: null,

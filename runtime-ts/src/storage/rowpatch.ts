@@ -71,11 +71,10 @@ export function rowsIn(h: IndexHead, i: number, text: string): Array<DocRow | nu
   const names = h.cols.name.slice(i * BLOCK);
   const files = h.cols.file.slice(i * BLOCK);
   const rows = listIn(h, i, `[${text.slice(0, -1).split('\n').slice(2).join(',')}]`, 1) as Array<DocRow | null>;
-  const right = DOC_PART.test(text) && rows.every((d, k) => {
+  if (!DOC_PART.test(text) || !rows.every((d, k) => {
     const name = names[k]!;
     return d === null ? name === '' : name !== '' && d[1] === name && d[0] === (files[k] || `${name}.md`);
-  });
-  if (!right) throw new DamagedPart('documents');
+  })) throw new DamagedPart('documents');
   return rows;
 }
 
@@ -262,7 +261,7 @@ export function patchedIndex(
     const rows = blocks.get(i) ?? (i < h.blocks.length ? rowsIn(h, i, part(`d${i}`, h.blocks[i]!)) : []);
     blocks.set(i, rows);
     const was = (left.has(row) ? rows[row % BLOCK] : null) ?? FREE;
-    if (left.has(row) && lengthOf([was[10], was[11], was[12]]) !== h.cols.length[row]) throw new DamagedPart('documents');
+    if (left.has(row) && lengthOf(was.slice(10) as number[]) !== h.cols.length[row]) throw new DamagedPart('documents');
     const [d, after] = next.get(row) ?? [FREE, new Map<string, number>()];
     changes.push({ row, before: rowOfDoc(docOfRow(was))[1], after });
     recount(now, was, d);

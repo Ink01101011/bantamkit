@@ -95,8 +95,6 @@ function stampOf(s: string): string {
 
 const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
-/** A line of whole numbers, none below 0. */
-const COUNTS = /^\[[0-9,]*\]$/;
 
 const TEXT = '"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"';
 // A documents part: its print, its stats, and on each line a `DocRow` or `null`.
@@ -107,8 +105,7 @@ export const DOC_PART = new RegExp(
 /** The head `text` is, for this kind of source and this source; `null` when it is none. */
 export function headOf(text: string, kind: string, source: string): IndexHead | null {
   // A print does not vouch for what a hand wrote under it: a value no document could have given makes this no head, too.
-  // That no name is there twice, `RowIndex` sees. A column is looked at by its line where that is quicker: every first
-  // recall comes by here.
+  // `RowIndex` sees a name twice. A column is looked at by its line where that is quicker, as every first recall comes here.
   const lines = text.split('\n');
   if (text !== printed(text.slice(17)) || lines.length !== 7) return null;
   try {
@@ -116,29 +113,30 @@ export function headOf(text: string, kind: string, source: string): IndexHead | 
     if (m.version !== ROW_VERSION || m.kind !== kind || m.source !== source || String(m.boost) !== String(boosts())) return null;
     const [name, file, length, type] = lines.slice(2, 6).map((l) => JSON.parse(l) as unknown) as [string[], string[], number[], number[]];
     const { apart, blocks, lens_total: total, loose, posts, stale, types } = m;
+    // Mostly every file has the name of its document: a line of empty texts.
+    const named = /^\[[",]*\]$/.test(lines[3]!) ? [] : file;
     // What a list is asked below it must be a list for.
     if (
-      ![name, file, types, loose, posts, blocks, [m.dir_mtime_ns ?? '', m.full_at]].every((v) => isTexts(v)) ||
+      ![name, named, types, loose, posts, blocks, [m.dir_mtime_ns ?? '', m.full_at]].every((v) => isTexts(v)) ||
       ![length, type, stale, total].every((v) => Array.isArray(v)) || typeof m.skipped !== 'object' ||
       !(apart === null || (DOC_PART.test(`\n\n${JSON.stringify(apart)}\n`) && apart[1] === ''))
     ) return null;
     const n = name.length;
-    const kinds = types.length;
     const skipped = new Map(Object.entries(m.skipped));
-    const files = file.filter((f) => f !== '');
-    // Of the names that stand for a file only one with a separator, or with an escape, can give a wrong one.
+    const files = named.filter((f) => f !== '');
+    // Of the names that stand for a file only one with a separator or an escape can give a wrong one.
     if (lines[2]!.includes('/') || lines[2]!.includes('\\')) name.forEach((x, i) => file[i] === '' && files.push(`${x}.md`));
     if (apart !== null) files.push(apart[0]);
     const right = file.length === n && length.length === n && type.length === n && total.length === 3
       && posts.length === SHARDS && blocks.length === Math.ceil(n / BLOCK)
-      && COUNTS.test(lines[4]!)
-      // By the characters when each type is one digit, as they mostly are.
-      && (kinds < 11 && lines[5]!.length === 2 * n + 1
-        ? new RegExp(`^\\[[0-${kinds - 1},]*\\]$`).test(lines[5]!) : type.every((t) => isCount(t) && t < kinds))
+      && /^\[[0-9,]*\]$/.test(lines[4]!)
+      // Mostly each type is one digit.
+      && (types.length < 11 && lines[5]!.length === 2 * n + 1
+        ? new RegExp(`^\\[[0-${types.length - 1},]*\\]$`).test(lines[5]!) : type.every((t) => isCount(t) && t < types.length))
       // A file is a name the listing of a source gives, never a path out of its directory.
       && files.every((f) => matchesMd(f) && path.basename(f) === f && !f.includes('\0'))
       && stale.every((r, i) => isCount(r) && !!name[r] && (i === 0 || r > stale[i - 1]!))
-      && [...posts, ...blocks].every((p) => p.length === 16) && total.every((x) => isCount(x) && Number.isSafeInteger(x))
+      && [...posts, ...blocks].every((p) => p.length === 16) && total.every((x) => isCount(x) && x < 2 ** 53)
       && [...skipped].every(([f, v]) => (
         Array.isArray(v) && typeof (v[0] ?? (apart?.[0] === f ? '' : null)) === 'string' && typeof v[1] === 'string' && isCount(v[2])))
       && (apart === null || skipped.get(apart[0])?.[0] === null);
