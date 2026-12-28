@@ -194,11 +194,11 @@ export function sparseRanking(
   const got = scoreRows(live, q, saved, usage, context, weigh);
   if (got === null) return null;
   const { ids, scores, weights } = got;
-  if (live.every(([, p]) => (p.rowOf ?? null) === null)) return placed(live, got, rankColumns(scores, weights, ratio, floor), null);
-  if (ids !== null) return placed(live, got, rankColumns(scores, weights, ratio, floor, nameTies(live, got.starts, ids)), null);
+  if (live.every(([, p]) => (p.rowOf ?? null) === null)) return new Ranking().placed(live, got, rankColumns(scores, weights, ratio, floor), null);
+  if (ids !== null) return new Ranking().placed(live, got, rankColumns(scores, weights, ratio, floor, nameTies(live, got.starts, ids)), null);
   // Scored in name order, equal scores stand right as they are.
   const order = nameOrder(live, got.starts);
-  return placed(live, got, rankColumns(inParts(scores, order), inParts(weights, order), ratio, floor), order);
+  return new Ranking().placed(live, got, rankColumns(inParts(scores, order), inParts(weights, order), ratio, floor), order);
 }
 
 /** `[row, rows, new row]`: rows that stand together before and after a pool is put in a new order. */
@@ -241,28 +241,34 @@ function nameTies(
   return { place, names };
 }
 
-/** `[layer, row]` of each of `best`, in the numbering of `order` if there is one; made when read: a recall reads the first few. */
-function* placed(
-  live: ReadonlyArray<readonly [number, Pool]>,
-  got: Scored,
-  best: readonly number[],
-  order: readonly Part[] | null,
-): Generator<[number, number]> {
-  const { ids, starts } = got;
-  for (const g of best) {
-    let id = ids === null ? g : ids[g]!;
-    if (order !== null) {
-      let lo = 0;
-      let hi = order.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (order[mid]![2] <= g) lo = mid;
-        else hi = mid - 1;
+/**
+ * A class for its method alone: a generator function whose result is handed on fails at its end in the compiled Python
+ * package, a generator method does not. An object with `[Symbol.iterator]` makes every object of the package slower there.
+ */
+class Ranking {
+  /** `[layer, row]` of each of `best`, in the numbering of `order` if there is one; made when read: a recall reads the first few. */
+  *placed(
+    live: ReadonlyArray<readonly [number, Pool]>,
+    got: Scored,
+    best: readonly number[],
+    order: readonly Part[] | null,
+  ): Generator<[number, number]> {
+    const { ids, starts } = got;
+    for (const g of best) {
+      let id = ids === null ? g : ids[g]!;
+      if (order !== null) {
+        let lo = 0;
+        let hi = order.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (order[mid]![2] <= g) lo = mid;
+          else hi = mid - 1;
+        }
+        id = order[lo]![0] + g - order[lo]![2];
       }
-      id = order[lo]![0] + g - order[lo]![2];
+      let k = starts.length - 1;
+      while (starts[k]! > id) k -= 1;
+      yield [live[k]![0], id - starts[k]!];
     }
-    let k = starts.length - 1;
-    while (starts[k]! > id) k -= 1;
-    yield [live[k]![0], id - starts[k]!];
   }
 }
