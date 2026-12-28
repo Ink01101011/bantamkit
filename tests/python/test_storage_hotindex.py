@@ -5,6 +5,7 @@ tools/conformance/suites/
 storage-index.mjs compares the two runtimes.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -691,6 +692,7 @@ def test_a_name_twice_makes_the_index_anew(tmp_path):
     hi = _hi(tmp_path)
     clean = _told(hi)
     _put(hi, (1, 1), "a")
+    assert sorted(_hi(tmp_path).names()) == ["a", "b", "d"]  # no documents part is read
     assert _told(_hi(tmp_path)) == clean
 
 
@@ -846,7 +848,7 @@ def test_a_caller_who_changes_every_list_of_a_pool_changes_no_index_and_no_later
         spoil([raw[k] for k in columns])
         spoil([run for _, run in raw["segs"]])
 
-    clean = store.pool(asked)
+    clean = copy.deepcopy(store.pool(asked))
     spoil_all()
     assert store.pool(asked) == clean
     spoil_all()

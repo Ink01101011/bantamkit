@@ -659,7 +659,8 @@ test('a name twice, or lengths that do not add up to the total, make the index a
   let lines = headValues(hi);
   lines[1][1] = 'a';
   putHead(hi, lines);
-  assert.deepEqual(told(hiOf(t)), clean, 'a name twice');
+  assert.deepEqual([...hiOf(t).names().keys()].sort(), clean.names, 'a name twice: no documents part is read');
+  assert.deepEqual(told(hiOf(t)), clean);
   for (const keys of [[3, 0], [0, 'lens_total', 1]]) {
     hi = hiOf(t, 'full');
     lines = headValues(hi);
@@ -790,6 +791,9 @@ test('a caller who changes every list of a pool changes no index and no later po
     spoil(store.pool(asked));
     spoil(inNameOrder(store.pool(asked)));
     assert.deepEqual([seen(store.pool(asked)), seen(inNameOrder(store.pool(asked)))], clean);
+    const other = open(d);
+    spoil(inNameOrder(other.pool(asked))); // the first of its head
+    assert.equal(seen(inNameOrder(other.pool(asked))), clean[1]);
     spoil(store.pool(asked));
     fact(d, 'e', 'release notes'); // a save, from the index this store holds
     assert.equal(store.index().refresh('fast'), 'patched');
