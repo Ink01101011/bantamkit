@@ -6,9 +6,11 @@ runtime-ts/test/sparserank.test.mjs compares whole recalls, stamped ones and rep
 
 from __future__ import annotations
 
+import ast
 import random
 import struct
 from collections import Counter
+from pathlib import Path
 
 import pytest
 from crabpot_runtime import _JsMap
@@ -25,7 +27,14 @@ from bantamkit.memory.retrieval import (
     query_terms,
     rank_columns,
 )
-from bantamkit.memory.store import Fact, _pools_in, _Scorer, pool_of, pooled_ranking
+from bantamkit.memory.store import (
+    Fact,
+    _pool_in,
+    _pools_in,
+    _Scorer,
+    pool_of,
+    pooled_ranking,
+)
 
 WORDS = ["store", "recall", "index", "budget", "hook", "gate", "release", "the", "of", "a", "ก"]
 WORDS += ["ความจำ", "デプロイ", "café"]
@@ -168,3 +177,61 @@ def test_a_term_asked_twice_counts_twice():
     q = ["budget", "index", "budget"]
     walked = list(pooled_ranking(pools, q, 0.0, dict, scorer=Every(BM25F)))
     assert list(pooled_ranking(pools, q, 0.0, dict)) == walked != []
+
+
+@pytest.mark.parametrize("worn", [False, True])
+@pytest.mark.parametrize("q", [["budget"], ["budget", "index", "store"], ["nowhere"]])
+def test_a_ranking_is_read_to_its_end_or_left_early(q, worn):
+    """The compiled package too: there a generator held as a value raised at its end."""
+    facts = [Bed(0).fact(f"f{i:02}", random.Random(i)) for i in range(30)]
+    pool = _pool_in(pool_of(facts, q, True))
+    if worn:
+        pool["rowOf"] = g.rows_by_name(pool["names"])
+    whole = [[0, row] for _, row in pooled_ranking([pool_of(facts, q, True)], q, 0.0, dict)]
+
+    def ranking():
+        return g.pooled_ranking([pool], q, 0.0, lambda *_: _JsMap(), None)
+
+    assert [list(at) for at in ranking()] == whole
+    assert bool(whole) == (q != ["nowhere"])
+    for read in range(len(whole) + 1):
+        walk = ranking()
+        assert [list(next(walk)) for _ in range(read)] == whole[:read]
+        walk.close()
+        walk.close()
+        assert next(walk, None) is None
+    walk = ranking()
+    assert len(list(walk)) == len(whole)
+    walk.close()
+    assert list(walk) == []
+
+
+def nested_generators(source: str) -> list[str]:
+    """The generators that stand inside another function in `source`."""
+    found = []
+
+    def look(node, inside, name):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                look(child, inside + 1, child.name)
+            elif isinstance(child, ast.Lambda):
+                look(child, inside + 1, "lambda")
+            else:
+                if isinstance(child, (ast.Yield, ast.YieldFrom)) and inside > 1:
+                    found.append(name)
+                look(child, inside, name)
+
+    look(ast.parse(source), 0, "")
+    return found
+
+
+def test_no_compiled_module_holds_a_generator_inside_a_function():
+    """mypyc drops such a generator's environment when it ends, and closing it then raises. One that
+    a function hands on as a value comes out so; one that a loop of its module reads does not."""
+    bad = "def f():\n    def g():\n        yield 1\n    return held(g())\n"
+    assert nested_generators(bad) == ["g"]
+    assert nested_generators("def f():\n    yield 1\n") == []
+    compiled = sorted(Path(g.__file__).parent.glob("*.py"))
+    assert len(compiled) > 100
+    found = {p.name: n for p in compiled if (n := nested_generators(p.read_text(encoding="utf-8")))}
+    assert found == {}

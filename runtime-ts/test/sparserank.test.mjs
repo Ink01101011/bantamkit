@@ -17,8 +17,8 @@ import { sidecarPath, writeEntries } from '../dist/memory/queries.js';
 import { LayerQueries, layerQueries } from '../dist/memory/queryrows.js';
 import { BM25F, contextWeight, QueryScorer, queryTerms, rankColumns, setContextWeight } from '../dist/memory/retrieval.js';
 import { SkillStore } from '../dist/memory/skills.js';
-import { scoreRows } from '../dist/memory/sparserank.js';
-import { MemoryStore, poolOf, pooledRanking, poolWeights } from '../dist/memory/store.js';
+import { scoreRows, sparseRanking } from '../dist/memory/sparserank.js';
+import { MemoryStore, poolOf, pooledRanking, poolWeights, rowsByName } from '../dist/memory/store.js';
 import { UsageLedger } from '../dist/memory/usage.js';
 
 const dirs = [];
@@ -309,5 +309,25 @@ test('saved queries with more tokens than a double counts are walked', () => {
     const got = [...pooledRanking(pools, q, 0, nothing, null, scorer, rowsOf(sides), { prompt: ['hook'], sides })];
     assert.equal(asked, walks);
     assert.deepEqual(got, [...pooledRanking(pools, q, 0, nothing, null, new QueryScorer('hook'), rowsOf(sides))]);
+  }
+});
+
+test('a ranking is read to its end, or left early, and stays ended', () => {
+  for (const [q, worn] of [[['budget'], false], [['budget'], true], [['nowhere'], false]]) {
+    const pool = poolOf(FACTS, q, true);
+    if (worn) pool.rowOf = rowsByName(pool.names);
+    const ranking = () => sparseRanking([[0, pool]], q, null, 0, 0, nothing, null, poolWeights);
+    const whole = [...ranking()];
+    assert.equal(whole.length > 0, q[0] === 'budget');
+    assert.deepEqual(whole, [...pooledRanking([poolOf(FACTS, q, true)], q, 0, nothing)]);
+    for (let read = 0; read <= whole.length; read += 1) {
+      const walk = ranking();
+      for (let i = 0; i < read; i += 1) assert.deepEqual(walk.next(), { value: whole[i], done: false });
+      for (let i = 0; i < 2; i += 1) assert.equal(walk.return().done, true);
+      assert.equal(walk.next().done, true);
+    }
+    const walk = ranking();
+    assert.deepEqual([...walk], whole);
+    assert.deepEqual([...walk], []);
   }
 });
