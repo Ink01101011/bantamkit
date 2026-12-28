@@ -7,6 +7,7 @@
  */
 import * as path from 'node:path';
 
+import { matchesMd } from '../memory/pyfs.js';
 import { FIELD_BOOST } from '../memory/retrieval.js';
 import { SHARDS, dumpIndex } from './indexdoc.js';
 import { printed } from './rowparts.js';
@@ -134,8 +135,8 @@ export function headOf(text: string, kind: string, source: string): IndexHead | 
       // By the characters when each type is one digit, as they mostly are.
       && (kinds < 11 && lines[5]!.length === 2 * n + 1
         ? new RegExp(`^\\[[0-${kinds - 1},]*\\]$`).test(lines[5]!) : type.every((t) => isCount(t) && t < kinds))
-      // A file is a name in the source's directory, never a path out of it.
-      && files.every((f) => f.endsWith('.md') && path.basename(f) === f && !f.includes('\0'))
+      // A file is a name the listing of a source gives, never a path out of its directory.
+      && files.every((f) => matchesMd(f) && path.basename(f) === f && !f.includes('\0'))
       && stale.every((r, i) => isCount(r) && !!name[r] && (i === 0 || r > stale[i - 1]!))
       && [...posts, ...blocks].every((p) => p.length === 16) && total.every((x) => isCount(x) && Number.isSafeInteger(x))
       && [...skipped].every(([f, v]) => (
