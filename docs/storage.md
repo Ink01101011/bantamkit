@@ -123,7 +123,12 @@ parts its words hash to. It parses no fact file but the ones it answers with.
 - **A damaged file.** The head's print is checked every time the head is read from disk, a part's
   print the first time it is read. A head that fails is no head. A part that fails is mended from
   the files: the newer head on disk is taken if there is one, else the index is built whole.
-  A print does not vouch for what a hand wrote under it, so two values are looked at as well. A
+  A print does not vouch for what a hand wrote under it, so the values are looked at as well. A
+  head with a value no document could have given is no head: another type, a number out of range, a
+  file that is not a `*.md` name in the source's directory. A name held twice, or a document row that
+  is not of the document the head names, fails too. A change or a `full` also adds up the lengths and
+  builds whole when they are not the total. A wrong value of the right form (another name, another
+  length) can only be told from the fact file, so a recall may meet it. A
   run of a term must be triples whose rows ascend, are there and are not free, each with a count
   and a code; if not, its part has failed. A `full_at` that is not a time in the form
   `2026-12-01T00:00:00Z` counts as older than 600 s. One that lies ahead is believed, as in 1.0.0:
