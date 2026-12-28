@@ -12,7 +12,7 @@
 #       This step for octopick goes once the package is on npm.
 # Another rev or another hash is refused. It can be run again.
 # The crates.io dependencies of the host crate must be in the cargo home already.
-# To move a package's pin: write the new rev into pin.json, run this, write the content hash it names into pin.json, run it again, then regen.py.
+# To move a package's pin: write the new rev into pin.json, run this, write the content hash it names into pin.json, run it again, then regen.py. A package on npm also has its npm_integrity there.
 set -euo pipefail
 
 usage="usage: provision.sh [--source <crabpot clone>] [--source <package>=<clone>|fetch]... [--cache <dir>] [--manifest <host crate's Cargo.toml>]

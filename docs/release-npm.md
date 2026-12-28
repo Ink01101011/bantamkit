@@ -41,14 +41,31 @@ shells out to CPython, and it is not in the package.
    (`npm publish octopick-0.1.0.tgz`), not a new pack.
 4. **bantamkit**, with the script below.
 
-The script checks the first: phase 0 refuses, `--dry-run` too, until `crabpot-runtime` on PyPI is
-the pinned runtime. It does not ask about ex-workflow or Octopick; `npm view ex-workflow@1.5.1 version`
-and `npm view octopick@0.1.0 version` do.
+The script checks the first three. Phase 0 refuses until `crabpot-runtime` on PyPI is the pinned
+runtime, and until `ex-workflow` and `octopick` on npm have the `npm_integrity` that
+`tools/crabpot/pin.json` names. A user's npm has no lock of ours and takes whatever stands under those
+names, so a version number alone proves nothing.
+
+Publish Octopick from the tested file and compare by hand:
+
+```bash
+echo "sha512-$(openssl dgst -sha512 -binary octopick-0.1.0.tgz | base64)"   # is npm_integrity in pin.json
+npm publish octopick-0.1.0.tgz --access public
+npm view octopick@0.1.0 dist.integrity                                      # the same value again
+```
+
+If npm answers another value, stop: somebody else's package stands under the name, or another file was
+published. If the values are equal, publish bantamkit with the script.
+
+Before Octopick is on npm, `publish.sh --dry-run` names it as open, runs the other checks and ends with
+exit 3. Set `BANTAMKIT_OCTOPICK_TARBALL=/path/to/octopick-0.1.0.tgz` and it also does the two steps that
+install the npm tarball.
 
 ### Writing the lock for Octopick before it is on npm
 
 Any change of Octopick after the lock was written: pack and write the lock again. The pin in
-`tools/crabpot/pin.json` and the commit in `THIRD_PARTY_NOTICES.txt` move with it.
+`tools/crabpot/pin.json`, its `npm_integrity` included, and the commit in `THIRD_PARTY_NOTICES.txt`
+move with it.
 
 1. `tools/crabpot/provision.sh --source octopick=<local clone>` packs the pinned commit.
 2. Do not `npm install <tarball>`: it writes a `file:` path. Run a registry on `127.0.0.1` that
@@ -220,9 +237,10 @@ Then check, in order:
 - [ ] **`npm whoami`** is the account you intend to publish from.
 - [ ] **The registry holds what you expect.** `npm view bantamkit-mcp version` answers the last
       release, not the version you are about to publish.
-- [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.1 version`.
-- [ ] **`octopick` is on npm**, from the tarball the lock names: `npm view octopick@0.1.0 version`, and
-      `npm view octopick@0.1.0 dist.integrity` is the one `npm ci` takes.
+- [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.1 dist.integrity`
+      is its `npm_integrity` in `tools/crabpot/pin.json`.
+- [ ] **`octopick` is on npm**, from the tested tarball: `npm view octopick@0.1.0 dist.integrity` is its
+      `npm_integrity` in `tools/crabpot/pin.json`.
 
 ## Publishing
 
