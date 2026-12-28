@@ -450,15 +450,13 @@ def _pool_in(pool: Pool, facts: bool = True) -> dict[str, Any]:
 def _pool_out(g: Any, known: Mapping[int, Fact] | None = None) -> Pool:
     """store.ts's `Pool` as a `Pool`; a fact `known` holds (by the id of its held dict) is that
     same `Fact` object. The rows of an index stand in no order and some are free, which this class
-    cannot say: they are put in name order first, without the free ones, and the types likewise."""
+    cannot say: they are put in name order first, without the free ones."""
     ordered = _g.in_name_order(g)
     if ordered is not g:
-        g = ordered
-        kinds = sorted({g["typeNames"][t] for t in g["types"]})
-        code = {t: kinds.index(name) for t, name in enumerate(g["typeNames"]) if name in kinds}
-        # A term nobody holds has no segments, as in the index.
-        segs = [[t, s] for t, s in g["segs"] if s]
-        g = {**g, "types": [code[t] for t in g["types"]], "typeNames": kinds, "segs": segs}
+        # The runs are held for the next pool. A term nobody holds has none, as in the index,
+        # except in a pool that facts were taken out of.
+        whole = g.get("order") is not None
+        g = {**ordered, "segs": [[t, s[:]] for t, s in ordered["segs"] if s or not whole]}
     facts = g["facts"]
     if facts is not None:
         facts = [

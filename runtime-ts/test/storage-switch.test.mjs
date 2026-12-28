@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 import { NativeStore } from '../dist/memory/native.js';
-import { MemoryStore, allNames, pickHits, poolOf, poolWithout, pooledRanking } from '../dist/memory/store.js';
+import { MemoryStore, allNames, inNameOrder, pickHits, poolOf, poolWithout, pooledRanking } from '../dist/memory/store.js';
 import { HotIndex, sha16 } from '../dist/storage/hotindex.js';
 import { indexLines } from '../dist/storage/tiers.js';
 
@@ -103,19 +103,42 @@ for (const [what, make] of [['free rows', worn], ['names in no order', mixed], [
   assert.deepEqual([rowOf('absent'), rowOf('')], [undefined, undefined]);
 });
 
-test('layers of every kind tie as layers of the files: places known, names alone, rows in name order', () => {
+test('layers of every kind tie as layers of the files: order known, names alone, rows in name order', () => {
   const [one, two, three] = [worn().store, mixed().store, built().store];
   const q = ['alpha'];
   const out = new Set(['n02', 'n3']);
   const index = [one.pool(q), two.pool(q), three.pool(q), poolWithout(one.pool(q), out), poolWithout(two.pool(q), out)];
   const files = [one, two, three, one, two].map((s, i) => poolOf(s.candidates().filter((f) => i < 3 || !out.has(f.name)), q, true));
-  assert.deepEqual(index.map((p) => [(p.rowOf ?? null) !== null, (p.places ?? null) !== null]), [[true, true], [true, true], [false, false], [true, false], [true, false]]);
+  assert.deepEqual(index.map((p) => [(p.rowOf ?? null) !== null, (p.order ?? null) !== null]), [[true, true], [true, true], [false, false], [true, false], [true, false]]);
   const names = (pools, usage) => [...pooledRanking(pools, q, 0, () => usage)].map(([layer, row]) => [layer, pools[layer].names[row]]);
   for (const pick of [[0], [0, 1], [0, 2, 1], [3, 0], [2, 4, 0], [0, 1, 2, 3, 4]]) {
     for (const usage of [new Map(), new Map([['n07', 3], ['n4', 1], ['a0', 2]])]) {
       assert.deepEqual(names(pick.map((i) => index[i]), usage), names(pick.map((i) => files[i]), usage), `${pick}`);
     }
   }
+});
+
+test('the name order is made once for a head, and a term asked again gives the same runs', () => {
+  const b = mixed();
+  const q = ['alpha', 'w1', 'absent'];
+  const first = b.store.pool(q);
+  const { order } = first;
+  assert.equal(order.kept, null);
+  const plain = ({ rowOf, order: _, ...pool }) => pool;
+  const want = plain(inNameOrder({ ...first, order: null }));
+  assert.deepEqual(want.names, [...want.names].sort());
+  assert.deepEqual(plain(inNameOrder(first)), want);
+  const next = b.store.pool(['w1', 'alpha', 'absent']);
+  assert.equal(next.order, order);
+  assert.deepEqual(plain(inNameOrder(next)).segs.get('alpha'), want.segs.get('alpha'));
+  assert.deepEqual(plain(inNameOrder(b.store.pool(q))), want);
+  // One fact changed in its row: the names are the same, the head is not.
+  b.add('n4', 'w1 w1 more', 'project');
+  const after = b.store.pool(q);
+  assert.deepEqual(after.names, first.names);
+  assert.notEqual(after.order, order);
+  assert.deepEqual(plain(inNameOrder(after)), plain(inNameOrder({ ...after, order: null })));
+  assert.notDeepEqual(plain(inNameOrder(after)), want);
 });
 
 test('a pool reads on in its own head while the index goes on', () => {
