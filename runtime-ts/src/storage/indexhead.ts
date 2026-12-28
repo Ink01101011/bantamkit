@@ -131,7 +131,7 @@ export function headOf(text: string, kind: string, source: string): IndexHead | 
     if (apart !== null) files.push(apart[0]);
     const right = file.length === n && length.length === n && type.length === n && total.length === 3
       && posts.length === SHARDS && blocks.length === Math.ceil(n / BLOCK)
-      && COUNTS.test(lines[4]!) && length.every((x) => Number.isInteger(x))
+      && COUNTS.test(lines[4]!)
       // By the characters when each type is one digit, as they mostly are.
       && (kinds < 11 && lines[5]!.length === 2 * n + 1
         ? new RegExp(`^\\[[0-${kinds - 1},]*\\]$`).test(lines[5]!) : type.every((t) => isCount(t) && t < kinds))

@@ -683,6 +683,7 @@ test('the document without a name is judged as the rows are', () => {
     const hi = hiOf(t, 'full');
     const lines = headValues(hi);
     lines[0].apart[k] = value;
+    if (value === '../outside.md') lines[0].skipped = { ...lines[0].skipped, [value]: [null, '5', 1], 'z.md': ['w', '5', 1] }; // it agrees
     putHead(hi, lines);
     const asked = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));
     assert.equal(asked.refresh('fast'), 'rebuilt', `${k} = ${JSON.stringify(value)}`);

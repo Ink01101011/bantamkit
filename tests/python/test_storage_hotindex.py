@@ -718,6 +718,9 @@ def test_the_document_without_a_name_is_judged_as_the_rows_are(tmp_path, k, valu
     clean = _told(hi)
     assert clean["files"][3] == "z.md" and _opened(tmp_path).refresh("fast") == "fresh"
     _put(hi, (0, "apart", k), value)
+    if value == "../outside.md":  # what the head skipped agrees
+        both = {"q.md": ["w", "5", 1], "z.md": ["w", "5", 1], value: [None, "5", 1]}
+        _put(hi, (0, "skipped"), both)
     asked = _opened(tmp_path)
     assert asked.refresh("fast") == "rebuilt"
     assert _told(asked) == clean
