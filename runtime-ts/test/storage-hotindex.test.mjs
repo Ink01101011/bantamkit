@@ -530,6 +530,9 @@ test('a run that names a row past the last or a free one is no run: the index is
     const clean = [...first.query(['release', 'tag'])];
     assert.deepEqual(first.cols().name, ['a', 'b', '', 'd']);
     const good = new Map(keys(first).map((k) => [k, fs.readFileSync(`${stemOf(first)}.${k}`)]));
+    const whole = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'whole'));
+    whole.refresh('fast');
+    const cleanSegs = [...whole.segments(['release', 'tag'])];
     editRun(first, 'release', run);
     const asked = hiOf(t);
     assert.deepEqual([...asked.query(['release', 'tag'])], clean, run);
@@ -542,6 +545,11 @@ test('a run that names a row past the last or a free one is no run: the index is
     const all = hiOf(t);
     assert.deepEqual(all.postings().get('release'), clean[0][1], `${run}: all postings`);
     assert.deepEqual(all.cols().name, ['a', 'b', 'd'], `${run}: made anew by a read of all postings`);
+    back();
+    const recalled = hiOf(t);
+    const segs = [...recalled.segments(['release', 'tag'])];
+    assert.deepEqual(segs, cleanSegs, `${run}: what a recall reads`);
+    assert.deepEqual(recalled.cols().name, ['a', 'b', 'd'], `${run}: made anew by a recall's read`);
     back();
     fact(path.join(t, 's'), 'e', 'release notes');
     const saved = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));

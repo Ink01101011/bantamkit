@@ -537,7 +537,7 @@ def _edit_run(hi, term, run):
     "run",
     ["4,1,1", "3,2,1", "0,1,1,9,1,1", "9007199254740993,1,1", "0,0,1", "2,1,1", "1,2,1", "0,4,1"],
 )
-@pytest.mark.parametrize("met_by", ["a query", "all postings", "a patch"])
+@pytest.mark.parametrize("met_by", ["a query", "all postings", "a recall", "a patch"])
 def test_a_run_that_names_no_row_or_a_free_one_makes_the_index_anew(tmp_path, run, met_by):
     """Rows a, b, a free one, d; the print of the part and of the head are right."""
     _runs(tmp_path)
@@ -546,12 +546,18 @@ def test_a_run_that_names_no_row_or_a_free_one_makes_the_index_anew(tmp_path, ru
     assert hi.refresh("fast") == "patched"
     assert hi.cols()["name"] == ["a", "b", "", "d"]
     clean = hi.query(["release", "tag"])
+    whole = HotIndex(tmp_path / "s", "facts", tmp_path / "whole")
+    whole.refresh("fast")
+    segments = whole.segments(["release", "tag"])
     _edit_run(hi, "release", run)
     other = HotIndex(tmp_path / "s", "facts", tmp_path / "home")
     if met_by != "a patch":
         assert other.refresh("fast") == "fresh"
         if met_by == "all postings":
             assert other.postings()["release"] == clean["release"]
+        if met_by == "a recall":
+            assert other.segments(["release", "tag"]) == segments
+            assert other.cols()["name"] == ["a", "b", "d"]
         assert other.query(["release", "tag"]) == clean
         assert other.cols()["name"] == ["a", "b", "d"]
     else:
