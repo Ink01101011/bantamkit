@@ -129,8 +129,8 @@ same OS, CPU architecture and Python version, then `pip install --no-index --fin
 There is one wheel, pure Python (`py3-none-any`), for every system and for CPython 3.11 and later.
 It needs no Rust and no C compiler: [the wheel](docs/install.md#the-wheel-and-the-compiled-build).
 
-**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
-handles Windows paths and files, but nobody has run this release there. If something fails, open an
+**Windows is not tested.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run a release from 1.0.0 on there. If something fails, open an
 [issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
 
 ## 🔌 Connect to a host
@@ -408,8 +408,8 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
   it into the Python modules in `bantamkit/_generated/`: the memory store, recall, layers and
   dream, the storage layer's lock, indexes, retention and tiers, the fact-file codec, the event
   log, the token ledger, the work planner, the workflow jobs, the skill catalogue, the touch graph,
-  the status line and the hook's dispatch among them. They are committed and run on the
-  `crabpot-runtime` package, so installing from PyPI or npm needs no Rust.
+  the status line and the hook's dispatch among them. They are built with the package, not kept in
+  Git, and run on the `crabpot-runtime` package, so installing from PyPI or npm needs no Rust.
 - **The Python API.** It is unchanged. A few edge-case Python answers moved to Node's on the way:
   [the 1.0.0 migration note](docs/python-1.0.0-migration.md).
 - **A Python library for small models, too.** `pip install bantamkit` lifts small-model agents
@@ -441,6 +441,7 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | [Python 1.0.0 migration](docs/python-1.0.0-migration.md) | Edge-case Python answers that moved to Node's in 1.0.0, each with its conformance case ([CHANGELOG](CHANGELOG.md)) |
 | [Conformance](docs/conformance.md) | The two-runtime diff harness and what a `ruling:` pins |
 | [1.0.0 roadmap](docs/roadmap-1.0.0.md) | One TypeScript source, npm and PyPI targets, and release criteria |
+| [Release notes 1.1.0](docs/release-notes-1.1.0.md) | What changes with 1.1.0, for people who upgrade |
 | [Release notes 1.0.0](docs/release-notes-1.0.0.md) | What changes with 1.0.0, for people who upgrade |
 | [Releasing to npm](docs/release-npm.md) | What ships and the pre-publish checklist |
 | [Storage](docs/storage.md) | The indexes, logs, cold tier and the daily Retention job under the memory store |
@@ -455,12 +456,12 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | Path | What |
 |---|---|
 | `runtime-py/` | Ignored Python build output; produced by `python3 tools/crabpot/build-python.py` after provisioning pinned inputs |
-| `tools/python-package/` | Tracked Python packaging templates and native adapters |
-| `tests/python/` | Tracked Python tests, copied into the generated package for existing test runners |
+| `tools/python-package/` | The hand-written Python: packaging, the public modules and native adapters |
+| `tests/python/` | The Python tests, copied into `runtime-py/` by the build and run from there |
 | `runtime-ts/` | The pure-Node MCP server (`bantamkit-mcp` on npm) |
 | `assets/` | Language-agnostic asset pack: skills, rubrics, tool schemas, eval tasks |
 | `examples/` | Runnable starter scripts (quickstart, structured output, layered memory) |
-| `tools/` | Repo tools that ship outside the wheel (e.g. `tools/crabpot/`, the pin and the script by which the crabpot compiler generates `runtime-py`'s `_generated/` modules from `runtime-ts`) |
+| `tools/` | Repo tools that ship outside the wheel (e.g. `tools/crabpot/`, the pin and the scripts by which the crabpot compiler builds `runtime-py/` from `runtime-ts` and the Python inputs) |
 | `docs/` | This runbook |
 
 Design notes live in `docs/superpowers/specs/`.

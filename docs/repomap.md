@@ -3,7 +3,7 @@
 A ranked listing of a source tree's definitions: which files matter to the file you are
 about to edit, and what each of them defines, truncated to a byte budget.
 
-Roadmap row 10. Shipped 2026-09-07 by job45 as `runtime-py/src/bantamkit/repomap.py`,
+Roadmap row 10. Shipped 2026-09-07 by job45 as `tools/python-package/src/bantamkit/repomap.py`,
 `runtime-ts/src/repomap.ts` and a `repo_map` MCP tool on both servers.
 
 **The `repo_map` MCP tool is retired.** It left the served roster on 2026-09-12 by user

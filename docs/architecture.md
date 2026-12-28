@@ -37,7 +37,7 @@ more than one model before promotion.
 Part of runtime-py is not hand-written. The TypeScript in `runtime-ts/src` is the one source
 for these modules, and crabpot (a Rust compiler built on oxc, in its own repository, pinned by
 `tools/crabpot/pin.json`; that repository documents the subset it accepts) compiles them into
-`runtime-py/src/bantamkit/_generated/`, where they are committed. The JS-semantics support they
+`runtime-py/src/bantamkit/_generated/`. The build writes that folder; Git does not hold it. The JS-semantics support they
 import is the installed package `crabpot_runtime`:
 
 | generated module | TypeScript source | layer | Python shim (the public name) |
@@ -95,7 +95,7 @@ boundary. Two seams keep it there:
   `crabpot_runtime`.
 
 **The compiled build.** 64 of the generated modules (those directly in `_generated/`, without the adapters) can also be compiled with mypyc
-(`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`, `tools/release/build-wheels.sh`); PyPI carries
+(`BANTAMKIT_MYPYC=1` in `tools/python-package/hatch_build.py`, `tools/release/build-wheels.sh`); PyPI carries
 the pure wheel only. `_crabpot_adapters.py` stays interpreted. Compiling moves no
 layer and changes no answer: the conformance suites run against both builds
 ([Install → The wheel and the compiled build](install.md#the-wheel-and-the-compiled-build)).

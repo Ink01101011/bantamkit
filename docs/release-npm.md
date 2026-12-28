@@ -65,7 +65,7 @@ there is no `force-include`, so `assets/` must physically exist under `runtime-t
 the tarball is built.
 
 `scripts/sync-assets.mjs` does this and is wired to `prepack`, so `npm pack` and
-`npm publish` both trigger it. It is the Node counterpart of `runtime-py/hatch_build.py` and
+`npm publish` both trigger it. It is the Node counterpart of `tools/python-package/hatch_build.py` and
 carries the same two rules:
 
 1. **Locate, don't hardcode.** Prefer `../assets` (the checkout) over a populated local
@@ -174,7 +174,7 @@ semver one. Phase 0 maps the first onto the second before it compares them:
   `package-lock.json` version fields, the npm registry URL, the tarball name, the post-publish
   install, and the tag the summary prints (`v0.37.0-beta.1`).
 - **PyPI-side sites keep the PEP 440 spelling.** That means the registry URL, the wheel and
-  sdist names, and the `runtime-py/README.md` wheelhouse pin (`bantamkit[mcp]==0.37.0b1`). A
+  sdist names, and the `tools/python-package/README.md` wheelhouse pin (`bantamkit[mcp]==0.37.0b1`). A
   semver spelling in that pin is refused.
 - **A version the mapping does not recognise is left alone** (`.devN`, `.postN`, anything
   else). The version-site check then refuses it, so a guess never goes through.
@@ -273,13 +273,14 @@ npx -y bantamkit-mcp@<version> --help
 
 This was an open question and it is now decided. Read this before you bump anything.
 
-**`runtime-py/src/bantamkit/__init__.py`'s `__version__` is authoritative.
-`runtime-ts/package.json`'s `version` follows it.** They are one number with two
-declarations, never two numbers that happen to match.
+**`runtime-ts/package.json`'s `version` is where the number is written.**
+`tools/crabpot/build-python.py` writes it, in PyPI's spelling, into `__version__` of
+`runtime-py/src/bantamkit/__init__.py`, which is build output: do not edit it there. They are one
+number with two declarations, never two numbers that happen to match.
 
 *(The paragraph replaced here named the Python declaration `runtime_py.__version__`. There
 is no such symbol and there never was — the module is `bantamkit`, the file is
-`runtime-py/src/bantamkit/__init__.py`. That is the calibre of check prose gets, and the
+`tools/python-package/src/bantamkit/__init__.py`. That is the calibre of check prose gets, and the
 reason the rest of this section is a gate rather than a paragraph.)*
 
 **Why one number.** `build_identity` reports a version alongside a digest of the code
@@ -290,15 +291,10 @@ runtimes sharing one memory store and reporting two different versions is the sa
 the other runtime's clothes — a client cannot tell which half it is talking to, and the field
 that was supposed to disambiguate is the one that differs.
 
-**Why Python is the authoritative half.** It is the declaration `pyproject.toml` names as
-its `dynamic` version source, so it is already the single source for the wheel's metadata and
-for what the running MCP server advertises. `package.json`'s copy is a second statement of
-it, and the second statement is the one that follows.
-
-**What it costs.** Every Python release forces an npm release, including ones that change no
-TypeScript. That is the price of the identity, and it is now paid deliberately. Independent
-versioning was the alternative; it was rejected because it buys a few skipped publishes at
-the cost of the one number that says which build you are running.
+**Why `package.json` holds it.** The Python package is built from the TypeScript package, so the
+build can copy the number and nobody writes it twice. `pyproject.toml` names the built
+`__init__.py` as its `dynamic` version source, so the wheel's metadata and what the running MCP
+server advertises come from the same number.
 
 **A prerelease has two spellings of the one number** (user ruling 2026-10-15).
 PyPI requires PEP 440 and npm requires semver, so `__version__ = "0.37.0b1"` is followed by
@@ -308,12 +304,11 @@ two declarations after that mapping, and a stable version must still be byte-ide
 runtime reports its own registry's spelling; see `docs/porting.md`, "a prerelease version's
 spelling".
 
-**When they disagree.** The suite goes red before anything is published — no judgement call,
-no "which one did we mean". Bring `package.json` to `__version__`, not the reverse.
+**When they disagree.** The suite goes red before anything is published. `runtime-py/` is then
+stale: run `python3 tools/crabpot/build-python.py` again.
 
-**Who notices.** Two nodes, one in each suite, because whoever bumps `package.json` runs
-`npm test` and whoever bumps `__version__` runs pytest — a gate living only in the other
-side's suite is a gate the person making the mistake never runs:
+**Who notices.** Two nodes, one in each suite, so that either side's test run sees a stale
+build:
 
 | runs under | node |
 |---|---|

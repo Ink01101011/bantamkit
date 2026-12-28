@@ -132,8 +132,8 @@ reports only its own handshake timeout.
 - **`npx --offline -y bantamkit-mcp@<version>`** serves a warm cache without the registry (0.40 s
   measured), and fails at once with `npm error code ENOTCACHED` on a cache that never saw it.
 
-**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
-handles Windows paths and files, but nobody has run this release there. If something fails, open an
+**Windows is not tested.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run a release from 1.0.0 on there. If something fails, open an
 [issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
 
 ## 🔌 Connect to a host
@@ -453,15 +453,15 @@ layered form for that reason.
 ## 📦 The asset pack
 
 The pack is language-agnostic data — tool manifests, schemas, skills, rubrics, contract wording,
-eval fixtures — that lives at the **repository root** and is shared verbatim with `runtime-py`.
+eval fixtures — that lives at the **repository root** and is shared verbatim with the Python package.
 npm cannot reach outside a package directory, so `scripts/sync-assets.mjs` vendors it into
 `runtime-ts/assets/` on `prepack`; that directory is generated and git-ignored.
 
 `build_identity` hashes **every byte of the whole tree**, not just the files the tools read, so
-the pack ships whole — 106 files (`--assets-root` prints the count) — or `assets_digest` and `build_id` change. `test/packaging.test.mjs` asserts that
+the pack ships whole — 101 files (`--assets-root` prints the count) — or `assets_digest` and `build_id` change. `test/packaging.test.mjs` asserts that
 against what `npm pack` would put in the tarball.
 
-`assetsRoot()` mirrors `runtime-py/src/bantamkit/assets.py` arm for arm:
+`assetsRoot()` mirrors `tools/python-package/src/bantamkit/assets.py` arm for arm:
 
 1. `$BANTAMKIT_ASSETS`, verbatim, with no existence check.
 2. `<package>/assets/` — one level above `dist/`. **This is the arm `npx` uses.**
@@ -635,9 +635,10 @@ node tools/conformance/npx-cold-start.mjs --offline    # + the no-network arms (
 
 The conformance harness shells out to a CPython for the reference side. That is a
 **development-time** dependency of the test tooling; nothing under `tools/` ships, and
-`files: ["dist", "assets"]` is the whole published surface. Runtime dependencies: exactly two, both
-pinned. `ex-workflow` `1.5.1` is the engine of the `workflow_*` tools, and
-`@modelcontextprotocol/sdk` is at `1.32.2`. SDK 1.31.0 was the first release outside advisory
+`files: ["dist", "assets"]` is the whole published surface. Runtime dependencies: exactly three, all
+pinned. `ex-workflow` `1.5.1` is the engine of the `workflow_*` tools,
+[`octopick`](https://github.com/Ink01101011/octopick) `0.1.0` is the search library that recall
+uses, and `@modelcontextprotocol/sdk` is at `1.32.2`. SDK 1.31.0 was the first release outside advisory
 GHSA-6qxp-vccf-f47h (`>= 1.12.0, < 1.31.0`, the SDK's OAuth client); 1.32.0 is the first outside
 GHSA-22jm-h49p-29qw, GHSA-46jr-4wx8-v453, GHSA-6prh-2h8m-c8cw and GHSA-rvq5-wwqv-78pq
 (experimental tasks, HTTP request memory, cross-origin redirects, bearer-token audience). None is

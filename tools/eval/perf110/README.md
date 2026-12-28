@@ -15,8 +15,9 @@ A published number comes from a run with nothing else on the machine (`HEAVY_ALO
 ## Add an arm
 
 `node base.mjs --out W/cand --commit <sha>` (add `--no-build`, patch the sources, then `node base.mjs --build W/cand`),
-and pass `--arm cand=W/cand`. Python reads `runtime-py/src` of the tree: a TypeScript patch reaches it only after
-`tools/crabpot/regen.py` has run in that tree.
+and pass `--arm cand=W/cand`. Python reads `runtime-py/src` of the tree. A tree of a commit after 1.0.0 has no
+`runtime-py/` until `python3 tools/crabpot/build-python.py` has run in it (`base.mjs` builds Node only); run that
+again after a TypeScript patch.
 
 ## Add a row
 

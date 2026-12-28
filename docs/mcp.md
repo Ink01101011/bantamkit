@@ -52,7 +52,7 @@ The former `shiftwork_*` names are not served since 1.1.0: call the `workflow_*`
 
 `bantamkit_read` and `repo_map` are not served: both left the roster on 2026-09-12 (job50
 I5, user ruling) and answer `Unknown tool: <name>` on both servers. The reader and the repo
-map remain libraries (the reader: `runtime-py/src/bantamkit/docread.py` and `runtime-ts/src/docread.ts`, gated by `--suite docread`; [The repo map](repomap.md)).
+map remain libraries (the reader: `tools/python-package/src/bantamkit/docread.py` and `runtime-ts/src/docread.ts`, gated by `--suite docread`; [The repo map](repomap.md)).
 
 Every served tool's description, input schema, `title` and annotations are its asset
 `assets/tools/<name>.json`, the same file in both runtimes.
@@ -175,7 +175,8 @@ interpreter, the missing module and the `pip install` that fixes it — not as
 `ModuleNotFoundError: No module named 'httpx'`, which reaches a client as
 `CONNECTION_CLOSED` and names the symptom rather than the cause. A bare
 `python3` is still tried last on purpose: that is exactly the CI layout, where
-`pip install -e "runtime-py[mcp]"` goes into the runner's interpreter and there
+`pip install -e "runtime-py[mcp]"` (after `python3 tools/crabpot/build-python.py`) goes into the
+runner's interpreter and there
 is no `.venv` anywhere.
 
 Whether the declared endpoint actually reaches, and whether it serves *this*
@@ -199,7 +200,7 @@ never been built.
 What `--which` cannot do is ask the endpoint a question, and a process that
 starts, prints a traceback to stderr and closes stdout is indistinguishable from
 a healthy one until somebody does. That part is a gate rather than a command to
-remember:
+remember (from a clone, build `runtime-py/` first: `python3 tools/crabpot/build-python.py`):
 
 ```bash
 .venv/bin/python -m pytest runtime-py/tests/test_mcp_endpoint.py -q
@@ -215,7 +216,7 @@ have imported, the number of `.py` files on disk in it, and a content digest —
 never against a version string, which has already lied here (`RB-P45`). An
 endpoint answering from a *different* checkout's source is red there.
 
-`runtime-py/tests/test_doc_commands_gate.py` is red if any fenced shell block in this
+`tests/python/test_doc_commands_gate.py` is red if any fenced shell block in this
 repository names a `tools/` program that is not in the tree.
 
 ### One name, two endpoints
@@ -256,7 +257,7 @@ version, and the checker still goes red on `memory_recall(k=1)` returning one
 fact against three.
 
 It needs a live registration, so it **cannot run on CI** and no node pretends
-to. `runtime-py/tests/test_mcpdrift.py` guards the checker's logic on synthetic
+to. `tests/python/test_mcpdrift.py` guards the checker's logic on synthetic
 MCP servers it writes itself; the checker guards the machine, run deliberately.
 
 ### Resources and the prompts

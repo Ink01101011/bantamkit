@@ -3,7 +3,7 @@
 What the agent touched, linked to what it remembers. Spec:
 `docs/superpowers/specs/2026-10-15-touch-graph-design.md`; plan:
 `docs/superpowers/plans/2026-10-16-touch-graph.md`. Both runtimes implement every part below
-(`runtime-py/src/bantamkit/touch/`, `runtime-ts/src/touch/`), and six conformance suites compare
+(`tools/python-package/src/bantamkit/touch/`, `runtime-ts/src/touch/`), and six conformance suites compare
 them (`touch-log`, `touch-refs`, `touch-turn`, `touch-graph`, `touch-context`, `touch-summary`,
 plus the `memory-recall-file` session in `wire` and the `refs` rows in `storage-index`).
 
