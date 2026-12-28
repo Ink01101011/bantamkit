@@ -672,18 +672,18 @@ interface KeptRows {
 /** The rows of `pool` that `parts` name, in the order of `parts`. */
 function columnsOf(pool: Pool, parts: readonly Part[]): KeptRows {
   const byRow = [...parts].sort((a, b) => a[0] - b[0]);
-  const old = pool.names.map(() => 0);
-  for (const row of pool.stale) old[row] = 1;
   const stale: number[] = [];
-  inParts(old, parts).forEach((x, row) => {
-    if (x > 0) stale.push(row);
-  });
+  let at = 0;
+  for (const row of [...pool.stale].sort((a, b) => a - b)) {
+    while (at < byRow.length && byRow[at]![0] + byRow[at]![1] <= row) at += 1;
+    if (at < byRow.length && byRow[at]![0] <= row) stale.push(byRow[at]![2] + row - byRow[at]![0]);
+  }
   return {
     cols: {
       names: inParts(pool.names, parts),
       lengths: inParts(pool.lengths, parts),
       types: inParts(pool.types, parts),
-      stale,
+      stale: stale.sort((a, b) => a - b),
       files: pool.files === null ? null : inParts(pool.files, parts),
     },
     parts: byRow,
@@ -1875,7 +1875,7 @@ export class MemoryStore {
     const got = idx.view(q);
     if (got === null) return null;
     const cols = got.cols;
-    const order = idx.nameOrder(cols.name, got.rowOf);
+    const { order, type, types } = idx.shape(cols, got.rowOf);
     const [bn, bd, bk] = FIELD_BOOST.map(([, b]) => b) as [number, number, number];
     const segs = new Map<string, number[]>();
     const df = new Map<string, number>(q.map((t) => [t, 0]));
@@ -1905,8 +1905,8 @@ export class MemoryStore {
       df,
       names: cols.name,
       lengths: cols.length,
-      types: cols.type,
-      typeNames: cols.types,
+      types: type,
+      typeNames: types,
       stale: cols.stale,
       segs,
       facts: null,
