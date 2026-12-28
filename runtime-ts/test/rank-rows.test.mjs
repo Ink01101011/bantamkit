@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { LayerQueries } from '../dist/memory/queryrows.js';
 import { BM25F, docTerms, QueryScorer, queryTerms, rankColumns, setContextWeight } from '../dist/memory/retrieval.js';
 import { scoreRows } from '../dist/memory/sparserank.js';
+import { nameOrderOf } from '../dist/storage/hotindex.js';
 import { allNames, inNameOrder, pickHits, poolOf, pooledRanking, poolWeights, poolWithout, rowsByName } from '../dist/memory/store.js';
 
 const rng = (seed) => {
@@ -116,6 +117,8 @@ for (let seed = 0; seed < 45; seed += 1) {
       let ordered = layers.map((facts) => asIndex(facts, q));
       // a layer the files answered keeps its order beside the others
       let mixed = ordered.map((p) => (r() < 0.2 ? p : shuffled(p, r, Math.floor(r() * 9))));
+      // an index says the name order of its rows as well
+      if (i % 2) mixed = mixed.map((p) => (p.rowOf ? { ...p, order: nameOrderOf(p.names, p.rowOf) } : p));
       if (mixed.some((p) => p.rowOf) && mixed.some((p) => !p.rowOf)) seen.mixed += 1;
       assert.deepEqual(mixed.map((p) => [...allNames(p)].sort()), ordered.map((p) => [...allNames(p)].sort()));
       if (layers.length === 3) {

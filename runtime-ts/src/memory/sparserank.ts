@@ -86,7 +86,7 @@ export interface Scored {
 
 /**
  * Score and weigh the rows that can score; `null` when the caller must walk every row itself.
- * `live` is each readable pool with its layer; `weigh` weighs every row of a pool. `usage` is
+ * `live` is each readable pool with its layer, and with its `order` if it has `rowOf`; `weigh` weighs every row of a pool. `usage` is
  * called only when some row can score.
  */
 export function scoreRows(
@@ -193,45 +193,74 @@ export function sparseRanking(
 ): Generator<[number, number]> | null {
   const got = scoreRows(live, q, saved, usage, context, weigh);
   if (got === null) return null;
-  const tie = live.some(([, p]) => (p.rowOf ?? null) !== null) ? nameTies(live, got) : null;
-  return placed(live, got, rankColumns(got.scores, got.weights, ratio, floor, tie));
+  const { ids, scores, weights } = got;
+  if (live.every(([, p]) => (p.rowOf ?? null) === null)) return placed(live, got, rankColumns(scores, weights, ratio, floor), null);
+  if (ids !== null) return placed(live, got, rankColumns(scores, weights, ratio, floor, nameTies(live, got.starts, ids)), null);
+  // Scored in name order, equal scores stand right as they are.
+  const order = nameOrder(live, got.starts);
+  return placed(live, got, rankColumns(inParts(scores, order), inParts(weights, order), ratio, floor), order);
 }
 
-/**
- * Where equal scores stand: by layer, then by row, or by name in a pool whose rows are in no order. `names` is
- * `null` when each such pool says the places of its rows itself.
- */
-function nameTies(live: ReadonlyArray<readonly [number, Pool]>, got: Scored): { place: number[]; names: string[] | null } {
-  const ids = got.ids;
-  const place: number[] = [];
-  if (live.every(([, p]) => (p.rowOf ?? null) === null || (p.places ?? null) !== null)) {
-    for (const [, held] of live) {
-      const p: Pool = held;
-      const start = place.length;
-      const places = p.places ?? null;
-      const rows = p.names.length;
-      for (let row = 0; row < rows; row += 1) place.push(start + (places === null ? row : places[row]!));
-    }
-    return { place: ids === null ? place : ids.map((id) => place[id]!), names: null };
-  }
-  const names: string[] = [];
-  for (const [, held] of live) {
+/** `[row, rows, new row]`: rows that stand together before and after a pool is put in a new order. */
+export type Part = readonly [number, number, number];
+
+/** `column` with its rows as `parts` say, in the order of `parts`. */
+export function inParts<T>(column: readonly T[], parts: readonly Part[]): T[] {
+  return parts.flatMap(([from, rows]) => column.slice(from, from + rows));
+}
+
+/** The ids of the joined pools by layer, then by name, without the free rows. */
+function nameOrder(live: ReadonlyArray<readonly [number, Pool]>, starts: readonly number[]): readonly Part[] {
+  const out: Part[] = [];
+  let to = 0;
+  live.forEach(([, held], k) => {
     const p: Pool = held;
-    const start = names.length;
-    const free = (p.rowOf ?? null) !== null;
-    for (const name of p.names) {
-      place.push(free ? start : names.length);
-      names.push(name);
+    for (const [from, rows] of p.order?.parts ?? [[0, p.names.length]]) {
+      out.push([starts[k]! + from!, rows!, to]);
+      to += rows!;
     }
-  }
-  return ids === null ? { place, names } : { place: ids.map((id) => place[id]!), names: ids.map((id) => names[id]!) };
+  });
+  return out;
 }
 
-/** `[layer, row]` of each of `order`, made when it is read: a recall reads the first few. */
-function* placed(live: ReadonlyArray<readonly [number, Pool]>, got: Scored, order: readonly number[]): Generator<[number, number]> {
+/** Where equal scores of `ids` stand: by layer, then by row, or by name in a pool whose rows are in no order. */
+function nameTies(
+  live: ReadonlyArray<readonly [number, Pool]>,
+  starts: readonly number[],
+  ids: readonly number[],
+): { place: number[]; names: string[] } {
+  const place: number[] = [];
+  const names: string[] = [];
+  let k = 0;
+  for (const id of ids) {
+    while (k + 1 < starts.length && starts[k + 1]! <= id) k += 1;
+    const p: Pool = live[k]![1];
+    place.push((p.rowOf ?? null) === null ? id : starts[k]!);
+    names.push(p.names[id - starts[k]!]!);
+  }
+  return { place, names };
+}
+
+/** `[layer, row]` of each of `best`, in the numbering of `order` if there is one; made when read: a recall reads the first few. */
+function* placed(
+  live: ReadonlyArray<readonly [number, Pool]>,
+  got: Scored,
+  best: readonly number[],
+  order: readonly Part[] | null,
+): Generator<[number, number]> {
   const { ids, starts } = got;
-  for (const g of order) {
-    const id = ids === null ? g : ids[g]!;
+  for (const g of best) {
+    let id = ids === null ? g : ids[g]!;
+    if (order !== null) {
+      let lo = 0;
+      let hi = order.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (order[mid]![2] <= g) lo = mid;
+        else hi = mid - 1;
+      }
+      id = order[lo]![0] + g - order[lo]![2];
+    }
     let k = starts.length - 1;
     while (starts[k]! > id) k -= 1;
     yield [live[k]![0], id - starts[k]!];
