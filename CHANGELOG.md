@@ -22,6 +22,15 @@ All notable changes to bantamkit are recorded here. The format follows
   changed. The first recall after the update builds it once. The index files of 1.0.0 are not read,
   changed or removed, so a 1.0.0 on the same home keeps working; the fact files stay the only
   truth. (#400) NUMBERS-TBD
+- The hooks rewrite less of the ledger of a long session: above 128 reads it is kept in 16 files, and
+  a read rewrites one of them. In a session of 10,000 reads the update takes 1.1 ms instead of 9.5 on
+  Node and 3.7 ms instead of 47.8 in Python. (#389)
+- Joining the touch graph of a session of 10,000 entries takes 52% less time on Node and 97% less in
+  Python. (#393)
+- A running server keeps what it has read of the usage log and parses only new lines; a log that was
+  cut, replaced or edited is read whole. (#404)
+- `merge` and `candidates --apply` bring the index up to date once for the whole batch, not once for
+  each fact: a merge of three facts takes 68% less time or better. (#395)
 - For code that imports the Python module `bantamkit.storage.hotindex`: `cols()` and `segments()` go
   by row, in no order, and a row named `""` is free; a segment is `(row, count, code)`; `docs()` goes
   by name; `encode`, `decode`, `head_text`, `HEAD_KEYS` and `head_print()` speak the new format; `SEG`
@@ -29,6 +38,12 @@ All notable changes to bantamkit are recorded here. The format follows
 - `runtime-py/` is no longer tracked in Git: it is built from the TypeScript sources. Installing
   the Python package straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only.
   Installing from PyPI is unchanged.
+
+### Fixed
+
+- Hooks that run at the same time no longer lose each other's records. A hook that cannot get the lock
+  writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
+  [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
 
 ### Removed
 
