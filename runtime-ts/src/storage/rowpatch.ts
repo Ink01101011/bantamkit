@@ -249,7 +249,7 @@ export function patchedIndex(
 
   const texts: Array<[string, string]> = [];
   for (const i of touchedParts(changes, shardOf)) {
-    const text = patchPart(part(`p${i}`, h.posts[i]!), changes, shardOf, i);
+    const text = patchPart(part(`p${i}`, h.posts[i]!), changes, shardOf, i, names);
     now.posts[i] = text.slice(0, 16);
     texts.push([`p${i}`, text]);
   }

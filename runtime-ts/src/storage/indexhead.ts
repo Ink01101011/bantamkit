@@ -79,11 +79,22 @@ interface Rest extends Omit<IndexHead, 'cols' | 'skipped'> {
   version: number;
 }
 
+/** `ms` as the index stamps it, whole seconds; as text it orders as the times do. */
+export const isoAt = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19)}Z`;
+
+const STAMP = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
+
+/** `s` when it is a stamp `isoAt` can write, else `''`: older than any, so the next refresh looks at every file. */
+function stampOf(s: string): string {
+  const at = STAMP.test(s) ? Date.parse(s) : NaN;
+  return Number.isFinite(at) && isoAt(at) === s ? s : ''; // `02-30` may be read as a later day
+}
+
 const isList = (v: unknown, length: number): boolean => Array.isArray(v) && v.length === length;
 
 /**
  * The head `text` is, for this kind of source and this source; `null` when it is none. The print vouches for every byte,
- * so of the values only the outline is looked at: the lists, and how long they are.
+ * so of the values only the outline is looked at: the lists, how long they are, and whether `full_at` is a stamp.
  */
 export function headOf(text: string, kind: string, source: string): IndexHead | null {
   const lines = text.split('\n');
@@ -98,7 +109,7 @@ export function headOf(text: string, kind: string, source: string): IndexHead | 
       !isList(m.lens_total, 3) || !isList(m.posts, SHARDS) || !isList(m.blocks, Math.ceil(n / BLOCK)) || typeof m.full_at !== 'string'
     ) return null;
     const cols = { name, file, length, type, types: m.types, stale: m.stale } as RowCols;
-    return { ...m, skipped: new Map(Object.entries(m.skipped)), cols };
+    return { ...m, full_at: stampOf(m.full_at), skipped: new Map(Object.entries(m.skipped)), cols };
   } catch {
     return null; // not JSON, or no object where one was written
   }

@@ -17,6 +17,9 @@ import {
   CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, patchPart, printed, termRun, touchedParts,
 } from '../dist/storage/rowparts.js';
 
+/** A names column of 2,000 rows, none free. */
+const NAMES = Array.from({ length: 2000 }, (_, i) => `n${i}`);
+
 const { SHARDS, shardOf } = indexdoc;
 const src = join(dirname(dirname(fileURLToPath(import.meta.url))), 'src');
 
@@ -93,7 +96,7 @@ function someChanges(r, rows) {
 
 const patched = (texts, changes) => {
   const out = [...texts];
-  for (const i of touchedParts(changes, shardOf)) out[i] = patchPart(out[i], changes, shardOf, i);
+  for (const i of touchedParts(changes, shardOf)) out[i] = patchPart(out[i], changes, shardOf, i, NAMES);
   return out;
 };
 
@@ -124,27 +127,45 @@ const all = () => 3;
 const body = (text) => text.slice(17);
 
 test('a new term comes last, a term that lost its last row is gone', () => {
-  let text = patchPart(printed(''), one(4, [], [['b', 1], ['a', 2]]), all, 3);
+  let text = patchPart(printed(''), one(4, [], [['b', 1], ['a', 2]]), all, 3, NAMES);
   assert.equal(body(text), 'a\t4,1,2\nb\t4,1,1\n');
-  text = patchPart(text, one(5, [], [['b', 1], ['Z', 7]]), all, 3);
+  text = patchPart(text, one(5, [], [['b', 1], ['Z', 7]]), all, 3, NAMES);
   assert.equal(body(text), 'a\t4,1,2\nb\t4,2,1\nZ\t5,1,7\n');
-  text = patchPart(text, one(4, [['a', 2], ['b', 1]], []), all, 3);
+  text = patchPart(text, one(4, [['a', 2], ['b', 1]], []), all, 3, NAMES);
   assert.equal(body(text), 'b\t5,1,1\nZ\t5,1,7\n');
-  text = patchPart(text, one(0, [], [['a', 1]]), all, 3);
+  text = patchPart(text, one(0, [], [['a', 1]]), all, 3, NAMES);
   assert.equal(body(text), 'b\t5,1,1\nZ\t5,1,7\na\t0,1,1\n');
-  assert.equal(patchPart(text, one(5, [['b', 1], ['Z', 7]], []), all, 3), printed('a\t0,1,1\n'));
-  assert.equal(patchPart(text, one(9, [], [['c', 1]]), all, 2), text, 'a term of another part');
+  assert.equal(patchPart(text, one(5, [['b', 1], ['Z', 7]], []), all, 3, NAMES), printed('a\t0,1,1\n'));
+  assert.equal(patchPart(text, one(9, [], [['c', 1]]), all, 2, NAMES), text, 'a term of another part');
 });
 
 test('a run is read out of a text as numbers', () => {
   const text = printed('ab\t0,1,2\nb\t4,2,1,9,1,17179869184\n');
   assert.equal(termRun(text, 'b'), '4,2,1,9,1,17179869184');
-  assert.deepEqual(parseRun(termRun(text, 'b')), [4, 2, 1, 9, 1, CODE_KEYWORDS]);
+  assert.deepEqual(parseRun(termRun(text, 'b'), NAMES, false), [4, 2, 1, 9, 1, CODE_KEYWORDS]);
   for (const none of ['a', '', 'ab\t0', body(text).slice(0, 1), text.slice(0, 16)]) assert.equal(termRun(text, none), null);
   for (const bad of ['', '1', '1,1', '1,1,1,1', '1,1,', ',1,1', '1,,1', '01,1,1', '-1,1,1', '1.5,1,1', '1e2,1,1', '1, 1,1', '1,1,x', 'null,1,1', '[1],1,1', '1,1,1\r']) {
-    assert.throws(() => parseRun(bad), DamagedPart, JSON.stringify(bad));
+    assert.throws(() => parseRun(bad, NAMES, false), DamagedPart, JSON.stringify(bad));
   }
   assert.throws(() => termRun(text.slice(0, -1), 'b'), DamagedPart);
+});
+
+test('a run that is none of the rows there are is refused, read or patched', () => {
+  const names = ['a', 'b', '', 'd', 'e', '', 'g'];
+  const read = (run, free = true) => parseRun(run, names, free);
+  for (const [run, what] of [
+    ['7,1,1', 'starts past the last row'], ['6,2,1', 'ends past it'], ['0,8,1', 'is longer than the rows'], ['0,1,1,9,1,1', 'its second is past it'],
+    ['9007199254740993,1,1', 'no safe row'], ['0,9007199254740993,1', 'no safe count'], ['0,1,9007199254740992', 'no safe code'],
+    [`${'9'.repeat(400)},1,1`, 'more than a number holds'], ['-1,1,1', 'starts below 0'], ['0,0,1', 'no row'], ['0,1,0', 'no code'],
+    ['0,1,1,0,1,1', 'a row twice'], ['3,2,1,0,1,1', 'rows that do not ascend'], ['0,1,1,3,1', 'no triples'],
+    ['2,1,1', 'a free row'], ['1,2,1', 'a free row at its end'], ['4,3,1', 'a free row inside'], ['0,1,1,3,1,1,5,1,1', 'a free row in its last'],
+  ]) {
+    assert.throws(() => read(run), DamagedPart, what);
+    const text = printed(`a\t${run}\n`);
+    assert.throws(() => patchPart(text, one(3, [], [['a', 1]]), all, 3, names), DamagedPart, `patched: ${what}`);
+  }
+  for (const run of ['0,2,1,3,2,1,6,1,1', '6,1,1', '0,1,1,1,1,2']) assert.equal(read(run).join(','), run);
+  assert.deepEqual(parseRun('0,7,1', names.map((n) => n || 'x'), false), [0, 7, 1], 'every row, none free');
 });
 
 test('only the terms of the changed rows are parsed', () => {
@@ -156,7 +177,7 @@ test('only the terms of the changed rows are parsed', () => {
     return from.call(PostingTable, entries);
   };
   try {
-    patchPart(text, one(7, [['t7', 1]], [['t9', 1], ['new', 1]]), all, 3);
+    patchPart(text, one(7, [['t7', 1]], [['t9', 1], ['new', 1]]), all, 3, NAMES);
   } finally {
     PostingTable.from = from;
   }
@@ -169,8 +190,8 @@ const CHANGE = one(2, [['b', 1], ['c', 3]], [['b', 2], ['f', 1]]);
 
 test('a damaged text is refused, wherever the damage is', () => {
   const good = printed(GOOD);
-  const refused = (text, what) => assert.throws(() => patchPart(text, CHANGE, all, 3), DamagedPart, what);
-  assert.equal(patchPart(good, CHANGE, all, 3), printed('a\t0,2,1\nb\t1,1,1,2,1,2,5,1,131073\nd\t4,1,1\ne\t0,1,1,3,2,2\nf\t2,1,1\n'));
+  const refused = (text, what) => assert.throws(() => patchPart(text, CHANGE, all, 3, NAMES), DamagedPart, what);
+  assert.equal(patchPart(good, CHANGE, all, 3, NAMES), printed('a\t0,2,1\nb\t1,1,1,2,1,2,5,1,131073\nd\t4,1,1\ne\t0,1,1,3,2,2\nf\t2,1,1\n'));
   for (let n = 0; n < good.length; n += 1) {
     refused(good.slice(0, n), `cut at ${n}`);
     refused(good.slice(0, n) + good.slice(n + 1), `without place ${n}`);
@@ -198,22 +219,22 @@ test('a line the print vouches for but no run can be is refused', () => {
   ];
   for (const run of runs) {
     const text = printed(GOOD.replace('1,2,1,5,1,131073', run));
-    assert.throws(() => patchPart(text, CHANGE, all, 3), DamagedPart, run.slice(0, 40));
+    assert.throws(() => patchPart(text, CHANGE, all, 3, NAMES), DamagedPart, run.slice(0, 40));
   }
-  assert.throws(() => patchPart(printed(GOOD.slice(0, -1)), CHANGE, all, 3), DamagedPart, 'no end of the last line');
+  assert.throws(() => patchPart(printed(GOOD.slice(0, -1)), CHANGE, all, 3, NAMES), DamagedPart, 'no end of the last line');
 });
 
 test('a term no line can hold is refused before there is a text', () => {
   for (const term of ['', '\t', 'a\tb', '\n', 'a\nb', '\ud800', 'a\udc00', '\udc00\ud800', '\ud83d\ud83d\ude00']) {
     const said = { name: 'TypeError', message: 'invalid term' };
-    assert.throws(() => patchPart(printed(''), one(0, [], [['a', 1], [term, 1]]), all, 3), said, JSON.stringify(term));
-    assert.throws(() => patchPart(printed('a\t0,1,1\nb\t0,1,1\n'), one(0, [[term, 1]], []), all, 3), said);
+    assert.throws(() => patchPart(printed(''), one(0, [], [['a', 1], [term, 1]]), all, 3, NAMES), said, JSON.stringify(term));
+    assert.throws(() => patchPart(printed('a\t0,1,1\nb\t0,1,1\n'), one(0, [[term, 1]], []), all, 3, NAMES), said);
   }
   for (const term of ODD) {
-    const text = patchPart(printed('w\t1,1,1\n'), one(0, [], [[term, 5]]), all, 3);
+    const text = patchPart(printed('w\t1,1,1\n'), one(0, [], [[term, 5]]), all, 3, NAMES);
     assert.equal(text, printed(`w\t1,1,1\n${term}\t0,1,5\n`));
     assert.equal(termRun(Buffer.from(text, 'utf8').toString('utf8'), term), '0,1,5');
-    assert.equal(patchPart(text, one(0, [[term, 5]], []), all, 3), printed('w\t1,1,1\n'));
+    assert.equal(patchPart(text, one(0, [[term, 5]], []), all, 3, NAMES), printed('w\t1,1,1\n'));
   }
 });
 
@@ -221,13 +242,13 @@ test('the largest counts fit in a code', () => {
   const most = 32768;
   const code = most * CODE_DESCRIPTION + most * CODE_NAME + most * CODE_KEYWORDS;
   assert.ok(code < 2 ** 53);
-  const text = patchPart(printed(''), one(0, [], [['a', code], ['b', most * CODE_KEYWORDS + 1]]), all, 3);
-  const got = parseRun(termRun(text, 'a'))[2];
+  const text = patchPart(printed(''), one(0, [], [['a', code], ['b', most * CODE_KEYWORDS + 1]]), all, 3, NAMES);
+  const got = parseRun(termRun(text, 'a'), NAMES, false)[2];
   assert.equal(got, code);
   assert.deepEqual([got % CODE_NAME, Math.floor(got / CODE_NAME) % (CODE_KEYWORDS / CODE_NAME), Math.floor(got / CODE_KEYWORDS)], [most, most, most]);
   assert.equal(termRun(text, 'b'), '0,1,562949953421313');
   for (const bad of [0, -1, 1.5, 2 ** 53, NaN]) {
-    assert.throws(() => patchPart(printed(''), one(0, [], [['a', bad]]), all, 3), DamagedPart, String(bad));
+    assert.throws(() => patchPart(printed(''), one(0, [], [['a', bad]]), all, 3, NAMES), DamagedPart, String(bad));
   }
 });
 

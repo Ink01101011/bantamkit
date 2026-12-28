@@ -508,3 +508,72 @@ test('a head replaced with the same mtime and size is reloaded (J90-P4)', () => 
   hi.refresh('fast');
   assert.equal(hi.doc('a').description, 'first fact BBBB');
 });
+
+/** The run of `term` made `run`, its part and the head printed anew: only the rows it names are wrong. */
+function editRun(hi, term, run) {
+  const part = `p${shardOf(term)}`;
+  const file = `${stemOf(hi)}.${part}`;
+  const lines = fs.readFileSync(file, 'utf8').split('\n').slice(1);
+  const text = printed(lines.map((l) => (l.startsWith(`${term}\t`) ? `${term}\t${run}` : l)).join('\n'));
+  fs.writeFileSync(file, text);
+  fs.writeFileSync(hi.path, headWith(hi, (v) => (v.posts[Number(part.slice(1))] = text.slice(0, 16))), 'utf8');
+}
+
+test('a run that names a row past the last or a free one is no run: the index is made anew, in a query and in a patch', () => {
+  // rows: a, b, (free), d
+  for (const run of ['4,1,1', '3,2,1', '0,1,1,9,1,1', '9007199254740993,1,1', '0,0,1', '2,1,1', '1,2,1', '0,4,1']) {
+    const t = tmp();
+    runs(t);
+    const first = hiOf(t);
+    fs.unlinkSync(path.join(t, 's', 'facts', 'c.md'));
+    assert.equal(first.refresh('fast'), 'patched');
+    const clean = [...first.query(['release', 'tag'])];
+    assert.deepEqual(first.cols().name, ['a', 'b', '', 'd']);
+    const good = new Map(keys(first).map((k) => [k, fs.readFileSync(`${stemOf(first)}.${k}`)]));
+    const whole = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'whole'));
+    whole.refresh('fast');
+    const cleanSegs = [...whole.segments(['release', 'tag'])];
+    editRun(first, 'release', run);
+    const asked = hiOf(t);
+    assert.deepEqual([...asked.query(['release', 'tag'])], clean, run);
+    assert.deepEqual(asked.cols().name, ['a', 'b', 'd'], `${run}: made anew`);
+    const back = () => {
+      for (const [k, bytes] of good) fs.writeFileSync(`${stemOf(first)}.${k}`, bytes);
+      editRun(first, 'release', run);
+    };
+    back();
+    const all = hiOf(t);
+    assert.deepEqual(all.postings().get('release'), clean[0][1], `${run}: all postings`);
+    assert.deepEqual(all.cols().name, ['a', 'b', 'd'], `${run}: made anew by a read of all postings`);
+    back();
+    const recalled = hiOf(t);
+    const segs = [...recalled.segments(['release', 'tag'])];
+    assert.deepEqual(segs, cleanSegs, `${run}: what a recall reads`);
+    assert.deepEqual(recalled.cols().name, ['a', 'b', 'd'], `${run}: made anew by a recall's read`);
+    back();
+    fact(path.join(t, 's'), 'e', 'release notes');
+    const saved = new HotIndex(path.join(t, 's'), 'facts', path.join(t, 'home'));
+    assert.equal(saved.refresh('fast'), 'rebuilt', `${run}: a patch of that term`);
+    assert.deepEqual(saved.query(['release']).get('release').map(([n]) => n), ['a', 'b', 'e'], run);
+  }
+});
+
+test('a full_at that is no stamp makes fast behave as full; one to come is waited for', () => {
+  const seen = (stamp) => {
+    const t = tmp();
+    fact(path.join(t, 's'), 'a', 'old words');
+    const dir = path.join(t, 's', 'facts');
+    fs.utimesSync(dir, 1_700_000_000, 1_700_000_000);
+    const hi = hiOf(t, 'full');
+    fact(path.join(t, 's'), 'a', 'words edited in place');
+    fs.utimesSync(dir, 1_700_000_000, 1_700_000_000);
+    editIndex(hi, 'full_at', stamp);
+    const got = hiOf(t).postings().has('edited');
+    assert.equal(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(readIndex(hi).full_at), true, stamp);
+    return got;
+  };
+  for (const stamp of ['junk', '', 'z', '2999-01-01t00:00:00z', '2999-02-30T00:00:00Z', '2999-01-01T24:00:00Z', '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00Z\n']) {
+    assert.equal(seen(stamp), true, JSON.stringify(stamp));
+  }
+  assert.equal(seen('2999-01-01T00:00:00Z'), false, 'as 1.0.0');
+});

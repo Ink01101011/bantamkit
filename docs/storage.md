@@ -88,6 +88,19 @@ A **print** is the first 16 hex characters of SHA-256 over everything after its 
 carries one, and the head names the print of every part. All files are UTF-8, and Node and Python
 write the same bytes for the same steps, so either runtime reads what the other wrote.
 
+Small rules, the same on both runtimes:
+
+- A free row has the stat `"",0`, the length 0 and the type `""`, which then stands in the types too.
+- The token totals count the document named `""` as well. `avgdl` is their boosted sum by the number
+  of documents, rounded to 9 places.
+- `skipped` gives a duplicate the reason `duplicate name '<name>': <file> holds it`; the first file by
+  name order holds it. `loose`, the files whose name is no string, lists duplicates too.
+- A part's terms stand as they came. In a whole build that is row by row: name, description,
+  keywords. A patch puts new terms last, by row, those of one row sorted. A term that leaves one row
+  and comes to another in the same patch keeps its line; one that is in no row any more has none.
+- A whole build of fewer documents leaves the document parts past its last one on disk. No head names
+  them, so nothing reads them; an index that grows again writes over them.
+
 A recall reads the head (only when its file has changed since it was last read) and the postings
 parts its words hash to. It parses no fact file but the ones it answers with.
 
@@ -110,10 +123,15 @@ parts its words hash to. It parses no fact file but the ones it answers with.
 - **A damaged file.** The head's print is checked every time the head is read from disk, a part's
   print the first time it is read. A head that fails is no head. A part that fails is mended from
   the files: the newer head on disk is taken if there is one, else the index is built whole.
+  A print does not vouch for what a hand wrote under it, so two values are looked at as well. A
+  run of a term must be triples whose rows ascend, are there and are not free, each with a count
+  and a code; if not, its part has failed. A `full_at` that is not a time in the form
+  `2026-12-01T00:00:00Z` counts as older than 600 s. One that lies ahead is believed, as in 1.0.0:
+  the next `full` comes 600 s after it.
 - **When the index is built whole.** There is no head, or its version, kind, source or field boosts
   differ, or a print fails; more files moved than an eighth of the rows plus eight; a document
-  is named `""` (no row can hold it, so it is kept apart and recall reads the files while it is
-  there); or more than half of over 256 rows would be free.
+  is named `""` (no row can hold it, so it is kept apart; while it is there every change builds
+  whole and recall reads the files); or more than half of over 256 rows would be free.
 - **Write-through.** `save`, `compact`, `archive`, `restore`, `dream` and a recall's stamp refresh
   an existing index in the same process. Where there is no index yet they make none; the next
   recall builds it. A write-through that fails drops the in-memory copy, and the next reader reads

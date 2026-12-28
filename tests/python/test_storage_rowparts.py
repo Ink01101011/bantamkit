@@ -22,6 +22,9 @@ from bantamkit._generated import hotindex, indexdoc, rowparts
 ROOT = Path(__file__).resolve().parents[2]
 STORAGE = ROOT / "runtime-ts" / "dist" / "storage"
 CODES = [1, 131072, 17179869184]
+# Names columns: no row free, and rows 2 and 5 of seven free.
+NAMES = ["x"] * 1000
+FREE = ["a", "b", "", "d", "e", "", "g"]
 
 NODE = """
 const { pathToFileURL } = await import('node:url');
@@ -32,6 +35,8 @@ let input = '';
 process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) input += chunk;
 const given = JSON.parse(input);
+const NAMES = Array(1000).fill('x');
+const FREE = given.free;
 const attempt = (call) => {
   try {
     return call();
@@ -46,13 +51,13 @@ const series = given.series.map((steps) => {
   return steps.map((step) => {
     const changes = read(step);
     const parts = touchedParts(changes, shardOf);
-    for (const i of parts) texts[i] = patchPart(texts[i], changes, shardOf, i);
+    for (const i of parts) texts[i] = patchPart(texts[i], changes, shardOf, i, NAMES);
     return [parts, [...texts]];
   });
 });
 const patches = given.patches.map(([body, reprint, changes]) =>
-  attempt(() => patchPart(reprint ? printed(body) : body, read(changes), () => 3, 3)));
-const runs = given.runs.map((run) => attempt(() => parseRun(run)));
+  attempt(() => patchPart(reprint ? printed(body) : body, read(changes), () => 3, 3, NAMES)));
+const runs = given.runs.map((run) => attempt(() => parseRun(run, FREE, true)));
 const found = given.found.map(([text, term]) => attempt(() => termRun(text, term)));
 process.stdout.write(JSON.stringify({ series, patches, runs, found }));
 """
@@ -170,14 +175,14 @@ def play(steps: list) -> list:
         changes = read(step)
         parts = rowparts.touched_parts(changes, indexdoc.shard_of)
         for i in parts:
-            texts[i] = rowparts.patch_part(texts[i], changes, indexdoc.shard_of, i)
+            texts[i] = rowparts.patch_part(texts[i], changes, indexdoc.shard_of, i, NAMES)
         out.append([parts, list(texts)])
     return out
 
 
 def patch(body: str, reprint: bool, changes: list):
     text = rowparts.printed(body) if reprint else body
-    return rowparts.patch_part(text, read(changes), lambda *_: 3, 3)
+    return rowparts.patch_part(text, read(changes), lambda *_: 3, 3, NAMES)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -190,6 +195,7 @@ def test_node_and_python_write_the_same_texts():
         "series": [history(rng) for _ in range(300)],
         "patches": damaged(),
         "runs": RUNS,
+        "free": FREE,
         "found": [[t, w] for t in (text, text[:-1]) for w in terms],
     }
     sent = json.dumps(given)
@@ -209,7 +215,9 @@ def test_node_and_python_write_the_same_texts():
     here = [attempt(functools.partial(patch, *case)) for case in given["patches"]]
     for case, mine, other in zip(given["patches"], here, node["patches"], strict=True):
         assert mine == other, case
-    read_here = json.dumps([attempt(functools.partial(rowparts.parse_run, run)) for run in RUNS])
+    read_here = json.dumps(
+        [attempt(functools.partial(rowparts.parse_run, run, FREE, True)) for run in RUNS]
+    )
     # JSON writes the infinity 400 digits are as `null`.
     assert json.loads(read_here.replace("Infinity", "null")) == node["runs"]
     found = [attempt(functools.partial(rowparts.term_run, *case)) for case in given["found"]]
@@ -219,6 +227,28 @@ def test_node_and_python_write_the_same_texts():
         ("raised", "DamagedPart", "postings"),
         ("raised", "TypeError", "invalid term"),
     }
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        *["7,1,1", "6,2,1", "0,8,1", "0,1,1,9,1,1", "9007199254740993,1,1"],  # past the last row
+        *["0,9007199254740993,1", "0,1,9007199254740992", "0,0,1", "0,1,0"],  # no count, no code
+        *["0,1,1,0,1,1", "3,2,1,0,1,1", "0,1,1,3,1"],  # not ascending, no triples
+        *["2,1,1", "1,2,1", "4,3,1", "0,1,1,3,1,1,5,1,1"],  # a free row
+    ],
+)
+def test_a_run_that_is_none_of_the_rows_there_are_is_refused(run):
+    with pytest.raises(rowparts.DamagedPart):
+        rowparts.parse_run(run, FREE, True)
+    text = rowparts.printed(f"a\t{run}\n")
+    with pytest.raises(rowparts.DamagedPart):
+        rowparts.patch_part(text, read([[3, [], [["a", 1]]]]), lambda *_: 3, 3, FREE)
+
+
+def test_a_run_over_rows_that_are_there_is_read():
+    for run in ["0,2,1,3,2,1,6,1,1", "6,1,1", "0,1,1,1,1,2"]:
+        assert rowparts.parse_run(run, FREE, True) == [int(x) for x in run.split(",")]
 
 
 def test_the_hot_index_module_hands_on_the_helpers():

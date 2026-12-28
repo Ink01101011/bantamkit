@@ -1130,6 +1130,12 @@ _RUN_TEXTS = [
     '0,1,131072', '0,1,17179869184', '0,1,17180000257', '0,1,2251799813685248',
 ]
 
+_FREE_TEXTS = ["0,1,1", "0,1,1,1,1,1", "1,1,1", "0,3,1", "2,2,1"]
+_STAMPS = [
+    "junk", "", "2999-01-01t00:00:00z", "2999-02-30T00:00:00Z", "2999-01-01T24:00:00Z", "2999-01-01T00:00:00.000Z",
+    " 2999-01-01T00:00:00Z", "2999-13-01T00:00:00Z", "2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z",
+]
+
 
 def _j90_try(f):
     try:
@@ -1258,6 +1264,33 @@ def _j90_index(d: Path) -> dict:
         # a row that is no row has no name: JS's `undefined`, which JSON writes as null
         out["runs"].append(json.loads(json.dumps(got, default=lambda _: None)))
         shutil.rmtree(home)
+    # The same over a row that is free: beta's file goes, its row 1 is left (lib/storage_j90.mjs).
+    root, home = bed("free", "facts", facts[:3])
+    beta = root / "facts" / "beta.md"
+    out["free"] = []
+    for text in _FREE_TEXTS:
+        beta.write_text(facts[1][1], encoding="utf-8", newline="\n")
+        h.HotIndex(root, "facts", home).refresh("full")
+        beta.unlink()
+        hi = h.HotIndex(root, "facts", home)
+        freed = hi.refresh("full")
+        _j90_forge(hi, alpha_part, lambda s, t=text: re.sub(rb"alpha\t[^\n]*", b"alpha\t" + t.encode(), s, count=1))
+        hi = h.HotIndex(root, "facts", home)
+        out["free"].append(_j90_try(lambda hi=hi, freed=freed: [
+            freed, hi.refresh("fast"), sorted(hi.query(["alpha"]).items()), hi.cols()["name"]]))
+        shutil.rmtree(home)
+    out["stamps"] = []
+    for i, stamp in enumerate(_STAMPS):
+        root, home = bed(f"stamp-{i}", "facts", facts[:2])
+        hi = h.HotIndex(root, "facts", home)
+        hi.refresh("fast")
+        _j90_forge(hi, "head", lambda s, t=stamp: re.sub(
+            rb'"full_at":"[^"]*"', b'"full_at":"' + t.encode() + b'"', s, count=1))
+        (root / "facts" / "beta.md").write_text(
+            _J90_FACT.format(n="beta", d="beta edited in place"), encoding="utf-8", newline="\n")
+        os.utime(root / "facts", (_J90_T, _J90_T))
+        hi = h.HotIndex(root, "facts", home)
+        out["stamps"].append([hi.refresh("fast"), (hi.doc("beta") or {}).get("description")])
     for mode, (file, change) in _J90_SHAPES.items():
         root, home = bed(mode, "facts", facts[:2])
         hi = h.HotIndex(root, "facts", home)
