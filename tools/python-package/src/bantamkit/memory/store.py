@@ -48,6 +48,7 @@ from crabpot_runtime import (
 from bantamkit._generated import _crabpot_adapters as _adapters
 from bantamkit._generated import atomicwrite as _atomicwrite
 from bantamkit._generated import factfile as _factfile
+from bantamkit._generated import sparserank as _sparserank
 from bantamkit._generated import store as _g
 from bantamkit.client import BantamError  # noqa: F401  (callers import it from here)
 
@@ -112,6 +113,9 @@ __all__ = [
 
 # A sorted TUPLE, the generated value as it is (J103-B3, J102-C row 12), as Node's readonly
 # array. It was a set, iterated in an order that moved with PYTHONHASHSEED.
+# Here a row picked out costs several times a row scored in the plain loop, unlike on Node.
+_sparserank.MAX_SHARE = 0.2
+
 VALID_TYPES = tuple(_g.VALID_TYPES)
 VALID_OUTCOMES = tuple(_g.VALID_OUTCOMES)
 VALID_STATUSES = tuple(_g.VALID_STATUSES)

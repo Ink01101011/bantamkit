@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from crabpot_runtime import _JsMap
 
+from bantamkit._generated import sparserank
 from bantamkit._generated import store as g
 from bantamkit._generated.queryrows import LayerQueries
 from bantamkit._generated.sparserank import score_rows
@@ -105,8 +106,21 @@ class Bed:
         return LayerQueries(js(rows))
 
 
+def test_rows_are_picked_out_up_to_a_share_of_hits_that_suits_python():
+    facts = [Bed(0).fact(f"f{i:02}", random.Random(i)) for i in range(40)]
+    ways = {}
+    for hits in (0, 1, 8, 9, 40):
+        pool = _pool_in(pool_of(facts, ["zzz"], True))
+        pool["df"], pool["segs"] = js({"zzz": hits}), js({"zzz": [0, hits, 1] if hits else []})
+        got = score_rows([[0, pool]], ["zzz"], None, lambda: js({}), None, g.pool_weights)
+        ways[hits] = got["ids"] is None
+    assert ways == {0: False, 1: False, 8: False, 9: True, 40: True}
+
+
 @pytest.mark.parametrize("seed", range(30))
-def test_the_picked_rows_rank_as_every_row_does(seed):
+def test_the_picked_rows_rank_as_every_row_does(seed, monkeypatch):
+    # The share of Python and the one of Node: rows are picked out or not, the ranking is the same.
+    monkeypatch.setattr(sparserank, "MAX_SHARE", 1.1 if seed % 2 else 0.2)
     bed = Bed(seed)
     r = bed.r
     for _ in range(20):
@@ -240,8 +254,9 @@ def test_no_compiled_module_holds_a_generator_inside_a_function():
 @pytest.mark.parametrize(
     "usage, context", [({"c": 3.0}, None), ({}, {"c": 0.5}), ({"d": 3.0}, None)]
 )
-def test_a_name_a_search_out_of_order_does_not_reach_has_no_usage(usage, context):
+def test_a_name_a_search_out_of_order_does_not_reach_has_no_usage(usage, context, monkeypatch):
     """The names stand in no order, unsaid: the walk's search misses `c`, and so does this."""
+    monkeypatch.setattr(sparserank, "MAX_SHARE", 0.7)  # one row of four is picked out
     pool = {
         "n": 4, "total": 4, "df": js({"word": 1}), "names": ["c", "b", "a", "d"],
         "lengths": [1] * 4, "types": [0] * 4, "typeNames": ["user"], "stale": [],

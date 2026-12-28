@@ -9,8 +9,8 @@ import { cmpCodepoint } from '../pysem.js';
 import { bm25Segments, QUERY_WEIGHT, rankColumns, weightOf } from './retrieval.js';
 import type { Pool, SavedQueries, SavedSide } from './store.js';
 
-/** The share of the rows up to which picking them out is faster than scoring them all. */
-export const MAX_SHARE = 0.7;
+/** The hits of all terms, as a share of the rows, up to which picking rows out beats scoring all. The Python package sets its own. */
+export const MAX_SHARE = 1.1;
 /** Whole numbers up to here add up to the same total in any order. */
 const EXACT = 2 ** 53;
 
@@ -141,9 +141,8 @@ export function scoreRows(
   }
   if (sideTotal > EXACT) return null; // the order the lengths are added in could show
   // `null`: too many rows to be worth picking out, or runs that overlap. Every row is scored then.
-  // One term that holds more than the share is enough to know it.
-  const broad = [...df.values(), ...sideDf.values()].some((d) => d > rowCount * MAX_SHARE);
-  const cut = broad ? null : projectRuns([...segs.values(), ...sideSegs.values()], rowCount, MAX_SHARE);
+  const hits = [...df.values(), ...sideDf.values()].reduce((a, d) => a + d, 0);
+  const cut = hits > rowCount * MAX_SHARE ? null : projectRuns([...segs.values(), ...sideSegs.values()], rowCount, 1);
   const ids = cut === null ? null : cut.ids;
   const sideLengths: number[] = [];
   const picked: number[][] = starts.map(() => []);
