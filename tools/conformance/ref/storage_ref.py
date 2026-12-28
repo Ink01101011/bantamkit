@@ -156,6 +156,7 @@ under `index_dir` (set as `INDEX_DIR_ENV` for the bed) and serves the `mem*` ops
 from __future__ import annotations
 
 import base64
+import functools
 import gzip
 import json
 import os
@@ -1131,6 +1132,15 @@ _RUN_TEXTS = [
 ]
 
 _FREE_TEXTS = ["0,1,1", "0,1,1,1,1,1", "1,1,1", "0,3,1", "2,2,1"]
+_VALUES = [
+    ("head", 3, [0], "x"), ("head", 3, [0], -1), ("head", 3, [0], 1.5), ("head", 4, [0], 99), ("head", 4, [0], None), ("head", 4, [0], -1),
+    ("head", 1, [0], None), ("head", 1, [0], 5), ("head", 1, [0], "../../outside"), ("head", 2, [0], 5), ("head", 2, [0], "../outside.md"),
+    ("head", 2, [0], "alpha.txt"), ("head", 0, ["stale"], [99]), ("head", 0, ["stale"], ["0"]), ("head", 0, ["stale"], [1, 0]),
+    ("head", 0, ["skipped"], {"q.md": 5}), ("head", 0, ["skipped"], {"q.md": [5, "5", 1]}), ("head", 0, ["skipped"], {"q.md": [None, "5", 1]}),
+    ("head", 0, ["types"], [5]), ("head", 0, ["loose"], [5]), ("head", 0, ["lens_total"], [-1, 0, 0]), ("head", 0, ["posts", 0], ""),
+    ("head", 0, ["dir_mtime_ns"], 5), ("head", 0, ["apart"], 5), ("head", 1, [1], "alpha"),
+    ("d0", 1, [1], "beta"), ("d0", 1, [0], "../outside.md"), ("d0", 1, [2], 5), ("d0", 1, [4], "x"), ("d0", 1, [9], -1), ("d0", 1, [10], "x"),
+]
 _STAMPS = [
     "junk", "", "2999-01-01t00:00:00z", "2999-02-30T00:00:00Z", "2999-01-01T24:00:00Z", "2999-01-01T00:00:00.000Z",
     " 2999-01-01T00:00:00Z", "2999-13-01T00:00:00Z", "2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z",
@@ -1291,6 +1301,36 @@ def _j90_index(d: Path) -> dict:
         os.utime(root / "facts", (_J90_T, _J90_T))
         hi = h.HotIndex(root, "facts", home)
         out["stamps"].append([hi.refresh("fast"), (hi.doc("beta") or {}).get("description")])
+    # A value no fact gives, in the head or in a row, under right prints (lib/storage_j90.mjs).
+    root, home = bed("values", "facts", facts[:3])
+    out["values"] = []
+
+    def told(x) -> list:
+        return [x.refresh("fast"), sorted(x.query(["alpha"]).items()), sorted(x.names()), (x.doc("alpha") or {}).get("description")]
+
+    def spoil(line: int, keys: list, value, s: bytes) -> bytes:
+        lines = s.decode("utf-8").split("\n")
+        at = v = json.loads(lines[line])
+        for k in keys[:-1]:
+            at = at[k]
+        at[keys[-1]] = value
+        lines[line] = json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+        return "\n".join(lines).encode("utf-8")
+
+    for file, line, keys, value in _VALUES:
+        change = functools.partial(spoil, line, keys, value)
+        h.HotIndex(root, "facts", home).refresh("full")
+        _j90_forge(h.HotIndex(root, "facts", home), file, change)
+        read = _j90_try(lambda: told(h.HotIndex(root, "facts", home)))
+        shutil.rmtree(home)
+        h.HotIndex(root, "facts", home).refresh("full")
+        _j90_forge(h.HotIndex(root, "facts", home), file, change)
+        delta = root / "facts" / "delta.md"
+        delta.write_text(_J90_FACT.format(n="delta", d="delta word"), encoding="utf-8", newline="\n")
+        saved = _j90_try(lambda: told(h.HotIndex(root, "facts", home)))
+        delta.unlink()
+        shutil.rmtree(home)
+        out["values"].append([read, saved])
     for mode, (file, change) in _J90_SHAPES.items():
         root, home = bed(mode, "facts", facts[:2])
         hi = h.HotIndex(root, "facts", home)

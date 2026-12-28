@@ -164,6 +164,29 @@ async function index(runtimeTs, d) {
     const x = new h.HotIndex(root, 'facts', home);
     return [x.refresh('fast'), x.doc('beta')?.description ?? null];
   });
+  // A value no fact gives, in the head or in a row, under right prints: a look and its answers, then a save and its.
+  [root, home] = bed('values', 'facts', facts.slice(0, 3));
+  out.values = VALUES.map(([file, line, keys, value]) => {
+    const told = (x) => [x.refresh('fast'), byKey(x.query(['alpha'])), [...x.names().keys()].sort(), x.doc('alpha')?.description ?? null];
+    new h.HotIndex(root, 'facts', home).refresh('full');
+    const spoil = () => forge(new h.HotIndex(root, 'facts', home), file, (s) => {
+      const lines = s.split('\n');
+      const v = JSON.parse(lines[line]);
+      keys.slice(0, -1).reduce((at, k) => at[k], v)[keys.at(-1)] = value;
+      lines[line] = JSON.stringify(v);
+      return lines.join('\n');
+    });
+    spoil();
+    const read = attempt(() => told(new h.HotIndex(root, 'facts', home)));
+    rmSync(home, { recursive: true });
+    new h.HotIndex(root, 'facts', home).refresh('full');
+    spoil();
+    writeFileSync(join(root, 'facts', 'delta.md'), FACT('delta', 'delta word'), 'utf8');
+    const saved = attempt(() => told(new h.HotIndex(root, 'facts', home)));
+    unlinkSync(join(root, 'facts', 'delta.md'));
+    rmSync(home, { recursive: true });
+    return [read, saved];
+  });
   for (const mode of Object.keys(SHAPES)) {
     [root, home] = bed(mode, 'facts', facts.slice(0, 2));
     hi = new h.HotIndex(root, 'facts', home);
@@ -629,6 +652,23 @@ const FREE_ANSWERS = [
   ['patched', 'fresh', [['alpha', [D1('alpha')]]], ['alpha', '', 'gamma']],
   ...Array(4).fill(['patched', 'fresh', [['alpha', [['alpha', 'name', 1], D1('alpha')]]], ['alpha', 'gamma']]),
 ];
+/** `[file, line, place in it, value]` over alpha, beta and gamma in `other-file.md` (storage_ref.py holds the same list). */
+const VALUES = [
+  ['head', 3, [0], 'x'], ['head', 3, [0], -1], ['head', 3, [0], 1.5], ['head', 4, [0], 99], ['head', 4, [0], null], ['head', 4, [0], -1],
+  ['head', 1, [0], null], ['head', 1, [0], 5], ['head', 1, [0], '../../outside'], ['head', 2, [0], 5], ['head', 2, [0], '../outside.md'],
+  ['head', 2, [0], 'alpha.txt'], ['head', 0, ['stale'], [99]], ['head', 0, ['stale'], ['0']], ['head', 0, ['stale'], [1, 0]],
+  ['head', 0, ['skipped'], { 'q.md': 5 }], ['head', 0, ['skipped'], { 'q.md': [5, '5', 1] }], ['head', 0, ['skipped'], { 'q.md': [null, '5', 1] }],
+  ['head', 0, ['types'], [5]], ['head', 0, ['loose'], [5]], ['head', 0, ['lens_total'], [-1, 0, 0]], ['head', 0, ['posts', 0], ''],
+  ['head', 0, ['dir_mtime_ns'], 5], ['head', 0, ['apart'], 5], ['head', 1, [1], 'alpha'],
+  ['d0', 1, [1], 'beta'], ['d0', 1, [0], '../outside.md'], ['d0', 1, [2], 5], ['d0', 1, [4], 'x'], ['d0', 1, [9], -1], ['d0', 1, [10], 'x'],
+];
+/** What a look and what a save answer: the truth, from an index built anew. A twice-held name and a wrong row are met after the look. */
+const VALUE_ANSWERS = VALUES.map(([file, line, keys]) => {
+  const late = file === 'd0' || (line === 1 && keys[0] === 1);
+  const rows = [['alpha', 'name', 1], D1('alpha'), D1('beta')];
+  const told = (refresh, names) => [refresh, [['alpha', rows]], names, 'alpha word'];
+  return [told(late ? 'fresh' : 'rebuilt', ['alpha', 'beta', 'gamma']), told('rebuilt', ['alpha', 'beta', 'delta', 'gamma'])];
+});
 const STAMPS = [
   'junk', '', '2999-01-01t00:00:00z', '2999-02-30T00:00:00Z', '2999-01-01T24:00:00Z', '2999-01-01T00:00:00.000Z', ' 2999-01-01T00:00:00Z',
   '2999-13-01T00:00:00Z', '2000-01-01T00:00:00Z', '2999-01-01T00:00:00Z',
@@ -693,6 +733,8 @@ export function j90Cases(section, { py, nd, dirs }) {
     lit('a postings run that names a free row is never answered: the index is rebuilt', FREE_ANSWERS, py.free, nd.free);
     same('a full_at that is no stamp, an old one and one to come: the fast refresh after an edit in place', py.stamps, nd.stamps);
     lit('a full_at that is no stamp makes the next fast refresh a full one', STAMP_ANSWERS, py.stamps, nd.stamps);
+    same('a value no fact gives, in the head or in a document\'s row, under right prints: a look, then a save', py.values, nd.values);
+    lit('a value no fact gives is never answered from nor written on: the index is rebuilt', VALUE_ANSWERS, py.values, nd.values);
     same('hotindex constants', py.units.constants, nd.units.constants);
     lit('hotindex constants', L.constants, py.units.constants, nd.units.constants);
     cases.push({

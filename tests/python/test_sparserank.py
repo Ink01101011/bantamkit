@@ -168,3 +168,22 @@ def test_a_term_asked_twice_counts_twice():
     q = ["budget", "index", "budget"]
     walked = list(pooled_ranking(pools, q, 0.0, dict, scorer=Every(BM25F)))
     assert list(pooled_ranking(pools, q, 0.0, dict)) == walked != []
+
+
+@pytest.mark.parametrize(
+    "usage, context", [({"c": 3.0}, None), ({}, {"c": 0.5}), ({"d": 3.0}, None)]
+)
+def test_a_name_a_search_out_of_order_does_not_reach_has_no_usage(usage, context):
+    """The names stand in no order, unsaid: the walk's search misses `c`, and so does this."""
+    pool = {
+        "n": 4, "total": 4, "df": js({"word": 1}), "names": ["c", "b", "a", "d"],
+        "lengths": [1] * 4, "types": [0] * 4, "typeNames": ["user"], "stale": [],
+        "segs": js({"word": [0, 1, 1]}), "facts": None, "files": [""] * 4, "indexed": True,
+        "every": None,
+    }
+    used = js(usage)
+    beside = None if context is None else js(context)
+    got = score_rows([[0, pool]], ["word"], None, lambda: used, beside, g.pool_weights)
+    assert list(got["ids"]) == [0]
+    assert bits(got["weights"]) == bits(g.pool_weights(pool, used, beside)[:1])
+    assert bits(got["weights"]) == bits(g.pool_weights(pool, js({}), None)[:1])

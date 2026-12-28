@@ -699,7 +699,7 @@ function takeRows(pool: Pool, kept: KeptRows, n: number, total: number): Pool {
   for (const t of pool.df.keys()) {
     const held = kept.terms.get(t);
     if (held !== undefined) {
-      segs.set(t, held[0]);
+      segs.set(t, held[0].slice());
       df.set(t, held[1]);
       continue;
     }
@@ -727,15 +727,21 @@ function takeRows(pool: Pool, kept: KeptRows, n: number, total: number): Pool {
       if (k > 0 && out[k - 3]! + out[k - 2]! === row && out[k - 1] === weight) out[k - 2] = out[k - 2]! + count;
       else out.push(row, count, weight);
     }
-    if (kept.terms.size < 4096) kept.terms.set(t, [out, d]);
+    if (kept.terms.size < 4096) kept.terms.set(t, [out.slice(), d]);
     segs.set(t, out);
     df.set(t, d);
   }
+  const { names, lengths, types, stale, files } = kept.cols;
   return {
     n,
     total,
     df,
-    ...kept.cols,
+    // Copies, as in `poolIndexed`: the kept are for the next pool too.
+    names: names.slice(),
+    lengths: lengths.slice(),
+    types: types.slice(),
+    stale: stale.slice(),
+    files: files === null ? null : files.slice(),
     typeNames: pool.typeNames,
     segs,
     facts: null,
@@ -1903,14 +1909,15 @@ export class MemoryStore {
       n: got.live,
       total: lengthOf(got.total),
       df,
-      names: cols.name,
-      lengths: cols.length,
-      types: type,
-      typeNames: types,
-      stale: cols.stale,
+      // Copies: a caller may change them, and the next patch starts from the index's own.
+      names: cols.name.slice(),
+      lengths: cols.length.slice(),
+      types: type.slice(),
+      typeNames: types.slice(),
+      stale: cols.stale.slice(),
       segs,
       facts: null,
-      files: cols.file,
+      files: cols.file.slice(),
       indexed: true,
       every: null,
       rowOf: order === null ? null : got.rowOf,

@@ -311,3 +311,19 @@ test('saved queries with more tokens than a double counts are walked', () => {
     assert.deepEqual(got, [...pooledRanking(pools, q, 0, nothing, null, new QueryScorer('hook'), rowsOf(sides))]);
   }
 });
+
+test('a name that a search in names out of order does not reach has no usage, as in the walk', () => {
+  const names = ['c', 'b', 'a', 'd'];
+  const pool = {
+    n: 4, total: 4, df: new Map([['word', 1]]), names, lengths: [1, 1, 1, 1], types: [0, 0, 0, 0], typeNames: ['user'], stale: [],
+    segs: new Map([['word', [0, 1, 1]]]), facts: null, files: ['', '', '', ''], indexed: true, every: null,
+  };
+  const seen = [];
+  for (const [usage, context] of [[new Map([['c', 3]]), null], [new Map(), new Map([['c', 0.5]])], [new Map([['d', 3]]), null]]) {
+    const got = scoreRows([[0, pool]], ['word'], null, () => usage, context, poolWeights);
+    assert.deepEqual(got.ids, [0]);
+    assert.deepEqual(got.weights, [poolWeights(pool, usage, context)[0]]);
+    seen.push(got.weights[0]);
+  }
+  assert.equal(new Set(seen).size, 1, 'the row of `c` weighs the same, used or not');
+});

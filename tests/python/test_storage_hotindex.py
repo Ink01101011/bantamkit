@@ -601,3 +601,305 @@ def test_a_full_at_that_is_no_stamp_makes_fast_behave_as_full(tmp_path, stamp, s
     _write_head(hi, meta, columns)
     assert ("edited" in _hi(tmp_path).postings()) is seen
     assert (_read_head(hi)[0]["full_at"] == stamp) is not seen
+
+
+def _valued(tmp_path):
+    """A store with the rows a, b, d (in `other.md`, not live), a file that is no fact and one
+    outside of it."""
+    s = tmp_path / "s"
+    _fact(s, "a", "release tag notes")
+    _fact(s, "b", "release notes")
+    _fact(s, "d", "SUPERSEDED tag")
+    (s / "facts" / "d.md").rename(s / "facts" / "other.md")
+    (s / "facts" / "q.md").write_text("no fact", encoding="utf-8")
+    text = (s / "facts" / "a.md").read_text(encoding="utf-8")
+    (s / "outside.md").write_text(text.replace("\nb\n", "\nOUTSIDE\n"), encoding="utf-8")
+
+
+def _told(hi):
+    """What `hi` answers, less the mtimes and which row a document has."""
+    return {
+        "docs": {n: {**d, "mtime_ns": ""} for n, d in hi.docs().items()},
+        "postings": sorted(hi.postings().items()),
+        "columns": _by_name(hi),
+        "runs": _runs_by_name(hi, ["release", "tag"]),
+        "files": [hi.file_of(n) for n in ("a", "b", "d", "")],
+        "lens": hi.lens_total(),
+        "skipped": sorted(hi.skipped.items()),
+    }
+
+
+def _opened(tmp_path, home="home"):
+    return HotIndex(tmp_path / "s", "facts", tmp_path / home)
+
+
+def _put(hi, keys, value):
+    """`value` at the place `keys` of the lines of the head, printed anew."""
+    meta, columns = _read_head(hi)
+    at = [meta, *columns]
+    for k in keys[:-1]:
+        at = at[k]
+    at[keys[-1]] = value
+    if len(keys) == 1:
+        meta, *columns = at
+    _write_head(hi, meta, columns)
+
+
+_ROW = ["z.md", "", "", "", [], [], [], [], "5", 1, 0, 0, 0]
+#: [place in the lines, values]: a name is of line 1, a file of 2, a length of 3, a type of 4.
+#: runtime-ts/test/storage-hotindex.test.mjs has the same.
+NO_HEAD = [
+    ((1, 0), [None, 5, ["a"], "../../outside", "../outside", "x\0"]),
+    ((2, 0), [5, None, "a", "a.txt", "../outside.md", "x/../a.md", "/a.md", "x\0.md", ".."]),
+    ((3, 0), ["x", 1e300, -1, 1.5, None, True]),
+    ((4, 0), ["0", 99, 1, -1, 0.5, None]),
+    ((0, "types"), [[], [5], "user"]),
+    ((0, "loose"), [[5], [None]]),
+    ((0, "stale"), [[99], [-1], [0.5], ["2"], [None], [2, 2], [2, 0]]),
+    ((0, "skipped"), [
+        {"q.md": v}
+        for v in (5, None, [5, "5", 1], [None, "5", 1], ["w", 5, 1], ["w", "5", -1], ["w", "5"])
+    ]),
+    ((0, "lens_total"), [[-1, 0, 0], [1.5, 0, 0], ["1", 0, 0], [1e300, 0, 0]]),
+    ((0, "posts"), [[5] * 16, [""] * 16]),
+    ((0, "blocks"), [[""], [5]]),
+    ((0, "dir_mtime_ns"), [5, {}]),
+    ((0, "apart"), [5, [], "x", _ROW]),
+    # Another kind of value in the place of a list or an object: it is asked nothing.
+    *(
+        ((0, key), [5, "abc", {}, True])
+        for key in ("types", "loose", "stale", "lens_total", "posts", "blocks", "apart")
+    ),
+    *(((line,), [None, 5, "abc", {}, [], True]) for line in range(5)),
+    ((0, "skipped"), [None, 5, "abc", ["x"]]),
+]
+
+
+@pytest.mark.parametrize("keys, value", [(k, v) for k, values in NO_HEAD for v in values])
+def test_a_head_with_a_value_no_document_could_have_given_is_no_head(tmp_path, keys, value):
+    _valued(tmp_path)
+    hi = _hi(tmp_path)
+    clean = _told(hi)
+    _put(hi, keys, value)
+    asked = _opened(tmp_path)
+    assert asked.refresh("fast") == "rebuilt"
+    assert _told(asked) == clean
+
+
+def test_a_name_twice_makes_the_index_anew(tmp_path):
+    _valued(tmp_path)
+    hi = _hi(tmp_path)
+    clean = _told(hi)
+    _put(hi, (1, 1), "a")
+    assert _told(_hi(tmp_path)) == clean
+
+
+@pytest.mark.parametrize("keys", [(3, 0), (0, "lens_total", 1)])
+def test_lengths_that_do_not_add_up_are_not_written_on(tmp_path, keys):
+    _valued(tmp_path)
+    hi = _hi(tmp_path)
+    clean = _told(hi)
+    _put(hi, keys, 1)
+    asked = _opened(tmp_path)
+    assert asked.refresh("fast") == "fresh"  # of the right form
+    assert asked.refresh("full") == "rebuilt"
+    assert _told(asked) == clean
+
+
+@pytest.mark.parametrize(
+    "k, value", [(0, "../outside.md"), (0, "a.md"), (0, 5), (1, "z"), (4, "x"), (9, -1), (10, "x")]
+)
+def test_the_document_without_a_name_is_judged_as_the_rows_are(tmp_path, k, value):
+    _valued(tmp_path)
+    (tmp_path / "s" / "facts" / "z.md").write_text(
+        "---\nname: ''\ndescription: release\ntype: project\n---\n\nb\n", encoding="utf-8"
+    )
+    hi = _hi(tmp_path)
+    clean = _told(hi)
+    assert clean["files"][3] == "z.md" and _opened(tmp_path).refresh("fast") == "fresh"
+    _put(hi, (0, "apart", k), value)
+    asked = _opened(tmp_path)
+    assert asked.refresh("fast") == "rebuilt"
+    assert _told(asked) == clean
+
+
+def _edit_docs(hi, edit):
+    """The lines of the first documents part changed by `edit`, it and the head printed anew."""
+    file = _file(hi, "d0")
+    lines = edit(file.read_text(encoding="utf-8").split("\n")[1:-1])
+    text = _printed("".join(f"{line}\n" for line in lines))
+    file.write_text(text, encoding="utf-8", newline="")
+    _put(hi, (0, "blocks", 0), text[:16])
+
+
+def _at(i, line):
+    return lambda lines: [line if k == i else x for k, x in enumerate(lines)]
+
+
+def _field(k, value):
+    def edit(lines):
+        row = json.loads(lines[1])
+        row[k] = value
+        return _at(1, json.dumps(row, separators=(",", ":")))(lines)
+
+    return edit
+
+
+NO_ROW = {
+    "no object": _at(1, "5"),
+    "not JSON": _at(1, "{"),
+    "free, and the head names one": _at(1, "null"),
+    "short": _at(1, '["a.md","a"]'),
+    "another name": _field(1, "b"),
+    "another file": _field(0, "../outside.md"),
+    "a number for a text": _field(2, 5),
+    "a text for a list": _field(4, "x"),
+    "a number in a list": _field(5, [5]),
+    "a number for a time": _field(8, 5),
+    "a size below 0": _field(9, -1),
+    "a count that is none": _field(10, "x"),
+    "a row less": lambda lines: lines[:-1],
+    "a row more": lambda lines: [*lines, "null"],
+}
+NO_PATCH = {
+    **NO_ROW,
+    "stats that are no list": _at(0, "{}"),
+    "stats that are not JSON": _at(0, "["),
+    "stats that are short": _at(0, '["5",1]'),
+    "counts that are not the length": _field(10, 7),
+}
+
+
+@pytest.mark.parametrize("what", NO_ROW)
+def test_a_documents_part_with_rows_the_head_does_not_name_is_damaged(tmp_path, what):
+    _valued(tmp_path)
+    hi = _hi(tmp_path)
+    clean = _told(hi)
+    _edit_docs(hi, NO_ROW[what])
+    assert _told(_hi(tmp_path)) == clean
+    _edit_docs(_hi(tmp_path, "full"), NO_ROW[what])
+    assert _hi(tmp_path).doc("a")["description"] == "release tag notes"
+
+
+@pytest.mark.parametrize("what", NO_PATCH)
+def test_a_patch_writes_nothing_on_from_a_damaged_documents_part(tmp_path, what):
+    _valued(tmp_path)
+    _edit_docs(_hi(tmp_path), NO_PATCH[what])
+    _fact(tmp_path / "s", "a", "release tag notes", body="other words")
+    _fact(tmp_path / "s", "e", "release")
+    saved = _opened(tmp_path)
+    assert saved.refresh("full") == "rebuilt"
+    whole = _opened(tmp_path, "whole")
+    whole.refresh("full")
+    assert _told(saved) == _told(whole)
+
+
+@pytest.mark.parametrize(
+    "keys, value", [((2, 0), "../outside.md"), ((1, 0), "../../outside"), ((1, 0), "../outside")]
+)
+def test_no_head_sends_a_recall_out_of_the_facts_folder(tmp_path, monkeypatch, keys, value):
+    from bantamkit.memory.store import MemoryStore
+
+    monkeypatch.setenv("BANTAMKIT_INDEX_DIR", str(tmp_path / "home"))
+    _valued(tmp_path)
+    (tmp_path / "s" / "facts" / "q.md").unlink()  # a recall names it
+
+    def ask():
+        store = MemoryStore(tmp_path / "s", create=False)
+        return [(f.name, f.body) for f in store.recall("release tag", stamp=False)]
+
+    clean = ask()
+    _put(MemoryStore(tmp_path / "s", create=False).index(), keys, value)
+    assert ask() == clean and "OUTSIDE" not in str(clean)
+
+
+def test_a_caller_who_changes_every_list_of_a_pool_changes_no_index_and_no_later_pool(
+    tmp_path, monkeypatch
+):
+    from bantamkit._generated import store as g
+    from bantamkit.memory.store import MemoryStore
+
+    monkeypatch.setenv("BANTAMKIT_INDEX_DIR", str(tmp_path / "home"))
+    s = tmp_path / "s"
+    for name, text in (("c", "release tag"), ("a", "SUPERSEDED release"), ("b", "notes tag")):
+        _fact(s, name, text)
+    (s / "facts" / "a.md").rename(s / "facts" / "x.md")  # so the rows are not in name order
+    store = MemoryStore(s, create=False)
+    asked = ["release", "tag"]
+
+    def spoil(lists):
+        for held in lists:
+            held.reverse()
+            held.append(held[0])
+            held[0] = 7
+
+    def spoil_all():
+        p = store.pool(asked)
+        spoil([p.names, p.lengths, p.types, p.type_names, p.stale, p.files, *p.segs.values()])
+        p.segs.clear()
+        p.df.clear()
+        raw = g.MemoryStore.poolIndexed(store.index()._js, asked)
+        columns = ("names", "lengths", "types", "typeNames", "stale", "files")
+        spoil([raw[k] for k in columns])
+        spoil([run for _, run in raw["segs"]])
+
+    clean = store.pool(asked)
+    spoil_all()
+    assert store.pool(asked) == clean
+    spoil_all()
+    _fact(s, "e", "release notes")  # a save, from the index this store holds
+    assert store.index().refresh("fast") == "patched"
+    whole = HotIndex(s, "facts", "", tmp_path / "whole")
+    whole.refresh("fast")
+    opened = HotIndex(s, "facts", "", tmp_path / "home")
+    assert opened.refresh("fast") == "fresh"
+    assert _told(opened) == _told(whole)
+    assert MemoryStore._pool_indexed(opened, asked) == MemoryStore._pool_indexed(whole, asked)
+
+
+@pytest.mark.parametrize("first", ["rebuilt", "patched"])
+def test_a_file_that_lands_while_the_folder_is_listed_is_seen_by_the_next_look(tmp_path, first):
+    _fact(tmp_path / "s", "a", "release tag")
+    if first == "patched":
+        _hi(tmp_path)
+    _fact(tmp_path / "s", "b", "release notes")
+    hi = _opened(tmp_path)
+    files = hi._js.rows.files
+    listing = files.listing
+
+    def late():
+        got = listing()
+        _fact(tmp_path / "s", "late", "release late")
+        return got
+
+    object.__setattr__(files, "listing", late)
+    assert hi.refresh("fast") == first
+    assert sorted(hi.names()) == ["a", "b"]
+    after = _opened(tmp_path)
+    assert after.refresh("fast") == "patched"
+    assert sorted(after.names()) == ["a", "b", "late"]
+
+
+def test_a_head_that_lands_right_after_the_read_of_the_one_before_is_read_at_the_next_look(
+    tmp_path,
+):
+    _fact(tmp_path / "s", "a", "release tag")
+    _hi(tmp_path)
+    hi = _opened(tmp_path)
+    rows = hi._js.rows
+    on_disk = rows.onDisk
+    landed = []
+
+    def read(key):
+        text = on_disk(key)
+        if key == "head" and not landed:
+            landed.append(key)
+            _fact(tmp_path / "s", "b", "release notes")
+            _hi(tmp_path)  # another process: its head is there now
+        return text
+
+    object.__setattr__(rows, "onDisk", read)
+    rows.load()
+    assert sorted(hi.names()) == ["a"]
+    assert hi.refresh("fast") == "fresh"  # the head on disk is taken, not patched
+    assert sorted(hi.names()) == ["a", "b"]

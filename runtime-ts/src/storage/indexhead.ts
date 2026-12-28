@@ -5,6 +5,8 @@
  * column each, by row: `name` (`''` = a free row), `file`, `length`, `type`. A patch copies the columns on, so a head that
  * is not to the byte what was written is no head.
  */
+import * as path from 'node:path';
+
 import { FIELD_BOOST } from '../memory/retrieval.js';
 import { SHARDS, dumpIndex } from './indexdoc.js';
 import { printed } from './rowparts.js';
@@ -90,26 +92,57 @@ function stampOf(s: string): string {
   return Number.isFinite(at) && isoAt(at) === s ? s : ''; // `02-30` may be read as a later day
 }
 
-const isList = (v: unknown, length: number): boolean => Array.isArray(v) && v.length === length;
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+/** A line of whole numbers, none below 0. */
+const COUNTS = /^\[[0-9,]*\]$/;
 
-/**
- * The head `text` is, for this kind of source and this source; `null` when it is none. The print vouches for every byte,
- * so of the values only the outline is looked at: the lists, how long they are, and whether `full_at` is a stamp.
- */
+const TEXT = '"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"';
+// A documents part: its print, its stats, and on each line a `DocRow` or `null`.
+export const DOC_PART = new RegExp(
+  `^.*\\n.*\\n(?:(?:\\[(?:${TEXT},){4}(?:\\[(?:${TEXT},?)*\\],){4}${TEXT}(?:,[0-9]+){4}\\]|null)\\n)*$`,
+);
+
+/** The head `text` is, for this kind of source and this source; `null` when it is none. */
 export function headOf(text: string, kind: string, source: string): IndexHead | null {
+  // A print does not vouch for what a hand wrote under it: a value no document could have given makes this no head, too.
+  // That no name is there twice, `RowIndex` sees. A column is looked at by its line where that is quicker: every first
+  // recall comes by here.
   const lines = text.split('\n');
   if (text !== printed(text.slice(17)) || lines.length !== 7) return null;
   try {
     const m = JSON.parse(lines[1]!) as Rest;
     if (m.version !== ROW_VERSION || m.kind !== kind || m.source !== source || String(m.boost) !== String(boosts())) return null;
-    const [name, file, length, type] = lines.slice(2, 6).map((l) => JSON.parse(l) as unknown[]);
-    const n = name!.length;
+    const [name, file, length, type] = lines.slice(2, 6).map((l) => JSON.parse(l) as unknown) as [string[], string[], number[], number[]];
+    const { apart, blocks, lens_total: total, loose, posts, stale, types } = m;
+    // What a list is asked below it must be a list for.
     if (
-      ![name, file, length, type].every((c) => isList(c, n)) || ![m.loose, m.types, m.stale].every((v) => Array.isArray(v)) ||
-      !isList(m.lens_total, 3) || !isList(m.posts, SHARDS) || !isList(m.blocks, Math.ceil(n / BLOCK)) || typeof m.full_at !== 'string'
+      ![name, file, types, loose, posts, blocks, [m.dir_mtime_ns ?? '', m.full_at]].every((v) => isTexts(v)) ||
+      ![length, type, stale, total].every((v) => Array.isArray(v)) || typeof m.skipped !== 'object' ||
+      !(apart === null || (DOC_PART.test(`\n\n${JSON.stringify(apart)}\n`) && apart[1] === ''))
     ) return null;
-    const cols = { name, file, length, type, types: m.types, stale: m.stale } as RowCols;
-    return { ...m, full_at: stampOf(m.full_at), skipped: new Map(Object.entries(m.skipped)), cols };
+    const n = name.length;
+    const kinds = types.length;
+    const skipped = new Map(Object.entries(m.skipped));
+    const files = file.filter((f) => f !== '');
+    // Of the names that stand for a file only one with a separator, or with an escape, can give a wrong one.
+    if (lines[2]!.includes('/') || lines[2]!.includes('\\')) name.forEach((x, i) => file[i] === '' && files.push(`${x}.md`));
+    if (apart !== null) files.push(apart[0]);
+    const right = file.length === n && length.length === n && type.length === n && total.length === 3
+      && posts.length === SHARDS && blocks.length === Math.ceil(n / BLOCK)
+      && COUNTS.test(lines[4]!) && length.every((x) => Number.isInteger(x))
+      // By the characters when each type is one digit, as they mostly are.
+      && (kinds < 11 && lines[5]!.length === 2 * n + 1
+        ? new RegExp(`^\\[[0-${kinds - 1},]*\\]$`).test(lines[5]!) : type.every((t) => isCount(t) && t < kinds))
+      // A file is a name in the source's directory, never a path out of it.
+      && files.every((f) => f.endsWith('.md') && path.basename(f) === f && !f.includes('\0'))
+      && stale.every((r, i) => isCount(r) && !!name[r] && (i === 0 || r > stale[i - 1]!))
+      && [...posts, ...blocks].every((p) => p.length === 16) && total.every((x) => isCount(x) && Number.isSafeInteger(x))
+      && [...skipped].every(([f, v]) => (
+        Array.isArray(v) && typeof (v[0] ?? (apart?.[0] === f ? '' : null)) === 'string' && typeof v[1] === 'string' && isCount(v[2])))
+      && (apart === null || skipped.get(apart[0])?.[0] === null);
+    if (!right) return null;
+    return { ...m, full_at: stampOf(m.full_at), skipped, cols: { name, file, length, type, types, stale } };
   } catch {
     return null; // not JSON, or no object where one was written
   }
