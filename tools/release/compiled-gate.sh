@@ -47,9 +47,6 @@
 #   tools/release/compiled-gate.sh --python PY [--wheel WHL] [--rev REV] [--work DIR] [--keep]
 #                                  [--only pytest|all]
 #
-# Until octopick is on npm, `npm ci` needs its tarball: the one tools/crabpot/provision.sh packed into
-# ~/.cache/bantamkit-offline/npm, or the file BANTAMKIT_OCTOPICK_TARBALL names.
-#
 #   --python   the interpreter to build and run on (a base interpreter or a venv's; 3.11-3.14)
 #   --wheel    a compiled wheel for that interpreter, built earlier from the same REV
 #   --only     run only pytest or only --all (the probe and the load check still run)
@@ -92,7 +89,6 @@ fi
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export PATH="$CARGO_HOME/bin:$PATH"
 export BANTAMKIT_WHEELHOUSE="${BANTAMKIT_WHEELHOUSE:-$HOME/.cache/bantamkit-offline/wheelhouse}"
-NPM_TARBALLS="$HOME/.cache/bantamkit-offline/npm" # where provision.sh packs, until octopick is on npm
 
 if [ -z "$WORK" ]; then WORK="$(mktemp -d "${TMPDIR:-/tmp}/bk-compiled-gate-XXXXXX")"; fi
 mkdir -p "$WORK"
@@ -145,17 +141,6 @@ step "unpacking its extensions into the worktree"
 "$VPY" "$CHECK" unpack "$WHEEL" "$WT/runtime-py/src" || fail "the wheel is not a compiled build of $SHA for this interpreter"
 
 step "Node build"
-# Until octopick is on npm (this block goes then): the lock holds the integrity of the tarball that
-# tools/crabpot/provision.sh packs, and `npm ci` finds it in npm's cache by that.
-if grep -q '"octopick"' "$WT/runtime-ts/package.json"; then
-  REVISION="$("$VPY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["packages"]["octopick"]["rev"])' "$WT/tools/crabpot/pin.json")"
-  TARBALL="${BANTAMKIT_OCTOPICK_TARBALL:-}"
-  if [ -z "$TARBALL" ]; then
-    for found in "$NPM_TARBALLS"/octopick-*-"$REVISION".tgz; do TARBALL="$found"; done
-  fi
-  [ -f "$TARBALL" ] || fail "no tarball of octopick at $REVISION: run tools/crabpot/provision.sh --source octopick=<clone>, or set BANTAMKIT_OCTOPICK_TARBALL"
-  npm cache add "$TARBALL" >"$LOGS/npm-cache.log" 2>&1 || fail "npm cache add (see $LOGS/npm-cache.log)"
-fi
 (cd "$WT/runtime-ts" && npm ci --no-audit --no-fund >"$LOGS/npm-ci.log" 2>&1 && npm run build >"$LOGS/npm-build.log" 2>&1) \
   || fail "the Node build failed (see $LOGS/npm-*.log)"
 

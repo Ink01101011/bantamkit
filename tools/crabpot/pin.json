@@ -1,10 +1,10 @@
 {
   "url": "https://github.com/Ink01101011/crabpot",
-  "rev": "5114e271a6dc8958d75f621439c7a8f6bd12798a",
-  "version": "1.0.0",
-  "runtime_sha256": "d9ad807e02d7c60b2a3a02ae0b52e5af94783c1150e34abe5e8b9ebd671a0f1c",
-  "wheel_source_date_epoch": 1798269025,
-  "wheel_sha256": "606eb32a309b4eedb7fe3637f591bc5de81cd09df7e4a1c650a640f463392b36",
+  "rev": "eeb719aaf9b0569449358f4347d5ee63d1009daa",
+  "version": "1.1.0",
+  "runtime_sha256": "71962938053557562b1985c0e71dfc64f40475bb3196aa511bcfba6b013b5164",
+  "wheel_source_date_epoch": 1798539149,
+  "wheel_sha256": "ca11a8b7d3af78462124b9f0ef0a5c05f1cd46e68ff91208fee9efb233963364",
   "packages": {
     "ex-workflow": {
       "url": "https://github.com/Ink01101011/ex-workflow",
@@ -24,9 +24,9 @@
     },
     "octopick": {
       "url": "https://github.com/Ink01101011/octopick",
-      "rev": "2cefe4acc452b893dfead6e87f48f19c3cfcc0db",
-      "sha256": "fc269b01ddc11fba8da83a87baccd47a1c7d2b3d81b08491f79f4ef214e41df2",
-      "npm_integrity": "sha512-IcHuEsALs22kl0n6/RAbVRJAJEl+dxeCCjOHDgS4aB4CRCQo48o+jH8+F2z8TqRAXEVAFWGhi8W0at8PkDegiw=="
+      "rev": "affd8940f9775f5161990cfea3dda1c7d9ac774e",
+      "sha256": "91085099c45788b0cc948cfd0157da3e0f67aa17c5e72634c28ca4b424f44aa6",
+      "npm_integrity": "sha512-QUkYVceuEeg9hQBGJWfQT0QjRmoQdAIASQpnXjHkuuMOEWxZdW8gVWcFCzOAIF5M0eTFc6eOOXooKSRJRYKZpA=="
     }
   }
 }

@@ -6,9 +6,9 @@ publish = false
 description = "bantamkit's host input to crabpot (#337): its adapter table and config, and the tests that compile bantamkit's own TypeScript."
 license = "MIT"
 
-# The compiler, pinned by commit (crabpot 1.0.0). Cargo.lock is committed.
+# The compiler, pinned by commit (crabpot 1.1.0). Cargo.lock is committed.
 [dependencies]
-crabpot = { git = "https://github.com/Ink01101011/crabpot", rev = "5114e271a6dc8958d75f621439c7a8f6bd12798a" }
+crabpot = { git = "https://github.com/Ink01101011/crabpot", rev = "eeb719aaf9b0569449358f4347d5ee63d1009daa" }
 
 [dev-dependencies]
 sha2 = "=0.10.9"

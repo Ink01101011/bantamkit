@@ -80,9 +80,10 @@ so deleting one loses nothing.
 
 ## One new dependency
 
-The npm package now installs [Octopick](https://github.com/Ink01101011/octopick) 0.1.0, a small search
+The npm package now installs [Octopick](https://github.com/Ink01101011/octopick) 1.0.0, a small search
 library with no dependencies of its own. The Python package has no new dependency: the same code is
-built into it.
+built into it. It needs `crabpot-runtime` 1.1.0 instead of 1.0.0, which makes the Python hooks start
+faster.
 
 The npm package also takes `ex-workflow` 1.5.2 instead of 1.5.1; the Python package has the same code built
 in. It fixes how approvals and blockers work together, which the `workflow_*` tools do not use: their

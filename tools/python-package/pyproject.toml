@@ -85,7 +85,7 @@ license-files = ["THIRD_PARTY_NOTICES.txt"]
 # not the installed bytes) at import. The version is `tools/crabpot/pin.json`'s;
 # `tests/test_crabpot_fresh.py` holds the two together.
 dependencies = [
-    "crabpot-runtime==1.0.0",
+    "crabpot-runtime==1.1.0",
     "httpx>=0.27",
     "jsonschema>=4.21",
     "pyyaml>=6.0",

@@ -386,7 +386,7 @@ SOFTWARE.
 
 bantamkit/_generated/octopick/
 compiled from octopick (https://github.com/Ink01101011/octopick) at commit
-2cefe4acc452b893dfead6e87f48f19c3cfcc0db; its LICENSE, unchanged:
+affd8940f9775f5161990cfea3dda1c7d9ac774e; its LICENSE, unchanged:
 
 MIT License
 

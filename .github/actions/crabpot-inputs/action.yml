@@ -1,8 +1,8 @@
 name: crabpot inputs
 description: >-
   What tools/crabpot/regen.py needs to write the generated modules again: the pinned package
-  sources (CRABPOT_SOURCES) and the published compiler (CRABPOT_BIN). Until octopick is on npm it
-  also puts its tarball into npm's cache, so it runs before `npm ci`. Needs python and node on PATH.
+  sources (CRABPOT_SOURCES) and the published compiler (CRABPOT_BIN). Needs python and
+  node on PATH.
 
 runs:
   using: composite
@@ -23,18 +23,13 @@ runs:
           --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch \
           --source octopick=fetch
         echo "CRABPOT_SOURCES=$RUNNER_TEMP/offline/sources" >> "$GITHUB_ENV"
-    # Until octopick is on npm (this step goes then): runtime-ts's lock holds the integrity of this
-    # tarball, and `npm ci` finds it in npm's cache by that.
-    - name: Put the octopick tarball into npm's cache
-      shell: bash
-      run: npm cache add "$RUNNER_TEMP"/offline/npm/octopick-*.tgz
     # The compiler as npm has it, by version (pin.json) and by hash: no Rust toolchain is needed. The
     # tests run under a HOME of their own, where rustup would find no toolchain.
     - name: Install the compiler
       shell: bash
       env:
-        # @crabpot/cli-linux-x64 1.0.0. A new version in pin.json needs its own hash here.
-        INTEGRITY: sha512-Fq78vSd7ZKYPKussjJNjtCcmgi8qOhu9wPIP7UGzbAaTXcTX3jhb8L5ieueUIgYZjy9GwQijL84o8qdz5yEUzg==
+        # @crabpot/cli-linux-x64 1.1.0. A new version in pin.json needs its own hash here.
+        INTEGRITY: sha512-v5nJ4WwTneJuPMsGchmZLjMER8Y4tXmAeOAWu12Xy3RypePqbiW2JWOplANJabywvg9IilFYsuIeTlZAn01+Xg==
       run: |
         version=$(python -c 'import json; print(json.load(open("tools/crabpot/pin.json"))["version"])')
         mkdir "$RUNNER_TEMP/crabpot"

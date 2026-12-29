@@ -82,7 +82,6 @@ jobs:
           cache: npm
           cache-dependency-path: runtime-ts/package-lock.json
       # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
-      # Until octopick is on npm it comes before `npm ci`: it puts the tarball the lock names into npm's cache.
       - name: Provide what the generated modules are written from
         uses: ./.github/actions/crabpot-inputs
       # THE NODE BUILD, in the PYTHON job, for one reason that is worth the setup time:
@@ -255,7 +254,6 @@ jobs:
       - name: Install crabpot-runtime
         run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
       # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
-      # Until octopick is on npm it comes before `npm ci`: it puts the tarball the lock names into npm's cache.
       - name: Provide what the generated modules are written from
         uses: ./.github/actions/crabpot-inputs
       - name: Generate Python package from source

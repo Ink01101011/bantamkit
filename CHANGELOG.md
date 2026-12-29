@@ -11,7 +11,7 @@ All notable changes to bantamkit are recorded here. The format follows
 ### Added
 
 - One new npm dependency, [Octopick](https://github.com/Ink01101011/octopick), pinned exactly at
-  0.1.0. It has no dependencies of its own. No new Python dependency: the Python package holds the
+  1.0.0. It has no dependencies of its own. No new Python dependency: the Python package holds the
   code compiled from its TypeScript.
 
 ### Changed
@@ -19,6 +19,8 @@ All notable changes to bantamkit are recorded here. The format follows
 - `ex-workflow`, the engine of the `workflow_*` tools, is pinned at 1.5.2 (was 1.5.1). It no longer lets
   an approval move an item past an open blocker. The jobs of these tools have no approval gates, so their
   answers and job files are the same as before, and a job of 1.0.0 goes on in 1.1.0 and back.
+- `crabpot-runtime`, which the Python package needs, is pinned at 1.1.0 (was 1.0.0). It loads less at
+  start and takes calls from several threads at once in the compiled build.
 - Recall scores only the facts that can match the query, so it costs less on a large store. The
   replies, their order and their scores are those of a walk over every fact. (#396) NUMBERS-TBD
 - The index that recall reads has a new format, and a save writes only the parts of it that

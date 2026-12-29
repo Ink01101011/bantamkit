@@ -21,7 +21,7 @@ files     dist, assets      plus README.md, LICENSE and package.json, which npm 
                             unconditionally
 deps      @modelcontextprotocol/sdk  pinned exactly 1.32.2
           ex-workflow                pinned exactly 1.5.2
-          octopick                   pinned exactly 0.1.0
+          octopick                   pinned exactly 1.0.0
 ```
 
 Three runtime dependencies, each pinned exactly. `devDependencies` do not ship.
@@ -36,9 +36,9 @@ shells out to CPython, and it is not in the package.
    `tools/crabpot/pin.json` names.
 2. **ex-workflow**, at the version `runtime-ts/package.json` pins (1.5.2; on npm): the Node package
    installs it from there.
-3. **Octopick** 0.1.0, before bantamkit, and that very tarball: `package-lock.json` holds the
+3. **Octopick** 1.0.0, before bantamkit, and that very tarball: `package-lock.json` holds the
    integrity of its bytes, so publish the file the lock was written from
-   (`npm publish octopick-0.1.0.tgz`), not a new pack.
+   (`npm publish octopick-1.0.0.tgz`), not a new pack.
 4. **bantamkit**, with the script below.
 
 The script checks the first three. Phase 0 refuses until `crabpot-runtime` on PyPI is the pinned
@@ -49,16 +49,16 @@ names, so a version number alone proves nothing.
 Publish Octopick from the tested file and compare by hand:
 
 ```bash
-echo "sha512-$(openssl dgst -sha512 -binary octopick-0.1.0.tgz | base64)"   # is npm_integrity in pin.json
-npm publish octopick-0.1.0.tgz --access public
-npm view octopick@0.1.0 dist.integrity                                      # the same value again
+echo "sha512-$(openssl dgst -sha512 -binary octopick-1.0.0.tgz | base64)"   # is npm_integrity in pin.json
+npm publish octopick-1.0.0.tgz --access public
+npm view octopick@1.0.0 dist.integrity                                      # the same value again
 ```
 
 If npm answers another value, stop: somebody else's package stands under the name, or another file was
 published. If the values are equal, publish bantamkit with the script.
 
 Before Octopick is on npm, `publish.sh --dry-run` names it as open, runs the other checks and ends with
-exit 3. Set `BANTAMKIT_OCTOPICK_TARBALL=/path/to/octopick-0.1.0.tgz` and it also does the two steps that
+exit 3. Set `BANTAMKIT_OCTOPICK_TARBALL=/path/to/octopick-1.0.0.tgz` and it also does the two steps that
 install the npm tarball.
 
 ### Writing the lock for Octopick before it is on npm
@@ -239,7 +239,7 @@ Then check, in order:
       release, not the version you are about to publish.
 - [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.2 dist.integrity`
       is its `npm_integrity` in `tools/crabpot/pin.json`.
-- [ ] **`octopick` is on npm**, from the tested tarball: `npm view octopick@0.1.0 dist.integrity` is its
+- [ ] **`octopick` is on npm**, from the tested tarball: `npm view octopick@1.0.0 dist.integrity` is its
       `npm_integrity` in `tools/crabpot/pin.json`.
 
 ## Publishing

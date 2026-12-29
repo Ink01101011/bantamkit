@@ -3899,26 +3899,23 @@ both, by behaviour and by reading the sources:
   Python function that calls the compiled method on the class, and write on that
   (`criticreplay._replay`). Attributes of the class itself (`__doc__`, `__module__`, a new method,
   a property) are written as on any class.
-- **Leave a getter of a generated class to a Python subclass.** A method that names what it returns
-  (`def label(self) -> object`, as every getter is generated) has a typed `self`, and compiled it
-  takes an instance of that very class: `TypeError: ...EndpointDrafter object expected; got
-  bantamkit.skilldraft.EndpointDrafter`. The subclass answers the getter itself
-  (`skilldraft.EndpointDrafter.label`). A method without a return type takes any instance. A
-  subclass that a user writes of a public generated class with a getter (`Usage.total`,
-  `Usage.truncated`, `ReadAccounting.query_bytes`, `ReadAccounting.recorded_reader_calls`,
-  `GuardedReplay.tainted`, `RubricVariant.template_sha256`) meets the same refusal on the compiled
-  build; the cause is in the generated code, so no adapter hides it.
+- **Leave a getter of a generated class to a Python subclass, up to crabpot 1.0.0.** Its getters had a
+  typed `self`, and compiled they took an instance of that very class only: `TypeError:
+  ...EndpointDrafter object expected; got bantamkit.skilldraft.EndpointDrafter`. crabpot 1.1.0
+  writes `self: _JsAny`, so a subclass works (crabpot #107). `skilldraft.EndpointDrafter` still
+  answers its `label` itself, which does no harm.
 - **Expect Python's words for a wrong call.** `f() missing 1 required positional argument: 'x'` is
   `__call__() missing required argument 'x' (pos 2)` from a compiled method, which has no
   `__name__`, no `__qualname__` and no signature for `inspect` either. Where the words are part of
   the surface the constructor or the method is a Python one (`client.APIError`,
   `agent.MaxTurnsExceeded`).
 
-**Threads and the runtime's tables.** `crabpot-runtime` 1.0.0 asks a table per compiled module what
-a compiled function takes, and stores that table before it is full: of the first calls of a server,
+**Threads and the runtime's tables.** `crabpot-runtime` 1.0.0 asked a table per compiled module what
+a compiled function takes, and stored that table before it was full: of the first calls of a server,
 one from another thread was refused ("compiled with mypyc without its .py beside it"), a
 `memory_save` included. `bantamkit._compiled` puts one lock around it; `bantamkit/__init__.py`
-imports it only where the generated modules are extensions. It can go with crabpot #106.
+imports it only where the generated modules are extensions. 1.1.0 has the fault
+fixed (crabpot #106); the lock stays as a second guard and can go.
 
 **A test that puts a spy in a compiled module.** Compiled code calls a function of a compiled module
 directly, so one put in its place there is never called. A name that comes from
