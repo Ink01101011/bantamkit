@@ -11,7 +11,7 @@ what the package *is*, see [`runtime-ts/README.md`](../runtime-ts/README.md).
 
 ```
 name      bantamkit-mcp
-version   1.0.0           (runtime-ts/package.json)
+version   1.1.0           (runtime-ts/package.json)
 type      module            (ESM)
 license   MIT               LICENSE vendored from the repository root at prepack
 engines   node >= 20        raised from 18 by 856bc128: 18 is a floor the conformance suite cannot keep
