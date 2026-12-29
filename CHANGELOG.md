@@ -53,6 +53,18 @@ All notable changes to bantamkit are recorded here. The format follows
   writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
   [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
 
+### Security
+
+- Python: checking an answer against a schema no longer opens an address or a file that the schema names. Only
+  references into the schema itself are followed, as on Node.
+- A schema that multiplies its own work, and a work plan whose tasks nearly all write the same files, are refused
+  with one sentence instead of keeping the server busy. The bound is a count, so both packages give the same answer.
+- Node: a schema keyword such as `toString` or `constructor` is an unknown keyword, and no longer an error.
+- Python: a slow pattern in one call no longer costs another call its answer, and the process that searches
+  patterns ends with its server.
+- A `config.yaml` beside a memory store is read up to 65,536 bytes. A larger one is refused with its size.
+- Python: the server's log on stderr no longer holds text from a call's arguments.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
