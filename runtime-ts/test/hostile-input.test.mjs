@@ -216,3 +216,14 @@ test('a host file above 16 MB is refused and left as it is', async () => {
     assert.equal(fs.readFileSync(path, 'utf8'), big);
   });
 });
+
+test('of a prompt above 1 MB recall reads the start, and the log names the whole', () => {
+  const b = bed();
+  const facts = join(b.cwd, '.bantamkit/memory/facts');
+  fs.mkdirSync(facts, { recursive: true });
+  fs.writeFileSync(join(facts, 'zebra.md'), '---\nname: zebra\ndescription: parser release\ntype: project\ncreated: 2026-01-01\n---\n\nbody\n');
+  const prompt = `the parser release ${'x'.repeat(1024 * 1024 - 20)}${'😀'.repeat(1024 * 1024)}`;
+  hook(b, 'UserPromptSubmit', { prompt });
+  const line = logged(b).find((l) => l.action === 'inject');
+  assert.deepEqual([line.prompt.chars, line.prompt.bytes], [[...prompt].length, Buffer.byteLength(prompt)]);
+});

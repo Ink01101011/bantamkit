@@ -211,3 +211,18 @@ def test_a_host_file_above_16_mb_is_refused_and_left_as_it_is(settings):
     with pytest.raises(hostinstall.InstallError, match="File too large"):
         hostinstall.install_hooks(tell=lambda _: None, ask=lambda: True)
     assert settings.read_text() == big
+
+
+def test_of_a_prompt_above_1_mb_recall_reads_the_start_and_the_log_names_the_whole(bed):
+    facts = bed.cwd / ".bantamkit/memory/facts"
+    facts.mkdir(parents=True)
+    (facts / "zebra.md").write_text(
+        "---\nname: zebra\ndescription: parser release\ntype: project\n"
+        "created: 2026-01-01\n---\n\nbody\n"
+    )
+    prompt = "the parser release " + "x" * (1024 * 1024 - 20) + "😀" * (1024 * 1024)
+    bed.hook("UserPromptSubmit", prompt=prompt)
+    log = (bed.home / ".bantamkit/hooks/hook-log.jsonl").read_text(encoding="utf-8")
+    line = next(x for x in map(json.loads, log.splitlines()) if x.get("action") == "inject")
+    assert line["prompt"]["chars"] == len(prompt)
+    assert line["prompt"]["bytes"] == len(prompt.encode())

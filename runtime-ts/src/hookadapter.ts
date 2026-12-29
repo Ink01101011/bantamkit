@@ -766,10 +766,23 @@ function scoreHeader(head: string, queryTokens: Set<string>): ScoredHeader | nul
  * too, it sits in the same home directory) at the cost of digests that stop matching across
  * machines. So: stable, unsalted, and documented rather than dressed up.
  */
+/** `[...text].length`, a part at a time, so that a long text is never held as a list. */
+function codePoints(text: string): number {
+  let n = 0;
+  for (let at = 0; at < text.length; ) {
+    let end = at + PROMPT_READ_CHARS;
+    const next = end < text.length ? text.charCodeAt(end) : 0;
+    if (next >= 0xdc00 && next <= 0xdfff) end += 1; // the second half of a character
+    n += [...text.slice(at, end)].length;
+    at = end;
+  }
+  return n;
+}
+
 function promptFingerprint(prompt: string): { sha256: string; chars: number; bytes: number } {
   return {
     sha256: createHash('sha256').update(prompt, 'utf8').digest('hex'),
-    chars: [...prompt].length, // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
+    chars: codePoints(prompt), // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
     bytes: Buffer.byteLength(prompt),
   };
 }
@@ -1050,7 +1063,8 @@ function unseen(heads: string[], seen: Record<string, string>, queryTokens: Set<
 const PROMPT_READ_CHARS = 1024 * 1024;
 
 function recallContext(run: HookRun, input: HookInput, asked: string): string | null {
-  const prompt = asked.length > PROMPT_READ_CHARS ? pyCut(asked, PROMPT_READ_CHARS) : asked;
+  // cut twice: `pyCut` makes a list of all it is given, and no character is more than two units
+  const prompt = asked.length > PROMPT_READ_CHARS ? pyCut(asked.slice(0, 2 * PROMPT_READ_CHARS), PROMPT_READ_CHARS) : asked;
   if (prompt.length < PROMPT_MIN_CHARS || prompt.startsWith('/')) {
     log(run, { event: 'UserPromptSubmit', action: 'skip', reason: 'short-or-command' });
     return null;
@@ -1122,7 +1136,7 @@ function recallContext(run: HookRun, input: HookInput, asked: string): string | 
       hits: heads.length,
       source: o.source,
       session: input.session_id ?? null,
-      prompt: promptFingerprint(prompt),
+      prompt: promptFingerprint(asked),
       suppressed,
       ...degraded,
     });
@@ -1137,7 +1151,7 @@ function recallContext(run: HookRun, input: HookInput, asked: string): string | 
     // The join key. Without it an injection record cannot be matched to the transcript that
     // says what the model did next, which is why the 487 pre-existing records answer nothing.
     session: input.session_id ?? null,
-    prompt: promptFingerprint(prompt),
+    prompt: promptFingerprint(asked),
     injected,
     dropped: fresh.length - injected.length,
     suppressed,
