@@ -157,6 +157,7 @@ def _run(calls, state, folder, monkeypatch, python_takes):
     calls = json.loads(json.dumps(calls).replace("{folder}", folder.as_posix()))
     monkeypatch.chdir(repo)
     seen = []
+    made = False
     node = Node(repo)
     try:
         for number, (name, args) in enumerate(calls):
@@ -165,8 +166,9 @@ def _run(calls, state, folder, monkeypatch, python_takes):
             answer = json.dumps(tool(name, args, now), ensure_ascii=False)
             file = repo / state
             seen.append((name, answer, file.read_bytes() if file.is_file() else None))
-            # made once the job names it: a path that was there before is kept
-            if args.get("write") and not temp.exists():
+            # made once its unit runs: a path that is older is kept
+            if name == "workflow_next" and not made:
+                made = True
                 temp.mkdir()
                 (temp / "left.txt").write_text("left over", encoding="utf-8")
         seen.append(("the temp folder", json.dumps({"result": temp.exists()}), None))
