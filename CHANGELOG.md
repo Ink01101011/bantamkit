@@ -57,7 +57,7 @@ All notable changes to bantamkit are recorded here. The format follows
 
 - Python: checking an answer against a schema no longer opens an address or a file that the schema names. Only
   references into the schema itself are followed, as on Node.
-- A check that takes a million steps, and a work plan that holds tasks back 2.5 million times, are refused with one
+- A check that takes more than 1.6 million steps, and a work plan that holds tasks back 2.5 million times, are refused with one
   sentence instead of keeping the server busy. The steps are counted as they are taken, the same on both packages.
 - Node: a schema keyword such as `toString` or `constructor` is an unknown keyword, and no longer an error.
 - Python: a slow pattern in one call no longer costs another call its answer, and the process that searches

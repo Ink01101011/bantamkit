@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 
 import jsonschema
 import pytest
@@ -22,7 +23,7 @@ OUTSIDE = (
     '("#", "#/..." and "#name") are supported'
 )
 TOO_MANY = (
-    "checking this output against the schema takes more than 1000000 steps, so it was not checked; "
+    "checking this output against the schema takes more than 1600000 steps, so it was not checked; "
     "a schema whose $ref or anyOf branches multiply does that: flatten it, or check a smaller "
     "output"
 )
@@ -119,16 +120,16 @@ def kinds(count: int) -> dict:
 
 def test_both_runtimes_refuse_at_the_same_item():
     """The two numbers stand in `contractbounds.test.mjs` too: each engine spends the same."""
-    nodes = [{"type": f"K{i % 30}"} for i in range(6860)]
-    assert schema_error(json.dumps(nodes[:6859]), kinds(30)) is None
+    nodes = [{"type": f"K{i % 30}"} for i in range(10786)]
+    assert schema_error(json.dumps(nodes[:10785]), kinds(30)) is None
     assert schema_error(json.dumps(nodes), kinds(30)) == TOO_MANY
     walk = {
         "allOf": [{"properties": {"a": True}}],
         "properties": {"b": {"uniqueItems": True}},
         "unevaluatedProperties": False,
     }
-    rows = [{"a": 1, "b": [1, 1, "x"]}] * 37163
-    assert "non-unique" in schema_error(json.dumps(rows[:37162]), {"items": walk})
+    rows = [{"a": 1, "b": [1, 1, "x"]}] * 56267
+    assert "non-unique" in schema_error(json.dumps(rows[:56266]), {"items": walk})
     assert schema_error(json.dumps(rows), {"items": walk}) == TOO_MANY
 
 
@@ -176,6 +177,35 @@ def test_long_texts_are_paid_for_by_the_character():
         ([[i] for i in range(5000)], {"allOf": [{"uniqueItems": True}] * 1600}),
     ):
         assert schema_error(json.dumps(output), schema) == TOO_MANY
+
+
+def test_long_names_and_numbers_are_paid_for():
+    numbers = "[" + ",".join(str(10**4000 + i) for i in range(50)) + "]"
+    assert schema_error(numbers, {"uniqueItems": True}) is None
+    assert schema_error(numbers, {"allOf": [{"uniqueItems": True}] * 10_000}) == TOO_MANY
+    names = json.dumps({"n" * 300_000 + str(i): 1 for i in range(8)})
+    assert schema_error(names, {"additionalProperties": {}}) is None
+    assert schema_error(names, {"allOf": [{"additionalProperties": {}}] * 1000}) == TOO_MANY
+    long = "x" * 100_000
+    assert schema_error("1", {"allOf": [{"$schema": "http://e/" + long}] * 5000}) == TOO_MANY
+    texts = {"enum": [long + c for c in "abcdefghijklmnopqrst"]}
+    schema = {"$defs": {"t": texts}, "allOf": [{"$ref": "#/$defs/t"}] * 15_000}
+    assert schema_error(json.dumps(long + "t"), schema) == TOO_MANY
+
+
+def test_a_long_name_above_many_places_is_written_once():
+    schema = {"properties": {"p" * 300_000: {"allOf": [{}] * 5000}}}
+    tracemalloc.start()
+    try:
+        assert schema_error("1", schema) is None
+        assert tracemalloc.get_traced_memory()[1] < 100_000_000  # a path for each is 1.5 GB
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_circle_of_dear_laps_is_still_a_circle():
+    schema = {"enum": list(range(40_000)), "$ref": "#"}
+    assert schema_error("1", schema).startswith("the schema refers back to itself")
 
 
 def test_a_circle_keeps_its_sentence():

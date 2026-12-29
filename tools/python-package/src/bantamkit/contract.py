@@ -474,7 +474,22 @@ class _Run:
     def spend(self, price: int) -> None:
         self.left -= price
         if self.left < 0:
-            raise PyJsonSchemaRefusal(_schemacheck.too_many_visits_sentence())
+            self.refuse()
+
+    def refuse(self) -> None:
+        """More references on end against one value than `CIRCLE` in `pyjsonschema.ts` are a circle.
+        They are the frames of the library's reference keywords that wait on the stack."""
+        laps, at, frame = 0, None, sys._getframe()
+        while frame is not None:
+            if frame.f_code in _REFERENCES:
+                instance = frame.f_locals["instance"]
+                if laps and instance is not at:
+                    break
+                laps, at = laps + 1, instance
+            frame = frame.f_back  # type: ignore[assignment]
+        if laps > 50:
+            raise PyJsonSchemaRefusal(_schemacheck.ref_cycle_sentence())
+        raise PyJsonSchemaRefusal(_schemacheck.too_many_visits_sentence())
 
     def visit(self, schema: object) -> None:
         """One place of the schema is read against one value (`visit` in `pyjsonschema.ts`)."""
@@ -483,7 +498,7 @@ class _Run:
             held = self.prices[id(schema)] = _price(schema), schema
         self.left -= held[0]
         if self.left < 0:
-            self.spend(0)
+            self.refuse()
 
 
 _RUN: contextvars.ContextVar[_Run | None] = contextvars.ContextVar("_RUN", default=None)
@@ -547,15 +562,30 @@ _VISIT = _schemacheck.VISIT
 _VISIT_BOOL = _schemacheck.VISIT_BOOL
 _LOOK = _schemacheck.LOOK
 _UNIQUE = _schemacheck.UNIQUE
+_COMPARED = _schemacheck.COMPARED
+_READ = _schemacheck.READ
 _ERROR = _schemacheck.ERROR
 _ERROR_CHARACTER = _schemacheck.ERROR_CHARACTER
 _ERROR_PASSED = _schemacheck.ERROR_PASSED
 
 
-def _values_in(value: object) -> int:
-    if isinstance(value, dict):
-        value = list(value.values())
-    return 1 + sum(map(_values_in, value)) if isinstance(value, list) else 1
+def _price_of_value(value: object) -> int:
+    price = _schemacheck.COMPARE
+    if isinstance(value, str):
+        price += len(value) // _COMPARED
+    elif isinstance(value, list):
+        price += sum(map(_price_of_value, value))
+    elif isinstance(value, dict):
+        price += sum(len(name) // _COMPARED for name in value)
+        price += sum(map(_price_of_value, value.values()))
+    return price
+
+
+def _price_of_names(value: object) -> int:
+    if not isinstance(value, list):
+        return 0
+    texts = sum(len(each) // _COMPARED for each in value if isinstance(each, str))
+    return _LOOK * len(value) + texts
 
 
 def _price(schema: object) -> int:
@@ -565,12 +595,13 @@ def _price(schema: object) -> int:
     price = _VISIT + _LOOK * len(schema)
     for keyword, value in schema.items():
         if keyword in ("const", "enum"):
-            price += _schemacheck.COMPARE * _values_in(value)
+            price += _price_of_value(value)
         elif keyword in ("required", "type"):
-            price += _LOOK * len(value) if isinstance(value, list) else 0
+            price += _price_of_names(value)
+        elif keyword == "$schema" and isinstance(value, str):
+            price += _READ * len(value)
         elif keyword in _NAMED and isinstance(value, dict):
-            lists = [each for each in value.values() if isinstance(each, list)]
-            price += _LOOK * (len(value) + sum(map(len, lists)))
+            price += _price_of_names(list(value)) + sum(map(_price_of_names, value.values()))
     return price
 
 
@@ -579,15 +610,21 @@ _NAMED = frozenset(
 )
 
 
+#: A whole number past this is long.
+_LONG = 1 << 64
+
+
 def _spend_on_twins(run: _Run, value: object) -> None:
     price = _UNIQUE
     if isinstance(value, str):
         price += len(value)
+    elif type(value) is int:
+        price += (value.bit_length() + 3) // 4 if abs(value) > _LONG else 0
     elif isinstance(value, list):
         for each in value:
             if type(each) is str:
                 price += _UNIQUE + len(each)
-            elif type(each) is int:
+            elif type(each) is int and -_LONG <= each <= _LONG:
                 price += _UNIQUE
             else:
                 _spend_on_twins(run, each)
@@ -657,13 +694,16 @@ def _extras(instance: dict, schema: dict) -> list:
     one in each process, and with it the first error."""
     run = _RUN.get()
     if run is not None:
-        run.spend(_LOOK * len(instance))
+        run.spend(_LOOK * len(instance) + _READ * sum(map(len, instance)))
     return sorted(_find_extras(instance, schema))
 
 
 _keywords, _legacy, _utils = (
     importlib.import_module(f"jsonschema.{name}")
     for name in ("_keywords", "_legacy_keywords", "_utils")
+)
+_REFERENCES = frozenset(
+    each.__code__ for each in (_keywords.ref, _keywords.dynamicRef, _legacy.recursiveRef)
 )
 _find_extras = _utils.find_additional_properties
 _keywords.find_additional_properties = _extras  # type: ignore[attr-defined]

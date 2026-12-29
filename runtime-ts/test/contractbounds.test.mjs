@@ -10,7 +10,7 @@ import { test } from 'node:test';
 const { schemaError } = await import(new URL('../dist/contract.js', import.meta.url));
 
 const TOO_MANY =
-  'checking this output against the schema takes more than 1000000 steps, so it was not checked; a schema whose ' +
+  'checking this output against the schema takes more than 1600000 steps, so it was not checked; a schema whose ' +
   '$ref or anyOf branches multiply does that: flatten it, or check a smaller output';
 const D4 = 'http://json-schema.org/draft-04/schema#';
 
@@ -62,13 +62,13 @@ function kinds(count) {
 
 test('both runtimes refuse at the same item', () => {
   // The two numbers stand in `test_contract_bounds.py` too: each engine spends the same.
-  const nodes = Array.from({ length: 6860 }, (_, i) => ({ type: `K${i % 30}` }));
-  assert.equal(schemaError(JSON.stringify(nodes.slice(0, 6859)), kinds(30)), null);
+  const nodes = Array.from({ length: 10786 }, (_, i) => ({ type: `K${i % 30}` }));
+  assert.equal(schemaError(JSON.stringify(nodes.slice(0, 10785)), kinds(30)), null);
   assert.equal(schemaError(JSON.stringify(nodes), kinds(30)), TOO_MANY);
   const items = { allOf: [{ properties: { a: true } }], properties: { b: { uniqueItems: true } }, unevaluatedProperties: false };
   const rows = (n) => JSON.stringify(Array(n).fill({ a: 1, b: [1, 1, 'x'] }));
-  assert.match(schemaError(rows(37162), { items }), /non-unique/);
-  assert.equal(schemaError(rows(37163), { items }), TOO_MANY);
+  assert.match(schemaError(rows(56266), { items }), /non-unique/);
+  assert.equal(schemaError(rows(56267), { items }), TOO_MANY);
 });
 
 test('an honest recursive schema is checked, and a circle that is not entered is no circle', () => {
@@ -103,6 +103,28 @@ test('a circle keeps its sentence, and its other way out', () => {
   assert.match(schemaError('1', { $ref: '#' }), /^the schema refers back to itself/);
   assert.match(schemaError('1', { allOf: [{ $ref: '#' }, { $ref: '#' }] }), /^the schema refers back to itself/);
   assert.equal(schemaError('"a"', { anyOf: [{ type: 'string' }, { $ref: '#' }] }), null);
+});
+
+test('long names and numbers are paid for', () => {
+  const numbers = `[${Array.from({ length: 50 }, (_, i) => String(10n ** 4000n + BigInt(i))).join(',')}]`;
+  assert.equal(schemaError(numbers, { uniqueItems: true }), null);
+  assert.equal(schemaError(numbers, { allOf: Array(10_000).fill({ uniqueItems: true }) }), TOO_MANY);
+  const names = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => ['n'.repeat(300_000) + i, 1])));
+  assert.equal(schemaError(names, { additionalProperties: {} }), null);
+  assert.equal(schemaError(names, { allOf: Array(1000).fill({ additionalProperties: {} }) }), TOO_MANY);
+  const long = 'x'.repeat(100_000);
+  assert.equal(schemaError('1', { allOf: Array(5000).fill({ $schema: `http://e/${long}` }) }), TOO_MANY);
+  const t = { enum: [...'abcdefghijklmnopqrst'].map((c) => long + c) };
+  assert.equal(schemaError(JSON.stringify(`${long}t`), { $defs: { t }, allOf: Array(15_000).fill({ $ref: '#/$defs/t' }) }), TOO_MANY);
+});
+
+test('a circle of dear laps is still a circle, and a list of 506 links is followed', () => {
+  const dear = { enum: Array.from({ length: 40_000 }, (_, i) => i), $ref: '#' };
+  assert.match(schemaError('1', dear), /^the schema refers back to itself/);
+  const node = { type: 'object', properties: { value: { type: 'integer' }, next: { $ref: '#/$defs/n' } }, required: ['value', 'next'] };
+  let list = null;
+  for (let i = 0; i < 506; i += 1) list = { value: i, next: list };
+  assert.equal(schemaError(JSON.stringify(list), { $defs: { n: { anyOf: [{ type: 'null' }, node] } }, $ref: '#/$defs/n' }), null);
 });
 
 test('more errors than a call takes arguments are still errors', () => {
