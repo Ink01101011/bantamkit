@@ -266,6 +266,11 @@ function applicable(schema: Map<string, PyValue>, draft: Draft): Iterable<[strin
   return schema;
 }
 
+/** `out.push(...more)` for a `more` of any length: a call takes only so many arguments. */
+function add<T>(out: T[], more: Iterable<T>): void {
+  for (const x of more) out.push(x);
+}
+
 function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): PyValidationError[] {
   if (ctx === undefined) {
     // The exported entry (#176): the recursion below always passes a ctx and a real PyValue.
@@ -310,7 +315,7 @@ function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): Py
       if (path !== undefined) for (const e of errors) e.path.unshift(path);
       return errors;
     };
-    out.push(...fn(value, instance, schema, emit, descend, here));
+    add(out, fn(value, instance, schema, emit, descend, here));
   }
   return out;
 }
@@ -1197,7 +1202,7 @@ function evaluatedKeys2020(instance: Map<string, PyValue>, schema: PyValue | boo
   const sub = (child: PyValue | boolean): string[] => evaluatedKeys2020(instance, child, ctx);
   for (const k of ['$ref', '$dynamicRef']) {
     const ref = get(schema, k);
-    if (ref !== undefined && ref.t !== 'null') keys.push(...sub(resolveRef(refValue(k, ref), ctx)));
+    if (ref !== undefined && ref.t !== 'null') add(keys, sub(resolveRef(refValue(k, ref), ctx)));
   }
   const properties = get(schema, 'properties');
   if (properties !== undefined && properties.t === 'dict') {
@@ -1214,14 +1219,14 @@ function evaluatedKeys2020(instance: Map<string, PyValue>, schema: PyValue | boo
   }
   const ds = get(schema, 'dependentSchemas');
   if (ds !== undefined && ds.t === 'dict') {
-    for (const [name, child] of ds.v) if (instance.has(name)) keys.push(...sub(child));
+    for (const [name, child] of ds.v) if (instance.has(name)) add(keys, sub(child));
   }
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const list = get(schema, k);
     if (list === undefined || list.t !== 'list') continue;
-    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) keys.push(...sub(child));
+    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) add(keys, sub(child));
   }
-  keys.push(...evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
+  add(keys, evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
   return keys;
 }
 
@@ -1253,12 +1258,12 @@ function evaluatedKeys2019(instance: Map<string, PyValue>, schema: PyValue | boo
   const keys: string[] = [];
   const sub = (child: PyValue | boolean): string[] => evaluatedKeys2019(instance, child, ctx);
   const ref = get(schema, '$ref');
-  if (ref !== undefined && ref.t !== 'null') keys.push(...sub(resolveRef(refValue('$ref', ref), ctx)));
-  if (get(schema, '$recursiveRef') !== undefined) keys.push(...sub(ctx.root));
+  if (ref !== undefined && ref.t !== 'null') add(keys, sub(resolveRef(refValue('$ref', ref), ctx)));
+  if (get(schema, '$recursiveRef') !== undefined) add(keys, sub(ctx.root));
   for (const k of ['properties', 'additionalProperties', 'unevaluatedProperties']) {
     const value = get(schema, k);
     if (value === undefined) continue;
-    if (value.t === 'bool' && value.v) keys.push(...instance.keys());
+    if (value.t === 'bool' && value.v) add(keys, instance.keys());
     else if (value.t === 'dict') for (const name of value.v.keys()) if (instance.has(name)) keys.push(name);
   }
   const pp = get(schema, 'patternProperties');
@@ -1267,14 +1272,14 @@ function evaluatedKeys2019(instance: Map<string, PyValue>, schema: PyValue | boo
   }
   const ds = get(schema, 'dependentSchemas');
   if (ds !== undefined && ds.t === 'dict') {
-    for (const [name, child] of ds.v) if (instance.has(name)) keys.push(...sub(child));
+    for (const [name, child] of ds.v) if (instance.has(name)) add(keys, sub(child));
   }
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const list = get(schema, k);
     if (list === undefined || list.t !== 'list') continue;
-    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) keys.push(...sub(child));
+    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) add(keys, sub(child));
   }
-  keys.push(...evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
+  add(keys, evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
   return keys;
 }
 
@@ -1288,12 +1293,12 @@ function evaluatedIndexes2020(instance: PyValue[], schema: PyValue | boolean, ct
   const sub = (child: PyValue | boolean): number[] => evaluatedIndexes2020(instance, child, ctx);
   for (const k of ['$ref', '$dynamicRef']) {
     const ref = get(schema, k);
-    if (ref !== undefined && ref.t !== 'null') idx.push(...sub(resolveRef(refValue(k, ref), ctx)));
+    if (ref !== undefined && ref.t !== 'null') add(idx, sub(resolveRef(refValue(k, ref), ctx)));
   }
   const prefix = get(schema, 'prefixItems');
-  if (prefix !== undefined) idx.push(...range(pyLen(prefix)));
+  if (prefix !== undefined) add(idx, range(pyLen(prefix)));
   const list: PyValue = { t: 'list', v: instance };
-  idx.push(...evaluatedByIf(schema, list, ctx, sub));
+  add(idx, evaluatedByIf(schema, list, ctx, sub));
   for (const k of ['contains', 'unevaluatedItems']) {
     const child = get(schema, k);
     if (child === undefined) continue;
@@ -1304,7 +1309,7 @@ function evaluatedIndexes2020(instance: PyValue[], schema: PyValue | boolean, ct
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const children = get(schema, k);
     if (children === undefined || children.t !== 'list') continue;
-    for (const child of children.v) if (isValid(list, child, ctx)) idx.push(...sub(child));
+    for (const child of children.v) if (isValid(list, child, ctx)) add(idx, sub(child));
   }
   return idx;
 }
@@ -1315,16 +1320,16 @@ function evaluatedIndexes2019(instance: PyValue[], schema: PyValue | boolean, ct
   const idx: number[] = [];
   const sub = (child: PyValue | boolean): number[] => evaluatedIndexes2019(instance, child, ctx);
   const ref = get(schema, '$ref');
-  if (ref !== undefined && ref.t !== 'null') idx.push(...sub(resolveRef(refValue('$ref', ref), ctx)));
-  if (get(schema, '$recursiveRef') !== undefined) idx.push(...sub(ctx.root));
+  if (ref !== undefined && ref.t !== 'null') add(idx, sub(resolveRef(refValue('$ref', ref), ctx)));
+  if (get(schema, '$recursiveRef') !== undefined) add(idx, sub(ctx.root));
   const items = get(schema, 'items');
   if (items !== undefined) {
     if (get(schema, 'additionalItems') !== undefined) return range(instance.length);
     if (items.t === 'dict') return range(instance.length);
-    idx.push(...range(pyLen(items)));
+    add(idx, range(pyLen(items)));
   }
   const list: PyValue = { t: 'list', v: instance };
-  idx.push(...evaluatedByIf(schema, list, ctx, sub));
+  add(idx, evaluatedByIf(schema, list, ctx, sub));
   for (const k of ['contains', 'unevaluatedItems']) {
     const child = get(schema, k);
     if (child === undefined) continue;
@@ -1335,7 +1340,7 @@ function evaluatedIndexes2019(instance: PyValue[], schema: PyValue | boolean, ct
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const children = get(schema, k);
     if (children === undefined || children.t !== 'list') continue;
-    for (const child of children.v) if (isValid(list, child, ctx)) idx.push(...sub(child));
+    for (const child of children.v) if (isValid(list, child, ctx)) add(idx, sub(child));
   }
   return idx;
 }
@@ -1398,7 +1403,7 @@ const KEYWORDS: Record<string, Keyword> = {
     const out: PyValidationError[] = [];
     for (const [property, subschema] of value.v) {
       const child = instance.v.get(property);
-      if (instance.v.has(property)) out.push(...descend(child!, subschema, property));
+      if (instance.v.has(property)) add(out, descend(child!, subschema, property));
     }
     return out;
   },
@@ -1424,7 +1429,7 @@ const KEYWORDS: Record<string, Keyword> = {
       // Every error here descends into a subschema and carries its own `path`, so the ORDER
       // is the only thing that differs and `best_match` sorts on `path` before order. Sorted
       // for determinism; see the ruled case.
-      for (const extra of sortedByStr(extras)) out.push(...descend(instance.v.get(extra)!, value, extra));
+      for (const extra of sortedByStr(extras)) add(out, descend(instance.v.get(extra)!, value, extra));
       return out;
     }
     if (!pyTruthy(value) && extras.length > 0) {
@@ -1448,7 +1453,7 @@ const KEYWORDS: Record<string, Keyword> = {
     const out: PyValidationError[] = [];
     for (const [pattern, subschema] of value.v) {
       for (const [k, v] of instance.v) {
-        if (reSearch(pattern, k)) out.push(...descend(v, subschema, k));
+        if (reSearch(pattern, k)) add(out, descend(v, subschema, k));
       }
     }
     return out;
@@ -1459,7 +1464,7 @@ const KEYWORDS: Record<string, Keyword> = {
     const out: PyValidationError[] = [];
     // No `path`: jsonschema descends on the KEY with no path component, so the error points
     // at the object and not at a property that does not exist.
-    for (const property of instance.v.keys()) out.push(...descend({ t: 'str', v: property }, value));
+    for (const property of instance.v.keys()) add(out, descend({ t: 'str', v: property }, value));
     return out;
   },
 
@@ -1467,7 +1472,7 @@ const KEYWORDS: Record<string, Keyword> = {
     if (instance.t !== 'list' || value.t !== 'list') return [];
     const out: PyValidationError[] = [];
     const n = Math.min(instance.v.length, value.v.length);
-    for (let i = 0; i < n; i += 1) out.push(...descend(instance.v[i]!, value.v[i]!, i));
+    for (let i = 0; i < n; i += 1) add(out, descend(instance.v[i]!, value.v[i]!, i));
     return out;
   },
 
@@ -1485,7 +1490,7 @@ const KEYWORDS: Record<string, Keyword> = {
       return [emit(`Expected at most ${prefix} ${item} but found ${extra} extra: ${reprValue(rest)}`)];
     }
     const out: PyValidationError[] = [];
-    for (let i = prefix; i < total; i += 1) out.push(...descend(instance.v[i]!, value, i));
+    for (let i = prefix; i < total; i += 1) add(out, descend(instance.v[i]!, value, i));
     return out;
   },
 
@@ -1675,7 +1680,7 @@ const KEYWORDS: Record<string, Keyword> = {
     const out: PyValidationError[] = [];
     for (const [property, dependency] of value.v) {
       if (!instance.v.has(property)) continue;
-      out.push(...descend(instance, dependency));
+      add(out, descend(instance, dependency));
     }
     return out;
   },
@@ -1683,7 +1688,7 @@ const KEYWORDS: Record<string, Keyword> = {
   allOf(value, instance, _schema, _emit, descend) {
     if (value.t !== 'list') return [];
     const out: PyValidationError[] = [];
-    for (const subschema of value.v) out.push(...descend(instance, subschema));
+    for (const subschema of value.v) add(out, descend(instance, subschema));
     return out;
   },
 
@@ -1693,7 +1698,7 @@ const KEYWORDS: Record<string, Keyword> = {
     for (const subschema of value.v) {
       const errs = iterErrors(instance, subschema, ctx);
       if (errs.length === 0) return [];
-      allErrors.push(...errs);
+      add(allErrors, errs);
     }
     const error = emit(`${reprValue(instance)} is not valid under any of the given schemas`, {
       context: allErrors,
@@ -1714,7 +1719,7 @@ const KEYWORDS: Record<string, Keyword> = {
         firstValid = value.v[index]!;
         break;
       }
-      allErrors.push(...errs);
+      add(allErrors, errs);
     }
     if (firstValid === null) {
       const error = emit(`${reprValue(instance)} is not valid under any of the given schemas`, {
@@ -1773,10 +1778,10 @@ const LEGACY: Record<string, Keyword> = {
     if (instance.t !== 'list') return [];
     const out: PyValidationError[] = [];
     if (value.t === 'dict') {
-      instance.v.forEach((item, i) => out.push(...descend(item, value, i)));
+      instance.v.forEach((item, i) => add(out, descend(item, value, i)));
     } else if (value.t === 'list') {
       const n = Math.min(instance.v.length, value.v.length);
-      for (let i = 0; i < n; i += 1) out.push(...descend(instance.v[i]!, value.v[i]!, i));
+      for (let i = 0; i < n; i += 1) add(out, descend(instance.v[i]!, value.v[i]!, i));
     }
     return out;
   },
@@ -1787,9 +1792,9 @@ const LEGACY: Record<string, Keyword> = {
     const out: PyValidationError[] = [];
     if (value.t === 'list') {
       const n = Math.min(instance.v.length, value.v.length);
-      for (let i = 0; i < n; i += 1) out.push(...descend(instance.v[i]!, value.v[i]!, i));
+      for (let i = 0; i < n; i += 1) add(out, descend(instance.v[i]!, value.v[i]!, i));
     } else {
-      instance.v.forEach((item, i) => out.push(...descend(item, value, i)));
+      instance.v.forEach((item, i) => add(out, descend(item, value, i)));
     }
     return out;
   },
@@ -1803,7 +1808,7 @@ const LEGACY: Record<string, Keyword> = {
     const lenItems = pyLen(items);
     if (value.t === 'dict') {
       const out: PyValidationError[] = [];
-      for (let i = lenItems; i < instance.v.length; i += 1) out.push(...descend(instance.v[i]!, value, i));
+      for (let i = lenItems; i < instance.v.length; i += 1) add(out, descend(instance.v[i]!, value, i));
       return out;
     }
     if (!pyTruthy(value) && instance.v.length > lenItems) {
@@ -1827,7 +1832,7 @@ const LEGACY: Record<string, Keyword> = {
           }
         }
       } else {
-        out.push(...descend(instance, dependency));
+        add(out, descend(instance, dependency));
       }
     }
     return out;

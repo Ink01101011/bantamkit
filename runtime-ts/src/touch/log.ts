@@ -240,7 +240,7 @@ export function boundBody(data: Buffer): Buffer {
   }
   let keptSize = kept.reduce((a, [, b]) => a + b.length, 0);
   if (keptSize > TOUCH_LOG_FOLD_TARGET_BYTES) {
-    old.push(...kept.map(([r]) => r));
+    for (const [r] of kept) old.push(r);
     kept = [];
     keptSize = 0;
   }

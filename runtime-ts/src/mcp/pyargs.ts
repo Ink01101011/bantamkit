@@ -744,7 +744,7 @@ export function validateArguments(model: ArgModel, args: PyValue): Map<string, P
       continue;
     }
     const checked = checkField(spec, supplied.get(spec.name)!);
-    if (Array.isArray(checked)) errors.push(...checked);
+    if (Array.isArray(checked)) for (const e of checked) errors.push(e);
     else bound.set(spec.name, checked.value);
   }
   if (errors.length === 0) return bound;

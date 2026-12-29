@@ -219,3 +219,13 @@ test('a corrupt cold index is rebuilt from the files', () => {
   fs.writeFileSync(s.cold().shardPath(shardOf('old')), '{not json', 'utf8');
   assert.ok(m.recall('old', null, undefined, true).includes('[archived] [old-release]'));
 });
+
+test('a term takes as many rows as it likes', () => {
+  // More than one call takes as arguments.
+  const n = 130_000;
+  const cold = coldOf(tmp());
+  cold.addDocs(docs(doc('first', 'same')));
+  cold.addDocs(new Map(Array.from({ length: n }, (_, i) => [`n${i}`, doc(`n${i}`, 'same')])));
+  assert.equal(cold.allDocs().length, n + 1);
+  assert.equal(cold.query(['same']).length, n + 1);
+});
