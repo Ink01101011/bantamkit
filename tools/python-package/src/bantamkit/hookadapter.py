@@ -305,7 +305,8 @@ def _write_stdout(text: str, *_: Any) -> None:
 
 
 def _set_env(name: str, value: str, *_: Any) -> None:
-    os.environ[name] = value
+    # As Node sets it: the text ends at a NUL, and a lone surrogate is U+FFFD.
+    os.environ[name] = _os_text(value.partition("\0")[0])
 
 
 def _decoded(raw: Any) -> str:

@@ -26,7 +26,7 @@ import {
 } from './memory/pyfs.js';
 import { randomBytes } from 'node:crypto';
 import { closeSync, openSync, readdirSync, statSync, writeFileSync } from './osfs.js';
-import { readRegularText, readSmall } from './regularfile.js';
+import { readRegular, readRegularText } from './regularfile.js';
 import { dumpJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
 
 /** A refusal, carrying the sentence the operator should read. Never a stack. */
@@ -97,6 +97,9 @@ const TYPE_NAMES: Record<PyValue['t'], string> = {
   dict: 'dict',
 };
 
+/** The most of a host file that is read: held as values it takes some 40 times as much memory. */
+const HOST_FILE_BYTES = 16 * 1024 * 1024;
+
 /** A host file nested deeper than `HOST_FILE_DEPTH` (`jsondepth.ts`, D12): the refusal. */
 function tooDeep(path: string): InstallError {
   return new InstallError(`${path} is nested too deeply (more than ${HOST_FILE_DEPTH} levels), so this refuses to touch it`);
@@ -128,7 +131,7 @@ export function readHostFile(path: string): PyDict {
   let bytes: Uint8Array;
   try {
     if (!pyExists(path)) return { t: 'dict', v: new Map() };
-    bytes = readSmall(path);
+    bytes = readRegular(path, HOST_FILE_BYTES);
   } catch (e) {
     throw new InstallError(`cannot read ${path}: ${osText(e, path)}`);
   }
@@ -209,8 +212,12 @@ function refuseNonFinite(path: string, loaded: PyDict): void {
  * one name for every process, a writer could rename another's half-written file onto the live one.
  *
  * Line ends are written as `\n` on every platform (docs/install.md).
+ *
+ * With `seen`, the bytes `data` was made from (`hostBytes`), the host may write too: `false`, and
+ * nothing written, where the file no longer holds them just before the rename; `false` also where it
+ * does not hold what was written just after it.
  */
-export function writeHostFile(path: string, data: PyValue): void {
+export function writeHostFile(path: string, data: PyValue, seen?: Buffer | null): boolean {
   let target: string;
   try {
     pyMkdirParents(pyParent(path));
@@ -222,6 +229,7 @@ export function writeHostFile(path: string, data: PyValue): void {
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.bantamkit-tmp`;
   const text = `${hostJsonText(data, detectedIndent(target))}\n`;
   let made = false;
+  let stands = true;
   // `finally` too, not only `catch`: a KeyboardInterrupt on Python removes the temp file as well
   try {
     const replaces = pyExists(target);
@@ -233,14 +241,32 @@ export function writeHostFile(path: string, data: PyValue): void {
       closeSync(fd);
     }
     if (replaces) carryMode(target, tmp); // the bits the umask took
-    pyReplace(tmp, target);
-    made = false;
+    stands = seen === undefined || sameBytes(hostBytes(target), seen);
+    if (stands) {
+      pyReplace(tmp, target);
+      made = false;
+      if (seen !== undefined) stands = sameBytes(hostBytes(target), Buffer.from(text, 'utf8'));
+    }
   } catch (e) {
     throw new InstallError(`cannot write ${path}: ${osText(e, tmp)}`);
   } finally {
     if (made) removeQuietly(tmp);
   }
   sweepTemps(target);
+  return stands;
+}
+
+/** What the host file holds now; `null` where there is none, or none that can be read. */
+export function hostBytes(path: string): Buffer | null {
+  try {
+    return readRegular(path, HOST_FILE_BYTES);
+  } catch {
+    return null;
+  }
+}
+
+function sameBytes(a: Buffer | null, b: Buffer | null): boolean {
+  return a === null || b === null ? a === null && b === null : a.equals(b);
 }
 
 /** Remove a file, best effort. */

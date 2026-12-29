@@ -17,13 +17,13 @@ import { closeSync, fstatSync, openSync, readFileSync } from './osfs.js';
 const FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
 
 /** What an open answers for a socket, and for a device that is not there. */
-const { ENXIO, EOPNOTSUPP, ENOTSUP } = osConstants.errno;
+const { EFBIG, ENXIO, EOPNOTSUPP, ENOTSUP } = osConstants.errno;
 const NO_FILE = new Set([ENXIO, EOPNOTSUPP, ENOTSUP]);
 
 /** A settings file, a skill, a file of git: far more than any that somebody wrote. */
 const SMALL_MAX_BYTES = 64_000_000;
 /** A transcript of a session, which grows with it. */
-const TRANSCRIPT_MAX_BYTES = 256_000_000;
+const TRANSCRIPT_MAX_BYTES = 512_000_000;
 
 const refusal = (path: string): PyOSError => new PyOSError(22, 'EINVAL', 'Not a regular file', path);
 
@@ -44,7 +44,7 @@ function openUpTo(path: string, most: number): number {
   try {
     const st = fstatSync(fd);
     if (!st.isFile() && !st.isDirectory()) throw refusal(path);
-    if (st.size > most) throw new PyOSError(27, 'EFBIG', 'File too large', path);
+    if (st.size > most) throw new PyOSError(EFBIG, 'EFBIG', 'File too large', path);
   } catch (e) {
     closeSync(fd);
     throw e;

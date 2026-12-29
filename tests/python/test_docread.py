@@ -893,6 +893,7 @@ def test_a_textutil_that_does_not_run_is_reported(tmp_path, monkeypatch, body, t
     assert str(refused.value) == f"cannot read a.rtf: {exe} " + tail.format(exe=exe, doc=doc)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in is a /bin/sh script")
 def test_a_name_that_starts_with_a_dash_is_a_file_to_textutil(tmp_path, monkeypatch):
     exe = tmp_path / "textutil"
     exe.write_text(

@@ -52,6 +52,8 @@ All notable changes to bantamkit are recorded here. The format follows
 - Hooks that run at the same time no longer lose each other's records. A hook that cannot get the lock
   writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
   [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
+- Shortening `~/.claude/tool-metrics/events.jsonl` no longer loses events that other hooks write
+  meanwhile.
 
 ### Security
 
@@ -70,8 +72,8 @@ All notable changes to bantamkit are recorded here. The format follows
 - The update command that is shown quotes a path with `$`, a backquote or a quote in it, so a shell
   takes it as it is.
 - Undoing a skill, or removing one, refuses a folder that is not the skill's own.
-- A settings file or a `SKILL.md` of more than 64 MB, and a transcript of more than 256 MB, counts as
-  unreadable and is not read into memory.
+- A `SKILL.md` of more than 64 MB, and a transcript of more than 512 MB, counts as unreadable and is not
+  read into memory.
 - An answer of a model with a number of more than 4,300 digits is refused with the same words on both
   runtimes.
 
@@ -132,7 +134,6 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   second fact of that name before.
 - A fact that another process archives while the store is read is left out; `memory_dream`, `memory_compact`
   and the other tools failed with "No such file or directory" before.
-- A `.bantamkit/config.yaml` of more than 256 KB is refused as an invalid config without being read.
 - A save never replaces a file under `facts/` that holds another fact; it is refused and says which file.
 - `memory` commands that archive a fact move the file it was read from, and a merge that cannot archive
   every original writes nothing.
@@ -160,6 +161,34 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   when a fact names thousands of paths.
 - On Node, an archive with more than about 120,000 facts that share a word, and a document checked
   against a schema with as many faults or keys, get their answer and not a `RangeError`.
+
+#### Hooks and their installer
+
+- `--install-hooks` and `--remove-hooks` take an entry without our mark for ours only if it runs our
+  program. Before, a hook of yours with `bantamkit` in its path and `--hook` at its end was removed.
+- The installer keeps what the host writes into its file meanwhile. It looks at the file just before and
+  just after its own write, tries three times, then says that the file was changed by another program.
+- The hooks no longer write `dream-state.json` through a symbolic link.
+- A very long file path in a tool call no longer makes a hook run out of memory or time.
+- A NUL in the memory folder that a project's `.mcp.json` names no longer stops every Python hook.
+- A prompt, a tool's input or a unit title of lists nested a thousand deep no longer ends a Python hook with
+  an error.
+- A project folder whose name starts with `-` is never read as an option of Node.
+- A pipe in place of a transcript or of the event log no longer holds up a hook or the status line.
+- Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
+  first 1,048,576 characters of a prompt.
+
+#### MCP server
+
+- Python: checking an answer against a schema no longer opens an address or a file that the schema names. Only
+  references into the schema itself are followed, as on Node.
+- A check that takes more than 1.6 million steps, and a work plan that holds tasks back 2.5 million times, are refused with one
+  sentence instead of keeping the server busy. The steps are counted as they are taken, the same on both packages.
+- Node: a schema keyword such as `toString` or `constructor` is an unknown keyword, and no longer an error.
+- Python: a slow pattern in one call no longer costs another call its answer, and the process that searches
+  patterns ends with its server.
+- A `config.yaml` beside a memory store is read up to 65,536 bytes. A larger one is refused with its size.
+- Python: the server's log on stderr no longer holds text from a call's arguments.
 
 ### Removed
 

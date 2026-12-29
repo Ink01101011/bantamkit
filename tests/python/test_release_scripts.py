@@ -269,7 +269,7 @@ def test_npm_gets_the_bytes_that_were_checked_or_pypi_gets_nothing(
     said = done.stdout + done.stderr
     assert (done.returncode == 0, "on to PyPI" in said) == (goes_on, goes_on), said
     held = tmp_path / "registry"
-    assert (held.read_text().strip() if held.exists() else None) == published, said
+    assert (held.read_text(encoding="utf-8").strip() if held.exists() else None) == published, said
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")

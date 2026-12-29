@@ -426,7 +426,8 @@ test('write_over and rotate write a temp then rename it (J88-2, #316 G2)', async
     const wrote = trace.splice(0);
     mkdirSync(join(d, 'adir'));
     writeFileSync(join(d, 'adir', 'f'), 'y');
-    chmodSync(join(d, 'adir'), 0o755); // whatever the umask is
+    // platform-checked: 0o755 takes no permission away; it only undoes the umask.
+    chmodSync(join(d, 'adir'), 0o755);
     assert.throws(() => writeOver(join(d, 'adir'), Buffer.from('x')));
     const refused = trace.splice(0);
     writeFileSync(p, '{"ts":"a"}\n'.repeat(4));

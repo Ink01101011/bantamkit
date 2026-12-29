@@ -82,7 +82,8 @@ export const NODE_PLATFORM: HookPlatform = {
     process.env[name] = value;
   },
   compactCommand: [process.execPath, path.join(DIST, 'cli.js')],
-  dreamCommand: [process.execPath, '-e', DREAM_SCRIPT],
+  // `--`: the folder that comes after is never an option of node's
+  dreamCommand: [process.execPath, '-e', DREAM_SCRIPT, '--'],
   update: UPDATE,
   runChild: (argv, timeoutMs) => {
     const r = spawnSync(argv[0]!, argv.slice(1), { encoding: 'utf8', timeout: timeoutMs });

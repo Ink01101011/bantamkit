@@ -7,7 +7,9 @@ are `mcpserver`'s, which hands itself in.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
+from pathlib import PurePath
 from typing import Any
 
 import anyio
@@ -24,6 +26,44 @@ from .eventlog import EventLog
 from .memory import Memory
 
 __all__ = ["Server"]
+
+
+class _NoArguments(logging.Filter):
+    """What the SDK logs on stderr, less the text a caller sent: a host may keep that stream, and an
+    argument may hold a secret. A name the server itself gave stays, any other text is its length,
+    and an exception is its class and the line that raised it."""
+
+    def __init__(self, known: Callable[[], set[str]]) -> None:
+        super().__init__()
+        self._known = known
+
+    def _shown(self, value: Any, known: set[str]) -> Any:
+        if isinstance(value, list | tuple | set):
+            return [self._shown(each, known) for each in value]
+        if isinstance(value, bool | int | float | None):
+            return value
+        text = str(value)
+        parts = text.split(".")
+        if all(part in known or part.isdecimal() for part in parts):
+            return text
+        return f"<{len(text)} characters>"
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not record.name.startswith("mcp"):
+            return True
+        if isinstance(record.args, tuple) and record.args:
+            known = self._known()
+            record.args = tuple(self._shown(each, known) for each in record.args)
+        if record.exc_info and record.exc_info[0] is not None:
+            where = record.exc_info[2]
+            while where is not None and where.tb_next is not None:
+                where = where.tb_next
+            line = f" [{record.exc_info[0].__name__}"
+            if where is not None:
+                line += f" at {PurePath(where.tb_frame.f_code.co_filename).name}:{where.tb_lineno}"
+            record.msg = str(record.msg) + line.replace("%", "%%") + "]"
+            record.exc_info = record.exc_text = None
+        return True
 
 
 class Server(MCPServer):
@@ -68,6 +108,10 @@ class Server(MCPServer):
                 for tool in _mcp_surface.tool_list(_mcp_runner.MCP_TOOLS)
             ],
         )
+        kept = _NoArguments(self._own_names)
+        for handler in logging.getLogger().handlers:
+            if not any(isinstance(each, _NoArguments) for each in handler.filters):
+                handler.addFilter(kept)
         prompts = _mcp_surface.prompt_list(
             edge.STATUS_NAME, edge.STATUS_PROMPT_TITLE, edge.STATUS_PROMPT_DESCRIPTION
         )
@@ -76,6 +120,13 @@ class Server(MCPServer):
         for listed in _mcp_surface.resource_templates()["resourceTemplates"]:
             template = _mcp_entries.own_template(listed, self._answer_resource)
             self._resource_manager._templates[template.uri_template] = template
+
+    def _own_names(self) -> set[str]:
+        """The names this server gave: its tools, their parameters, its prompts."""
+        tools = self._tool_manager.list_tools()
+        prompts = self._prompt_manager.list_prompts()
+        names = {each.name for each in (*tools, *prompts)}
+        return names.union(*(tool.parameters.get("properties", {}) for tool in tools))
 
     def _status(self, context: Any, detail: bool = False) -> str:
         return self._edge.status_report(

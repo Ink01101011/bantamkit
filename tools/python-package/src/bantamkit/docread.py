@@ -155,7 +155,7 @@ from __future__ import annotations
 import html
 import re
 import types
-from collections.abc import Callable
+from collections.abc import Callable as _Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -413,7 +413,7 @@ def _document(doc: object) -> Document:
     # Sheets that name one part share its lists, and share the tuples made of them.
     made: dict[int, tuple] = {}
 
-    def once(items: list, make: Callable[[list], tuple]) -> tuple:
+    def once(items: list, make: _Callable[[list], tuple]) -> tuple:
         if id(items) not in made:
             made[id(items)] = make(items)
         return made[id(items)]

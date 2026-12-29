@@ -151,7 +151,7 @@ test('a file larger than its reader takes is refused unread', async () => {
   const { readRegularText, readSmall, readTranscript } = await import('../dist/regularfile.js');
   const path = join(bed().repo, 'x');
   const said = { code: 'EFBIG', message: `[Errno 27] File too large: '${path}'` };
-  for (const [size, read] of [[64_000_001, readSmall], [256_000_001, readTranscript]]) {
+  for (const [size, read] of [[64_000_001, readSmall], [512_000_001, readTranscript]]) {
     writeFileSync(path, '');
     truncateSync(path, size); // sparse: it costs no room
     assert.throws(() => read(path), said);
@@ -177,5 +177,5 @@ test('a config, a settings file, a skill and a transcript of gigabytes are not r
   assert.deepEqual(ledger.omissions.map((o) => o.subject), ['undecodable-file']);
   big(join(at.repo, '.bantamkit', 'config.yaml'));
   const said = inChild(at, 'memory/layers.js', `try { m.loadGrants(${JSON.stringify(join(at.repo, '.bantamkit', 'memory'))}); return ''; } catch (e) { return e.message; }`);
-  assert.match(said, /^invalid memory config .*: \[Errno 27\] File too large: /);
+  assert.match(said, /^invalid memory config .*: the file has 3000000000 bytes, and at most 65536 are read$/);
 });

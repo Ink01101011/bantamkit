@@ -261,7 +261,7 @@ def test_no_other_error_is_tried_again_and_elsewhere_none(monkeypatch, platform,
 def test_a_file_larger_than_its_reader_takes_is_refused_unread(tmp_path):
     """Sparse files, so they cost no room; a reader without the limit would fill the memory."""
     path = tmp_path / "x"
-    for size, refusing in ((64_000_001, ["read_small"]), (256_000_001, ["read_transcript"])):
+    for size, refusing in ((64_000_001, ["read_small"]), (512_000_001, ["read_transcript"])):
         with open(path, "wb") as file:
             file.truncate(size)
         for name in refusing:

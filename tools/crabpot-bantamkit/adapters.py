@@ -503,7 +503,7 @@ def read_small(path, *_):
 
 def read_transcript(path, *_):
     """`readTranscript` (regularfile.ts)."""
-    return read_regular(path, 256_000_000)
+    return read_regular(path, 512_000_000)
 
 
 def read_regular_text(path, most=None, *_):
@@ -7539,6 +7539,7 @@ def gt_holds_json(text, *_):
 
 def gt_check_answer(content, schema, *_):
     import jsonschema
+    import referencing
 
     from ..contract import extract_json
 
@@ -7546,7 +7547,7 @@ def gt_check_answer(content, schema, *_):
     message = ""
     try:
         data = extract_json(content)
-        jsonschema.validate(data, schema)
+        jsonschema.validate(data, schema, registry=referencing.Registry())
     except ValueError as error:
         data, unparsed = None, error
     except jsonschema.ValidationError as error:
