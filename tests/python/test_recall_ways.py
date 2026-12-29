@@ -5,8 +5,9 @@ reads the touch graph and scores nothing. The caller picks the way, nothing gues
 Mirrored by runtime-ts/test/recall-ways.test.mjs.
 
 WHICH WAY RAN IS COUNTED AT THE FILE SYSTEM, not on the product's methods, so it counts the same
-on a compiled build: a scoring walk asks for the saved-queries file of every layer it scores, the
-graph way reads the graph file, and a fact is opened by its path.
+on a compiled build: a scoring walk reads the saved-queries file of every layer it scores (the bed
+gives each layer one, without an entry), the graph way reads the graph file, and a fact is opened
+by its path.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import sys
 import pytest
 
 from bantamkit.memory import Memory
+from bantamkit.memory import queries as Q
 from bantamkit.memory.store import MemoryValidationError
 from bantamkit.touch import recallfile as rf
 
@@ -129,6 +131,11 @@ class Bed:
         monkeypatch.setenv("BANTAMKIT_INDEX_DIR", str(self.index))
         monkeypatch.chdir(self.top)
         self.mem = self.bind()
+        roots = (store, self.profile_facts.parent, self.native)
+        self.sidecars = [Q.sidecar_path(self.home, root) for root in roots]
+        self.sidecars[0].parent.mkdir(parents=True, exist_ok=True)
+        for file in self.sidecars:
+            file.write_text("{}", encoding="utf-8")
         ask(self.mem, "warm the indexes")
 
     def bind(self):
@@ -365,6 +372,18 @@ def test_a_fact_edited_between_two_requests_by_name_is_read_as_it_is_now(bed, wr
     )
     write(file, fact_text("rollout-command", "how we deploy to prod", "renamed"))
     assert ask(bed.mem, "deploy-command").lookup == "miss"
+
+
+def test_saved_queries_that_appear_change_and_go_between_two_queries_count_at_once(bed):
+    file, asked = bed.sidecars[0], (["where is the quokka"], "")
+    file.unlink()
+    assert ask(bed.mem, "quokka").reply == NOTHING
+    Q.write_entries(file, {"deploy-command": asked})
+    assert ask(bed.mem, "quokka").reply == DEPLOY
+    Q.write_entries(file, {"deploy-command": None, "release-notes": asked})
+    assert ask(bed.mem, "quokka").reply == NOTES
+    file.unlink()
+    assert ask(bed.mem, "quokka").reply == NOTHING
 
 
 def test_a_fact_replaced_then_one_added_between_two_queries_is_scored_as_it_is_now(bed):

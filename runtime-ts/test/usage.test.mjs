@@ -379,3 +379,21 @@ test('two kinds of event at one time keep their own weights', () => {
   // Read 14 days before they were written: a use is never worth more than one, a folded weight grows back.
   close(led.weights('2026-10-15T00:00:00Z').get('a'), 9);
 });
+
+test('a use weighs 0.5 to the power of its age in half-lives, bit for bit', () => {
+  const d = tmp();
+  const led = new UsageLedger(d, join(d, 'store'));
+  mkdirSync(dirname(led.path), { recursive: true });
+  const now = '2026-10-15T00:00:00Z';
+  const stamps = ['2026-10-14T23:59:59Z', '2026-10-01T07:13:21Z', '2025-02-28T12:00:01Z', '0001-01-01T00:00:00Z', now, '2026-10-15T00:00:01Z', '2027-03-04T05:06:07Z', '9999-12-31T00:00:00Z'];
+  const kinds = ['recall_hit', 'body_read', 'seed', 'folded'];
+  const rows = stamps.flatMap((ts, i) => kinds.map((kind) => ({ ts, fact: `${kind} ${i}`, kind, weight: 1 })));
+  writeFileSync(led.path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+  const got = led.weights(now);
+  for (const { ts, fact, kind } of rows) {
+    const days = (parseTs(now) - parseTs(ts)) / 1000 / 86400;
+    const want = Math.pow(0.5, (kind === 'folded' ? days : Math.max(0, days)) / USAGE_HALF_LIFE_DAYS);
+    assert.ok(Object.is(got.get(fact), want), `${fact}: ${got.get(fact)} != ${want}`);
+  }
+  assert.equal(got.get('folded 7'), Infinity);
+});

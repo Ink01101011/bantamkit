@@ -5,9 +5,9 @@
  *
  * Mirrored by `tests/python/test_recall_ways.py`.
  *
- * WHICH WAY RAN IS COUNTED AT THE FILE SYSTEM, not on the product's methods: a scoring walk asks
- * for the saved-queries file of every layer it scores, the graph way reads the graph file, and a
- * fact is opened by its path.
+ * WHICH WAY RAN IS COUNTED AT THE FILE SYSTEM, not on the product's methods: a scoring walk reads
+ * the saved-queries file of every layer it scores (the bed gives each layer one, without an entry),
+ * the graph way reads the graph file, and a fact is opened by its path.
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
@@ -19,6 +19,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { Memory } from '../dist/memory/component.js';
+import { sidecarPath, writeEntries } from '../dist/memory/queries.js';
 import { MemoryValidationError } from '../dist/memory/store.js';
 import { FILE_NOT_IN_REPO } from '../dist/touch/recallfile.js';
 
@@ -112,8 +113,11 @@ function bed() {
   process.chdir(top);
   const open = () => Memory.layered(top, { native, today: () => '2026-08-23', now: () => '2026-08-23T00:00:00Z' });
   const mem = open();
+  const sidecars = mem.layerStores().map(([, layer]) => sidecarPath(home, layer.root));
+  fs.mkdirSync(path.dirname(sidecars[0]), { recursive: true });
+  for (const file of sidecars) fs.writeFileSync(file, '{}');
   ask(mem, 'warm the indexes');
-  return { tmp, home, top, index, native, store, facts, profileFacts, open, mem };
+  return { tmp, home, top, index, native, store, facts, profileFacts, sidecars, open, mem };
 }
 
 /** `recallOutcome` as the hook asks it: nothing is stamped, so no call changes a later one. */
@@ -308,6 +312,19 @@ for (const [how, write] of [['replaced', replace], ['written in place', (f, t) =
     assert.equal(ask(b.mem, 'deploy-command').lookup, 'miss');
   });
 }
+
+test('saved queries that appear, change and go between two queries count at once', () => {
+  const b = bed();
+  const [file] = b.sidecars;
+  fs.rmSync(file);
+  assert.equal(ask(b.mem, 'quokka').reply, NOTHING);
+  writeEntries(file, new Map([['deploy-command', [['where is the quokka'], '']]]));
+  assert.equal(ask(b.mem, 'quokka').reply, DEPLOY);
+  writeEntries(file, new Map([['deploy-command', null], ['release-notes', [['where is the quokka'], '']]]));
+  assert.equal(ask(b.mem, 'quokka').reply, NOTES);
+  fs.rmSync(file);
+  assert.equal(ask(b.mem, 'quokka').reply, NOTHING);
+});
 
 test('a fact replaced, then one added, between two queries is scored as it is now', () => {
   const b = bed();

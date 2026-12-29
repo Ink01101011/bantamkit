@@ -132,6 +132,16 @@ changed('the cache is replaced by one with a count of 0, a term twice and a leng
 changed('the cache is replaced by one without an entry', (b) => replaceCache(b, '{}'));
 changed('only an orphan has queries', () => {}, { orphan: ['deploy'] });
 
+for (const before of [0, 1, 3]) {
+  test(`a sidecar that appears after ${before} recalls is seen by the next one`, () => {
+    const b = bed();
+    fs.rmSync(b.side);
+    for (let i = 0; i < before; i += 1) assert.equal(b.ask(), null);
+    Q.writeEntries(b.side, entries(SAVED));
+    assert.notEqual(check(b), null);
+  });
+}
+
 test('entries are held while the files are the same, and only then', () => {
   const b = bed();
   b.ask(); // writes the cache
