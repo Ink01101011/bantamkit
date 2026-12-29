@@ -44,7 +44,7 @@
 // ------------------------------------------------------------------------- str.strip()
 
 import type { PyValue } from './pyjson.js';
-import { isGraphic } from './pyunicode.js';
+import { isGraphic, isJoiningMark, isWordchar } from './pyunicode.js';
 import { NUMBERS } from './unicodetables.js';
 import { PY_DIGIT_CLASS, PY_WORD_CLASS, PY_WS, PY_WS_CLASS, pyCaseless } from './pyclasses.js';
 
@@ -305,27 +305,21 @@ export function pyNfkcLower(text: string): string {
 }
 
 /**
- * A spaced-script word character (one code point): CPython's
- * `unicodedata.category(ch)[0] in 'LNM'`. Also the miner's `tokenizeLabel` (#289). Was
- * `retrieval.ts`'s `WORDCHAR`; the same drift as `pyNfkcLower` (Node's ICU is newer).
+ * A spaced-script word character (one code point): CPython's `unicodedata.category(ch)[0] in 'LNM'`,
+ * by the table of this package (UCD 15.0) and not by the engine, whose Unicode moves with Node: the
+ * index one runtime writes is read by the other. Also the miner's `tokenizeLabel` (#289).
  */
-export const WORDCHAR = /^[\p{L}\p{N}\p{M}]$/u;
-
-/** `WORDCHAR.test(ch)`: CPython's `unicodedata.category(ch)[0] in 'LNM'` for one code point. */
 export function pyWordchar(ch: string): boolean {
-  return WORDCHAR.test(ch);
+  return isWordchar(ch.codePointAt(0)!);
 }
-
-const MARK = /^[\p{Mn}\p{Mc}]$/u;
 
 /**
  * A combining mark (one code point): CPython's `unicodedata.category(ch) in ('Mn', 'Mc')`, the
  * test the miner's `tokenizeLabel` (#289) makes on each character of a no-space run (moved here
- * from `skilllabel.ts` by #316 G6, J94-3, so crabpot's adapter seam maps it); the same drift as
- * `pyNfkcLower`.
+ * from `skilllabel.ts` by #316 G6, J94-3, so crabpot's adapter seam maps it); from the same table.
  */
 export function pyMark(ch: string): boolean {
-  return MARK.test(ch);
+  return isJoiningMark(ch.codePointAt(0)!);
 }
 
 const STARTS_WITH_PY_SPACE = new RegExp(`^${PY_WS_CLASS}`);

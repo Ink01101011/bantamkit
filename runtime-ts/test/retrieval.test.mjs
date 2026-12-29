@@ -25,7 +25,7 @@ import {
   W_TYPE,
 } from '../dist/memory/retrieval.js';
 // #316 G3 (J89-2): CPython's `round` moved to pysem, where crabpot's adapter seam maps it.
-import { pyRoundFloat as roundHalfEven } from '../dist/pysem.js';
+import { pyMark, pyRoundFloat as roundHalfEven, pyWordchar } from '../dist/pysem.js';
 
 const CASES = [
   ['Release Lessons 0.35.9', ['release', 'lessons', '0', '35', '9']],
@@ -259,4 +259,20 @@ test('BM25F column is bm25Segments, floor read at call time', () => {
 test('rankColumns explicit floor', () => {
   assert.deepEqual(rankColumns([0.3, 0.6, 0], [1, 1, 1], 0, 0.5), [1]);
   assert.deepEqual(rankColumns([0.3, 0.6, 0], [1, 1, 1], 0), [1, 0]);
+});
+
+test('what a word character is does not move with the Unicode of this Node', () => {
+  // CPython 3.12.13 (UCD 15.0): how many code points are of the categories L, N and M, and of Mn and Mc.
+  let words = 0;
+  let marks = 0;
+  for (let cp = 0; cp < 0x110000; cp += 1) {
+    const ch = String.fromCodePoint(cp);
+    if (pyWordchar(ch)) words += 1;
+    if (pyMark(ch)) marks += 1;
+  }
+  assert.deepEqual([words, marks], [140385, 2437]);
+  // Assigned after 15.0: no word character, whatever this engine says of it.
+  assert.deepEqual(tokenizeV2('k\u{14010} plan'), ['k', 'plan']);
+  // A letter, an enclosing mark and a combining one of 15.0.
+  assert.deepEqual(tokenizeV2('k\u{13000} a\u20dd e\u0301\u0302'), ['k\u{13000}', 'a\u20dd', '\u00e9\u0302']);
 });
