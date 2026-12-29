@@ -90,10 +90,12 @@ import {
   prepareSchema,
   refCycleSentence,
   refNotStringSentence,
+  refOutsideSentence,
   pyEqual,
   requirePyValue,
   subschemas,
   unsupportedPatternSentence,
+  valueKey,
   type Draft,
 } from './schemacheck.js';
 
@@ -216,6 +218,8 @@ interface Ctx {
   draft: Draft;
   /** The ROOT's dialect — anchors are found by the resource's specification, not the leaf's. */
   rootDraft: Draft;
+  /** Every anchor of the root, read at the first reference by name. */
+  anchors: Map<string, PyValue> | null;
 }
 
 type Emit = (
@@ -287,7 +291,8 @@ function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): Py
 
   const out: PyValidationError[] = [];
   for (const [keyword, value] of applicable(schema.v, draft)) {
-    const fn = table[keyword];
+    // Own members only: `toString` is a keyword of no dialect, whatever a plain object inherits.
+    const fn = Object.hasOwn(table, keyword) ? table[keyword] : undefined;
     if (fn === undefined) continue; // an annotation, or a keyword of another dialect — jsonschema skips it too
     const emit: Emit = (message, extra = {}) => ({
       message,
@@ -310,7 +315,8 @@ function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): Py
       if (path !== undefined) for (const e of errors) e.path.unshift(path);
       return errors;
     };
-    out.push(...fn(value, instance, schema, emit, descend, here));
+    // One by one: more errors than a call takes arguments are no stack overflow.
+    for (const error of fn(value, instance, schema, emit, descend, here)) out.push(error);
   }
   return out;
 }
@@ -322,7 +328,7 @@ const isValid = (instance: PyValue, schema: PyValue | boolean, ctx: Ctx): boolea
 function rootCtx(schema: PyValue | boolean): Ctx {
   const draft = dialectOf(schema, 2020);
   const root: PyValue = typeof schema === 'boolean' ? { t: 'bool', v: schema } : schema;
-  return { root, draft, rootDraft: draft };
+  return { root, draft, rootDraft: draft, anchors: null };
 }
 
 /** `extras_msg`: `"'a', 'b'", "were"`. */
@@ -1161,18 +1167,25 @@ function resolveAnchor(name: string, ctx: Ctx): PyValue {
   const keys = ctx.rootDraft === 2020 ? ['$anchor', '$dynamicAnchor'] : ctx.rootDraft === 2019 ? ['$anchor'] : [];
   // Under draft 7 and earlier an anchor is a fragment-only `$id` below the root, which the
   // eager scan refused with the document; nothing is left here to match.
-  for (const [, sub] of subschemas(ctx.root)) {
-    for (const k of keys) {
-      const v = sub.get(k);
-      if (v !== undefined && v.t === 'str' && v.v === name) return { t: 'dict', v: sub };
+  if (ctx.anchors === null) {
+    ctx.anchors = new Map();
+    for (const [, sub] of subschemas(ctx.root)) {
+      for (const k of keys) {
+        const v = sub.get(k);
+        if (v !== undefined && v.t === 'str' && !ctx.anchors.has(v.v)) ctx.anchors.set(v.v, { t: 'dict', v: sub });
+      }
     }
   }
+  const found = ctx.anchors.get(name);
+  if (found !== undefined) return found;
   throw new PyJsonSchemaRefusal(noSuchAnchorSentence(name));
 }
 
 /** `Resolver.lookup(ref)` inside the one resource: `""` and `"#"` are the root. */
 function resolveRef(ref: string, ctx: Ctx): PyValue {
   if (ref === '' || ref === '#') return ctx.root;
+  // One the eager scan did not see, for example under a keyword that no dialect knows.
+  if (!ref.startsWith('#')) throw new PyJsonSchemaRefusal(refOutsideSentence(ref));
   const fragment = ref.slice(1);
   if (fragment.startsWith('/')) return resolvePointer(fragment, ctx.root);
   return resolveAnchor(fragment, ctx);
@@ -1633,14 +1646,8 @@ const KEYWORDS: Record<string, Keyword> = {
 
   uniqueItems(value, instance, _schema, emit) {
     if (!pyTruthy(value) || instance.t !== 'list') return [];
-    const seen: PyValue[] = [];
-    for (const each of instance.v) {
-      if (seen.some((i) => pyEqual(i, each))) {
-        return [emit(`${reprValue(instance)} has non-unique elements`)];
-      }
-      seen.push(each);
-    }
-    return [];
+    const keys = new Set(instance.v.map(valueKey));
+    return keys.size === instance.v.length ? [] : [emit(`${reprValue(instance)} has non-unique elements`)];
   },
 
   pattern(value, instance, _schema, emit) {
@@ -2075,6 +2082,22 @@ export function pyRePatternUnsupported(pattern: string): boolean {
   }
 }
 
+/**
+ * `[[adapter]]` `refTargets`: what a reference of `schema` points at, found as the engine finds it, or
+ * `null` for one that the engine refuses if it ever comes to it. The Python half is `contract._ref_targets`.
+ */
+export function refTargets(schema: PyValue, draft: Draft): (ref: string) => PyValue | null {
+  const ctx: Ctx = { root: schema, draft, rootDraft: draft, anchors: null };
+  return (ref) => {
+    try {
+      return resolveRef(ref, ctx);
+    } catch (e) {
+      if (e instanceof PyJsonSchemaRefusal || e instanceof PyJsonSchemaUnsupported) return null;
+      throw e;
+    }
+  };
+}
+
 /** The error `best_match` chooses, as `schema_error` reads it: where, what, and the value. */
 export interface SchemaFailure {
   path: (string | number)[];
@@ -2097,7 +2120,7 @@ export function schemaFailure(instance: PyValue, schema: PyValue, draft: Draft):
   const outer = patternClock;
   patternClock = { spentMs: 0 };
   try {
-    const error = bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft }));
+    const error = bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft, anchors: null }));
     if (error === null) return null;
     return { path: absolutePath(error), message: error.message, instance: error.instance };
   } catch (e) {
@@ -2125,7 +2148,7 @@ export function validate(instance: PyValue, schema: PyValue): PyValidationError 
   const outer = patternClock;
   patternClock = { spentMs: 0 };
   try {
-    return bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft }));
+    return bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft, anchors: null }));
   } finally {
     patternClock = outer;
   }

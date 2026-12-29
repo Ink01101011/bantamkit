@@ -6006,6 +6006,32 @@ def cr_json_document(value, *_):
     return _untagged(value)
 
 
+def cr_document_value(document, *_):
+    """`documentValue` (runtime-ts/src/contractseams.ts): the value a `JsonDocument` holds, tagged."""
+    return _tagged(document)
+
+
+def schema_ref_targets(schema, draft, *_):
+    """`refTargets` (runtime-ts/src/pyjsonschema.ts): what a reference points at, found by the
+    resolver the engine is given (`contract._OneSchema`), or None where that refuses it. One tagged
+    value for each place, however many references name it."""
+    from ..contract import _OneSchema
+
+    resolver = _OneSchema(_untagged(schema), draft)
+    held = {}
+
+    def target(ref, *_):
+        try:
+            found = resolver.lookup(ref).contents
+        except (PyJsonSchemaRefusal, PyJsonSchemaUnsupported, ValueError, TypeError):
+            return None
+        if id(found) not in held:
+            held[id(found)] = found, _tagged(found)
+        return held[id(found)][1]
+
+    return target
+
+
 def cr_document_failure(document, schema, draft, *_):
     """`documentFailure` (runtime-ts/src/contractseams.ts, J103-D7): `schema_failure` over a
     `JsonDocument`, which is the untagged instance itself: `contract._schema_failure` over it and
@@ -7312,6 +7338,7 @@ def gt_holds_json(text, *_):
 
 def gt_check_answer(content, schema, *_):
     import jsonschema
+    import referencing
 
     from ..contract import extract_json
 
@@ -7319,7 +7346,7 @@ def gt_check_answer(content, schema, *_):
     message = ""
     try:
         data = extract_json(content)
-        jsonschema.validate(data, schema)
+        jsonschema.validate(data, schema, registry=referencing.Registry())
     except ValueError as error:
         data, unparsed = None, error
     except jsonschema.ValidationError as error:

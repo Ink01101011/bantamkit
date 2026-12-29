@@ -68,6 +68,11 @@ export function jsonDocument(value: PyValue): JsonDocument {
   return { tagged: value };
 }
 
+/** The value a `JsonDocument` holds, tagged: read only when a check has to be counted (`prepareCheck`). */
+export function documentValue(document: JsonDocument): PyValue {
+  return document.tagged;
+}
+
 /**
  * The engine over a `JsonDocument` (J103-D7): `pyjsonschema.schemaFailure` of the value it holds,
  * the same `{path, message, instance}` (the instance tagged) or null; on Python `jsonschema` over the
