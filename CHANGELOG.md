@@ -55,6 +55,8 @@ All notable changes to bantamkit are recorded here. The format follows
 
 ### Security
 
+#### Update and install
+
 - `--update` takes only a version from the package index. Any other text is refused before an installer
   runs.
 - In Python, `--update` and the hook's check for a new version take wheels only, so pip builds nothing
