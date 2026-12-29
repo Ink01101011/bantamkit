@@ -185,7 +185,8 @@ without being loaded on the hook path:
   the query, at most 50. A job file is one line, so `line` is 1 there. A finished job that is not
   archived yet is not searched. One call indexes about 64 MB of archives that are new to it, and at
   most 200,000 different words of each; `notSearched` then names the archives that were not searched
-  whole, at most 50 of them. Call again for the rest. The index is `~/.bantamkit/cold/shiftwork-<repo id>/`.
+  whole, at most 50 of them. Call again for the rest; beside an archive that no further call can
+  search whole (damaged, over 64 MB unpacked, or with more words than that) it says so. The index is `~/.bantamkit/cold/shiftwork-<repo id>/`.
 
 A cold index is immutable segments plus a manifest plus 16 term-hash shards. It is read only
 when one of those two calls asks, never by the hook.

@@ -62,8 +62,11 @@ export const DOC_WORDS_MAX = 200_000;
 /** One call indexes archives until it has unpacked `SYNC_BYTES` or met `SYNC_WORDS` different words. */
 const SYNC_BYTES = ARCHIVE_MAX_BYTES;
 const SYNC_WORDS = 2 * DOC_WORDS_MAX;
-/** What an archive that gives no job costs of `SYNC_BYTES`: it is tried again at every call. */
-const FAILED_BYTES = 1_000_000;
+/** An archive that gives no job costs `SYNC_BYTES` by its packed size, up to this. */
+const FAILED_BYTES = 4_000_000;
+/** The type of the doc that stands for such an archive, so that it is not tried again until it changes. */
+const UNREADABLE = 'unreadable';
+const NO_HELP = 'calling again does not help';
 const PIECE = 1_000_000;
 
 const OFF = new Set(['off', '0', 'false', 'no']);
@@ -686,29 +689,45 @@ interface Sync {
   left: string[];
 }
 
+function unreadableDoc(job: string, file: string, stamp: string): IndexDoc {
+  return { file, name: job, description: '', type: UNREADABLE, keywords: [], links: [], tags: [], refs: [], mtime_ns: stamp, size: 0 };
+}
+
+/** The object in the archive `p`, with its size; `null` when there is none to read. */
+function unpacked(p: string): [Buffer, Record<string, unknown>] | null {
+  const data = gunzip(p);
+  if (data === null) return null;
+  try {
+    const bundle: unknown = loadJson(data);
+    return isObj(bundle) ? [data, bundle] : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The archives of `dir` that the index does not hold yet, under `prefix` + the file's job name. */
-function unindexed(root: string, dir: string, prefix: string, held: Set<string>, adds: Map<string, IndexDoc>, sync: Sync): void {
+function unindexed(root: string, dir: string, prefix: string, held: Map<string, IndexDoc>, adds: Map<string, IndexDoc>, sync: Sync): void {
   const arch = path.join(root, dir, 'archive');
   for (const name of listdir(arch)) {
-    if (!name.endsWith('.json.gz') || regular(path.join(arch, name)) === null) continue;
+    const st = name.endsWith('.json.gz') ? regular(path.join(arch, name)) : null;
+    if (st === null) continue;
     const r = rel(root, path.join(arch, name));
-    if (held.has(r)) continue;
+    const stamp = String(st.ctimeNs);
+    const known = held.get(r);
+    if (known !== undefined && (known.type !== UNREADABLE || known.mtime_ns === stamp)) continue;
     if (sync.bytes >= SYNC_BYTES || sync.words.size >= SYNC_WORDS) {
       sync.left.push(r);
       continue;
     }
-    const data = gunzip(path.join(arch, name));
-    sync.bytes += data === null ? FAILED_BYTES : data.length;
-    if (data === null) continue;
-    let bundle: unknown;
-    try {
-      bundle = loadJson(data);
-    } catch {
+    const job = `${prefix}${name.slice(0, -'.json.gz'.length)}`;
+    const got = unpacked(path.join(arch, name));
+    if (got === null) {
+      sync.bytes += Math.min(64 * Number(st.size), FAILED_BYTES);
+      adds.set(job, unreadableDoc(job, r, stamp));
       continue;
     }
-    if (!isObj(bundle)) continue;
-    const job = `${prefix}${name.slice(0, -'.json.gz'.length)}`;
-    const doc = jobDoc(job, r, data, new Map(Object.entries(bundle)));
+    sync.bytes += got[0].length;
+    const doc = jobDoc(job, r, got[0], new Map(Object.entries(got[1])));
     for (const t of doc.keywords) sync.words.add(t);
     adds.set(job, doc);
   }
@@ -716,26 +735,32 @@ function unindexed(root: string, dir: string, prefix: string, held: Set<string>,
 
 /**
  * The root's job cold index, with the archives of both kinds not yet in it added, as many as one call
- * takes. `left` gets the archives that are not in it whole.
+ * takes. `left` gets the archives that are not in it whole: first those the next call takes.
  */
 export function syncJobs(home: string, root: string, left: string[] = []): ColdIndex {
   const cold = shiftworkCold(home, root);
-  let docs: IndexDoc[];
+  let docs: Map<string, IndexDoc>;
   try {
-    docs = cold.allDocs();
+    docs = cold.docs();
   } catch (e) {
     if (!(e instanceof ColdIndexError)) throw e;
     cold.reset();
-    docs = [];
+    docs = new Map();
   }
-  const held = new Set(docs.map((d) => d.file));
+  const held = new Map<string, IndexDoc>();
+  for (const d of docs.values()) held.set(d.file, d);
   const sync: Sync = { bytes: 0, words: new Set<string>(), left: [] };
   const adds = new Map<string, IndexDoc>();
   unindexed(root, '.shiftwork', '', held, adds, sync);
   unindexed(root, WORKFLOW_DIR, WORKFLOW_KEY, held, adds, sync);
   if (adds.size > 0) cold.addDocs(adds);
-  for (const d of [...docs, ...adds.values()]) if (d.keywords.length >= DOC_WORDS_MAX) left.push(d.file);
-  left.push(...sync.left);
+  for (const r of sync.left) left.push(r);
+  for (const [job, d] of adds) docs.set(job, d);
+  for (const d of docs.values()) {
+    if (d.type === UNREADABLE) {
+      if (isFile(path.join(root, d.file))) left.push(`${d.file} (damaged, or over ${ARCHIVE_MAX_BYTES} bytes; ${NO_HELP})`);
+    } else if (d.keywords.length >= DOC_WORDS_MAX) left.push(`${d.file} (only ${DOC_WORDS_MAX} different words; ${NO_HELP})`);
+  }
   return cold;
 }
 
@@ -978,24 +1003,12 @@ export function searchJobs(root: string, search: string, home: string, left: str
     throw e;
   }
   const hits: SearchHit[] = [];
-  let opened = 0;
   for (const [job] of rows) {
     const doc = cold.doc(job);
     if (doc === null) continue;
-    if (opened >= SYNC_BYTES) {
-      left.push(doc.file);
-      continue;
-    }
-    opened += doc.size;
-    const data = gunzip(path.join(root, doc.file));
-    if (data === null) continue;
-    let bundle: unknown;
-    try {
-      bundle = loadJson(data);
-    } catch {
-      continue;
-    }
-    if (!isObj(bundle)) continue;
+    const got = unpacked(path.join(root, doc.file));
+    if (got === null) continue;
+    const bundle = got[1];
     for (const r of Object.keys(bundle).sort(cmpCodepoint)) {
       const value = bundle[r];
       if (typeof value !== 'string') continue;
