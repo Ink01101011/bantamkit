@@ -121,6 +121,9 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 
 #### Memory
 
+- In Python, calls that one client sends without waiting for the answers are carried out in the order they
+  came when they use the same store. A save could land after a later save of the same name, so an
+  acknowledged text was lost. Node did this already; reads still run side by side.
 - A save never replaces a file under `facts/` that holds another fact; it is refused and says which file.
 - `memory` commands that archive a fact move the file it was read from, and a merge that cannot archive
   every original writes nothing.

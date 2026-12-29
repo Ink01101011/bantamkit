@@ -44,6 +44,7 @@ class Server(MCPServer):
         self._edge = edge
         self._bind = _mcp_args.bind
         self._run_tool = _mcp_runner.answer
+        self._turns = _mcp_runner.Turns()
         self._surface = _mcp_surface
         self._memory, self._log = memory, log
         # One host per SERVER, not per process: it holds the document cache, and two servers in one
@@ -90,7 +91,8 @@ class Server(MCPServer):
         )
 
     async def _answer_tool(self, name: str, arguments: dict[str, Any], context: Any) -> Any:
-        """One `tools/call` of a tool of ours. It runs in a worker thread, off the event loop.
+        """One `tools/call` of a tool of ours. It runs in a worker thread, off the event loop,
+        when the calls before it that are in its way have ended (`Turns`).
 
         A crash keeps its own text, `Error executing tool <name>: <exc>`, on both runtimes, where
         `mcp` 2.1 and later would answer without it (project policy, #274, `docs/porting.md`). As a
@@ -105,7 +107,8 @@ class Server(MCPServer):
             raise ToolError(f"{failed}{shown_text(str(exc))}") from exc
         host = {**self._host, "status": lambda detail: self._status(context, detail)}
         try:
-            reply = await anyio.to_thread.run_sync(self._run_tool, name, bound, host)
+            async with self._turns.turn(name):
+                reply = await anyio.to_thread.run_sync(self._run_tool, name, bound, host)
             if isinstance(reply, str):
                 text, structured = reply, {"result": reply}
             else:
@@ -155,7 +158,10 @@ class Server(MCPServer):
             )
 
         try:
-            answer = await anyio.to_thread.run_sync(answered)
+            # The status prompt has the tool's name and so its turn. `skill_propose` has none: it
+            # may wait for its client, and nobody should wait with it.
+            async with self._turns.turn(name):
+                answer = await anyio.to_thread.run_sync(answered)
         except skilldraft.Cancelled:
             return []  # never sent: the SDK drops the answer of a request that was cancelled
         except Exception as exc:
