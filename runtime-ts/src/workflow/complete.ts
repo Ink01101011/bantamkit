@@ -12,7 +12,7 @@ import { noteFound } from './found.js';
 import { cleanJob, driveOf, openToWrite, removalPlan, type Cleaner, type WritableJob } from './next.js';
 import { budgetView, lookAhead, refusalOf } from './plan.js';
 import { declare, rightsOf } from './rights.js';
-import { StoreError, withJob } from './store.js';
+import { repoOf, StoreError, withJob } from './store.js';
 import {
   accountingOf,
   driveUnit,
@@ -145,7 +145,7 @@ function record(before: DriveWorkflow, engine: Engine, path: string, item: WorkI
     const reviewed = (Object.hasOwn(units, item.id) ? units[item.id]!.reviews : undefined) ?? [];
     const more = engine.run(state, 'add', { units: added.map((u) => followUp(u, item.id, reviewed)) });
     warnings.push(...more.warnings);
-    state = noteFound(state, more.state);
+    state = noteFound(state, more.state, repoOf(path));
   }
   const { nothing } = handoff;
   if (nothing !== undefined && !(Array.isArray(nothing) && nothing.every((n) => typeof n === 'string' && n.trim() !== '')))

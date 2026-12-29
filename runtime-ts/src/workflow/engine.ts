@@ -120,7 +120,7 @@ const HALF = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/;
 const PAIR = /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}/g;
 
 /** Does the JSON name half a surrogate pair? No answer could carry it, after the change was written. */
-const halfPair = (text: string): boolean => HALF.test(text) && HALF.test(text.replace(/\\\\/g, '--').replace(PAIR, '-'));
+export const halfPair = (text: string): boolean => HALF.test(text) && HALF.test(text.replace(/\\\\/g, '--').replace(PAIR, '-'));
 
 /** The last text that passed every check: a call reads the job once before the lock and once under it. */
 const PASSED = { text: '' };

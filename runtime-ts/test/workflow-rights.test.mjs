@@ -233,11 +233,11 @@ test('a worktree goes when it is the one that stood there, or came later', here,
   renameSync(`${w.ws}/swapped`, `${w.top}/away`);
   mkdirSync(`${w.ws}/swapped`);
   cpSync(`${w.top}/away`, `${w.ws}/swapped`, { recursive: true });
-  git(w.repo, 'worktree', 'add', '-q', '-b', 'new', `${w.ws}/new`);
   assert.deepEqual(finish(state, 'A').removed.map((r) => r.path), [`${w.ws}/old`]);
   next(state);
   assert.deepEqual(reasons(finish(state, 'B')), ['is not the worktree that stood there when the job named it; delete it yourself']);
   next(state);
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'new', `${w.ws}/new`);
   assert.deepEqual(finish(state, 'C').removed.map((r) => r.path), [`${w.ws}/new`]);
   assert.ok(existsSync(`${w.ws}/swapped/kept.txt`));
 });
@@ -352,6 +352,182 @@ test('a job begun by 1.0.0, whose record has no time of a start, goes on; what i
   assert.deepEqual([out.removed.map((r) => r.path), reasons(out)], [[`${w.ws}/a`], [DOUBT]]);
 });
 
+const OLDER = 'nothing shows that it was made after its unit started; look at it, then delete it yourself';
+const spaces = (paths) => ({ units: { A: { workspace: paths.map(([kind, path]) => ({ kind, path })) } } });
+
+test('a path that was missing when it was named goes only when it was made after the start', here, (t) => {
+  const w = world(t);
+  put(`${w.top}/usb/1`);
+  put(`${w.top}/usb2/1`);
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'x', `${w.top}/wt`);
+  const temps = ['made', 'moved', 'early'].map((n) => ({ kind: 'temp', path: `${w.ws}/${n}` }));
+  const A = { ...unit('A'), workspace: [...temps, { kind: 'worktree', path: `${w.ws}/wt` }] };
+  const state = open(w, [A, unit('B', { temp: `${w.ws}/never` }), unit('C', {}, { depends_on: ['A'] })]);
+  put(`${w.ws}/early/f`);
+  put(`${w.ws}/never/f`);
+  workflowNext({ state, units: ['A'] }, measure, real);
+  put(`${w.ws}/made/f`);
+  renameSync(`${w.top}/usb`, `${w.ws}/moved`);
+  git(w.repo, 'worktree', 'move', `${w.top}/wt`, `${w.ws}/wt`);
+  assert.equal(change(state, 'drop', { unit: 'B', reason: 'r' }).result, 'changed');
+  const out = finish(state);
+  assert.deepEqual(out.removed.map((r) => r.path), [`${w.ws}/made`]);
+  assert.deepEqual(out.kept.map((k) => [k.path, k.reason]).sort(), ['early', 'moved', 'never', 'wt'].map((n) => [`${w.ws}/${n}`, OLDER]));
+  // a path that went once is no free place for what comes there later
+  renameSync(`${w.top}/usb2`, `${w.ws}/made`);
+  assert.deepEqual(change(state, 'cleanup').removed, []);
+  assert.equal(change(state, 'update', { units: { A: { workspace: A.workspace } } }).result, 'changed');
+  assert.deepEqual(change(state, 'cleanup').removed, []);
+  assert.ok(existsSync(`${w.ws}/made/1`) && existsSync(`${w.ws}/moved/1`));
+});
+
+test('a job begun by 1.0.0: the job file says when the unit started, and an older folder stays', here, (t) => {
+  const w = world(t);
+  put(`${w.top}/usb/1`);
+  const state = made(w);
+  const [file] = recordsOf(w);
+  const { starts, ...old } = read(file);
+  assert.ok(starts.A > 0);
+  writeFileSync(file, JSON.stringify(old));
+  rmSync(`${w.ws}/a`, { recursive: true });
+  renameSync(`${w.top}/usb`, `${w.ws}/a`);
+  assert.deepEqual(reasons(finish(state)), [OLDER]);
+});
+
+test('a folder that is only called a worktree gives no right to what git ignores in it', here, (t) => {
+  const w = world(t);
+  put(`${w.repo}/.gitignore`, '.workflow/\n*.ign\n');
+  put(`${w.repo}/app/k.txt`);
+  git(w.repo, 'add', '.');
+  git(w.repo, 'commit', '-q', '-m', 'two');
+  put(`${w.repo}/app/secret.ign`);
+  put(`${w.repo}/Taxes/2025.txt`);
+  put(`${w.repo}/Taxes/x.ign`);
+  const app = [['worktree', `${w.repo}/app`], ['temp', `${w.repo}/app/secret.ign`]];
+  const state = open(w, [{ ...unit('A'), ...spaces(app).units.A }, unit('B', {}, { depends_on: ['A'] })], w.repo);
+  next(state);
+  // the whole repository, too
+  assert.equal(change(state, 'update', spaces([...app, ['temp', `${w.repo}/Taxes`]])).result, 'changed');
+  const out = finish(state);
+  assert.deepEqual(out.removed, []);
+  assert.ok(existsSync(`${w.repo}/app/secret.ign`) && existsSync(`${w.repo}/Taxes/2025.txt`));
+});
+
+test('what git ignores in a worktree: goes from one of the unit, and stays in one that was there until that goes', here, (t) => {
+  const w = world(t);
+  put(`${w.repo}/.gitignore`, '.workflow/\n*.ign\n');
+  git(w.repo, 'add', '.');
+  git(w.repo, 'commit', '-q', '-m', 'two');
+  mkdirSync(w.ws);
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'old', `${w.ws}/old`);
+  put(`${w.ws}/old/data.ign`);
+  put(`${w.top}/cache.ign/1`);
+  put(`${w.top}/mixed/1.ign`);
+  put(`${w.top}/mixed/letter`);
+  const state = open(w, [unit('A', { worktree: `${w.ws}/new` }), unit('B', { worktree: `${w.ws}/old`, temp: `${w.ws}/old/data.ign` }), unit('C', {}, { depends_on: ['A', 'B'] })]);
+  workflowNext({ state, max: 2 }, measure, real);
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'new', `${w.ws}/new`);
+  // older than the unit, but in the unit's worktree
+  renameSync(`${w.top}/cache.ign`, `${w.ws}/new/cache.ign`);
+  renameSync(`${w.top}/mixed`, `${w.ws}/new/mixed`);
+  assert.equal(change(state, 'update', spaces([['worktree', `${w.ws}/new`], ['temp', `${w.ws}/new/cache.ign`], ['temp', `${w.ws}/new/mixed`]])).result, 'changed');
+  const a = finish(state, 'A');
+  assert.deepEqual(a.removed.map((r) => r.path), [`${w.ws}/new/cache.ign`]);
+  assert.equal(a.kept.find((k) => k.path.endsWith('mixed')).reason, DOUBT);
+  // a change of the user holds the old worktree, and with it the data
+  put(`${w.ws}/old/kept.txt`, 'changed');
+  const b = finish(state, 'B');
+  assert.deepEqual(b.removed, []);
+  assert.equal(b.kept.find((k) => k.path.endsWith('data.ign')).reason, 'is a path that was there before the job named it');
+  assert.ok(existsSync(`${w.ws}/old/data.ign`));
+  git(`${w.ws}/old`, 'checkout', '-q', '--', 'kept.txt');
+  assert.deepEqual(next(state).removed.map((r) => r.path), [`${w.ws}/old`, `${w.ws}/old/data.ign`]);
+});
+
+test('no path is, holds or lies in a store of facts, but a worktree may have one that git holds', here, (t) => {
+  const w = world(t);
+  put(`${w.repo}/.bantamkit/memory/facts/a.md`);
+  git(w.repo, 'add', '.');
+  git(w.repo, 'commit', '-q', '-m', 'two');
+  const at = `${w.repo}/w`;
+  const names = [['temp', `${at}/.bantamkit`], ['temp', `${at}/x/.bantamkit/memory`], ['temp', `${at}/y`], ['worktree', `${at}/clean`], ['worktree', `${at}/more`]];
+  put(`${w.repo}/.gitignore`, '.workflow/\nw/\n*.ign\n');
+  git(w.repo, 'commit', '-qam', 'three');
+  const state = open(w, [{ ...unit('A'), ...spaces(names).units.A }, unit('B', {}, { depends_on: ['A'] })], at);
+  next(state);
+  for (const p of ['.bantamkit/f', 'x/.bantamkit/memory/f', 'y/.bantamkit/f']) put(`${at}/${p}`);
+  for (const name of ['clean', 'more']) git(w.repo, 'worktree', 'add', '-q', '-b', name, `${at}/${name}`);
+  put(`${at}/more/.bantamkit/new.ign`);
+  const out = finish(state);
+  assert.deepEqual(out.removed.map((r) => r.path), [`${at}/clean`]);
+  assert.deepEqual(out.kept.map((k) => k.reason).sort(), [`holds the folder ${at}/more/.bantamkit`, `holds the folder ${at}/y/.bantamkit`, 'lies in a .bantamkit folder', 'lies in a .bantamkit folder']);
+});
+
+test('`paths` without a record: jobs that signed on do not make a folder of somebody else good', here, (t) => {
+  const w = world(t);
+  const mine = `${w.top}/mine`;
+  const state = made(w);
+  finish(state);
+  put(`${mine}/Taxes/1`);
+  edit(state, (drive, all) => {
+    drive.job.workspace_root = mine;
+    drive.units.A.workspace = [{ kind: 'temp', path: `${mine}/Taxes` }];
+    delete drive.cleanup;
+    delete all.ext.bantamkit;
+  });
+  const ask = () => {
+    const out = change(state, 'cleanup', { paths: [`${mine}/Taxes`] });
+    assert.deepEqual(out.removed, []);
+    assert.match(reasons(out)[0], FOREIGN);
+  };
+  ask();
+  const sign = (name, value) => put(`${mine}/.workflow-jobs/${name}.json`, JSON.stringify(value));
+  put(`${mine}/.workflow-jobs/.gitignore`, '*');
+  ask();
+  // another job there names another path
+  const other = open(w, [unit('A', { temp: `${mine}/tmp` })], mine, 'other');
+  sign('other', { state: other, evidence: [] });
+  ask();
+  // a job of this id did sign on there, but the folder has more than the job names
+  put(`${mine}/Letters/1`);
+  sign('j', { state, evidence: [] });
+  ask();
+  rmSync(`${mine}/Letters`, { recursive: true });
+  assert.deepEqual(change(state, 'cleanup', { paths: [`${mine}/Taxes`] }).removed.map((r) => r.path), [`${mine}/Taxes`]);
+});
+
+test('the note in the job file leaves out what was made after the start', here, (t) => {
+  const w = world(t);
+  const state = open(w, [unit('A'), unit('B', {}, { depends_on: ['A'] })]);
+  put(`${w.ws}/older/1`);
+  next(state);
+  put(`${w.ws}/made/1`);
+  assert.equal(change(state, 'update', names([`${w.ws}/older`, `${w.ws}/made`])).result, 'changed');
+  assert.deepEqual(read(state).ext.bantamkit.found, [`${w.ws}/older`]);
+});
+
+test('a checkpoint with half a surrogate pair is not converted', here, (t) => {
+  const w = world(t);
+  const from = `${w.repo}/old.json`;
+  const ck = {
+    version: 1,
+    job: { id: 'old', goal: 'g', done_definition: 'd', constraints: [] },
+    state: { repo: { branch: 'main', head_sha: 'abc', dirty: false }, artifacts: [], external: [] },
+    retro: [],
+    plan: { cursor: 'U1', units: [{ id: 'U1', title: 't', status: 'todo', brief_path: 'b.md', role: 'implementer', depends_on: [], verify: 'v' }] },
+    handoff: { next_action: 'n', open_questions: [], do_not: [], notes: '' },
+    history: [],
+  };
+  const convert = () => workflowDraft({ repo: w.repo, from, write: true }, { totalMemoryBytes: 16e9, platform: 'linux' }, measure, undefined, () => null);
+  ck.job.goal = 'x \ud83d';
+  put(from, JSON.stringify(ck));
+  assert.match(convert().reason, /old\.json or its log holds a lone surrogate, which is not text; nothing was written/);
+  assert.equal(existsSync(`${w.repo}/.workflow/jobs/old.json`), false);
+  ck.job.goal = 'x \ud83d\ude00';
+  put(from, JSON.stringify(ck));
+  assert.equal(convert().result, 'written');
+});
+
 test('evidence of a unit that ran cannot be named something else; before the run it can', here, (t) => {
   const w = world(t);
   const log = `${w.ws}/log`;
@@ -392,16 +568,19 @@ test('a second file with the id of a job has no part in the rights of the first'
 test('a branch that is no plain name, such as one with @{1}, makes no worktree merged', here, (t) => {
   const w = world(t);
   const state = open(w, [unit('A', { worktree: `${w.ws}/a` }), unit('B', {}, { depends_on: ['A'] })]);
+  next(state);
   git(w.repo, 'worktree', 'add', '-q', '-b', 'a', `${w.ws}/a`);
   put(`${w.ws}/a/new.txt`);
   git(`${w.ws}/a`, 'add', '.');
   git(`${w.ws}/a`, 'commit', '-q', '-m', 'two');
-  next(state);
   finish(state);
   for (const branch of ['a@{0}', 'a~0', 'a^{commit}']) {
     assert.equal(change(state, 'update', { job: { branch } }).result, 'changed');
     assert.deepEqual(reasons(change(state, 'cleanup')), ['git cannot tell whether it is merged'], branch);
   }
+  // its own branch is no place where it was merged
+  assert.equal(change(state, 'update', { job: { branch: 'a' } }).result, 'changed');
+  assert.deepEqual(reasons(change(state, 'cleanup')), ['is not merged']);
   git(w.repo, 'branch', 'side', 'a');
   assert.equal(change(state, 'update', { job: { branch: 'side' } }).result, 'changed');
   assert.deepEqual(change(state, 'cleanup').removed.map((r) => r.path), [`${w.ws}/a`]);

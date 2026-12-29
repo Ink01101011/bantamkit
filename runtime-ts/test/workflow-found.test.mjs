@@ -87,8 +87,10 @@ test('a folder named by add, by update or by a follow-up stays', (t) => {
 
 test('a path made after it was named goes, also when its unit is changed later', (t) => {
   const job = open(t, ({ at }) => [unit('A', at('a')), unit('B')]);
+  job.next(['A']);
   job.make('a');
   job.change('update', { units: { A: { verify: 'true' } } });
+  job.change('release', { unit: 'A', reason: 'not needed' });
   job.change('drop', { unit: 'A', reason: 'not needed' });
   assert.deepEqual(job.next().removed.map((r) => r.path), [job.at('a')]);
 });

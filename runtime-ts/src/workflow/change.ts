@@ -147,7 +147,7 @@ function add(call: Call): DriveWorkflow {
   const fields = (units as unknown[]).map((u) =>
     driveUnit(unitChecked(u, 'a unit of add', NEW_UNIT_FIELDS) as unknown as ToolUnit),
   );
-  return declared(call, noteFound(state, engine.run(state, 'add', { units: fields }).state), { units: [], root: false });
+  return declared(call, noteFound(state, engine.run(state, 'add', { units: fields }).state, call.repo), { units: [], root: false });
 }
 
 /** Evidence of a unit that ran stays declared: under another name the clean-up would take it for the unit's own waste. */
@@ -198,7 +198,7 @@ function update(call: Call): DriveWorkflow {
   const after =
     branch !== undefined && Object.keys(input).length === 0
       ? state
-      : noteFound(state, engine.run(state, 'update', input).state);
+      : noteFound(state, engine.run(state, 'update', input).state, repo);
   const { job } = driveOf(after);
   if (said.root && job.workspace_root !== undefined && !(job.workspace_root === driveOf(state).job.workspace_root && rightsOf(state, path).held)) {
     const problem = rootProblem(job.workspace_root, repo, job.id, Object.values(driveOf(after).units));

@@ -561,11 +561,33 @@ function guarded(run, bed) {
   const shipped = { state: '.workflow/jobs/s.json', op: 'cleanup', args: { paths: [join(bed, 'mine', 'a')] } };
   say('change', shipped, ['changed', `"kept":[{"unit":"A","path":"${join(bed, 'mine', 'a')}","reason":"this machine has no record that a call here declared it, and the workspace_root holds`]);
 
+  // nor do jobs that signed on there
+  put('mine/.workflow-jobs/.gitignore', '*');
+  say('change', shipped, ['changed', 'and the workspace_root holds']);
+
   // half a surrogate pair cannot be sent, so it is refused before anything is written
   put(`repo/${J}`, text.replace('"goal":"g"', '"goal":"\\ud83d"'));
   say('next', { state: J }, ['error', 'it holds a lone surrogate, which is not text; nothing was changed']);
   put(`repo/${J}`, text.replace('"goal":"g"', '"goal":"\\ud83d\\ude00 \\\\ud83d"'));
   say('next', { state: J }, 'started');
+}
+
+/** Folders that no unit made, however they are named: they stay. */
+function notMade(run, bed) {
+  const { say, put } = writer(run);
+  const at = (name) => join(bed, 'repo', name);
+  put('repo/.gitignore', '.workflow/\n*.ign\n');
+  put('repo/app/data.ign', 'mine');
+  put('repo/app/letter', 'mine');
+  const workspace = [['app', 'worktree'], ['app/data.ign', 'temp'], ['early', 'temp'], ['made', 'temp'], ['.bantamkit', 'temp']].map(([path, kind]) => ({ path: at(path), kind }));
+  open(say, { workspace_root: join(bed, 'repo') }, [{ id: 'A', title: 'a', workspace }, { id: 'B', title: 'b', depends_on: ['A'] }]);
+  put('repo/early/f', 'mine');
+  say('next', { state: J }, 'started');
+  put('repo/made/f', 'x');
+  put('repo/.bantamkit/memory/f', 'mine');
+  say('complete', end('A'), ['recorded', `"path":"${at('early')}","reason":"nothing shows that it was made after its unit started`]);
+  say('change', change('cleanup', {}), ['changed', 'lies in a .bantamkit folder']);
+  say('change', change('cleanup', { paths: [at('app/data.ign')] }), ['changed', '"removed":[]']);
 }
 
 /** A `.workflow` that is a link: one that leads out of the project is read and not written. */
@@ -610,6 +632,7 @@ export const SCENARIOS = {
   refusals,
   'lock-lost': lockLost,
   guarded,
+  'not-made': notMade,
   server,
   'budget-and-review': budgetAndReview,
   'saved-another-way': savedAnotherWay,

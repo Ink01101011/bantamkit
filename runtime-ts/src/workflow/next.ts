@@ -11,8 +11,8 @@ import { hasEnded, isDone, openEngine, parseState, serialize, stopsOf, toToolWor
 import { keepFound } from './found.js';
 import { othersOf, signOn } from './neighbours.js';
 import { absoluteOf, lookAhead, openJob, questionsOf, refusalOf, type Measure, type ReadJob } from './plan.js';
-import { noteRun, repoOf, rightsOf } from './rights.js';
-import { jobPath, withJob } from './store.js';
+import { noteRun, rightsOf } from './rights.js';
+import { jobPath, repoOf, withJob } from './store.js';
 import type { KeptPath, NextInput, NextOutput, Refusal, RemovedPath, UnitBrief } from './tooltypes.js';
 
 /** `cleanUp` and `sweepTrash` of `cleanup.ts`; the server passes them in, a test its own. */

@@ -26,8 +26,7 @@ import {
 import { chainOf, SIGNED, type Keep, type Others } from './cleanup.js';
 import { fileId, fileSize, makeFolder, pathKind, realPath, removeEmpty } from './host.js';
 import { readRegularText } from '../regularfile.js';
-import { repoOf } from './rights.js';
-import { JOB_READ_MAX_BYTES, jobPath, listJobs, StoreError } from './store.js';
+import { JOB_READ_MAX_BYTES, jobPath, listJobs, repoOf, StoreError } from './store.js';
 
 /** What a job file says about paths. */
 interface Wants {
@@ -183,6 +182,45 @@ function entryOf(text: string): Entry | null {
     evidence.push(p);
   }
   return { state, evidence };
+}
+
+/** A job that signed on in a workspace, and every path that it names. */
+export interface Signed {
+  state: string;
+  paths: string[];
+}
+
+/** The jobs that signed on in the folder `place`; `null` when that cannot be read. */
+export function signedOn(place: string): Signed[] | null {
+  const folder = `${place}/${SIGNED}`;
+  const kind = pathKind(folder);
+  if (kind === 'missing') return [];
+  const names = kind === 'folder' ? namesOf(folder) : null;
+  if (names === null) return null;
+  const out: Signed[] = [];
+  for (const name of names.filter((n) => n.endsWith('.json'))) {
+    const text = textOf(`${folder}/${name}`);
+    const entry = text === null ? null : entryOf(text);
+    if (entry === null) return null;
+    out.push({ state: entry.state, paths: [...entry.evidence, ...namedIn(textOf(entry.state) ?? '')] });
+  }
+  return out;
+}
+
+/** The briefs and the paths of the units in the text of a job file. */
+function namedIn(text: string): string[] {
+  const value = parsed(text);
+  const ext = isObject(value) ? value['ext'] : undefined;
+  const drive = isObject(ext) ? ext['drive'] : undefined;
+  const units = isObject(drive) ? drive['units'] : undefined;
+  const out: string[] = [];
+  for (const unit of isObject(units) ? Object.values(units) : []) {
+    if (!isObject(unit)) continue;
+    const workspace = unit['workspace'];
+    const places = Array.isArray(workspace) ? workspace.map((e: unknown) => (isObject(e) ? e['path'] : undefined)) : [];
+    for (const p of [unit['brief_path'], ...places]) if (typeof p === 'string') out.push(p);
+  }
+  return out;
 }
 
 const absolute = (path: string, base: string): string => (/^(\/|[A-Za-z]:[\\/])/.test(path) ? path : `${base}/${path}`);

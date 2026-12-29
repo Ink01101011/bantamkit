@@ -264,7 +264,8 @@ function checkPlace(host: CleanupHost, job: CleanupJob, ground: Ground, entry: P
     return kept(`is another name of ${real}`);
   }
   for (const part of real.split('/')) {
-    if (part.toLowerCase() === '.git') return kept('lies in a .git folder');
+    const low = part.toLowerCase();
+    if (low === '.git' || low === '.bantamkit') return kept(`lies in a ${low} folder`);
   }
   for (const part of real.slice(ground.root.length + 1).split('/')) {
     const low = part.toLowerCase();
@@ -320,6 +321,12 @@ function checkContents(host: CleanupHost, entry: PlannedPath, real: string, foun
     const reason = `holds the state folder ${found.state}`;
     // jobs whose workspace lies in the path: they sign off when they end
     return nameOf(found.state).toLowerCase() === SIGNED ? unsaved(reason) : kept(reason);
+  }
+  for (const memory of found.memories) {
+    // facts that git holds are safe in a clean worktree; what it ignores is there only
+    const lost = entry.kind === 'worktree' ? host.ignoredIn(real, memory) : memory;
+    if (lost === null) return unsure(`git cannot tell whether a commit holds ${memory}`);
+    if (lost !== '') return kept(`holds the folder ${memory}`);
   }
   for (const w of found.worktrees) {
     if (w === real && entry.kind === 'worktree') continue;
@@ -547,6 +554,8 @@ export function cleanUp(plan: PlannedPath[], job: CleanupJob, host: CleanupHost 
   );
   const ground = groundOf(host, job);
   const staying: string[] = [];
+  // what the job may not delete, but git ignores in a worktree: that goes as a whole, or stays as a whole
+  const inWorktree: WaitingPath[] = [];
   for (const [at, entry] of plan.entries()) {
     const item = entry.item;
     const path = entry.path;
@@ -558,6 +567,11 @@ export function cleanUp(plan: PlannedPath[], job: CleanupJob, host: CleanupHost 
     }
     const stopped = left[at]!;
     const right = refused[at]!;
+    const outer = plan.find((e) => e.kind === 'worktree' && e.item === item && e.path !== path && within(path, e.path));
+    if (right !== '' && outer !== undefined && host.pathKind(path) !== 'missing' && (host.ignoredIn(outer.path, path) ?? '') !== '') {
+      inWorktree.push({ item, path, reason: right });
+      continue;
+    }
     let verdict = right !== '' && host.pathKind(path) !== 'missing' ? kept(right) : stopped === '' ? judge(host, job, ground, entry) : unsure(stopped);
     let last: Others | null = null;
     if (verdict.go && job.others !== undefined) {
@@ -593,6 +607,11 @@ export function cleanUp(plan: PlannedPath[], job: CleanupJob, host: CleanupHost 
     if (why === 'busy') waiting.push({ item, path, reason: 'in use by a process' });
     else if (why === CHANGED) waiting.push({ item, path, reason: why });
     else results.push({ item, path, outcome: 'kept', reason: why });
+  }
+  for (const { item, path, reason } of inWorktree) {
+    if (host.pathKind(path) === 'missing') results.push({ item, path, outcome: 'removed', bytes: 0 });
+    else if (job.final === true) results.push({ item, path, outcome: 'kept', reason });
+    else waiting.push({ item, path, reason });
   }
   return { results, waiting };
 }

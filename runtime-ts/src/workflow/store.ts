@@ -82,6 +82,9 @@ function jobsFolder(repo: string): string {
   return join(repo, '.workflow', 'jobs');
 }
 
+/** The repository of a job file. */
+export const repoOf = (file: string): string => pyParent(pyParent(pyParent(file)));
+
 /** The file of job `id`. An id that is no safe file name is refused with ex-workflow's own error. */
 export function jobPath(repo: string, id: string): string {
   assertId(id, 'job');
