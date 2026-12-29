@@ -394,15 +394,15 @@ const OLDER = 'nothing shows that it was made after the job named it; look at it
 
 /**
  * What this machine's record of the job at `state` shows to be a job's work in the folder `place`: the paths
- * where nothing stood when they were named, and its worktrees. No job file is asked: its text, its id and what
- * it calls evidence prove nothing.
+ * where nothing stood when they were named, unless something older was moved there since. No job file is asked:
+ * its text, its id and what it calls evidence prove nothing.
  */
 function madeIn(place: string, state: string): string[] {
   const seen = readRecord(fileOf(state));
   if (seen === null || seen === 'damaged' || seen.state !== state || seen.place !== place) return [];
   const out: string[] = [];
-  for (const [path, { as, was }] of Object.entries(seen.paths)) {
-    if (was !== '' && (as !== 'worktree' || pathKind(`${path}/.git`) !== 'file')) continue;
+  for (const [path, { was, at }] of Object.entries(seen.paths)) {
+    if (was !== '' || (pathKind(path) !== 'missing' && bornAfter(path, at ?? NaN) === false)) continue;
     out.push(path.startsWith(`${seen.root}/`) ? place + path.slice(seen.root.length) : path);
   }
   return out;

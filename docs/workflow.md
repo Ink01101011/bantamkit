@@ -217,8 +217,9 @@ Look at them, then delete them yourself, or pass the ones that may go in `paths`
 That is for a path a person agreed to; the call cannot tell who agreed. Such a path still goes through
 the checks below, and `paths` works only when the `workspace_root` is one that a new job could have, as
 the next paragraph says. There every file in it counts, and a job file proves nothing. Only this machine's
-records of the jobs that signed on there do: a path where nothing stood when it was named, or a worktree.
-Anything else, also evidence, makes the folder somebody else's, and you delete the path yourself.
+records of the jobs that signed on there do: a path where nothing stood when it was named, unless something
+older was moved there. Anything else, also evidence and a worktree that was there before, makes the folder
+somebody else's, and you delete the path yourself.
 
 `workspace_root` is the repository, a folder in it such as `<repo>/.claude/worktrees`, or one folder
 of its own. A folder of its own is new, empty, or holds only what the units name, worktrees of the

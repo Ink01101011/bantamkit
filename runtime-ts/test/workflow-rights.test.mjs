@@ -208,7 +208,8 @@ test('a missing or damaged record: the path stays, and the answer says why', her
   }
   const others = [
     ['state', `${state}x`, FOREIGN], ['root', `${w.ws}x`, NO_RECORD], ['place', w.top, FOREIGN], ['paths', {}, FOREIGN],
-    ['paths', { [`${w.ws}/a`]: { as: 'worktree', was: '' } }, NO_RECORD],
+    ['paths', { [`${w.ws}/a`]: { ...good.paths[`${w.ws}/a`], as: 'worktree' } }, NO_RECORD],
+    ['paths', { [`${w.ws}/a`]: { as: 'worktree', was: '' } }, FOREIGN],
   ];
   for (const [key, value, says] of others) {
     writeFileSync(file, JSON.stringify({ ...good, [key]: value }));
@@ -525,6 +526,44 @@ test('`paths` without a record: jobs that signed on do not make a folder of some
   sign('second', { state: second, evidence: [] });
   ask();
   assert.ok(existsSync(`${mine}/Taxes/1`));
+});
+
+test('`paths` without a record: a worktree that was there, or an older folder that came later, is no work of a job', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  finish(state);
+  const text = readFileSync(state, 'utf8');
+  /** The job file, as if it came with a repository, asks for `path` in `root`. */
+  const ask = (root, path) => {
+    writeFileSync(state, text);
+    edit(state, (drive, all) => {
+      drive.job.workspace_root = root;
+      drive.units.A.workspace = [{ kind: 'temp', path }];
+      delete drive.cleanup;
+      delete all.ext.bantamkit;
+    });
+    return change(state, 'cleanup', { paths: [path] });
+  };
+  const one = `${w.top}/one`;
+  mkdirSync(one);
+  git(w.top, 'clone', '-q', 'repo', 'user');
+  git(`${w.top}/user`, 'worktree', 'add', '-q', '-b', 'mine', `${one}/wt`);
+  put(`${one}/wt/data`);
+  next(open(w, [unit('A', { worktree: `${one}/wt` })], one, 'one'));
+  assert.match(reasons(ask(one, `${one}/wt/data`))[0], FOREIGN);
+  const two = `${w.top}/two`;
+  put(`${w.top}/usb/1`);
+  const second = open(w, [unit('A', { temp: `${two}/Taxes`, build: `${two}/out` })], two, 'two');
+  next(second);
+  put(`${two}/out/f`);
+  renameSync(`${w.top}/usb`, `${two}/Taxes`);
+  assert.match(reasons(ask(two, `${two}/Taxes`))[0], FOREIGN);
+  assert.ok(existsSync(`${one}/wt/data`) && existsSync(`${two}/Taxes/1`));
+  // what was made there since is a job's work
+  rmSync(`${two}/Taxes`, { recursive: true });
+  finish(second);
+  put(`${two}/Taxes/f`);
+  assert.deepEqual(ask(two, `${two}/Taxes`).removed.map((r) => r.path), [`${two}/Taxes`]);
 });
 
 test('an older folder that is moved to a path while the others are cleaned stays', here, (t) => {

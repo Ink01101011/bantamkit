@@ -592,6 +592,38 @@ function notMade(run, bed) {
   say('change', change('cleanup', { paths: [at('app/data.ign')] }), ['changed', '"removed":[]']);
 }
 
+/** A job file from elsewhere asks for what another job of this machine named, but did not make. */
+function strangers(run, bed) {
+  const { say, put, move } = writer(run);
+  const w = join(bed, 'repo', 'w');
+  open(say, { workspace_root: w }, [{ id: 'A', title: 'a', workspace: [{ path: `${w}/x`, kind: 'temp' }] }, { id: 'B', title: 'b', depends_on: ['A'] }]);
+  say('next', { state: J }, 'started');
+  say('complete', end('A'), 'recorded');
+  const text = readFileSync(join(bed, 'repo', J), 'utf8');
+  const ask = (root, path) => {
+    const job = JSON.parse(text);
+    job.ext.drive.job.workspace_root = root;
+    job.ext.drive.units.A.workspace[0].path = path;
+    delete job.ext.drive.cleanup;
+    put(`repo/${J}`, JSON.stringify(job));
+    say('change', change('cleanup', { paths: [path] }), ['changed', '"removed":[]', `and the workspace_root holds ${root}/`]);
+  };
+  const helper = (id, root, path, kind) => {
+    open(say, { id, workspace_root: root }, [{ id: 'A', title: 'a', workspace: [{ path, kind }] }]);
+    say('next', { state: `.workflow/jobs/${id}.json` }, 'started');
+  };
+  const one = join(bed, 'work', 'one');
+  put('work/one/wt/.git', 'gitdir: /none');
+  put('work/one/wt/data', 'mine');
+  helper('one', one, `${one}/wt`, 'worktree');
+  ask(one, `${one}/wt/data`);
+  const two = join(bed, 'work', 'two');
+  put('older/f', 'mine');
+  helper('two', two, `${two}/Taxes`, 'temp');
+  move('older', 'work/two/Taxes');
+  ask(two, `${two}/Taxes`);
+}
+
 /** A `.workflow` that is a link: one that leads out of the project is read and not written. */
 function linked(run, bed) {
   const { say, put, link } = writer(run);
@@ -635,6 +667,7 @@ export const SCENARIOS = {
   'lock-lost': lockLost,
   guarded,
   'not-made': notMade,
+  strangers,
   server,
   'budget-and-review': budgetAndReview,
   'saved-another-way': savedAnotherWay,
