@@ -821,3 +821,16 @@ def test_a_pin_naming_the_current_account_still_expands(tmp_path, monkeypatch):
     with pytest.raises(MemoryValidationError) as raised:
         discover_project_store(tmp_path)
     assert f"{me.pw_dir.rstrip('/')}/no-such-store-j103-b2: " in str(raised.value)
+
+
+def test_load_grants_refuses_a_config_too_large_to_read(tmp_path):
+    store = tmp_path / ".bantamkit" / "memory"
+    store.mkdir(parents=True)
+    config = tmp_path / ".bantamkit" / "config.yaml"
+    config.write_text("other: x\n#" + "x" * (65_536 - 10))
+    assert load_grants(store) == []
+    config.write_text("other: x\n#" + "x" * (65_536 - 9))
+    with pytest.raises(MemoryValidationError) as refused:
+        load_grants(store)
+    said = f"invalid memory config {config}: the file has 65537 bytes, and at most 65536 are read"
+    assert str(refused.value) == said

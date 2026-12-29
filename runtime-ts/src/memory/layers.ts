@@ -34,6 +34,7 @@ import {
   pyOSErrorStrerror,
   pyOSErrorText,
 } from './pyfs.js';
+import { statSync } from '../osfs.js';
 import { isInside } from './atomicwrite.js';
 import { pyStrip } from './factfile.js';
 import { MemoryValidationError, refusedByStore } from './store.js';
@@ -41,6 +42,8 @@ import { MemoryValidationError, refusedByStore } from './store.js';
 /** `Path(".bantamkit") / "memory"`, kept as its components so `pyJoin` builds it. */
 export const PROJECT_STORE: readonly string[] = ['.bantamkit', 'memory'];
 export const CONFIG_NAME = 'config.yaml';
+/** The most bytes of a `config.yaml` that are read: some thousand grants. */
+const MAX_CONFIG = 65_536;
 
 /**
  * The operator's one lever over binding, and the only one they actually hold: an MCP
@@ -254,8 +257,14 @@ export function loadGrants(projectStore: string): string[] {
   let data: ConfigDocument;
   let text: string;
   try {
+    // Before it is read: this file may come with a project, and every prompt reads it.
+    const size = statSync(configPath).size;
+    if (size > MAX_CONFIG) {
+      throw refusedByStore(`invalid memory config ${configPath}: the file has ${size} bytes, and at most ${MAX_CONFIG} are read`);
+    }
     text = pyReadText(configPath);
   } catch (e) {
+    if (e instanceof MemoryValidationError) throw e;
     // `pyReadText` raises a `PyOSError` (CPython's `str(e)` is `pyOSErrorText`, J89-4b) or a
     // `PyUnicodeDecodeError` (its message is CPython's).
     const why = e instanceof PyOSError ? pyOSErrorText(e) : e instanceof Error ? e.message : String(e);

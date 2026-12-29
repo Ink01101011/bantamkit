@@ -167,6 +167,18 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
   first 1,048,576 characters of a prompt.
 
+### Security
+
+- Python: checking an answer against a schema no longer opens an address or a file that the schema names. Only
+  references into the schema itself are followed, as on Node.
+- A check that takes more than 1.6 million steps, and a work plan that holds tasks back 2.5 million times, are refused with one
+  sentence instead of keeping the server busy. The steps are counted as they are taken, the same on both packages.
+- Node: a schema keyword such as `toString` or `constructor` is an unknown keyword, and no longer an error.
+- Python: a slow pattern in one call no longer costs another call its answer, and the process that searches
+  patterns ends with its server.
+- A `config.yaml` beside a memory store is read up to 65,536 bytes. A larger one is refused with its size.
+- Python: the server's log on stderr no longer holds text from a call's arguments.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
