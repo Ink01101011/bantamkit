@@ -57,21 +57,6 @@ All notable changes to bantamkit are recorded here. The format follows
 
 ### Security
 
-- `--install-hooks` and `--remove-hooks` take an entry without our mark for ours only if it runs our
-  program. Before, a hook of yours with `bantamkit` in its path and `--hook` at its end was removed.
-- The installer keeps what the host writes into its file meanwhile. It looks at the file just before and
-  just after its own write, tries three times, then says that the file was changed by another program.
-- The hooks no longer write `dream-state.json` through a symbolic link.
-- A very long file path in a tool call no longer makes a hook run out of memory or time.
-- A NUL in the memory folder that a project's `.mcp.json` names no longer stops every Python hook.
-- An input or a unit title of lists nested a thousand deep no longer ends a Python hook with an error.
-- A project folder whose name starts with `-` is never read as an option of Node.
-- A pipe in place of a transcript or of the event log no longer holds up a hook or the status line.
-- Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
-  first 1,048,576 characters of a prompt.
-
-### Security
-
 #### Update and install
 
 - `--update` takes only a version from the package index. Any other text is refused before an installer
@@ -165,6 +150,22 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   when a fact names thousands of paths.
 - On Node, an archive with more than about 120,000 facts that share a word, and a document checked
   against a schema with as many faults or keys, get their answer and not a `RangeError`.
+
+#### Hooks and their installer
+
+- `--install-hooks` and `--remove-hooks` take an entry without our mark for ours only if it runs our
+  program. Before, a hook of yours with `bantamkit` in its path and `--hook` at its end was removed.
+- The installer keeps what the host writes into its file meanwhile. It looks at the file just before and
+  just after its own write, tries three times, then says that the file was changed by another program.
+- The hooks no longer write `dream-state.json` through a symbolic link.
+- A very long file path in a tool call no longer makes a hook run out of memory or time.
+- A NUL in the memory folder that a project's `.mcp.json` names no longer stops every Python hook.
+- A prompt, a tool's input or a unit title of lists nested a thousand deep no longer ends a Python hook with
+  an error.
+- A project folder whose name starts with `-` is never read as an option of Node.
+- A pipe in place of a transcript or of the event log no longer holds up a hook or the status line.
+- Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
+  first 1,048,576 characters of a prompt.
 
 ### Removed
 

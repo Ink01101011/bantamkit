@@ -548,9 +548,9 @@ const SHELL_WORD = /(?:'[^']*'|"[^"]*"|[^\s'"])+/g;
  */
 const OUR_LINES = [
   /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?bantamkit-mcp(?:\.exe|\.cmd)? --hook$/,
-  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:npx|uvx)(?:\.cmd|\.exe)?(?: (?:--from|--package|-p) \S+| -\S+)* bantamkit-mcp(?:@\S+)? --hook$/,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:npx|uvx)(?:\.cmd|\.exe)?(?: (?:--from|--package|-p) \S+| -(?!-from |-package |p )\S+)* bantamkit-mcp(?:@\S+)? --hook$/,
   /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? \S*[\\/](?:runtime-ts|bantamkit-mcp|bantamkit)[\\/]dist[\\/]cli\.js --hook$/i,
-  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:python|pypy|py)[tw\d.]*(?:\.exe)?(?: -[A-Za-z]+)* -m bantamkit\.mcpserver --hook$/i,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:python|pypy|py)[tw\d.]*(?:-intel64)?(?:\.exe)?(?: -[A-Za-z]+)* -m bantamkit\.mcpserver --hook$/i,
   /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? (?:\S*[\\/])?tools[\\/]hooks[\\/]bantamkit-hook\.mjs$/i,
 ];
 /**

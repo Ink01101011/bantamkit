@@ -226,7 +226,7 @@ const APPEND_TRIES = 20;
 export function appendLine(p: string, line: string): number {
   const data = Buffer.from(`${line}\n`, 'utf8');
   for (let left = APPEND_TRIES; ; left -= 1) {
-    const fd = fs.openSync(p, 'a+');
+    const fd = fs.openSync(p, 'a+', PRIVATE);
     let at = 0;
     let now: fs.Stats;
     try {

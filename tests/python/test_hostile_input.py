@@ -225,6 +225,8 @@ OLD = [
     "/v/node22.exe /x/bantamkit/dist/cli.js --hook",
     "/v/bin/python3.13t -P -m bantamkit.mcpserver --hook",
     "npx -y bantamkit-mcp@latest --hook",
+    "npx -p bantamkit-mcp bantamkit-mcp --hook",
+    "/x/python3.12-intel64 -E -P -m bantamkit.mcpserver --hook",
     "uvx --from bantamkit[mcp] bantamkit-mcp --hook",
     "/usr/bin/env bantamkit-mcp --hook",
     "python -I -m bantamkit.mcpserver --hook",
