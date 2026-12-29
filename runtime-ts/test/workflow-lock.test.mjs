@@ -3,7 +3,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fsMod, { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import fsMod, { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,6 +93,39 @@ test('an old lock with no line, or a part of one, is taken', (t) => {
     age(`${path}.lock`, 3600);
     write(path);
     assert.deepEqual(readdirSync(folder), ['job1.json'], JSON.stringify(text));
+  }
+});
+
+test('what is no lock is named at once, whatever stands there, and is never read to its end', { skip: process.platform === 'win32' }, (t) => {
+  const { path, folder } = job(t);
+  const lock = `${path}.lock`;
+  const foreign = /is not a lock of bantamkit; nothing was written; move that file away, then call again$/;
+  const things = {
+    'a device': () => symlinkSync('/dev/zero', lock),
+    'a pipe': () => assert.equal(spawnSync('mkfifo', [lock]).status, 0),
+    'a folder': () => mkdirSync(lock),
+    'a link to nothing': () => symlinkSync('nowhere', lock),
+    'a huge file': () => {
+      writeFileSync(lock, `${process.pid}\n`);
+      truncateSync(lock, 3e9);
+    },
+    'a long host': () => writeFileSync(lock, `1\n${'h'.repeat(600)}`),
+  };
+  for (const [what, make] of Object.entries(things)) {
+    make();
+    const from = performance.now();
+    assert.throws(() => write(path, 5000), foreign, what);
+    assert.ok(performance.now() - from < 2500, `${what} is not waited for`);
+    assert.deepEqual(readdirSync(folder), ['job1.json', 'job1.json.lock']);
+    rmSync(lock, { recursive: true });
+  }
+  // the marker of a steal is judged by its age, as before
+  writeFileSync(lock, line(deadPid()));
+  symlinkSync('/dev/zero', `${lock}.steal`);
+  try {
+    write(path);
+  } catch (e) {
+    assert.match(e.message, locked);
   }
 });
 
