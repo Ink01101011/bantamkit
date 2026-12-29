@@ -104,7 +104,7 @@ ex-flow, exsorted, octopick). `tools/crabpot/provision.sh --source <a local crab
 compiler and the runtime wheel where the build finds them, and
 `--source <package>=<local clone>` (or `=fetch`, which needs the network) does the same for each
 package's sources; see [Porting → Generated modules](porting.md). The Node package takes
-`ex-workflow` 1.5.2 and `octopick` 1.0.0 from npm.
+`ex-workflow` 1.5.3 and `octopick` 1.0.0 from npm.
 
 The output is deterministic: on an unchanged tree the build writes the same bytes. Two
 gates refuse a stale or hand-edited file: `tests/python/test_crabpot_fresh.py` and

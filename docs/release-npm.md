@@ -20,7 +20,7 @@ bin       bantamkit-mcp     -> dist/cli.js        the MCP server, what a host la
 files     dist, assets      plus README.md, LICENSE and package.json, which npm packs
                             unconditionally
 deps      @modelcontextprotocol/sdk  pinned exactly 1.32.2
-          ex-workflow                pinned exactly 1.5.2
+          ex-workflow                pinned exactly 1.5.3
           octopick                   pinned exactly 1.0.0
 ```
 
@@ -34,7 +34,7 @@ shells out to CPython, and it is not in the package.
 
 1. **crabpot and `crabpot-runtime`**: from crabpot's repository, at the commit and hashes
    `tools/crabpot/pin.json` names.
-2. **ex-workflow**, at the version `runtime-ts/package.json` pins (1.5.2; on npm): the Node package
+2. **ex-workflow**, at the version `runtime-ts/package.json` pins (1.5.3; on npm): the Node package
    installs it from there.
 3. **Octopick** 1.0.0, before bantamkit, and that very tarball: `package-lock.json` holds the
    integrity of its bytes, so publish the file the lock was written from
@@ -237,7 +237,7 @@ Then check, in order:
 - [ ] **`npm whoami`** is the account you intend to publish from.
 - [ ] **The registry holds what you expect.** `npm view bantamkit-mcp version` answers the last
       release, not the version you are about to publish.
-- [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.2 dist.integrity`
+- [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.3 dist.integrity`
       is its `npm_integrity` in `tools/crabpot/pin.json`.
 - [ ] **`octopick` is on npm**, from the tested tarball: `npm view octopick@1.0.0 dist.integrity` is its
       `npm_integrity` in `tools/crabpot/pin.json`.

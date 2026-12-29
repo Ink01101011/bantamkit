@@ -85,9 +85,9 @@ library with no dependencies of its own. The Python package has no new dependenc
 built into it. It needs `crabpot-runtime` 1.1.0 instead of 1.0.0, which makes the Python hooks start
 faster.
 
-The npm package also takes `ex-workflow` 1.5.2 instead of 1.5.1; the Python package has the same code built
-in. It fixes how approvals and blockers work together, which the `workflow_*` tools do not use: their
-answers and your job files stay the same.
+The npm package also takes `ex-workflow` 1.5.3 instead of 1.5.1; the Python package has the same code built
+in. It fixes how approvals and blockers work together, and closes ways to finish an item without evidence.
+The `workflow_*` tools did not have these faults: their answers and your job files stay the same.
 
 ## For people who import the Python modules
 

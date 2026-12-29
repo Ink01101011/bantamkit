@@ -16,8 +16,9 @@ All notable changes to bantamkit are recorded here. The format follows
 
 ### Changed
 
-- `ex-workflow`, the engine of the `workflow_*` tools, is pinned at 1.5.2 (was 1.5.1). It no longer lets
-  an approval move an item past an open blocker. The jobs of these tools have no approval gates, so their
+- `ex-workflow`, the engine of the `workflow_*` tools, is pinned at 1.5.3 (was 1.5.1). It no longer lets
+  an approval move an item past an open blocker, nor an edit or an id of the wrong type finish an item
+  without evidence. These tools have no approval gates and refuse such edits and ids themselves, so their
   answers and job files are the same as before, and a job of 1.0.0 goes on in 1.1.0 and back.
 - `crabpot-runtime`, which the Python package needs, is pinned at 1.1.0 (was 1.0.0). It loads less at
   start and takes calls from several threads at once in the compiled build.

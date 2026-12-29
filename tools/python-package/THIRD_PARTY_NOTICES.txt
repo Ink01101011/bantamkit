@@ -302,7 +302,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 bantamkit/_generated/ex_workflow/
 compiled from ex-workflow (https://github.com/Ink01101011/ex-workflow) at commit
-8411458f87234dd3f6b1ed7bc78a9b91c9d81a68; its LICENSE, unchanged:
+cb9036b2bc34b83656f3a2d0e144bd5ec01a2011; its LICENSE, unchanged:
 
 MIT License
 
