@@ -14,7 +14,7 @@ import { frame } from '../replynative.js';
 import { tokenizeLabel } from '../skilllabel.js';
 import { SKILL_FILE, skillsRoot } from '../skillpaths.js';
 import { DUPLICATE } from '../storage/hotindex.js';
-import type { Fact } from './factfile.js';
+import { MAX_FACT_BYTES, type Fact } from './factfile.js';
 import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent, pyRealpath } from './pyfs.js';
 import { poolOf, type Pool, type SkippedFact } from './store.js';
 import { oneLine } from '../textutil.js';
@@ -183,6 +183,7 @@ export class SkillStore {
   private read(p: string): Fact {
     let raw: Buffer;
     try {
+      if (fs.statSync(p).size > MAX_FACT_BYTES) throw new RangeError('too large to be a skill');
       raw = fs.readFileSync(p);
     } catch {
       throw new BantamError(oneLine(`malformed skill ${p}: SKILL.md could not be read`));

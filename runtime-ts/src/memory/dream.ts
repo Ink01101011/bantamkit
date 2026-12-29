@@ -871,8 +871,8 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
       refused.push([name, alreadyThere(destination)]);
       continue;
     }
-    const hereDate = pyMtimeDate(projectPath(name));
-    const thereDate = pyMtimeDate(profilePath(name));
+    const hereDate = pyMtimeDate(here.source ?? projectPath(name));
+    const thereDate = pyMtimeDate(there.source ?? profilePath(name));
     // `and` short-circuits in the reference, so a non-`str` description is only reached
     // when the bodies already matched. The order is load-bearing for which error escapes.
     const identical =
@@ -969,7 +969,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   for (const name of sortedNames(projectOnly.map((key) => byProject.get(key)!.name))) {
     const key = pyHashKey(name);
     const fact = byProject.get(key)!;
-    const basis = pyMtimeDate(projectPath(name));
+    const basis = pyMtimeDate(fact.source ?? projectPath(name));
     const [body, resolvedHits, unresolvedHits] = absolutise(fact.body, basis, name, PROJECT_LAYER);
     hits.push(...resolvedHits);
     unresolved.push(...unresolvedHits);

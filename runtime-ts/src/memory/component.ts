@@ -829,7 +829,11 @@ export class Memory {
         tail = ` (queries not written: ${WRITE_FAILED})`;
       }
     }
-    return { reply: `saved '${result.name}'${note}${tail}`, status: 'saved' };
+    const { unlocked } = this.store.internals();
+    const waited = unlocked()
+      ? `\n\nThe lock ${pyJoin(this.store.root, 'store.lock')} stayed taken, so this was written without it. If no other bantamkit is writing, remove it.`
+      : '';
+    return { reply: `saved '${result.name}'${note}${tail}${waited}`, status: 'saved' };
   }
 
   /**
