@@ -960,6 +960,20 @@ kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` starts `python -P -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
 
 [[adapter]]
+module = "runtime-ts/src/memory/dreamlazy.ts"
+name = "dreamPass"
+py_name = "dream_pass"
+kind = "function"
+why = "The generated `dream.dream`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/dreamlazy.ts"
+name = "dreamReply"
+py_name = "dream_reply"
+kind = "function"
+why = "The generated `dream.dream_reply`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
+
+[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"

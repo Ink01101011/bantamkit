@@ -73,6 +73,10 @@ for (const [event, more] of [
   });
 }
 
+test('no hook loads the dream pass: it runs in a child', () => {
+  for (const event of ['UserPromptSubmit', 'SessionStart', 'Stop']) none(hook(event, newHome(), { prompt: 'a word' }).names, ['dream.js', 'dreamre.js']);
+});
+
 test('SessionStart loads the module of a skill line where its record is', () => {
   const audit = hook('SessionStart', newHome({ 'skill-audit.json': '{}' }), { source: 'startup' }).names;
   assert.deepEqual([audit.has('skillreport.js'), audit.has('skillpropose.js')], [true, false]);

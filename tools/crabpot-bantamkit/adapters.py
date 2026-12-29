@@ -4532,6 +4532,20 @@ def cold_error_text(error, *_):
     return str(error)
 
 
+def dream_pass(project, profile, dry_run, *_):
+    """`dreamPass` (runtime-ts/src/memory/dreamlazy.ts)."""
+    from .dream import dream
+
+    return dream(project, profile, dry_run)
+
+
+def dream_reply(status, result, *_):
+    """`dreamReply` (runtime-ts/src/memory/dreamlazy.ts)."""
+    from . import dream
+
+    return dream.dream_reply(status, result)
+
+
 def spawn_retention_child(cwd, home, *_):
     """`spawnRetentionChild` (runtime-ts/src/storage/retentionspawn.ts): the reference's spawn
     (`maybe_spawn`): `python -m bantamkit.storage.retention <cwd> <home>`, detached and silent
