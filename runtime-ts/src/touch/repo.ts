@@ -38,7 +38,7 @@ import * as path from 'node:path';
 
 import { findProgram, gitStart, gitProgram, PATHEXT_DEFAULT, programEnv } from '../gitsafe.js';
 import { pyStrip } from '../pysem.js';
-import { readRegular } from '../regularfile.js';
+import { readSmall } from '../regularfile.js';
 import { writeOver } from '../storage/logsegment.js';
 
 export const GIT_TIMEOUT_MS = 2000;
@@ -224,7 +224,7 @@ export function findRepo(cwd: string): Repo | null {
       const k = kind(dot);
       if (k === 'dir') return { top: here, gitdir: dot, id: repoId(here) };
       if (k === 'file') {
-        const first = (fs.readFileSync(dot).toString('utf8').split('\n')[0] ?? '').trim();
+        const first = (readSmall(dot).toString('utf8').split('\n')[0] ?? '').trim();
         if (first.startsWith('gitdir:')) {
           const raw = first.slice('gitdir:'.length).trim();
           const gd = path.isAbsolute(raw) ? raw : path.join(here, raw);
@@ -367,7 +367,7 @@ export function headPrint(repo: Repo): string {
   };
   const read = (p: string): string => {
     try {
-      return pyStrip(readRegular(p).toString('utf8'));
+      return pyStrip(readSmall(p).toString('utf8'));
     } catch {
       return '-';
     }

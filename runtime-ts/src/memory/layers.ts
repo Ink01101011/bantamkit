@@ -21,7 +21,6 @@ import {
   pyName,
   pyParent,
   pyParents,
-  pyReadText,
   pyRealpath,
   pyRepr,
   pyResolve,
@@ -34,6 +33,7 @@ import {
   pyOSErrorStrerror,
   pyOSErrorText,
 } from './pyfs.js';
+import { readRegularText } from '../regularfile.js';
 import { isInside } from './atomicwrite.js';
 import { pyStrip } from './factfile.js';
 import { MemoryValidationError, refusedByStore } from './store.js';
@@ -237,6 +237,9 @@ interface ConfigMapping {
   entries: Map<string, ConfigValue>;
 }
 
+/** A list of stores is a few lines; a file larger than this is not read. */
+const CONFIG_MAX_BYTES = 256 * 1024;
+
 /**
  * Read extra read-only store paths from the config beside the project store.
  *
@@ -254,9 +257,9 @@ export function loadGrants(projectStore: string): string[] {
   let data: ConfigDocument;
   let text: string;
   try {
-    text = pyReadText(configPath);
+    text = readRegularText(configPath, CONFIG_MAX_BYTES);
   } catch (e) {
-    // `pyReadText` raises a `PyOSError` (CPython's `str(e)` is `pyOSErrorText`, J89-4b) or a
+    // `readRegularText` raises a `PyOSError` (CPython's `str(e)` is `pyOSErrorText`, J89-4b) or a
     // `PyUnicodeDecodeError` (its message is CPython's).
     const why = e instanceof PyOSError ? pyOSErrorText(e) : e instanceof Error ? e.message : String(e);
     throw refusedByStore(`invalid memory config ${configPath}: ${why}`);
@@ -272,7 +275,7 @@ export function loadGrants(projectStore: string): string[] {
   try {
     data = parseConfigDocument(text);
   } catch (e) {
-    // `except (yaml.YAMLError, OSError, UnicodeDecodeError)`. `pyReadText` raises the last
+    // `except (yaml.YAMLError, OSError, UnicodeDecodeError)`. `readRegularText` raises the last
     // two with CPython's own text; the first is where this port's reason differs — see the
     // ruling on `parseConfigDocument` (grantconfig.ts).
     throw refusedByStore(

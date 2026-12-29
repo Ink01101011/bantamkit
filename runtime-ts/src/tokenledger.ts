@@ -44,7 +44,7 @@ import {
   type TokenClass,
 } from './pricing.js';
 import { cmpCodepoint } from './pysem.js';
-import { readRegular } from './regularfile.js';
+import { readTranscript } from './regularfile.js';
 
 /**
  * Every omission subject, in the order they are reported. Fixed here rather than derived from
@@ -197,7 +197,7 @@ function readUtf8Strict(path: string): string {
   // only, where `read_text(encoding="utf-8")` keeps it and `json.loads` refuses it; kept, the
   // line is `unparsed-line` on both sides, as a BOM on any later line already was.
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  return decoder.decode(readRegular(path));
+  return decoder.decode(readTranscript(path));
 }
 
 function usageOf(record: Record<string, unknown>): unknown {

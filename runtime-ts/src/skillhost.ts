@@ -22,7 +22,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { cmpCodepoint } from './pysem.js';
-import { readRegular } from './regularfile.js';
+import { readSmall, readTranscript } from './regularfile.js';
 import { PLUGIN_PATH_SEGMENTS, SKILL_FILE, SKILLS_SEGMENT } from './skillaudit.js';
 import { parseNow } from './storage/retention.js';
 import { settingsPaths } from './storage/tiers.js';
@@ -48,7 +48,7 @@ const STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 /** `JSON.parse` over strict UTF-8; `null` on any failure (Python `_read_json`). */
 function readJson(p: string): unknown {
   try {
-    return JSON.parse(STRICT.decode(readRegular(p)));
+    return JSON.parse(STRICT.decode(readSmall(p)));
   } catch {
     return null;
   }
@@ -310,7 +310,7 @@ export function countSkillUsage(
     }
     let data: Buffer;
     try {
-      data = fs.readFileSync(p);
+      data = readTranscript(p);
     } catch {
       unreadable += 1;
       continue;

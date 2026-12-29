@@ -26,7 +26,7 @@ import {
 } from './memory/pyfs.js';
 import { randomBytes } from 'node:crypto';
 import { closeSync, openSync, readdirSync, statSync, writeFileSync } from './osfs.js';
-import { readRegular, readRegularText } from './regularfile.js';
+import { readRegularText, readSmall } from './regularfile.js';
 import { dumpJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
 
 /** A refusal, carrying the sentence the operator should read. Never a stack. */
@@ -128,7 +128,7 @@ export function readHostFile(path: string): PyDict {
   let bytes: Uint8Array;
   try {
     if (!pyExists(path)) return { t: 'dict', v: new Map() };
-    bytes = readRegular(path);
+    bytes = readSmall(path);
   } catch (e) {
     throw new InstallError(`cannot read ${path}: ${osText(e, path)}`);
   }

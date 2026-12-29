@@ -87,7 +87,7 @@ import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus, type Repo } fro
 import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
-import { readRegular } from './regularfile.js';
+import { readSmall, readTranscript } from './regularfile.js';
 import { loadGraph, maybeSpawn, olderHooks, updateSignal } from './lazymodules.js';
 import type { UpdateSignal } from './updatesignal.js';
 import { oneLine, shownText } from './textutil.js';
@@ -1534,7 +1534,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
 // `docs/roadmap-toolbox.md` rather than half-implemented.
 function readJsonSafe(file: string): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(readRegular(file).toString('utf8')) as unknown;
+    const parsed = JSON.parse(readSmall(file).toString('utf8')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
@@ -2240,7 +2240,7 @@ function storeFingerprint(roots: readonly string[]): string {
     for (const n of names) {
       let data: Buffer;
       try {
-        data = readRegular(path.join(root, 'facts', n));
+        data = readSmall(path.join(root, 'facts', n));
       } catch {
         continue;
       }
@@ -2499,7 +2499,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   let text: string;
   try {
     // Python's text mode: `\r\n` and a lone `\r` read as `\n` (J74-4, a CRLF file).
-    text = readRegular(fp).toString('utf8').replace(/\r\n?/g, '\n');
+    text = readSmall(fp).toString('utf8').replace(/\r\n?/g, '\n');
   } catch {
     skip('frontmatter');
     return;
@@ -2568,7 +2568,7 @@ function stop(run: HookRun, input: HookInput): void {
   if (ledger.stopNudged) return;
   let text = '';
   try {
-    text = fs.readFileSync(String(input.transcript_path ?? ''), 'utf8');
+    text = readTranscript(String(input.transcript_path ?? '')).toString('utf8');
   } catch {
     return;
   }

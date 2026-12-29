@@ -255,3 +255,21 @@ def test_no_other_error_is_tried_again_and_elsewhere_none(monkeypatch, platform,
         with pytest.raises(OSError):
             adapters._replace("a", "b")
     assert (seen.calls, seen.waits) == (1, [])
+
+
+@posix
+def test_a_file_larger_than_its_reader_takes_is_refused_unread(tmp_path):
+    """Sparse files, so they cost no room; a reader without the limit would fill the memory."""
+    path = tmp_path / "x"
+    for size, refusing in ((64_000_001, ["read_small"]), (256_000_001, ["read_transcript"])):
+        with open(path, "wb") as file:
+            file.truncate(size)
+        for name in refusing:
+            with pytest.raises(OSError, match="File too large") as caught:
+                getattr(adapters, name)(str(path))
+            assert caught.value.errno == errno.EFBIG
+    path.write_text("a\r\nb", encoding="utf-8")
+    assert adapters.read_regular_text(str(path), 4) == "a\nb"
+    assert adapters.read_small(str(path)) == b"a\r\nb" == adapters.read_transcript(str(path))
+    with pytest.raises(OSError, match="File too large"):
+        adapters.read_regular_text(str(path), 3)
