@@ -59,8 +59,11 @@ All notable changes to bantamkit are recorded here. The format follows
   the prompt hook or the build of the index: the time to read a text now grows with its length alone.
 - A recall with thousands of different words, and an update of the index after facts with very many
   words changed, take time by the size of the store and no longer by the words times that size.
-- On Node, what counts as a letter in a recall no longer depends on the Unicode version of the engine,
-  so Node and Python agree on it in the index they share.
+- What counts as a letter in a recall, and how it is folded, is now Unicode 15.0 on every Node and every
+  supported Python, so the two agree in the index they share. On Node about 9,800 characters newer than
+  Unicode 15.0 are therefore split otherwise than in 1.0.0; ordinary text is not.
+- `memory_recall` with a `file` stays quick in a repository with thousands of files of the same name, and
+  when a fact names thousands of paths.
 - On Node, an archive with more than about 120,000 facts that share a word, and a document checked
   against a schema with as many faults or keys, get their answer and not a `RangeError`.
 

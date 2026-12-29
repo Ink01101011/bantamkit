@@ -295,13 +295,27 @@ export function pyHalved(ms: number, days: number): number {
   return Math.pow(0.5, ms / 1000 / 86400.0 / days);
 }
 
+// Characters outside a few ranges Unicode 15.0 has in full: what most text is written in needs no table.
+const RARE = /[^\u0000-\u0377\u03a3-\u052f\u0600-\u070d\u0898-\u0983\u0e01-\u0e3a\u0e3f-\u0e5b\u2000-\u2064\u2100-\u218b\u2190-\u2426\u2460-\u2b73\u3041-\u3096\u3099-\u30ff\u3220-\ua48c\uac00-\ud7a3\uff01-\uffbe\u{1f300}-\u{1f6d7}\u{1f900}-\u{1fa53}]/gu;
+// What is not Latin, Thai or general punctuation, as code units: found in a fifth of the time.
+const GAPPED = /[\u0378-\u0e00\u0e3b-\u0e3e\u0e5c-\u1fff\u2065-\uffff]/;
+const NOT_GRAPHIC = /^[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}]$/u;
+
 /**
- * CPython's `unicodedata.normalize('NFKC', text).lower()`. Node's spelling is
- * `normalize('NFKC').toLowerCase()`; the two agree except where Node's ICU has Unicode data
- * CPython's tables do not yet have (code points CPython leaves unassigned).
+ * CPython 3.12's `unicodedata.normalize('NFKC', text).lower()`, by Unicode 15.0 whatever the engine's own
+ * version is: a character that is newer stays as it is, and the text on its two sides is folded apart, as
+ * an engine that does not know the character does.
  */
 export function pyNfkcLower(text: string): string {
-  return text.normalize('NFKC').toLowerCase();
+  const folded = text.normalize('NFKC').toLowerCase();
+  if (folded === text) return folded; // nothing was folded, no newer character either
+  const rare = GAPPED.test(text) ? text.match(RARE) : null;
+  if (rare === null) return folded;
+  let newer = '';
+  for (const ch of new Set(rare)) if (!isGraphic(ch.codePointAt(0)!) && !NOT_GRAPHIC.test(ch)) newer += ch;
+  if (newer === '') return folded;
+  const pieces = text.split(new RegExp(`([${newer}]+)`, 'u'));
+  return pieces.map((p, k) => (k % 2 === 1 ? p : p.normalize('NFKC').toLowerCase())).join('');
 }
 
 /**

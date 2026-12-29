@@ -1,6 +1,7 @@
 # crabpot adapters: hand-written Python for the imports and Node globals crabpot does not compile.
 # Every name here is declared in tools/crabpot-bantamkit/crabpot.toml with the reason it is faithful,
 # and RULES.md (Adapters) records how each was measured. Nothing else may be imported this way.
+import bisect as _bisect
 import codecs as _codecs
 import datetime as _datetime
 import errno as _errno
@@ -1912,18 +1913,22 @@ def py_nfkc_lower(text, *_):
 
     J91-3 (#341): `str.lower` of the normalized text, the base method, so the answer is an exact
     `str` even for a `str` subclass (whose `normalize` may answer the argument itself): the row's
-    `str` contract. For an exact `str` it is the same call."""
-    return str.lower(_unicodedata.normalize("NFKC", text))
+    `str` contract. For an exact `str` it is the same call. By Unicode 15.0 on every interpreter."""
+    if _UCD_15 or text.isascii():
+        return str.lower(_unicodedata.normalize("NFKC", text))
+    return _ucd15_nfkc_lower(text)
 
 
 def py_wordchar(ch, *_):
-    """`pyWordchar` (pysem.ts): `unicodedata.category(ch)[0] in 'LNM'` for one code point."""
-    return _unicodedata.category(ch)[0] in "LNM"
+    """`pyWordchar` (pysem.ts): `unicodedata.category(ch)[0] in 'LNM'` for one code point, by
+    Unicode 15.0 on every interpreter."""
+    return _category(ch)[0] in "LNM"
 
 
 def py_mark(ch, *_):
-    """`pyMark` (pysem.ts): `unicodedata.category(ch) in ('Mn', 'Mc')` for one code point (J94-3)."""
-    return _unicodedata.category(ch) in ("Mn", "Mc")
+    """`pyMark` (pysem.ts): `unicodedata.category(ch) in ('Mn', 'Mc')` for one code point (J94-3),
+    by Unicode 15.0 on every interpreter."""
+    return _category(ch) in ("Mn", "Mc")
 
 
 def _os_text(text):
@@ -3053,6 +3058,76 @@ def homedir(*_):
 # moves an ASCII character, so the table's classes are built only for another interpreter's
 # non-ASCII text.
 _UCD_15 = _unicodedata.unidata_version == "15.0.0"
+
+
+def _ucd15_in(ranges, cp):
+    """Whether `cp` is in `[first, last, ...]`: `inRanges` (pyunicode.ts) at C speed."""
+    at = _bisect.bisect_left(ranges, cp)
+    return at < len(ranges) and (at % 2 == 1 or ranges[at] == cp)
+
+
+@_functools.lru_cache(maxsize=4096)
+def _ucd15_category(ch):
+    """What `py_wordchar` and `py_mark` ask of a category, from the table Node reads."""
+    from . import pyunicode, unicodetables
+
+    cp = ord(ch)
+    if _ucd15_in(unicodetables.LETTERS, cp) or _ucd15_in(unicodetables.NUMBERS, cp):
+        return "L"
+    if _ucd15_in(unicodetables.MARKS, cp):
+        return "Mn"
+    return "Me" if _ucd15_in(pyunicode._ENCLOSING, cp) else "Cn"
+
+
+_category = _unicodedata.category if _UCD_15 else _ucd15_category
+
+# U+1E030..U+1E06D, the only characters of Unicode 15.0 that an older table (CPython 3.11) does not
+# fold: each one's `normalize("NFKC", ch).lower()` on CPython 3.12.
+_UCD15_FOLDED = (
+    "\u0430\u0431\u0432\u0433\u0434\u0435\u0436\u0437\u0438\u043a\u043b\u043c\u043e"
+    "\u043f\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u044b\u044d\u044e"
+    "\ua689\u04d9\u0456\u0458\u04e9\u04af\u04cf\u0430\u0431\u0432\u0433\u0434\u0435"
+    "\u0436\u0437\u0438\u043a\u043b\u043e\u043f\u0441\u0443\u0444\u0445\u0446\u0447"
+    "\u0448\u044a\u044b\u0491\u0456\u0455\u045f\u04ab\ua651\u04b1"
+)
+
+
+@_functools.cache
+def _ucd15_rare():
+    """Finds what `RARE` (pysem.ts) finds: characters outside a few ranges Unicode 15.0 has whole."""
+    return _re.compile(
+        r"[^\u0000-\u0377\u03a3-\u052f\u0600-\u070d\u0898-\u0983\u0e01-\u0e3a\u0e3f-\u0e5b"
+        r"\u2000-\u2064\u2100-\u218b\u2190-\u2426\u2460-\u2b73\u3041-\u3096\u3099-\u30ff"
+        r"\u3220-\ua48c\uac00-\ud7a3\uff01-\uffbe\U0001f300-\U0001f6d7"
+        r"\U0001f900-\U0001fa53]"
+    ).findall
+
+
+@_functools.lru_cache(maxsize=4096)
+def _ucd15_newer(ch):
+    from . import pyunicode, unicodetables
+
+    if _unicodedata.category(ch)[0] == "C" or _ucd15_category(ch) != "Cn":
+        return False
+    cp = ord(ch)
+    return not (_ucd15_in(pyunicode._OTHERS, cp) or _ucd15_in(unicodetables.CONNECTORS, cp))
+
+
+def _ucd15_nfkc_lower(text):
+    """CPython 3.12's `normalize("NFKC", text).lower()` where the interpreter's table is another: a
+    newer character stays as it is, and the text on its two sides is folded apart."""
+    rare = set(_ucd15_rare()(text))
+    if rare:
+        if _unicodedata.unidata_version < "15":
+            text = text.translate({0x1E030 + i: c for i, c in enumerate(_UCD15_FOLDED)})
+        newer = "".join(ch for ch in rare if _ucd15_newer(ch))
+        if newer:
+            pieces = _re.split(f"([{newer}]+)", text)
+            pieces[::2] = [str.lower(_unicodedata.normalize("NFKC", p)) for p in pieces[::2]]
+            return "".join(pieces)
+    return str.lower(_unicodedata.normalize("NFKC", text))
+
+
 _REPR_CHAR = _re.compile(r"\\\\|\\u[0-9a-f]{4}|\\U[0-9a-f]{8}|[^\x00-\x7f]")
 
 

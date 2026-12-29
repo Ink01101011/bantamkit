@@ -25,7 +25,7 @@ import {
   W_TYPE,
 } from '../dist/memory/retrieval.js';
 // #316 G3 (J89-2): CPython's `round` moved to pysem, where crabpot's adapter seam maps it.
-import { pyMark, pyRoundFloat as roundHalfEven, pyWordchar } from '../dist/pysem.js';
+import { pyMark, pyNfkcLower, pyRoundFloat as roundHalfEven, pyWordchar } from '../dist/pysem.js';
 
 const CASES = [
   ['Release Lessons 0.35.9', ['release', 'lessons', '0', '35', '9']],
@@ -275,4 +275,22 @@ test('what a word character is does not move with the Unicode of this Node', () 
   assert.deepEqual(tokenizeV2('k\u{14010} plan'), ['k', 'plan']);
   // A letter, an enclosing mark and a combining one of 15.0.
   assert.deepEqual(tokenizeV2('k\u{13000} a\u20dd e\u0301\u0302'), ['k\u{13000}', 'a\u20dd', '\u00e9\u0302']);
+});
+
+test('how a word is folded does not move with the Unicode of this Node', () => {
+  // Capitals of Unicode 16 and 17 stay as they are; what stands beside them is folded.
+  assert.equal(pyNfkcLower('K\ua7cbK \u{1ccd6}\ufb01 \u{16ea0}\u1c89X'), 'k\ua7cbk \u{1ccd6}fi \u{16ea0}\u1c89x');
+  assert.deepEqual(tokenizeV2('K\ua7cbK'), ['k', 'k']);
+  // Letters of 15.0, marks out of order, a final sigma and what no table assigns: as the engine folds them.
+  const old = '\u{1e030}\u{1e06d} \u0e4d\u0e32\u0e33 e\u0323\u0301 \u039f\u03a3 \u0378 \u200d\ud800 \u{10400}';
+  assert.equal(pyNfkcLower(old), old.normalize('NFKC').toLowerCase());
+  let differ = 0;
+  for (let cp = 0; cp < 0x110000; cp += 1) {
+    const ch = String.fromCodePoint(cp);
+    if (pyNfkcLower(ch) !== ch.normalize('NFKC').toLowerCase()) {
+      differ += 1;
+      assert.ok(pyNfkcLower(ch) === ch && !pyWordchar(ch), cp.toString(16));
+    }
+  }
+  assert.equal(differ > 0, Number(process.versions.unicode) >= 16);
 });
