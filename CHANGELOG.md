@@ -129,7 +129,8 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   came when they use the same store. A save could land after a later save of the same name, so an
   acknowledged text was lost. Node did this already; reads still run side by side.
 - The server stops taking requests while a client leaves more than 64 MB of answers unread, and goes on
-  when it reads. Its memory grew without a limit before.
+  when it reads. Its memory grew without a limit before. If that client closes its side and never reads,
+  the server ends after ten seconds, and calls that it had not started are not carried out.
 - `restore` refuses a name that a live fact in another file holds already, and names that file. It made a
   second fact of that name before.
 - A fact that another process archives while the store is read is left out; `memory_dream`, `memory_compact`
