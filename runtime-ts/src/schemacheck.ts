@@ -754,6 +754,9 @@ interface Place {
   cost: number;
   /** The places in it, itself included. */
   all: number;
+  /** The most that a value costs under it, and any one part of that value, as `settle` last found them. */
+  here: number;
+  below: number;
   same: Place[];
   refs: string[];
   /** By position, and by name. */
@@ -785,7 +788,7 @@ function weightOf(keyword: string, value: PyValue): number {
 
 function placeOf(schema: PyValue): Place {
   const out: Place = {
-    cost: VISIT, all: 1, same: [], refs: [], first: [], names: new Map(), items: [], values: [], others: [], again: false,
+    cost: VISIT, all: 1, here: 0, below: 0, same: [], refs: [], first: [], names: new Map(), items: [], values: [], others: [], again: false,
   };
   if (schema.t !== 'dict') return out;
   for (const [keyword, value] of schema.v) {
@@ -823,6 +826,49 @@ function placeOf(schema: PyValue): Place {
   return out;
 }
 
+/** What `#/a/b` points at when it is spelled plainly and leads through objects only, else `null`: ask the engine. */
+function plainTarget(schema: PyValue, ref: string): PyValue | null {
+  if (!ref.startsWith('#/') || ref.includes('%') || ref.includes('~')) return null;
+  let at: PyValue | undefined = schema;
+  for (const name of ref.slice(2).split('/')) {
+    if (at === undefined || at.t !== 'dict') return null;
+    at = at.v.get(name);
+  }
+  return at ?? null;
+}
+
+/**
+ * Set `here` and `below` of `place` and of what it holds, whatever the output is. A reference counts as what
+ * its target was last found to cost, so they hold once a round over all targets changes none.
+ */
+function settle(place: Place, follow: (ref: string) => Place | null): void {
+  let named = 0;
+  for (const each of place.names.values()) {
+    settle(each, follow);
+    named = Math.max(named, each.here, each.below);
+  }
+  let parts = 0;
+  for (const each of [...place.values, ...place.others, ...place.first, ...place.items]) {
+    settle(each, follow);
+    parts += Math.max(each.here, each.below);
+  }
+  let here = place.again ? Infinity : place.cost;
+  let below = named + parts;
+  for (const each of place.same) {
+    settle(each, follow);
+    here += each.here;
+    below += each.below;
+  }
+  for (const ref of place.refs) {
+    const target = follow(ref);
+    if (target === null) continue;
+    here += target.here;
+    below += target.below;
+  }
+  place.here = here;
+  place.below = below;
+}
+
 /** One visit still to follow. `again` is the second reading that `unevaluated…` makes. */
 interface Visit {
   place: Place;
@@ -833,8 +879,8 @@ interface Visit {
 }
 
 /** Refuse a check that would take more than `MAX_VISITS`: see there. */
-function refuseTooManyVisits(schema: PyValue, instance: PyValue, draft: Draft): void {
-  const targetOf = refTargets(schema, draft);
+function refuseTooManyVisits(schema: PyValue, length: number, instance: () => PyValue, draft: Draft): void {
+  let targetOf: ((ref: string) => PyValue | null) | null = null;
   const targets = new Map<string, Place | null>();
   const todo: Visit[] = [];
   let left = MAX_VISITS * VISIT;
@@ -846,7 +892,38 @@ function refuseTooManyVisits(schema: PyValue, instance: PyValue, draft: Draft): 
   };
   const whole = placeOf(schema);
   targets.set('#', whole);
-  add(whole, sized(instance), null, false);
+  const follow = (ref: string): Place | null => {
+    let target = targets.get(ref);
+    if (target === undefined) {
+      let found = plainTarget(schema, ref);
+      if (found === null) {
+        targetOf ??= refTargets(schema, draft);
+        found = targetOf(ref);
+      }
+      target = found === null ? null : placeOf(found);
+      targets.set(ref, target);
+      // reading the target is work too, and a pointer has many spellings
+      if (target !== null) left -= target.all * VISIT;
+      if (left < 0) throw new PyJsonSchemaRefusal(tooManyVisitsSentence());
+    }
+    return target;
+  };
+  // Most schemas cannot multiply, and then the output need not be gone through. A value takes two characters,
+  // so this leaves half of the bound for what nested values quote.
+  for (let round = 0; round < 5; round += 1) {
+    let settled = true;
+    for (const target of [...targets.values()].reverse()) {
+      if (target === null) continue;
+      const { here, below } = target;
+      settle(target, follow);
+      if (here !== target.here || below !== target.below) settled = false;
+    }
+    if (settled) {
+      if (Math.max(whole.here, whole.below) * length <= MAX_VISITS * VISIT) return;
+      break;
+    }
+  }
+  add(whole, sized(instance()), null, false);
   for (let visit = todo.pop(); visit !== undefined; visit = todo.pop()) {
     const { place, value, again } = visit;
     for (const each of place.same) {
@@ -854,14 +931,7 @@ function refuseTooManyVisits(schema: PyValue, instance: PyValue, draft: Draft): 
       if (again) add(each, value, visit, true);
     }
     for (const ref of place.refs) {
-      let target = targets.get(ref);
-      if (target === undefined) {
-        const found = targetOf(ref);
-        target = found === null ? null : placeOf(found);
-        targets.set(ref, target);
-        // reading the target is work too, and a pointer has many spellings
-        if (target !== null) left -= target.all * VISIT;
-      }
+      const target = follow(ref);
       let before: Visit | null = visit;
       while (before !== null && (before.place !== target || before.again !== again)) {
         left -= VISIT / 50;
@@ -911,7 +981,7 @@ export function prepareSchema(schema: PyValue): Draft {
 /** `prepareSchema`, and then the bound on what checking an output of `length` characters may cost. */
 export function prepareCheck(schema: PyValue, length: number, instance: () => PyValue): Draft {
   const [draft, subs] = prepared(schema);
-  if (!isSmall(subs, length)) refuseTooManyVisits(schema, instance(), draft);
+  if (!isSmall(subs, length)) refuseTooManyVisits(schema, length, instance, draft);
   return draft;
 }
 

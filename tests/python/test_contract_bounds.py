@@ -105,6 +105,16 @@ def test_a_check_that_multiplies_is_refused_by_count():
     assert schema_error(json.dumps([{}] * 100), names) == TOO_MANY
 
 
+def test_reading_one_target_under_many_names_counts():
+    wide = {"properties": {f"p{i}": {"type": "integer"} for i in range(4000)}}
+    refs = []
+    for i in range(64):
+        name = "".join(f"%{ord(c):02X}" if i >> n & 1 else c for n, c in enumerate("target"))
+        refs.append({"$ref": f"#/custom/{name}"})
+    assert schema_error("{}", {"custom": {"target": wide}, "allOf": refs[:8]}) is None
+    assert schema_error("{}", {"custom": {"target": wide}, "allOf": refs}) == TOO_MANY
+
+
 def test_large_honest_output_is_checked():
     row = {"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "string"}}}
     schema = {"$defs": {"row": row}, "items": {"$ref": "#/$defs/row"}}

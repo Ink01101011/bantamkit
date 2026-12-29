@@ -291,8 +291,7 @@ function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): Py
 
   const out: PyValidationError[] = [];
   for (const [keyword, value] of applicable(schema.v, draft)) {
-    // Own members only: `toString` is a keyword of no dialect, whatever a plain object inherits.
-    const fn = Object.hasOwn(table, keyword) ? table[keyword] : undefined;
+    const fn = table[keyword];
     if (fn === undefined) continue; // an annotation, or a keyword of another dialect — jsonschema skips it too
     const emit: Emit = (message, extra = {}) => ({
       message,
@@ -1945,6 +1944,8 @@ const KEYWORDS_BY_DRAFT: Record<Draft, Record<string, Keyword>> = {
     'unevaluatedItems', 'unevaluatedProperties', 'uniqueItems',
   ]),
 };
+// Own members only: `toString` is a keyword of no dialect, whatever a plain object inherits.
+for (const table of Object.values(KEYWORDS_BY_DRAFT)) Object.setPrototypeOf(table, null);
 
 /** `a < b` over Python numbers, exact for two ints of any size. */
 function numLess(a: PyValue, b: PyValue): boolean {

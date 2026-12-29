@@ -52,6 +52,14 @@ test('a check that multiplies is refused by count, and an honest one is made', (
   assert.equal(schemaError(rows, { $defs: { row }, items: { $ref: '#/$defs/row' } }), null);
 });
 
+test('reading one target under many names counts', () => {
+  const wide = { properties: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`p${i}`, { type: 'integer' }])) };
+  const spell = (i) => [...'target'].map((c, n) => ((i >> n) & 1 ? `%${c.charCodeAt(0).toString(16)}` : c)).join('');
+  const refs = Array.from({ length: 64 }, (_, i) => ({ $ref: `#/custom/${spell(i)}` }));
+  assert.equal(schemaError('{}', { custom: { target: wide }, allOf: refs.slice(0, 8) }), null);
+  assert.equal(schemaError('{}', { custom: { target: wide }, allOf: refs }), TOO_MANY);
+});
+
 test('a circle keeps its sentence, and its other way out', () => {
   assert.match(schemaError('1', { $ref: '#' }), /^the schema refers back to itself/);
   assert.match(schemaError('1', { allOf: [{ $ref: '#' }, { $ref: '#' }] }), /^the schema refers back to itself/);
