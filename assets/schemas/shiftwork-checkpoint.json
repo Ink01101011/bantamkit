@@ -115,7 +115,7 @@
         },
         "budget": {
           "type": "object",
-          "description": "OPTIONAL (#262). What the job may spend, read back from <checkpoint>.log.jsonl: shiftwork_plan reports spent/remaining/affordable, clock_in refuses a brief that does not fit, and clock_out refuses a 0-token accounting line not marked `estimate`. Absent keeps today's behaviour exactly.",
+          "description": "OPTIONAL (#262). What the job may spend, read back from <checkpoint>.log.jsonl: the batch view reports spent/remaining/affordable, clock_in refuses a brief that does not fit, and clock_out refuses a 0-token accounting line not marked `estimate`. Absent keeps today's behaviour exactly.",
           "additionalProperties": false,
           "minProperties": 1,
           "properties": {

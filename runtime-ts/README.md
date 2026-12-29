@@ -290,7 +290,7 @@ whole report.)*
 
 ```
 bantamkit Active 🟢
-version 1.0.0, build sha256:e6febc61…
+version 1.1.0, build sha256:e6febc61…
 serving 17 tools, 3 prompts, 2 resource templates
 ```
 

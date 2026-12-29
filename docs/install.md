@@ -628,7 +628,7 @@ interpreter of the environment that holds bantamkit:
 ```
 
 Then restart the host. The entries of 0.40.2 keep working. What else changed, and npm:
-[the release notes](release-notes-1.0.0.md#updating), [the migration note](python-1.0.0-migration.md).
+[the release notes of 1.1.0](release-notes-1.1.0.md), [those of 1.0.0](release-notes-1.0.0.md#updating), [the migration note](python-1.0.0-migration.md).
 
 `--update` exists on both CLIs — quoted verbatim from `--help` (`node runtime-ts/dist/cli.js
 --help` and `.venv/bin/bantamkit-mcp --help` print the same line): `--update  check the package
