@@ -254,6 +254,8 @@ export function noSuchAnchorSentence(name: string): string {
 // ------------------------------------------------------------------- the one resource
 
 const REF_KEYWORDS = ['$ref', '$dynamicRef', '$recursiveRef'];
+/** The keywords that have one place of the schema read more than once against one value. */
+const MULTIPLIERS = new Set([...REF_KEYWORDS, 'unevaluatedItems', 'unevaluatedProperties']);
 
 /** The keywords whose value is a schema, in ANY dialect — the walk the pre-scan takes. */
 const WALK_SUBSCHEMA = new Set([
@@ -704,8 +706,12 @@ const MAX_VISITS = 250_000;
 const VISIT = 1000;
 /** A schema that never multiplies is not counted while its places times the output's characters stay under this. */
 const SMALL = 200_000;
-/** Past this many steps without moving into the output, the schema leads back to itself. */
-const MAX_CHAIN = 2000;
+/**
+ * The visits allowed when a reference leads back to a place that is being read against the same value. The
+ * engine may never come to it, so the schema is not refused for that; if it does, it goes round until its
+ * stack ends, and each round does the work again.
+ */
+const MAX_CIRCLED = 2000;
 
 /** The sentence both runtimes answer for a check past `MAX_VISITS`. */
 export function tooManyVisitsSentence(): string {
@@ -746,16 +752,17 @@ function sized(value: PyValue): Sized {
 interface Place {
   /** One visit, and what its keywords quote or go through. */
   cost: number;
+  /** The places in it, itself included. */
+  all: number;
   same: Place[];
   refs: string[];
   /** By position, and by name. */
   first: Place[];
   names: Map<string, Place>;
-  /** Every item, every property, every property that `names` lacks, every property's name. */
+  /** Every item, every property (or its name), every property that `names` lacks. */
   items: Place[];
   values: Place[];
   others: Place[];
-  keys: Place[];
   /** It holds `unevaluatedItems` or `unevaluatedProperties`, which reads its branches once more. */
   again: boolean;
 }
@@ -765,24 +772,24 @@ const PER_ITEM = new Set(['additionalItems', 'contains', 'items', 'unevaluatedIt
 const QUOTED = new Set(['const', 'enum', 'not']);
 const NAME_LISTS = new Set(['dependencies', 'dependentRequired', 'required']);
 
-/** The schemas that a keyword's value holds: itself, or the ones in its list or its object. */
-function heldSchemas(keyword: string, value: PyValue): PyValue[] {
-  if (value.t === 'list') return value.v;
-  if (value.t === 'dict' && WALK_MAP.has(keyword)) return [...value.v.values()];
-  return [value];
+/** What a keyword's own value adds to a visit: it is quoted, gone through, or an error for each name. */
+function weightOf(keyword: string, value: PyValue): number {
+  if (QUOTED.has(keyword)) return sized(value).size * 5;
+  if (keyword === 'properties') return value.t === 'dict' ? value.v.size * 10 : 0;
+  let names = 0;
+  if (NAME_LISTS.has(keyword)) {
+    for (const each of value.t === 'dict' ? value.v.values() : [value]) if (each.t === 'list') names += each.v.length;
+  }
+  return names * (VISIT / 2);
 }
 
 function placeOf(schema: PyValue): Place {
   const out: Place = {
-    cost: VISIT, same: [], refs: [], first: [], names: new Map(), items: [], values: [], others: [], keys: [], again: false,
+    cost: VISIT, all: 1, same: [], refs: [], first: [], names: new Map(), items: [], values: [], others: [], again: false,
   };
   if (schema.t !== 'dict') return out;
   for (const [keyword, value] of schema.v) {
-    if (QUOTED.has(keyword)) out.cost += sized(value).size * 5;
-    if (NAME_LISTS.has(keyword)) {
-      // each name that is missing is an error of its own
-      for (const each of value.t === 'dict' ? value.v.values() : [value]) if (each.t === 'list') out.cost += each.v.length * (VISIT / 2);
-    }
+    out.cost += weightOf(keyword, value);
     if (keyword === 'unevaluatedItems' || keyword === 'unevaluatedProperties') out.again = true;
     if (keyword === '$recursiveRef') out.refs.push('#');
     else if (keyword === '$ref' || keyword === '$dynamicRef') {
@@ -790,20 +797,27 @@ function placeOf(schema: PyValue): Place {
     } else if (keyword === 'properties') {
       if (value.t !== 'dict') continue;
       for (const [name, each] of value.v) {
-        out.names.set(name, placeOf(each));
-        out.cost += 10;
+        const place = placeOf(each);
+        out.all += place.all;
+        out.names.set(name, place);
       }
     } else if (IN_PLACE.has(keyword) || WALK_SUBSCHEMA.has(keyword) || keyword === 'prefixItems' || keyword === 'patternProperties') {
-      const held = heldSchemas(keyword, value).map((each) => placeOf(each));
+      let held = [value];
+      if (value.t === 'list') held = value.v;
+      else if (value.t === 'dict' && WALK_MAP.has(keyword)) held = [...value.v.values()];
       let into = out.others;
       if (IN_PLACE.has(keyword)) into = out.same;
       else if (keyword === 'prefixItems' || (keyword === 'items' && value.t === 'list')) into = out.first;
       else if (PER_ITEM.has(keyword)) into = out.items;
-      else if (keyword === 'patternProperties') into = out.values;
-      else if (keyword === 'propertyNames') into = out.keys;
+      else if (keyword === 'patternProperties' || keyword === 'propertyNames') into = out.values;
       // a branch that fails keeps its errors until the whole schema is judged
-      if (keyword === 'anyOf' || keyword === 'oneOf') for (const each of held) each.cost += 2 * VISIT;
-      for (const each of held) into.push(each);
+      const more = keyword === 'anyOf' || keyword === 'oneOf' ? 2 * VISIT : 0;
+      for (const each of held) {
+        const place = placeOf(each);
+        place.cost += more;
+        out.all += place.all;
+        into.push(place);
+      }
     }
   }
   return out;
@@ -813,8 +827,9 @@ function placeOf(schema: PyValue): Place {
 interface Visit {
   place: Place;
   value: Sized;
-  chain: number;
   again: boolean;
+  /** The visit of the same value that led here. */
+  up: Visit | null;
 }
 
 /** Refuse a check that would take more than `MAX_VISITS`: see there. */
@@ -824,20 +839,19 @@ function refuseTooManyVisits(schema: PyValue, instance: PyValue, draft: Draft): 
   const todo: Visit[] = [];
   let left = MAX_VISITS * VISIT;
   let circles = false;
-  const add = (place: Place, value: Sized, chain: number, again: boolean): void => {
+  const add = (place: Place, value: Sized, up: Visit | null, again: boolean): void => {
     left -= place.cost + value.size;
-    if (left < 0) throw new PyJsonSchemaRefusal(circles ? refCycleSentence() : tooManyVisitsSentence());
-    if (chain > MAX_CHAIN) circles = true;
-    else todo.push({ place, value, chain, again });
+    if (left < 0) throw new PyJsonSchemaRefusal(tooManyVisitsSentence());
+    todo.push({ place, value, again, up });
   };
   const whole = placeOf(schema);
   targets.set('#', whole);
-  add(whole, sized(instance), 0, false);
+  add(whole, sized(instance), null, false);
   for (let visit = todo.pop(); visit !== undefined; visit = todo.pop()) {
-    const { place, value, chain, again } = visit;
+    const { place, value, again } = visit;
     for (const each of place.same) {
-      add(each, value, chain + 1, false);
-      if (again) add(each, value, chain + 1, true);
+      add(each, value, visit, false);
+      if (again) add(each, value, visit, true);
     }
     for (const ref of place.refs) {
       let target = targets.get(ref);
@@ -845,45 +859,42 @@ function refuseTooManyVisits(schema: PyValue, instance: PyValue, draft: Draft): 
         const found = targetOf(ref);
         target = found === null ? null : placeOf(found);
         targets.set(ref, target);
+        // reading the target is work too, and a pointer has many spellings
+        if (target !== null) left -= target.all * VISIT;
       }
-      if (target !== null) add(target, value, chain + 1, again);
+      let before: Visit | null = visit;
+      while (before !== null && (before.place !== target || before.again !== again)) {
+        left -= VISIT / 50;
+        before = before.up;
+      }
+      if (before !== null) circles = true;
+      else if (target !== null) add(target, value, visit, again);
     }
-    if (place.again && !again) add(place, value, chain + 1, true);
-    for (const item of value.items) for (const each of place.items) add(each, item, 0, false);
+    if (place.again && !again) add(place, value, visit, true);
+    for (const item of value.items) for (const each of place.items) add(each, item, null, false);
     for (const [name, item] of value.names) {
       const own = place.names.get(name);
-      if (own !== undefined && !again) add(own, item, 0, false);
-      if (own === undefined || again) for (const each of place.others) add(each, item, 0, false);
-      if (again) continue;
-      for (const each of place.values) add(each, item, 0, false);
-      for (const each of place.keys) add(each, { size: 10 + name.length, items: [], names: new Map() }, 0, false);
+      if (own !== undefined && !again) add(own, item, null, false);
+      if (own === undefined || again) for (const each of place.others) add(each, item, null, false);
+      if (!again) for (const each of place.values) add(each, item, null, false);
     }
     if (!again) {
-      for (let i = 0; i < place.first.length && i < value.items.length; i += 1) add(place.first[i]!, value.items[i]!, 0, false);
+      for (let i = 0; i < place.first.length && i < value.items.length; i += 1) add(place.first[i]!, value.items[i]!, null, false);
     }
   }
-}
-
-/** The entries of a list or an object, those of the lists it holds included. */
-function itemsIn(value: PyValue): number {
-  if (value.t === 'list') return value.v.length;
-  let count = 0;
-  if (value.t === 'dict') for (const each of value.v.values()) count += 1 + (each.t === 'list' ? each.v.length : 0);
-  return count;
+  if (circles && left < (MAX_VISITS - MAX_CIRCLED) * VISIT) throw new PyJsonSchemaRefusal(refCycleSentence());
 }
 
 /** Whether a check is small whatever the output holds: no place is read twice against one value. */
 function isSmall(subs: readonly [string, Map<string, PyValue>][], length: number): boolean {
-  let weight = 0;
+  let weight = subs.length * VISIT;
   for (const [, sub] of subs) {
-    weight += 1;
     for (const [keyword, value] of sub) {
-      if (keyword === '$ref' || keyword === '$dynamicRef' || keyword === '$recursiveRef') return false;
-      if (keyword === 'unevaluatedItems' || keyword === 'unevaluatedProperties') return false;
-      if (QUOTED.has(keyword) || NAME_LISTS.has(keyword) || keyword === 'properties') weight += itemsIn(value);
+      if (MULTIPLIERS.has(keyword)) return false;
+      weight += weightOf(keyword, value);
     }
   }
-  return weight * length <= SMALL;
+  return (weight / VISIT) * length <= SMALL;
 }
 
 /**
