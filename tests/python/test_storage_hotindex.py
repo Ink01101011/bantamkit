@@ -9,6 +9,8 @@ import copy
 import hashlib
 import json
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -652,7 +654,8 @@ _ROW = ["z.md", "", "", "", [], [], [], [], "5", 1, 0, 0, 0]
 NO_HEAD = [
     ((1, 0), [None, 5, ["a"], "../../outside", "../outside", "x\0"]),
     ((2, 0), [5, None, "a", "a.txt", "../outside.md", "x/../a.md", "/a.md", "x\0.md", ".."]),
-    ((3, 0), ["x", 1e300, -1, 1.5, None, True]),
+    ((3, 0), ["x", 1e300, 2**53 - 1, 10**15, -1, 1.5, None, True]),
+    ((3, 1), [10**15]),
     ((4, 0), ["0", 99, 1, -1, 0.5, None]),
     ((0, "types"), [[], [5], "user"]),
     ((0, "loose"), [[5], [None]]),
@@ -908,3 +911,37 @@ def test_a_head_that_lands_right_after_the_read_of_the_one_before_is_read_at_the
     assert sorted(hi.names()) == ["a"]
     assert hi.refresh("fast") == "fresh"  # the head on disk is taken, not patched
     assert sorted(hi.names()) == ["a", "b"]
+
+
+_MANY_LINKS = """
+import resource, sys
+from pathlib import Path
+from bantamkit.storage.hotindex import HotIndex
+
+s, home = Path(sys.argv[1]), Path(sys.argv[2])
+def peak():
+    kept = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return kept if sys.platform == "darwin" else kept * 1024
+def fact(name, description, body="b"):
+    text = f"---\\nname: {name}\\ndescription: {description}\\ntype: project\\n---\\n\\n{body}\\n"
+    (s / "facts" / f"{name}.md").write_text(text, encoding="utf-8")
+(s / "facts").mkdir(parents=True)
+body = " ".join(f'[[{i:x}"]]' for i in range(95000))
+for i in range(8):
+    fact(f"n{i}", "alpha", body)
+HotIndex(s, "facts", home).refresh("full")
+fact("zz", "quilt")
+was = peak()
+hi = HotIndex(s, "facts", home)
+assert hi.refresh("full") == "patched"
+assert [n for n, *_ in hi.query(["quilt"])["quilt"]] == ["zz"]
+print((peak() - was) // 1_000_000)
+"""
+
+
+def test_a_save_to_a_part_with_very_many_links_takes_little_memory(tmp_path):
+    pytest.importorskip("resource")
+    argv = [sys.executable, "-c", _MANY_LINKS, str(tmp_path / "s"), str(tmp_path / "home")]
+    run = subprocess.run(argv, capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stderr
+    assert int(run.stdout) < 160  # MB, for 7 MB of facts
