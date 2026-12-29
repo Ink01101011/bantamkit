@@ -46,6 +46,7 @@
         "runtime-ts/src/storage/tiers.ts",
         "runtime-ts/src/storage/index.ts",
         "runtime-ts/src/skilllabel.ts",
+        "runtime-ts/src/skillpaths.ts",
         "runtime-ts/src/skillfile.ts",
         "runtime-ts/src/skillhost.ts",
         "runtime-ts/src/unicodetables.ts",

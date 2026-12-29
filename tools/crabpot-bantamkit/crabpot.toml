@@ -974,6 +974,34 @@ kind = "function"
 why = "The generated `dream.dream_reply`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
 
 [[adapter]]
+module = "runtime-ts/src/memory/skillfilelazy.ts"
+name = "parseSkill"
+py_name = "skill_parse"
+kind = "function"
+why = "The generated `skillfile.parse_skill`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/skillfilelazy.ts"
+name = "readState"
+py_name = "skill_state"
+kind = "function"
+why = "The generated `skillfile.read_state`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/skillfilelazy.ts"
+name = "validate"
+py_name = "skill_validate"
+kind = "function"
+why = "The generated `skillfile.validate`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/skillfilelazy.ts"
+name = "isSkillFileError"
+py_name = "is_skill_file_error"
+kind = "function"
+why = "An `isinstance` of the generated `skillfile.SkillFileError`: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"

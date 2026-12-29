@@ -73,6 +73,10 @@ for (const [event, more] of [
   });
 }
 
+test('the parser of a skill file is not loaded where no skill is', () => {
+  none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, ['skillfile.js']);
+});
+
 test('no hook loads the dream pass: it runs in a child', () => {
   for (const event of ['UserPromptSubmit', 'SessionStart', 'Stop']) none(hook(event, newHome(), { prompt: 'a word' }).names, ['dream.js', 'dreamre.js']);
 });

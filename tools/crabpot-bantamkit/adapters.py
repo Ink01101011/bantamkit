@@ -4546,6 +4546,31 @@ def dream_reply(status, result, *_):
     return dream.dream_reply(status, result)
 
 
+def skill_parse(text, *_):
+    """`parseSkill` (runtime-ts/src/memory/skillfilelazy.ts), as the three below."""
+    from . import skillfile
+
+    return skillfile.parse_skill(text)
+
+
+def skill_state(home, *_):
+    from . import skillfile
+
+    return skillfile.read_state(home)
+
+
+def skill_validate(doc, dirname, *_):
+    from . import skillfile
+
+    return skillfile.validate(doc, dirname)
+
+
+def is_skill_file_error(e, *_):
+    from . import skillfile
+
+    return isinstance(e, skillfile.SkillFileError)
+
+
 def spawn_retention_child(cwd, home, *_):
     """`spawnRetentionChild` (runtime-ts/src/storage/retentionspawn.ts): the reference's spawn
     (`maybe_spawn`): `python -m bantamkit.storage.retention <cwd> <home>`, detached and silent
