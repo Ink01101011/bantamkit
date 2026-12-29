@@ -657,9 +657,9 @@ def test_sheets_that_name_one_part_share_the_lines_of_a_manifest(tmp_path):
     from bantamkit.docmanifest import manifest_entries, render_manifest
 
     codes = [f"yyyy{i}{'m' * 200}" for i in range(500)]
-    formats = "".join(f'<numFmt numFmtId="{200 + i}" formatCode="{c}"/>' for i, c in enumerate(codes))
+    listed = [f'<numFmt numFmtId="{200 + i}" formatCode="{code}"/>' for i, code in enumerate(codes)]
     used = "".join(f'<xf numFmtId="{200 + i}"/>' for i in range(500))
-    inner = f"<numFmts>{formats}</numFmts><cellXfs>{used}</cellXfs>"
+    inner = f"<numFmts>{''.join(listed)}</numFmts><cellXfs>{used}</cellXfs>"
     styles = f"<styleSheet {SHEET_NS}>{inner}</styleSheet>"
     body = row(*(f'<c s="{i}"><v>1</v></c>' for i in range(500)))
     path = workbook(
@@ -674,6 +674,18 @@ def test_sheets_that_name_one_part_share_the_lines_of_a_manifest(tmp_path):
     untold = 500_000 - (len(lines) - 1 - 2000)
     assert 440_000 < untold < 500_000
     assert lines[-1] == f"  NOT in those rows: {untold} more lines of this manifest ({limits})"
+
+
+def test_a_long_row_of_the_tiff_predictor_is_work(tmp_path):
+    wide = 10_000_000
+    text = HI.ljust(wide)
+    steps = bytes([text[0], *((b - a) & 255 for a, b in zip(text, text[1:], strict=False))])
+    data = zlib.compress(steps)
+    row = stream(data, b"/Filter/FlateDecode/DecodeParms<</Predictor 2/Columns %d>>" % wide)
+    doc = extract(pdf(tmp_path, {3: page(b"[4 0 R 7 0 R]"), 4: row, 7: row}))
+    said = "the filters of this file take more work than this reader gives one file"
+    assert list(doc.parts[0].rows) == ["hi"]
+    assert unread(doc.parts[0]) == [(said, 1)]
 
 
 @pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])

@@ -386,7 +386,7 @@ export class PdfDocument {
     const colors = this.setting(parm, 'Colors', 1);
     const bpc = this.setting(parm, 'BitsPerComponent', 8);
     const columns = this.setting(parm, 'Columns', 1);
-    if (predictor === 2) return tiffPredictor(out, colors, bpc, columns);
+    if (predictor === 2) return tiffPredictor(out, colors, bpc, columns, this.budget);
     return pngPredictor(out, colors, bpc, columns, this.budget);
   }
 

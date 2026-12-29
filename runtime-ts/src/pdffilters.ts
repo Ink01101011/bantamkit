@@ -397,11 +397,31 @@ export function pngPredictor(
   return Buffer.concat(out);
 }
 
-export function tiffPredictor(data: Uint8Array, colors: number, bpc: number, columns: number): Uint8Array {
+/** The whole rows of a TIFF predictor, byte by byte; what follows them stays as it is. */
+function tiffRows(data: Uint8Array, width: number, pixel: number): Uint8Array {
+  const out = new Uint8Array(data);
+  for (let from = 0; from + width <= data.length; from += width) {
+    for (let i = pixel; i < width; i += 1) out[from + i] = data[from + i]! + out[from + i - pixel]!;
+  }
+  return out;
+}
+
+export function tiffPredictor(
+  data: Uint8Array,
+  colors: number,
+  bpc: number,
+  columns: number,
+  budget: PdfBudget | null = null,
+): Uint8Array {
   if (bpc !== 8) return data;
   const width = columns * colors;
   if (width <= 0 || data.length < width) return data;
   if (colors < 0) throw new RangeError('negative count');
+  if (width > BLOCK) {
+    // As with the PNG predictor: one such row would need masks of its length, one for each step.
+    budget?.toil(data.length * MIXED);
+    return Buffer.from(tiffRows(data, width, colors));
+  }
   const whole = data.length - (data.length % width);
   const count = Math.max(1, Math.floor(Math.min(BLOCK, whole) / width));
   const rows = new Rows(width, count);

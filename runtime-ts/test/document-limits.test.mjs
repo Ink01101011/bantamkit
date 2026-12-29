@@ -258,6 +258,19 @@ test('a run of comments is walked once, however many objects stand before it', (
   assert.ok(asked < 10_000, `${asked}`);
 });
 
+test('a row of a predictor that is longer than a block is read byte by byte, within the work of a file', () => {
+  const wide = 10_000_000;
+  const text = HI.padEnd(wide);
+  const steps = Buffer.from(Array.from(text, (_, i) => text.charCodeAt(i) - (i === 0 ? 0 : text.charCodeAt(i - 1))));
+  const tiff = stream(deflateSync(steps), `/Filter/FlateDecode/DecodeParms<</Predictor 2/Columns ${wide}>>`);
+  const png = flate(`\x02${text}`, `/DecodeParms<</Predictor 12/Columns ${wide}>>`);
+  const why = 'the filters of this file take more work than this reader gives one file';
+  for (const row of [tiff, png]) {
+    const [part] = extract(pdf({ 3: page('[4 0 R 7 0 R]'), 4: row, 7: row })).parts;
+    assert.deepEqual([part.rows, unread(part)], [['hi'], [[why, 1]]]);
+  }
+});
+
 test('content that runs again has a limit, and the pages before it stay', () => {
   const objects = { 2: `<</Type/Pages/Kids[${page().repeat(60)}]>>`, 4: flate(HI + ' '.repeat(100_000)) };
   const { parts } = extract(pdf(objects));
