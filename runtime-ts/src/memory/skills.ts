@@ -182,8 +182,18 @@ export class SkillStore {
   /** One `SKILL.md` as a `Fact`; throws `BantamError` with the `malformed skill` sentence. */
   private read(p: string): Fact {
     let raw: Buffer;
+    let size = 0;
     try {
-      if (fs.statSync(p).size > MAX_FACT_BYTES) throw new RangeError('too large to be a skill');
+      size = fs.statSync(p).size;
+    } catch {
+      /* the read below says so */
+    }
+    if (size > MAX_FACT_BYTES) {
+      throw new BantamError(
+        oneLine(`malformed skill ${p}: SKILL.md has ${size} bytes, and at most ${MAX_FACT_BYTES} are read: move text into other files beside it`),
+      );
+    }
+    try {
       raw = fs.readFileSync(p);
     } catch {
       throw new BantamError(oneLine(`malformed skill ${p}: SKILL.md could not be read`));

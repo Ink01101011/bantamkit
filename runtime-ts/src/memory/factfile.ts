@@ -91,7 +91,7 @@ export const MAX_FACT_BYTES = 4 * MAX_FACT;
 
 /** `tooLongFact` by the size of the file, before it is read. */
 export function tooLongFile(bytes: number): string | null {
-  return bytes > MAX_FACT_BYTES ? `the file has ${bytes} bytes, and at most ${MAX_FACT} characters are read` : null;
+  return bytes > MAX_FACT_BYTES ? `the file has ${bytes} bytes, and at most ${MAX_FACT} characters are read: shorten it or move it out of facts/` : null;
 }
 
 /** Why a fact file of `text` is not read, or null. */
