@@ -14,8 +14,9 @@ def fill_tables_under_a_lock() -> None:
     `crabpot-runtime` 1.0.0 kept a table per compiled module, stored it empty and filled it after:
     a second thread that asked in between found nothing, and its call (a `memory_save`, say) was
     refused with "compiled with mypyc without its .py beside it". The runtime looks
-    `_js_md_table` up at each call, so one put in its place is used. 1.1.0 has that
-    fixed (crabpot #106), so this lock is a second guard and can go; a runtime without the name is left as it is."""
+    `_js_md_table` up at each call, so one put in its place is used. 1.1.0 has that fixed
+    (crabpot #106), so this lock is a second guard and can go; a runtime without the name is
+    left as it is."""
     try:
         from crabpot_runtime import _modern
     except ImportError:
