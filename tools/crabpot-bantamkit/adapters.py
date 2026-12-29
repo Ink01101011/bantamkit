@@ -6430,13 +6430,17 @@ def wf_file_id(p, *_):
 
 
 def _wf_statx_born(p):
-    """The birth time in ns as statx(2) gives it; 0 when the disk has none."""
-    import ctypes as _ctypes
-    import struct as _struct
+    """The birth time in ns as statx(2) gives it; 0 when the disk has none, or the C library no statx."""
+    try:
+        import ctypes as _ctypes
+        import struct as _struct
 
+        statx = _ctypes.CDLL(None).statx
+    except (AttributeError, ImportError):
+        return 0
     room = _ctypes.create_string_buffer(256)
-    # AT_FDCWD, AT_SYMLINK_NOFOLLOW, STATX_BTIME; no such function: AttributeError
-    if _ctypes.CDLL(None).statx(-100, _os.fsencode(p), 0x100, 0x800, room) != 0:
+    # AT_FDCWD, AT_SYMLINK_NOFOLLOW, STATX_BTIME
+    if statx(-100, _os.fsencode(p), 0x100, 0x800, room) != 0:
         return 0
     seconds, more = _struct.unpack_from("=qI", room.raw, 80)
     return seconds * 10**9 + more if _struct.unpack_from("=I", room.raw)[0] & 0x800 else 0

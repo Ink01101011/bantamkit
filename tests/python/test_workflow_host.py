@@ -878,9 +878,18 @@ def test_what_was_made_after_a_time(both, top):
 def test_a_disk_of_linux_without_birth_times(top, monkeypatch):
     put(f"{top}/new/f")
     monkeypatch.setattr(A, "_sys", types.SimpleNamespace(platform="linux"))
-    monkeypatch.setattr(A, "_wf_statx_born", lambda p: 0)
-    assert py("bornAfter", f"{top}/new", 0) is None
-    assert py("bornAfter", f"{top}/none", 0) is False
+    with monkeypatch.context() as patch:
+        patch.setattr(A, "_wf_statx_born", lambda p: 0)
+        assert py("bornAfter", f"{top}/new", 0) is None
+        assert py("bornAfter", f"{top}/none", 0) is False
+    # a C library without statx, then a Python without ctypes
+    with monkeypatch.context() as patch:
+        patch.setattr("ctypes.CDLL", lambda name: types.SimpleNamespace())
+        assert py("bornAfter", f"{top}/new", 0) is None
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "ctypes", None)
+        assert py("bornAfter", f"{top}/new", 0) is None
+        assert py("bornAfter", f"{top}/none", 0) is False
 
 
 def test_places_and_commits(both, top):
