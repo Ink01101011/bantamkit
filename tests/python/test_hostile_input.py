@@ -299,3 +299,20 @@ def test_of_a_prompt_above_1_mb_recall_reads_the_start_and_the_log_names_the_who
     line = next(x for x in map(json.loads, log.splitlines()) if x.get("action") == "inject")
     assert line["prompt"]["chars"] == len(prompt)
     assert line["prompt"]["bytes"] == len(prompt.encode())
+
+
+def test_a_list_2000_deep_where_a_text_belongs_ends_no_hook(bed):
+    deep = "[" * 2000 + "]" * 2000
+    (bed.cwd / ".shiftwork").mkdir()
+    (bed.cwd / ".shiftwork/checkpoint.json").write_text(
+        '{"plan":{"cursor":"U1","units":[{"id":"U1","status":"todo","title":' + deep + "}]}}"
+    )
+    done = bed.hook("PreCompact", trigger="auto")
+    assert done.returncode == 0
+    assert "unit U1 (todo)." in done.stdout.decode()
+    skill = '"tool_name":"Skill","tool_input":{"skill":' + deep + "}"
+    for name, field in [("UserPromptSubmit", '"prompt":' + deep), ("PostToolUse", skill)]:
+        head = f'"hook_event_name":"{name}","session_id":"s1","cwd":{json.dumps(str(bed.cwd))}'
+        assert bed.run("--hook", "{" + head + "," + field + "}").returncode == 0, name
+    log = (bed.home / ".bantamkit/hooks/hook-log.jsonl").read_text()
+    assert log.count("RecursionError") == 2

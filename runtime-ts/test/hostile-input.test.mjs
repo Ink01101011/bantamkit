@@ -310,3 +310,17 @@ test('of a prompt above 1 MB recall reads the start, and the log names the whole
   const line = logged(b).find((l) => l.action === 'inject');
   assert.deepEqual([line.prompt.chars, line.prompt.bytes], [[...prompt].length, Buffer.byteLength(prompt)]);
 });
+
+test('a list 2,000 deep where a text belongs ends no hook', () => {
+  const b = bed();
+  const deep = `${'['.repeat(2000)}${']'.repeat(2000)}`;
+  fs.mkdirSync(join(b.cwd, '.shiftwork'));
+  fs.writeFileSync(join(b.cwd, '.shiftwork/checkpoint.json'), `{"plan":{"cursor":"U1","units":[{"id":"U1","status":"todo","title":${deep}}]}}`);
+  const r = hook(b, 'PreCompact', { trigger: 'auto' });
+  assert.equal(r.status, 0);
+  assert.ok(r.stdout.includes('unit U1 (todo).'), r.stdout);
+  for (const [name, field] of [['UserPromptSubmit', `"prompt":${deep}`], ['PostToolUse', `"tool_name":"Skill","tool_input":{"skill":${deep}}`]]) {
+    const input = `{"hook_event_name":"${name}","session_id":"s1","cwd":${JSON.stringify(b.cwd)},${field}}`;
+    assert.equal(spawnSync(process.execPath, [CLI, '--hook'], { input, env: b.env, cwd: b.cwd }).status, 0, name);
+  }
+});

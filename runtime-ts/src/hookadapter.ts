@@ -2012,9 +2012,12 @@ function openWorkflowJob(cwd: string): JobScan | null {
   return { winner, scanned: read, bytes, skipped: candidates.length - read };
 }
 
+/** A unit's title after its status; a file may hold anything there, and only a text is one. */
+const titled = (title: unknown): string => (typeof title === 'string' && title ? ` — ${title}` : '');
+
 /** The line that names an open workflow job and its open units. */
 function jobLine(file: string, view: JobView): string {
-  const units = openUnits(view).map((u) => `${u.id} (${u.status})${u.title ? ` — ${u.title}` : ''}`);
+  const units = openUnits(view).map((u) => `${u.id} (${u.status})${titled(u.title)}`);
   const open = units.length ? `open units: ${units.join('; ')}` : 'every unit is done or dropped, not closed yet';
   return `${capBytes(oneLine(`Open workflow job: ${file}, job ${view.id}, ${open}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the running units.`;
 }
@@ -2075,7 +2078,7 @@ function preCompact(run: HookRun, input: HookInput): void {
     // The cursor names THE next unit; the schema keeps it at `plan.cursor`, never top level.
     const unit = cp.units.find((u) => u.id === cp.cursor);
     const at = unit
-      ? `unit ${unit.id} (${unit.status})${unit.title ? ` — ${unit.title}` : ''}`
+      ? `unit ${unit.id} (${unit.status})${titled(unit.title)}`
       : `unit ${cp.cursor}, which is not present in plan.units`;
     fixed.push(
       `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to start.`,
