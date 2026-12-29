@@ -36,6 +36,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { openInPlace } from './appendseams.js';
+import { modeFor, PRIVATE } from './tempfile.js';
 import { LOCK_POLL_MS, LOCK_STALE_MS, exclusive, type ExclusiveOptions } from './lock.js';
 
 export const ROTATE_BYTES = 1_000_000;
@@ -93,10 +94,13 @@ function writeAll(fd: number, data: Buffer): void {
   }
 }
 
-/** `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`; a short write renames nothing. */
+/**
+ * `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`, whose mode it takes; a new file is its
+ * owner's alone. A short write renames nothing.
+ */
 export function writeOver(target: string, data: Buffer): void {
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const fd = fs.openSync(tmp, 'wx');
+  const fd = fs.openSync(tmp, 'wx', modeFor(target));
   try {
     try {
       writeAll(fd, data);
@@ -195,7 +199,7 @@ export function rewriteHeld(
   const keep = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.keep`;
   fs.linkSync(p, keep);
   try {
-    const data = fs.readFileSync(keep);
+    const data = readRegular(keep);
     const body = build(data);
     if (body === null) return false;
     writeOver(p, body);
@@ -396,7 +400,7 @@ export class LogSegment {
         (held) => {
           const m = held ? null : mark(this.path);
           try {
-            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+');
+            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+', PRIVATE);
             try {
               const size = fs.fstatSync(fd).size;
               if (size > 0) {
@@ -429,7 +433,7 @@ export class LogSegment {
 
   private replace(target: string, data: Buffer): void {
     const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    const fd = fs.openSync(tmp, 'wx');
+    const fd = fs.openSync(tmp, 'wx', modeFor(this.path));
     try {
       try {
         writeAll(fd, data);

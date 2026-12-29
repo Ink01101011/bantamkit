@@ -13,11 +13,10 @@ import sys
 import time
 
 import pytest
-from conftest import windows_cannot_construct
-
 from bantamkit._generated.logsegment import SEGMENT_MAX_BYTES
 from bantamkit.storage import ROTATE_BYTES, LogSegment, exclusive
 from bantamkit.storage import lock as lockmod
+from conftest import windows_cannot_construct
 
 
 def test_append_read_roundtrip(tmp_path):
@@ -374,8 +373,8 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     # #316 G2 (J88-2): the crash-safe write's order, which `storage-log.test.mjs`'s `write_over
     # and rotate write a temp then rename it` pins for Node: the body goes to a fresh
     # `<target>.<pid>.<hex>.tmp` opened `wx` (O_CREAT | O_EXCL | O_WRONLY | O_TRUNC) with mode
-    # 0o666, is closed, then renamed over the target; a refused rename removes the temp. Neither
-    # side fsyncs, before #316 or now.
+    # 0600, or the mode of a target that is there, is closed, then renamed over the target; a refused
+    # rename removes the temp. Neither side fsyncs, before #316 or now.
     from bantamkit.storage import write_over
 
     d = str(tmp_path)
@@ -437,12 +436,12 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     assert LogSegment(p).rotate(1) is True
     rotated = [t for t in trace if "tmp" in t or t == "fsync"]
     monkeypatch.undo()
-    assert wrote == ["open tmp wx 438", "write tmp", "close tmp", "rename tmp w.bin"]
-    assert refused == ["open tmp wx 438", "write tmp", "close tmp", "rename tmp adir", "rm tmp"]
+    assert wrote == ["open tmp wx 384", "write tmp", "close tmp", "rename tmp w.bin"]
+    assert refused == ["open tmp wx 493", "write tmp", "close tmp", "rename tmp adir", "rm tmp"]
     assert rotated == [
-        "open tmp wx 438", "write tmp", "close tmp", "rename tmp x.jsonl.1.gz",
+        "open tmp wx 420", "write tmp", "close tmp", "rename tmp x.jsonl.1.gz",
         # J88-RF F1: the emptied live file is no bytes, so no write(2), as main's buffered write
-        "open tmp wx 438", "close tmp", "rename tmp x.jsonl",
+        "open tmp wx 420", "close tmp", "rename tmp x.jsonl",
     ]
     assert sorted(os.listdir(tmp_path)) == ["adir", "w.bin", "x.jsonl", "x.jsonl.1.gz"]
 
@@ -540,9 +539,8 @@ def test_a_write_takes_the_lock_it_is_handed(tmp_path):
     # #316 PT22: `lock` is what holds the file for `append`, `fold` and `rotate`. A Python callable
     # given to generated code gets JavaScript's arity: the call passes three arguments, and a
     # defaulted fourth parameter is `undefined`, not its Python default.
-    from crabpot_runtime import _JS_UNDEFINED
-
     from bantamkit._generated import logsegment as gen
+    from crabpot_runtime import _JS_UNDEFINED
 
     exclusive = gen.exclusive
     seen = []

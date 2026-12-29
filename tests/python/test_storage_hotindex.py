@@ -590,7 +590,7 @@ def test_a_run_that_names_a_free_row_is_met_by_a_patch_that_leaves_it_free(tmp_p
         *[(s, True) for s in ["junk", "", "z", "2999-01-01t00:00:00z", "2999-02-30T00:00:00Z"]],
         *[(s, True) for s in ["2999-01-01T24:00:00Z", "2999-01-01T00:00:00.000Z"]],
         ("2999-01-01T00:00:00Z\n", True),
-        ("2999-01-01T00:00:00Z", False),  # one to come is waited for, as in 1.0.0
+        ("2999-01-01T00:00:00Z", True),  # one to come: the clock was set back
     ],
 )
 def test_a_full_at_that_is_no_stamp_makes_fast_behave_as_full(tmp_path, stamp, seen):

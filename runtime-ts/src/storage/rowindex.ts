@@ -124,7 +124,7 @@ export class RowIndex {
   }
 
   private due(h: IndexHead): boolean {
-    return h.full_at <= isoAt(Date.now() - FULL_REFRESH_EVERY_MS);
+    return h.full_at <= isoAt(Date.now() - FULL_REFRESH_EVERY_MS) || h.full_at > isoAt(Date.now()); // a clock set back
   }
 
   private locked<T>(body: () => T): T {
