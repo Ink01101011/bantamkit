@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from bantamkit._generated import queryrows
 from bantamkit.memory import queries as Q
 from bantamkit.memory.component import Memory
 from bantamkit.memory.retrieval import (
@@ -245,6 +246,27 @@ def test_a_query_alone_admits_a_fact_bm25f_misses(tmp_path, home):
     side = Q.sidecar_path(home, m.store.root)
     Q.write_entries(side, {"release-steps": (["publish to npm registry"], "")})
     assert [f.name for f in m.inject_candidates("npm registry")] == ["release-steps"]
+
+
+def test_the_walk_over_every_row_picks_what_the_ordinary_pick_does(tmp_path, home, monkeypatch):
+    """The walk is taken only when the saved queries hold more tokens than a double counts, so no
+    ordinary pick runs its code, and a compiled wheel was wrong there while the other tests passed.
+    """
+    m = _mem(tmp_path)
+    Q.write_entries(Q.sidecar_path(home, m.store.root),
+                    {"release-steps": (["publish to npm registry"], "")})
+    prompt = "npm registry ruff config"
+    ordinary = [f.name for f in m.inject_candidates(prompt)]
+    assert sorted(ordinary) == ["lint-rules", "release-steps"]
+    walked = []
+
+    def too_many(self, names, *free):
+        walked.append(names)
+        return {"total": float("inf"), "runs": lambda *_: 0}
+
+    monkeypatch.setattr(queryrows.LayerQueries, "side", too_many)
+    assert [f.name for f in m.inject_candidates(prompt)] == ordinary
+    assert walked
 
 
 def test_files_path_and_index_path_agree_with_a_sidecar(tmp_path, home):

@@ -12,6 +12,7 @@ A build that was killed is repaired by the next one.
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import fnmatch
 import hashlib
@@ -37,6 +38,52 @@ GROUP_EXTENSION = re.compile(r"src/[0-9a-f]+__mypyc\.[\w.-]+\.(?:so|pyd)")
 
 class Refused(Exception):
     """The build stops before it changes anything."""
+
+
+def not_compiled(hook: Path) -> set[str]:
+    """The keys of `NOT_COMPILED` in hatch_build.py, read from its text: it needs hatchling to load."""
+    for node in ast.parse(hook.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) and any(
+                isinstance(name, ast.Name) and name.id == "NOT_COMPILED" for name in node.targets):
+            return {ast.literal_eval(key) for key in node.value.keys}
+    raise ValueError(f"{hook} has no dict NOT_COMPILED")
+
+
+def broken_by_mypyc(tree: ast.AST) -> list[int]:
+    """The lines of comprehensions that hold a lambda, two or more functions deep.
+
+    mypyc 2.4.1 compiles one into code that raises when it runs. A lambda counts as a function.
+    """
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+    comprehensions = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    found = []
+    todo = [(tree, 0)]
+    while todo:
+        node, depth = todo.pop()
+        if isinstance(node, comprehensions) and depth >= 2 and any(
+                isinstance(inner, ast.Lambda) for inner in ast.walk(node)):
+            found.append(node.lineno)
+        depth += isinstance(node, functions)
+        todo += [(child, depth) for child in ast.iter_child_nodes(node)]
+    return sorted(set(found))
+
+
+def refuse_broken_by_mypyc(package: Path) -> None:
+    """Stop on a generated module that is right as Python and wrong in the compiled wheel."""
+    skipped = not_compiled(package / "hatch_build.py")
+    found = []
+    # The files hatch_build.py's `compile_set` takes: folders are not compiled.
+    for path in sorted((package / "src/bantamkit/_generated").glob("*.py")):
+        if path.stem not in skipped:
+            lines = broken_by_mypyc(ast.parse(path.read_text(encoding="utf-8")))
+            found += [f"\n  _generated/{path.name}:{line}" for line in lines]
+    if found:
+        raise Refused(
+            "mypyc 2.4.1 breaks a list, set, dict or generator expression that holds a lambda "
+            "inside a nested function: it raises in the compiled wheel only." + "".join(found)
+            + "\nIn the TypeScript, take the `?.` or the inner arrow function out of the callback "
+            "(look the value up before it), or write a loop. runtime-py/ was not touched."
+        )
 
 
 def python_version(version: str) -> str:
@@ -212,6 +259,7 @@ def build(discard: bool = False) -> None:
             init.write_text(content, encoding="utf-8")
             subprocess.run([sys.executable, str(ROOT / "tools/crabpot/regen.py"), "--out",
                             str(stage / "src/bantamkit/_generated")], cwd=ROOT, check=True)
+            refuse_broken_by_mypyc(stage)
             write_list(stage)
             # Promote only after every compiler call and pin check succeeds, and only over a
             # folder that gained nothing while they ran.

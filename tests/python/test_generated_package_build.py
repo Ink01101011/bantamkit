@@ -57,6 +57,7 @@ def checkout(root: Path) -> Path:
     package = root / "tools/python-package/src/bantamkit"
     put(package / "__init__.py", '__version__ = "0.0.0"\n')
     put(package / "_generated/__init__.py", "")
+    shutil.copy(REPO / "tools/python-package/hatch_build.py", root / "tools/python-package")
     put(root / "tests/python/test_example.py", "def test_example():\n    pass\n")
     put(root / "runtime-ts/package.json", json.dumps({"version": "1.2.3-beta.2"}))
     return root
@@ -189,6 +190,58 @@ def test_the_list_is_in_no_sdist_and_no_wheel(tree, tmp_path):
         members += archive.namelist()
     assert any(m.endswith("_generated/example.py") for m in members)
     assert not [m for m in members if "build-list" in m or "/tests/" in m]
+
+
+BROKEN = {
+    "list": "def f(s):\n def row(p):\n  return [g(s, lambda c: c + n) for n in p]\n return row",
+    "set": "def f(s):\n def row(p):\n  return {g(s, lambda c: c + n) for n in p}\n return row",
+    "dict": "def f(s):\n def row(p):\n  return {n: g(s, lambda c: c) for n in p}\n return row",
+    "filter": "def f(s):\n def row(p):\n  return [n for n in p if g(s, lambda c: c)]\n return row",
+    "in a lambda": "def f(s):\n\n return h(lambda i: any(g(s, lambda c: c + n) for n in i))",
+    "method": "class K:\n def f(self):\n  return lambda p: [g(n, lambda c: c) for n in p]",
+}
+SOUND = {
+    "one function deep": "def f(p):\n return [g(n, lambda c: c + n) for n in p]",
+    "no lambda": "def f(s):\n def row(p):\n  return [n + s for n in p]\n return row",
+    "plain generator in a lambda": "def f(s):\n return h(lambda i: any(n == i for n in s))",
+    "loop": "def f(s):\n def row(p):\n  for n in p:\n   g(lambda c: c + n)\n return row",
+    "lambda around it": "def f(s):\n def row(p):\n  return h(lambda _: None, p)\n return row",
+}
+
+
+def writes(name: str, text: str):
+    def compile(args, **kwargs):
+        compile_stub(args)
+        put(Path(args[-1]) / name, text + "\n")
+    return compile
+
+
+@pytest.mark.parametrize("shape", BROKEN)
+def test_a_shape_that_mypyc_breaks_stops_the_build(tree, shape, capsys):
+    stubbed(tree).build()
+    before = snapshot(tree / "runtime-py")
+    assert stubbed(tree, writes("bad.py", BROKEN[shape])).main([]) == 1
+    said = capsys.readouterr().err
+    assert "_generated/bad.py:3" in said and "mypyc" in said
+    assert snapshot(tree / "runtime-py") == before and not leftovers(tree)
+
+
+@pytest.mark.parametrize("shape", SOUND)
+def test_a_shape_that_mypyc_compiles_right_does_not(tree, shape):
+    assert stubbed(tree, writes("good.py", SOUND[shape])).main([]) == 0
+
+
+@pytest.mark.parametrize("name", ["_crabpot_adapters.py", "workflow/next.py"])
+def test_a_module_that_is_not_compiled_may_hold_the_shape(tree, name):
+    assert stubbed(tree, writes(name, BROKEN["list"])).main([]) == 0
+
+
+def test_the_check_reads_the_modules_that_the_wheel_compiles():
+    spec = importlib.util.spec_from_file_location(
+        "hatch_build_for_shapes", REPO / "tools/python-package/hatch_build.py")
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    assert builder.not_compiled(Path(hook.__file__)) == set(hook.NOT_COMPILED)
 
 
 def test_rebuilds_over_its_own_build_need_no_flag(tree):
