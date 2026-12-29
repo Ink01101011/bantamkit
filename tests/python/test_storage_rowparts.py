@@ -12,6 +12,7 @@ import json
 import random
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -273,3 +274,17 @@ def test_a_free_row_is_found_in_a_run_of_any_length_wherever_it_is():
 def test_the_hot_index_module_hands_on_the_helpers():
     for name in ["DUPLICATE", "SHARDS", "dump_index", "sha16", "shard_of"]:
         assert getattr(hotindex, name) is getattr(indexdoc, name), name
+
+
+def test_many_terms_are_found_and_patched_as_few_are():
+    terms = [*WORDS, *[f"t{i}" for i in range(60_000)]]
+    body = "".join(f"{term}\t0,1,1\n" for term in terms)
+    text = rowparts.printed(body)
+    start = time.monotonic()
+    table = rowparts.table_of(text)
+    for term in [*WORDS, "t0", "t59999", "absent"]:
+        assert rowparts.run_in(table, term) == rowparts.term_run(text, term), repr(term)
+    change = read([[0, [[term, 1] for term in terms], [[term, 2] for term in terms]]])
+    got = rowparts.patch_part(text, change, lambda *_: 3, 3, NAMES)
+    assert got == rowparts.printed(body.replace("\t0,1,1\n", "\t0,1,2\n"))
+    assert time.monotonic() - start < 10

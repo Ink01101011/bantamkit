@@ -334,3 +334,35 @@ test('the lock is taken wherever something can be written, and only there', () =
   fs.mkdirSync(shut, { mode: 0o555 });
   assert.deepEqual(one(join(shut, 'x.v6')), [false, 'memory'], 'a folder that refuses the lock file');
 });
+
+test('a view of many terms is the views of each, new and asked again', () => {
+  const docs = Array.from({ length: 40 }, (_, i) => ({ ...doc(i), file: `n${i}.md`, keywords: Array.from({ length: 30 }, (__, k) => `k${i % 7}x${k}`) }));
+  const terms = [...new Set(docs.flatMap((d) => d.keywords)), 'common', 'n5', 'absent', ...Array.from({ length: 400 }, (_, i) => `none${i}`)];
+  const index = fresh(place('many'));
+  index.build(docs, REST);
+  const single = fresh(place('each'));
+  single.build(docs, REST);
+  const each = terms.flatMap((t) => [...single.view([t]).runs]);
+  assert.equal(each.length, 212);
+  for (const _ of [1, 2]) assert.deepEqual([...index.view(terms).runs], each);
+  const half = fresh(place('half'));
+  half.build(docs, REST);
+  half.view(terms.slice(0, 60));
+  assert.deepEqual([...half.view(terms).runs], each, 'some of them held');
+  // Another index under the same object: what was held of the old one is not asked.
+  const other = docs.slice(1).map((d, i) => ({ ...d, keywords: [...d.keywords, `new${i}`] }));
+  half.build(other, REST);
+  single.build(other, REST);
+  const wanted = [...terms, ...Array.from({ length: 39 }, (_, i) => `new${i}`)];
+  assert.deepEqual([...half.view(wanted).runs], wanted.flatMap((t) => [...single.view([t]).runs]));
+});
+
+test('a query of many words costs by the store and by the query, not by both at once', () => {
+  const docs = Array.from({ length: 200 }, (_, i) => ({ ...doc(i), file: `n${i}.md`, keywords: Array.from({ length: 1500 }, (__, k) => `f${i}k${k}`) }));
+  const index = fresh(place('long'));
+  index.build(docs, REST);
+  const start = Date.now();
+  const got = index.view([...Array.from({ length: 150_000 }, (_, i) => `z${i}`), 'f7k7']);
+  assert.deepEqual([...got.runs.keys()], ['f7k7']);
+  assert.ok(Date.now() - start < 8_000, `${Date.now() - start} ms`);
+});

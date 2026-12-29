@@ -45,6 +45,30 @@ export function termRun(text: string, term: string): string | null {
 }
 
 /**
+ * With more terms than this, a table of the part costs less than a search for each. Both cost by the length of the part,
+ * so the number holds for parts of any size.
+ */
+export const MANY_TERMS = 16;
+
+/** The text of a part cut into its print, term and run by turns, and an empty end; and term -> its place in that. */
+export type PartTable = [string[], Map<string, number>];
+
+export function tableOf(text: string): PartTable {
+  const cells = text.replaceAll('\t', '\n').split('\n');
+  const n = cells.length - 1;
+  if (n % 2 === 0 || cells[n] !== '') throw new DamagedPart('postings');
+  const at = new Map<string, number>();
+  for (let i = n - 2; i > 0; i -= 2) at.set(cells[i]!, i); // from the end: of two lines of a term the first holds
+  return [cells, at];
+}
+
+/** `termRun` by a table. */
+export function runIn([cells, at]: PartTable, term: string): string | null {
+  const i = at.get(term);
+  return i === undefined ? null : cells[i + 1]!;
+}
+
+/**
  * Whether `run` is triples: rows that ascend and are all among `rows`, a count and a code; it holds whole numbers, none
  * below 0. On the way of every recall: one number a turn, so that the loop is plain arithmetic on Python too.
  */
@@ -135,24 +159,30 @@ export function patchPart(
 ): string {
   const head = text.indexOf('\n') + 1;
   if (!text.endsWith('\n') || text !== printed(text.slice(head))) throw new DamagedPart('postings');
-  /** Each term of the changed rows with the place of its line, start and end; a new one's place is the end of the text. */
-  const places = new Map<string, [number, number]>();
-  const entries: PostingEntry[] = [];
-  const mine = (t: string): boolean => {
+  const mine = new Set<string>();
+  const isMine = (t: string): boolean => {
     if (shardOf(t) !== part) return false;
-    if (places.has(t)) return true;
     if (NO_TERM.test(t)) throw new TypeError('invalid term');
-    const at = text.indexOf(`\n${t}\t`) + 1;
-    if (at === 0) places.set(t, [text.length, text.length]);
-    else {
-      const end = text.indexOf('\n', at) + 1;
-      places.set(t, [at, end]);
-      entries.push([t, parseRun(text.slice(at + t.length + 1, end - 1), names, free)]);
-    }
+    mine.add(t);
     return true;
   };
-  const befores = changes.map((c) => [...c.before.keys()].filter((t) => mine(t)));
-  const afters = changes.map((c) => [...c.after].filter(([t]) => mine(t)));
+  const befores = changes.map((c) => [...c.before.keys()].filter((t) => isMine(t)));
+  const afters = changes.map((c) => [...c.after].filter(([t]) => isMine(t)));
+  const entries: PostingEntry[] = [];
+  /** Of few terms: the place of the line of each, start and end; a new one has none. */
+  const places = new Map<string, [number, number]>();
+  const many = mine.size > MANY_TERMS;
+  const [cells, cellAt]: PartTable = many ? tableOf(text) : [[], new Map<string, number>()];
+  for (const t of mine) {
+    const cell = cellAt.get(t);
+    if (cell !== undefined) entries.push([t, parseRun(cells[cell + 1]!, names, free)]);
+    if (many) continue;
+    const at = text.indexOf(`\n${t}\t`) + 1;
+    if (at === 0) continue;
+    const end = text.indexOf('\n', at) + 1;
+    places.set(t, [at, end]);
+    entries.push([t, parseRun(text.slice(at + t.length + 1, end - 1), names, free)]);
+  }
   const table = PostingTable.from(entries);
   if (table === null) throw new DamagedPart('postings');
   const moved = new Set<string>();
@@ -163,14 +193,26 @@ export function patchPart(
   } catch (e) {
     throw e instanceof TypeError ? new DamagedPart('postings') : e;
   }
-  // One pass over the text, however many terms moved. The sort is stable: new terms stay as they came.
-  let body = '';
-  let from = head;
-  for (const t of [...moved].sort((a, b) => places.get(a)![0] - places.get(b)![0])) {
-    const [at, end] = places.get(t)!;
+  // One pass over the text, however many terms moved. New terms stay as they came, at the end.
+  const swaps: Array<[number, number, string]> = [];
+  const came: string[] = [];
+  const lines = many ? text.split('\n') : [];
+  for (const t of moved) {
     const run = table.runs(t);
-    body += text.slice(from, at) + (run.length === 0 ? '' : `${t}\t${run.join(',')}\n`);
+    const line = run.length === 0 ? '' : `${t}\t${run.join(',')}\n`;
+    const place = places.get(t);
+    const cell = cellAt.get(t);
+    if (place !== undefined) swaps.push([place[0], place[1], line]);
+    else if (cell === undefined) came.push(line);
+    else lines[(cell + 1) / 2] = line.slice(0, -1);
+  }
+  const kept = many ? `${lines.filter((line) => line !== '').join('\n')}\n` : text;
+  const out: string[] = [];
+  let from = head;
+  for (const [at, end, line] of swaps.sort((a, b) => a[0] - b[0])) {
+    out.push(kept.slice(from, at), line);
     from = end;
   }
-  return printed(body + text.slice(from));
+  out.push(kept.slice(from));
+  return printed(out.join('') + came.join(''));
 }
