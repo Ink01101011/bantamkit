@@ -11,9 +11,9 @@
 import { createHash } from 'node:crypto';
 import { readExt } from 'ex-workflow';
 import type { DriveState, DriveWorkflow } from 'ex-workflow/drive';
-import { pyHome, pyLexists, PyOSError, pyReadText, pyScandirNames, PyUnicodeDecodeError, pyUnlink } from '../memory/pyfs.js';
+import { pyHome, pyLexists, PyOSError, pyParent, pyReadText, pyScandirNames, PyUnicodeDecodeError, pyUnlink } from '../memory/pyfs.js';
 import { placeOf, SIGNED, TRASH } from './cleanup.js';
-import { fileId, fileSize, gitPlace, ignoredIn, pathKind, privateFolder, realPath, savePrivate } from './host.js';
+import { bornAfter, fileId, fileSize, gitPlace, ignoredIn, pathKind, privateFolder, realPath, savePrivate } from './host.js';
 import { acquireLock, LOCK_STALE_MS, LOCK_WAIT_MS, releaseLock, sweepLeftovers } from './lock.js';
 import { jobPath } from './store.js';
 
@@ -27,8 +27,8 @@ interface Declared {
   /** Only `git worktree remove` deletes a `worktree`; a `folder` is a temp or build path. */
   as: 'folder' | 'worktree';
   /**
-   * The inode of what stood there, `?` when it could not be told, `''` for nothing, or for what a
-   * unit made itself. Without the device number, which a restart may change.
+   * The inode of what stood there, `''` for nothing, or for what a unit made itself, `?` when it could
+   * not be told, or not whether the unit made it. Without the device number, which a restart may change.
    */
   was: string;
 }
@@ -42,6 +42,8 @@ interface JobRecord {
   paths: Record<string, Declared>;
   /** The units that this machine started. */
   ran: string[];
+  /** When it first started each, in ms; a record of 1.0.0 lacks it. */
+  starts: Record<string, number>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -78,7 +80,10 @@ function recordIn(text: string): JobRecord | null {
     if ((as !== 'folder' && as !== 'worktree') || typeof was !== 'string') return null;
     known[path] = { as, was };
   }
-  return { state, root, place, paths: known, ran: units };
+  const starts: Record<string, number> = {};
+  const given = v['starts'];
+  if (isObject(given)) for (const [id, at] of Object.entries(given)) if (typeof at === 'number') starts[id] = at;
+  return { state, root, place, paths: known, ran: units, starts };
 }
 
 /** The record in `file`; `null` when there is none, `damaged` when it cannot be read. */
@@ -228,8 +233,14 @@ export function rootProblem(root: string, repo: string, id: string, units: Named
 
 // ------------------------------------------------------------------------------ what is written
 
-/** The real path of the job's file, `null` when it is not where its id says. */
-const stateOf = (state: DriveWorkflow, repo: string): string | null => realPath(jobPath(repo, driveOf(state).job.id));
+/** The repository of a job file. */
+export const repoOf = (file: string): string => pyParent(pyParent(pyParent(file)));
+
+/** The real path of the job's file, `null` when it is not where its id says: the rights are another file's then. */
+function stateOf(state: DriveWorkflow, file: string): string | null {
+  const real = realPath(file);
+  return real === realPath(jobPath(repoOf(file), driveOf(state).job.id)) ? real : null;
+}
 
 const asOf = (kind: string): Declared['as'] | null =>
   kind === 'worktree' ? 'worktree' : kind === 'temp' || kind === 'build' ? 'folder' : null;
@@ -251,7 +262,7 @@ export interface Said {
  * Writes down what this call declares: the paths that `before` lacks (`null`: a new job), and those
  * it names again. Call it under the job's lock. Answers a sentence for `notes`, or `''`.
  */
-export function declare(before: DriveWorkflow | null, after: DriveWorkflow, repo: string, said: Said): string {
+export function declare(before: DriveWorkflow | null, after: DriveWorkflow, file: string, said: Said): string {
   const { job, units } = driveOf(after);
   const root = job.workspace_root;
   if (root === undefined) return '';
@@ -268,22 +279,22 @@ export function declare(before: DriveWorkflow | null, after: DriveWorkflow, repo
     }
   }
   if (before !== null && !said.root && added.length === 0) return '';
-  const state = stateOf(after, repo);
+  const state = stateOf(after, file);
   if (state === null) return keptNote('its file has not the name of the job');
   const place = placeOf(root);
   const why = changeRecord(state, (old) => {
     let now = before === null || old === null || old.root !== root || old.place !== place ? null : old;
     if (now === null) {
-      const problem = rootProblem(root, repo, job.id, Object.values(units));
+      const problem = rootProblem(root, repoOf(file), job.id, Object.values(units));
       if (problem !== '') return problem;
-      now = { state, root, place, paths: {}, ran: [] };
+      now = { state, root, place, paths: {}, ran: [], starts: {} };
     }
     const paths: Record<string, Declared> = {};
     for (const [path, d] of Object.entries(now.paths)) if (all[path] === d.as) paths[path] = d;
     for (const { id, path, as } of added) {
       // named once more: what stood there the first time counts
       if (known.has(`${as} ${path}`) && paths[path] !== undefined) continue;
-      paths[path] = { as, was: isOwn(after, now, id, path, as) ? '' : inodeOf(path) };
+      paths[path] = { as, was: wasOf(after, now, id, path, as) };
     }
     return { ...now, paths };
   });
@@ -293,30 +304,37 @@ export function declare(before: DriveWorkflow | null, after: DriveWorkflow, repo
 const keptNote = (why: string): string => `what the units leave behind will be kept, not deleted, because this machine has no record of it: ${why}`;
 
 /**
- * Nothing stands there, or what stands there is the job's: what a unit declares once this machine
- * has started it, and what git ignores in the unit's worktree, which goes with the worktree.
+ * `was` of a path. `''`: nothing stands there, or what stands there is the job's: made after this machine
+ * first started the unit that declares it, or ignored by git in the unit's worktree, which goes with
+ * the worktree.
  */
-function isOwn(state: DriveWorkflow, now: JobRecord, id: string, path: string, as: string): boolean {
-  if (pathKind(path) === 'missing') return true;
-  if (as === 'worktree') return false;
-  if (now.ran.includes(id)) return true;
-  return (driveOf(state).units[id]!.workspace ?? []).some(
+function wasOf(state: DriveWorkflow, now: JobRecord, id: string, path: string, as: string): string {
+  if (pathKind(path) === 'missing') return '';
+  if (as === 'worktree') return inodeOf(path);
+  if (Object.hasOwn(now.starts, id) && bornAfter(path, now.starts[id]!)) return '';
+  const ignored = (driveOf(state).units[id]!.workspace ?? []).some(
     (w) => w.kind === 'worktree' && path.startsWith(`${w.path}/`) && (ignoredIn(w.path, path) ?? '') !== '',
   );
+  return ignored ? '' : now.ran.includes(id) ? '?' : inodeOf(path);
 }
 
 /** Writes down that this machine starts the units. */
-export function noteRun(state: DriveWorkflow, repo: string, units: string[]): void {
-  const own = driveOf(state).job.workspace_root === undefined ? null : stateOf(state, repo);
+export function noteRun(state: DriveWorkflow, file: string, units: string[]): void {
+  const own = driveOf(state).job.workspace_root === undefined ? null : stateOf(state, file);
   if (own === null || units.length === 0) return;
   const now = readRecord(fileOf(own));
   if (now === null || now === 'damaged' || units.every((id) => now.ran.includes(id))) return;
-  changeRecord(own, (old) => (old === null ? 'no record' : { ...old, ran: [...new Set([...old.ran, ...units])] }));
+  changeRecord(own, (old) => {
+    if (old === null) return 'no record';
+    const starts = { ...old.starts };
+    for (const id of units) if (!old.ran.includes(id)) starts[id] = Date.now();
+    return { ...old, ran: [...new Set([...old.ran, ...units])], starts };
+  });
 }
 
 /** The job is closed: nothing of it is deleted any more. */
-export function forget(state: DriveWorkflow, repo: string): void {
-  const own = stateOf(state, repo);
+export function forget(state: DriveWorkflow, file: string): void {
+  const own = stateOf(state, file);
   if (own !== null) remove(fileOf(own));
 }
 
@@ -329,17 +347,26 @@ export interface Rights {
   refusal(path: string, kind: string): string;
 }
 
-/** What may be deleted of the job. `confirmed`: paths that a person named in this very call. */
-export function rightsOf(state: DriveWorkflow, repo: string, confirmed: string[] = []): Rights {
-  const root = driveOf(state).job.workspace_root;
-  const own = root === undefined ? null : stateOf(state, repo);
+const DOUBT =
+  'was there when the job named it, and nothing shows that it was made after its unit started; look at it, then delete it yourself';
+
+/** What may be deleted of the job in the file `opened`. `confirmed`: paths that a person named in this very call. */
+export function rightsOf(state: DriveWorkflow, opened: string, confirmed: string[] = []): Rights {
+  const { id, workspace_root: root } = driveOf(state).job;
+  const own = root === undefined ? null : stateOf(state, opened);
   const file = own === null ? '' : fileOf(own);
   const seen = own === null ? null : readRecord(file);
   const mine = seen !== null && seen !== 'damaged' && seen.state === own && seen.root === root && seen.place === placeOf(root) ? seen : null;
+  // asked once. What the units name does not count: without a record only the file says that it is theirs
+  const told: string[] = [];
+  const problemOf = (): string => {
+    if (told.length === 0) told.push(root === undefined ? '' : rootProblem(root, repoOf(opened), id, []).slice(`workspace_root ${root} `.length));
+    return told[0]!;
+  };
   const unknown = (path: string): string => {
     const why =
       seen === 'damaged' ? `the record on this machine, ${file}, cannot be read` : 'this machine has no record that a call here declared it';
-    const problem = root === undefined ? '' : placeProblem(root, repo);
+    const problem = problemOf();
     if (problem !== '') return `${why}, and the workspace_root ${problem.split(';')[0]}; look at it and delete it yourself`;
     if (confirmed.includes(path)) return '';
     return `${why}; look at it, then delete it yourself, or, once a person agrees, name it in args.paths of the op cleanup`;
@@ -350,7 +377,7 @@ export function rightsOf(state: DriveWorkflow, repo: string, confirmed: string[]
       const declared = mine !== null && Object.hasOwn(mine.paths, path) ? mine.paths[path]! : null;
       if (declared === null || declared.as !== asOf(kind)) return unknown(path);
       if (declared.was === '') return '';
-      if (declared.as === 'folder') return 'is a path that was there before the job named it';
+      if (declared.as === 'folder') return declared.was === '?' ? DOUBT : 'is a path that was there before the job named it';
       return declared.was === inodeOf(path) ? '' : 'is not the worktree that stood there when the job named it; delete it yourself';
     },
   };

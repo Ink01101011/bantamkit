@@ -11,7 +11,7 @@ import { hasEnded, isDone, openEngine, parseState, serialize, stopsOf, toToolWor
 import { keepFound } from './found.js';
 import { othersOf, signOn } from './neighbours.js';
 import { absoluteOf, lookAhead, openJob, questionsOf, refusalOf, type Measure, type ReadJob } from './plan.js';
-import { noteRun, rightsOf } from './rights.js';
+import { noteRun, repoOf, rightsOf } from './rights.js';
 import { jobPath, withJob } from './store.js';
 import type { KeptPath, NextInput, NextOutput, Refusal, RemovedPath, UnitBrief } from './tooltypes.js';
 
@@ -76,18 +76,19 @@ export interface CleanedJob {
 export function cleanJob(
   state: DriveWorkflow,
   engine: Engine,
-  repo: string,
+  file: string,
   cleaner: Pick<Cleaner, 'cleanUp'>,
   asked?: { unit?: string; paths?: string[] },
 ): CleanedJob {
   // also with nothing to delete: a unit may start next, and other jobs must see its paths by then
-  const { held, refusal } = rightsOf(state, repo, asked?.paths);
-  signOn(state, repo, hasEnded(state), held);
+  const { held, refusal } = rightsOf(state, file, asked?.paths);
+  signOn(state, file, hasEnded(state), held);
   const plan = removalPlan(state, engine).filter((p) => asked?.unit === undefined || p.item === asked.unit);
   for (const path of asked?.paths ?? [])
     if (!plan.some((p) => p.path === path))
       fail('invalid-input', `cleanup.paths names ${path}, which no ended unit declares as its own`, 'name a path as kept gives it');
   if (plan.length === 0) return { state, removed: [], kept: [], sweep: held };
+  const repo = repoOf(file);
   const { job, units } = driveOf(state);
   const refs: { unit: string; ref: string }[] = [];
   for (const { type, payload } of state.events) {
@@ -218,18 +219,18 @@ function chosen(state: DriveWorkflow, engine: Engine, input: NextInput): string[
 }
 
 /** One call under the lock: what the file becomes (`null`: it stays as it is) and the answer. */
-function step(before: DriveWorkflow, engine: Engine, repo: string, input: NextInput, cleaner: Cleaner): { text: string | null; answer: NextOutput; sweep: boolean } {
+function step(before: DriveWorkflow, engine: Engine, path: string, input: NextInput, cleaner: Cleaner): { text: string | null; answer: NextOutput; sweep: boolean } {
   const stopped = stopsOf(before).length > 0;
   const done = isDone(before);
   // refused before anything is deleted; the clean-up changes nothing about who may start
   const ready = done || stopped ? [] : chosen(before, engine, input);
-  const cleaned = cleanJob(before, engine, repo, cleaner);
+  const cleaned = cleanJob(before, engine, path, cleaner);
   let state = cleaned.state;
   const briefs: UnitBrief[] = [];
   if (ready.length > 0) {
     const started = next(state, engine.methodology, { now: engine.now, items: ready });
     if (started.briefs.length > 0) state = started.state;
-    noteRun(state, repo, started.briefs.map((b) => b.item.id));
+    noteRun(state, path, started.briefs.map((b) => b.item.id));
     const models = driveOf(state).job.models ?? {};
     for (const b of started.briefs) {
       const role = b.role.id;
@@ -237,7 +238,7 @@ function step(before: DriveWorkflow, engine: Engine, repo: string, input: NextIn
         unit: b.item.id,
         role,
         models: Object.hasOwn(models, role) ? models[role]! : [],
-        text: briefText(driveBrief(state, b), state, repo),
+        text: briefText(driveBrief(state, b), state, repoOf(path)),
       });
     }
   }
@@ -272,7 +273,7 @@ export function workflowNext(input: NextInput, measure: Measure, cleaner: Cleane
     let sweeps = false;
     withJob(path, (text) => {
       const engine = openEngine({ ...facts, now: now ?? new Date().toISOString() });
-      const { text: changed, answer, sweep } = step(parseState(text, path), engine, repo, input, cleaner);
+      const { text: changed, answer, sweep } = step(parseState(text, path), engine, path, input, cleaner);
       answers.push(answer);
       sweeps = sweep;
       return changed;

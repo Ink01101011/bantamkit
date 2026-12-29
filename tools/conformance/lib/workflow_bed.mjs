@@ -16,7 +16,7 @@
  *
  * The clock and the facts of the machine are made up, the same on both sides.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -136,7 +136,7 @@ export async function runBed(ctx, bedName, scripts) {
         else {
           const target = join(bed, step.path);
           if (step.do === 'rm') {
-            if (existsSync(target)) unlinkSync(target);
+            rmSync(target, { force: true });
           } else {
             mkdirSync(dirname(target), { recursive: true });
             if (step.do === 'link') symlinkSync(step.to, target);

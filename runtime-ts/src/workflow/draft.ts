@@ -18,10 +18,11 @@ import {
 import { readRegularText } from '../regularfile.js';
 import { configOf, openEngine, serialize, why, type Machine } from './engine.js';
 import { noteFound } from './found.js';
+import { fileSize } from './host.js';
 import { migrate } from './migrate.js';
 import { absoluteOf, lookAhead, refusalOf, type Measure } from './plan.js';
 import { declare, rootProblem } from './rights.js';
-import { createJob, jobPath, outsideProblem, pyOSErrorAt } from './store.js';
+import { createJob, JOB_READ_MAX_BYTES, jobPath, outsideProblem, pyOSErrorAt } from './store.js';
 import {
   budgetOf,
   driveUnit,
@@ -143,7 +144,7 @@ function fromUnits(
   const write = input.write === true;
   if (write) {
     createJob(place.path, serialize(state));
-    const note = declare(null, state, repo, { units: [], root: true });
+    const note = declare(null, state, place.path, { units: [], root: true });
     if (note !== '') notes.push(note);
   }
   return {
@@ -214,6 +215,7 @@ const notCheckpoint = (path: string, problem: string): Refusal =>
 
 /** The text of the old checkpoint or of its log; both are only read. */
 function oldText(path: string): string | Refusal {
+  if ((fileSize(path) ?? 0) > JOB_READ_MAX_BYTES) return refuse(`${path} is over ${JOB_READ_MAX_BYTES / 1_000_000} MB, so it is not read; nothing was written`);
   try {
     return readRegularText(path);
   } catch (e) {

@@ -16,7 +16,6 @@ import {
   pyOSErrorStrerror,
   pyOSErrorText,
   pyParent,
-  pyReadText,
   pyReplace,
   pyRepr,
   pyResolve,
@@ -25,6 +24,7 @@ import {
   pyUnlink,
   pyWriteExclusiveSynced,
 } from '../memory/pyfs.js';
+import { readRegularText } from '../regularfile.js';
 import { fileSize } from './host.js';
 import {
   acquireLock,
@@ -125,7 +125,7 @@ export function readJob(path: string, most: number = JOB_READ_MAX_BYTES): string
     throw new StoreError(`${path} is over ${most / 1_000_000} MB, so it is not read; nothing was changed; close the job and open a new one for what is left`);
   }
   try {
-    return pyReadText(path);
+    return readRegularText(path);
   } catch (e) {
     if (e instanceof PyUnicodeDecodeError) {
       throw new StoreError(`${path} is not a valid job: it is not UTF-8 text; nothing was changed; restore the file from a copy`);

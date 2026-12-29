@@ -8,7 +8,7 @@ import { readExt, writeExt } from 'ex-workflow';
 import type { DriveState, DriveWorkflow } from 'ex-workflow/drive';
 import { pyLexists } from '../memory/pyfs.js';
 import type { Keep } from './cleanup.js';
-import { ignoredIn } from './host.js';
+import { bornAfter, ignoredIn } from './host.js';
 
 interface Own {
   found?: string[];
@@ -16,6 +16,10 @@ interface Own {
 
 const unitsOf = (state: DriveWorkflow): DriveState['units'] => readExt<DriveState>(state, 'drive')!.units;
 const foundIn = (state: DriveWorkflow): string[] => readExt<Own>(state, 'bantamkit')?.found ?? [];
+
+/** When the unit first started, `''` for never. */
+export const firstStart = (state: DriveWorkflow, id: string): string =>
+  state.items[id]!.transitions.find((t) => t.to.status === 'in_progress')?.at ?? '';
 
 /** The temp and build paths of the units. */
 function pathsOf(state: DriveWorkflow, unit?: string): string[] {
@@ -28,8 +32,8 @@ function pathsOf(state: DriveWorkflow, unit?: string): string[] {
 }
 
 /**
- * `after`, with a note of each path that it declares, `before` did not, and that exists. What a unit
- * declares once it has run may be its own work. What git ignores in the unit's worktree goes with the
+ * `after`, with a note of each path that it declares, `before` did not, and that exists. What was
+ * made after the unit first started may be its own work. What git ignores in the unit's worktree goes with the
  * worktree in any case, and would hold it back for good.
  */
 export function noteFound(before: DriveWorkflow | null, after: DriveWorkflow): DriveWorkflow {
@@ -38,10 +42,10 @@ export function noteFound(before: DriveWorkflow | null, after: DriveWorkflow): D
   const added: string[] = [];
   for (const id of Object.keys(unitsOf(after))) {
     const worktrees = (unitsOf(after)[id]!.workspace ?? []).filter((e) => e.kind === 'worktree');
-    if (after.items[id]!.transitions.some((t) => t.to.status === 'in_progress')) continue;
+    const start = firstStart(after, id);
     for (const path of pathsOf(after, id)) {
       if (known.includes(path) || found.includes(path) || added.includes(path)) continue;
-      if (!pyLexists(path)) continue;
+      if (!pyLexists(path) || (start !== '' && bornAfter(path, Date.parse(start)))) continue;
       if (worktrees.some((w) => path.startsWith(`${w.path}/`) && (ignoredIn(w.path, path) ?? '') !== '')) continue;
       added.push(path);
     }

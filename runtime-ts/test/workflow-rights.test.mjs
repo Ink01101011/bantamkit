@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
-  statSync, symlinkSync, writeFileSync,
+  statSync, symlinkSync, truncateSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -93,6 +93,8 @@ function made(w, more = []) {
   return state;
 }
 const NO_RECORD = /^this machine has no record that a call here declared it; look at it, then delete it yourself, or, .* args\.paths of the op cleanup$/;
+/** The same, for a workspace that this call could not have declared either: `paths` is not offered. */
+const FOREIGN = /^this machine has no record that a call here declared it, and the workspace_root holds .*; look at it and delete it yourself$/;
 
 test('what a call on this machine declared goes, and its record with the job', here, (t) => {
   const w = world(t);
@@ -126,16 +128,17 @@ test('a job file names a path of its own: every tool keeps it, writes nothing th
     delete all.ext.bantamkit;
   });
   const same = () => assert.deepEqual([readdirSync(mine).sort(), existsSync(`${mine}/photos/1`), existsSync(`${mine}/.workflow-trash/old/f`)], [['.workflow-trash', 'photos'], true, true]);
-  assert.match(reasons(next(state))[0], NO_RECORD);
+  assert.match(reasons(next(state))[0], FOREIGN);
   same();
   assert.deepEqual(finish(state, 'B').removed, []);
   same();
-  assert.match(reasons(change(state, 'cleanup'))[0], NO_RECORD);
+  assert.match(reasons(change(state, 'cleanup'))[0], FOREIGN);
+  same();
+  assert.match(reasons(change(state, 'cleanup', { paths: [`${mine}/photos`] }))[0], FOREIGN);
   same();
   const status = workflowStatus({ state });
   assert.deepEqual(status.leftovers, [{ unit: 'A', path: `${mine}/photos` }], 'nor is it measured');
-  assert.match(reasons(change(state, 'close', { cancel: true, reason: 'r' }))[0], NO_RECORD);
-  same();
+  assert.match(reasons(change(state, 'close', { cancel: true, reason: 'r' }))[0], FOREIGN);
 });
 
 test('a path that is gone already sweeps nothing in a folder that only the file names', here, (t) => {
@@ -217,7 +220,7 @@ test('a workspace that became a link to another folder: nothing in that folder g
   put(`${w.top}/mine/a/f`);
   renameSync(w.ws, `${w.ws}-old`);
   symlinkSync(`${w.top}/mine`, w.ws);
-  assert.match(reasons(finish(state))[0], NO_RECORD);
+  assert.match(reasons(finish(state))[0], FOREIGN);
   assert.ok(existsSync(`${w.top}/mine/a/f`));
 });
 
@@ -304,7 +307,117 @@ test('a record in a home folder that cannot be written: the job opens, and a not
   assert.match(out.notes[0], /will be kept, not deleted, because this machine has no record of it: .* cannot be made a folder of yours alone/);
   next(out.state);
   put(`${w.ws}/a/f`);
-  assert.match(reasons(finish(out.state))[0], NO_RECORD);
+  assert.match(reasons(finish(out.state))[0], FOREIGN);
+});
+
+const DOUBT = 'was there when the job named it, and nothing shows that it was made after its unit started; look at it, then delete it yourself';
+const names = (paths, kind = 'temp') => ({ units: { A: { workspace: paths.map((path) => ({ kind, path })) } } });
+
+test('what a unit names after its start goes only when it was made after the start', here, (t) => {
+  const w = world(t);
+  put(`${w.top}/photos/1`);
+  const state = open(w, [unit('A'), unit('B', {}, { depends_on: ['A'] })]);
+  put(`${w.ws}/older/1`);
+  next(state);
+  put(`${w.ws}/made/f`);
+  renameSync(`${w.top}/photos`, `${w.ws}/moved`);
+  put(`${w.ws}/set/f`);
+  // started once more: the first start counts
+  assert.equal(change(state, 'release', { unit: 'A', reason: 'r' }).result, 'changed');
+  assert.equal(next(state).result, 'started');
+  // a time that somebody set has whole seconds
+  utimesSync(`${w.ws}/set`, 1, 1);
+  assert.equal(change(state, 'update', names(['older', 'made', 'moved', 'set'].map((n) => `${w.ws}/${n}`))).result, 'changed');
+  const out = finish(state);
+  assert.deepEqual(out.removed.map((r) => r.path), [`${w.ws}/made`]);
+  assert.deepEqual(out.kept, ['older', 'moved', 'set'].map((n) => ({ unit: 'A', path: `${w.ws}/${n}`, reason: DOUBT })));
+  assert.deepEqual(change(state, 'cleanup', { paths: [`${w.ws}/older`] }).removed, []);
+  // nor may they hold the job open
+  next(state);
+  finish(state, 'B');
+  for (const id of ['A', 'B']) assert.equal(change(state, 'feedback', { unit: id, lessons: [], nothing: [] }).result, 'changed');
+  assert.equal(change(state, 'close').result, 'changed');
+});
+
+test('a job begun by 1.0.0, whose record has no time of a start, goes on; what is named late stays', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  const [file] = recordsOf(w);
+  const { starts, ...old } = read(file);
+  assert.ok(Math.abs(starts.A - Date.now()) < 60_000);
+  writeFileSync(file, JSON.stringify(old));
+  put(`${w.ws}/late/f`);
+  assert.equal(change(state, 'update', names([`${w.ws}/a`, `${w.ws}/late`])).result, 'changed');
+  const out = finish(state);
+  assert.deepEqual([out.removed.map((r) => r.path), reasons(out)], [[`${w.ws}/a`], [DOUBT]]);
+});
+
+test('evidence of a unit that ran cannot be named something else; before the run it can', here, (t) => {
+  const w = world(t);
+  const log = `${w.ws}/log`;
+  const state = open(w, [unit('A', { evidence: `${w.ws}/wrong` }), unit('B', {}, { depends_on: ['A'] })]);
+  assert.equal(change(state, 'update', names([log], 'evidence')).result, 'changed');
+  next(state);
+  put(`${log}/f`);
+  const text = readFileSync(state, 'utf8');
+  for (const paths of [names([log]), names([]), names([`${w.ws}/x`], 'evidence')])
+    assert.match(change(state, 'update', paths).reason, /^unit A has run, and .*\/log is its evidence; nothing was changed; name it as evidence again/);
+  assert.equal(readFileSync(state, 'utf8'), text);
+  assert.equal(change(state, 'update', names([log, `${w.ws}/more`], 'evidence')).result, 'changed');
+  assert.equal(change(state, 'update', { units: { A: { verify: 'true' } } }).result, 'changed');
+});
+
+test('a second file with the id of a job has no part in the rights of the first', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  const twin = state.replace('/j.json', '/k.json');
+  cpSync(state, twin);
+  edit(twin, (drive, all) => {
+    drive.units.B.workspace = [{ kind: 'temp', path: `${w.ws}/a` }];
+    delete drive.units.A.workspace;
+    all.items.B.status = 'dropped';
+  });
+  const [file] = recordsOf(w);
+  const before = readFileSync(file, 'utf8');
+  for (const out of [change(twin, 'cleanup'), change(twin, 'cleanup', { paths: [`${w.ws}/a`] }), workflowNext({ state: twin }, measure, real)])
+    assert.match(out.reason, /k\.json says that it is job j, whose file is .*\/j\.json; nothing was changed; go on with that one$/);
+  // one that names no path does no harm, and may go on
+  edit(twin, (drive) => delete drive.units.B.workspace);
+  assert.equal(change(twin, 'agree', { text: 't' }).result, 'changed');
+  assert.match(change(twin, 'add', { units: [unit('C', { temp: `${w.ws}/c` })] }).notes[0], /its file has not the name of the job/);
+  assert.equal(readFileSync(file, 'utf8'), before);
+  assert.ok(existsSync(`${w.ws}/a/f`));
+});
+
+test('a branch that is no plain name, such as one with @{1}, makes no worktree merged', here, (t) => {
+  const w = world(t);
+  const state = open(w, [unit('A', { worktree: `${w.ws}/a` }), unit('B', {}, { depends_on: ['A'] })]);
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'a', `${w.ws}/a`);
+  put(`${w.ws}/a/new.txt`);
+  git(`${w.ws}/a`, 'add', '.');
+  git(`${w.ws}/a`, 'commit', '-q', '-m', 'two');
+  next(state);
+  finish(state);
+  for (const branch of ['a@{0}', 'a~0', 'a^{commit}']) {
+    assert.equal(change(state, 'update', { job: { branch } }).result, 'changed');
+    assert.deepEqual(reasons(change(state, 'cleanup')), ['git cannot tell whether it is merged'], branch);
+  }
+  git(w.repo, 'branch', 'side', 'a');
+  assert.equal(change(state, 'update', { job: { branch: 'side' } }).result, 'changed');
+  assert.deepEqual(change(state, 'cleanup').removed.map((r) => r.path), [`${w.ws}/a`]);
+});
+
+test('a job file and a checkpoint over 64 MB are not read, nor one with half a surrogate pair', here, (t) => {
+  const w = world(t);
+  const state = made(w);
+  const text = readFileSync(state, 'utf8');
+  writeFileSync(state, text.replace('"goal":"g"', '"goal":"\\udc00"'));
+  assert.match(workflowNext({ state }, measure, real).reason, /it holds a lone surrogate, which is not text; nothing was changed/);
+  const big = `${w.repo}/old.json`;
+  writeFileSync(big, '{}');
+  truncateSync(big, 64_000_001);
+  const from = { repo: w.repo, from: big };
+  assert.match(workflowDraft(from, { totalMemoryBytes: 16e9, platform: 'linux' }, measure, undefined, () => null).reason, /old\.json is over 64 MB, so it is not read; nothing was written$/);
 });
 
 test('records whose job file is gone are taken away; those of open jobs stay', { skip: process.platform === 'win32' }, (t) => {
