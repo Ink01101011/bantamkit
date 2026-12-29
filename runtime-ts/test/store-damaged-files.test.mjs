@@ -163,6 +163,8 @@ test('a save that could not take the lock says so, any other does not', (t) => {
 test('a new log is its owner\'s alone, and one that is there keeps its mode', { skip: !posix }, (t) => {
   const d = folder(t);
   const mode = (p) => fs.statSync(p).mode & 0o777;
+  const umask = process.umask(0o022);
+  t.after(() => process.umask(umask));
   const log = new LogSegment(join(d, 'new.jsonl'));
   log.append({ ts: 'a' });
   assert.equal(mode(join(d, 'new.jsonl')), 0o600);

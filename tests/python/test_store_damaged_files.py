@@ -148,10 +148,12 @@ def test_a_save_that_could_not_take_the_lock_says_so(tmp_path):
 
 
 @posix
-def test_a_new_log_is_its_owners_alone_and_one_that_is_there_keeps_its_mode(tmp_path):
+def test_a_new_log_is_its_owners_alone_and_one_that_is_there_keeps_its_mode(tmp_path, request):
     def mode(p: Path) -> int:
         return p.stat().st_mode & 0o777
 
+    umask = os.umask(0o022)
+    request.addfinalizer(lambda: os.umask(umask))
     new, old = tmp_path / "new.jsonl", tmp_path / "old.jsonl"
     LogSegment(new).append({"ts": "a"})
     assert mode(new) == 0o600

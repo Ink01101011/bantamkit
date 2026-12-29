@@ -42,6 +42,7 @@ import { exclusive, removeStaleTemps } from './lock.js';
 import { LogSegment, type Row } from './logsegment.js';
 import { retentionFs } from './retentionfs.js';
 import { spawnRetentionChild } from './retentionspawn.js';
+import { lstatStamp } from './statstamp.js';
 import { replaceFile } from './tempfile.js';
 import { touchReducer } from '../touch/log.js';
 import { ARCHIVE_MAX_BYTES, JOB_MAX_BYTES, JOBS_DIR, jobFileId, jobView, WORKFLOW_DIR } from '../workflowread.js';
@@ -689,6 +690,8 @@ interface Sync {
   left: string[];
 }
 
+const stampOf = (p: string): string => lstatStamp(p) ?? '';
+
 function unreadableDoc(job: string, file: string, stamp: string): IndexDoc {
   return { file, name: job, description: '', type: UNREADABLE, keywords: [], links: [], tags: [], refs: [], mtime_ns: stamp, size: 0 };
 }
@@ -712,9 +715,8 @@ function unindexed(root: string, dir: string, prefix: string, held: Map<string, 
     const st = name.endsWith('.json.gz') ? regular(path.join(arch, name)) : null;
     if (st === null) continue;
     const r = rel(root, path.join(arch, name));
-    const stamp = String(st.ctimeNs);
     const known = held.get(r);
-    if (known !== undefined && (known.type !== UNREADABLE || known.mtime_ns === stamp)) continue;
+    if (known !== undefined && (known.type !== UNREADABLE || known.mtime_ns === stampOf(path.join(arch, name)))) continue;
     if (sync.bytes >= SYNC_BYTES || sync.words.size >= SYNC_WORDS) {
       sync.left.push(r);
       continue;
@@ -723,7 +725,7 @@ function unindexed(root: string, dir: string, prefix: string, held: Map<string, 
     const got = unpacked(path.join(arch, name));
     if (got === null) {
       sync.bytes += Math.min(64 * Number(st.size), FAILED_BYTES);
-      adds.set(job, unreadableDoc(job, r, stamp));
+      adds.set(job, unreadableDoc(job, r, stampOf(path.join(arch, name))));
       continue;
     }
     sync.bytes += got[0].length;
@@ -1014,8 +1016,9 @@ export function searchJobs(root: string, search: string, home: string, left: str
       if (typeof value !== 'string') continue;
       const lines = value.split('\n');
       for (let i = 0; i < lines.length; i += 1) {
-        const toks = new Set<string>();
-        addWords(lines[i]!, toks, Infinity);
+        const line = lines[i]!;
+        const toks = new Set<string>(line.length > PIECE ? [] : tokenizeV2(line));
+        if (line.length > PIECE) addWords(line, toks, Infinity);
         if ([...want].every((t) => toks.has(t))) {
           const id = job.startsWith(WORKFLOW_KEY) ? job.slice(WORKFLOW_KEY.length) : job;
           hits.push({ job: id, file: r, line: i + 1 });
