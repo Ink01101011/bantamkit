@@ -610,6 +610,49 @@ def test_the_sheets_of_a_workbook_unpack_so_much_together(tmp_path, monkeypatch)
     assert [(o.subject, o.count) for o in doc.omissions] == [("size-cap", 16)]
 
 
+def test_what_a_decoder_takes_is_counted_too_and_a_read_that_fails(tmp_path):
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    # Blocks of a deflate stream that hold nothing.
+    raw = b"\0\0\0\xff\xff" * 1000 + zlib.compress(b"abcd", wbits=-15)
+    path = tmp_path / "count.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("deep", raw)
+        z.writestr("plain", b"abcd")
+    with zipfile.ZipFile(path) as zf:
+
+        def spent(name):
+            before = getattr(zf, "doc_unpacked", 0)
+            try:
+                adapters._doc_zip_read(zf, name)
+            except zipfile.BadZipFile:
+                assert info.CRC == 1
+            return zf.doc_unpacked - before
+
+        info = zf.getinfo("deep")
+        info.compress_type, info.file_size, info.CRC = 8, 4, zlib.crc32(b"abcd")
+        assert spent("deep") == 3 * len(raw) + 4
+        info.CRC = 1
+        assert spent("deep") == 3 * len(raw) + 2**24
+        assert spent("plain") == 4
+
+
+def test_relations_are_not_opened_past_what_one_package_may_unpack_to(tmp_path, monkeypatch):
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    opened = []
+    real = adapters._doc_zip_read
+    monkeypatch.setattr(
+        adapters, "_doc_zip_read", lambda zf, name: opened.append(name) or real(zf, name)
+    )
+    names = [f"{i}.xml" for i in range(20)]
+    far = {f"word/_rels/{name}.rels": relations([]) + " " * 16_700_000 for name in names}
+    links = {"word/media/i.png": "1", "word/_rels/document.xml.rels": relations(names)}
+    doc = extract(word(tmp_path / "relations.docx", "", **links, **far))
+    assert list(doc.parts[0].rows) == ["hi"]
+    assert len(opened) == 2 + 17
+
+
 @pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])
 @pytest.mark.parametrize(
     "label",

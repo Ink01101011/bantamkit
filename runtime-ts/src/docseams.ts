@@ -792,7 +792,10 @@ export class ZipReader {
     return entry.fileSize;
   }
 
-  /** The bytes all reads so far unpacked: what a stream gave, not what of it was kept; `RUN_ON` for one that failed. */
+  /**
+   * What all reads so far cost: the bytes a stream gave, not what of them was kept, or `RUN_ON` for one
+   * that failed; and `PACKED` for each byte a decoder took, as a stream can take long and give nothing.
+   */
   unpacked(): number {
     return this.made;
   }
@@ -846,7 +849,7 @@ export class ZipReader {
       throw new ZipMemberUnreadable(name, entry.method);
     }
     const raw = data.subarray(start, start + entry.compressedSize);
-    this.made += RUN_ON;
+    this.made += RUN_ON + (entry.method === 0 ? 0 : raw.length * PACKED);
     // Fewer bytes than declared: `ZipExtFile` reads what there is, and its next read, if the
     // member is not finished by then, finds nothing and is `EOFError`.
     const short = raw.length < entry.compressedSize;
@@ -910,6 +913,8 @@ export class ZipMemberUnreadable extends Error {
  * memory bounded.
  */
 const RUN_ON = 1 << 24;
+/** What a packed byte counts for: XML of 64 MiB that a writer packed but did not make smaller is still within the limit. */
+const PACKED = 3;
 
 /** A member that unpacks past both what it declares and `RUN_ON`: refused on both runtimes. */
 function overrun(member: string, declared: number): BadZipFile {

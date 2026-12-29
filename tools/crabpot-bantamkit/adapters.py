@@ -2143,6 +2143,8 @@ DocXmlElement = _ET.Element
 
 # J105-PT106: the port's `RUN_ON`: the most a member is decoded past a smaller declared size.
 _DOC_RUN_ON = 1 << 24
+# The port's `PACKED`: what a byte that a decoder takes counts for.
+_DOC_PACKED = 3
 
 
 class _DocCounted:
@@ -2188,16 +2190,19 @@ def _doc_zip_read(zf, name):
     """`ZipFile.read(name)`, the one call every member read makes; its errors are the row's `raises`.
     Read with a bound, so that a member that unpacks past what it declares is neither held whole nor
     cut to a prefix that passes its CRC (J105-PT106). `zf.doc_unpacked` counts what the streams
-    gave, and the ceiling for one that failed."""
+    gave, the ceiling for one that failed, and `_DOC_PACKED` for each byte a decoder took."""
     info = zf.getinfo(name)
     cap = max(info.file_size, _DOC_RUN_ON)
     with zf.open(info) as member:
-        before = getattr(zf, "doc_unpacked", 0)
-        zf.doc_unpacked = before + _DOC_RUN_ON
+        # What there is of the member: the archive may end before the size it states.
+        there = zf.fp.seek(0, 2) - member._orig_compress_start
+        taken = max(0, min(info.compress_size, there))
         inner = getattr(member, "_decompressor", None)
+        before = getattr(zf, "doc_unpacked", 0) + (0 if inner is None else taken * _DOC_PACKED)
+        zf.doc_unpacked = before + _DOC_RUN_ON
         if inner is None:
             data = member.read()
-            zf.doc_unpacked = before + info.compress_size
+            zf.doc_unpacked = before + taken
             return data
         counted = member._decompressor = _DocCounted(inner, cap)
         try:

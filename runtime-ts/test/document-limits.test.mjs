@@ -6,11 +6,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { deflateSync } from 'node:zlib';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 import { XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XML_MAX_ELEMENTS, XmlBudget } from '../dist/doclimits.js';
 import { renderManifest } from '../dist/docmanifest.js';
 import { ZipReader, extract, extractDocx, extractHtml, extractMhtml, extractText, isDateFormat, sniff } from '../dist/docread.js';
-import { ROOT_RELS, SHEET_NS, WORD_NS, row, zipBytes } from './docread-fixtures.mjs';
+import { ROOT_RELS, SHEET_NS, WORD_NS, crc32, row, zipBytes } from './docread-fixtures.mjs';
 
 // What one document may cost: parts and layers share one budget, and past it the reader says so.
 // Each input is small and stands for much more. The tests read the answer; none limits the clock.
@@ -457,6 +457,43 @@ test('the sheets of a workbook unpack so much together, and no more are opened',
   assert.equal(opened, 2 + 17);
   assert.deepEqual(doc.parts.map((part) => part.rowCount), targets.map((_, i) => (i < 4 ? 1 : 0)));
   assert.deepEqual(said(doc).map(([subject, count]) => [subject, count]), [['size-cap', 16]]);
+});
+
+test('what a decoder takes is counted, too, and a read that fails', () => {
+  // Blocks of a deflate stream that hold nothing.
+  const raw = Buffer.concat([latin1('\0\0\0\xff\xff'.repeat(1000)), deflateRawSync('abcd')]);
+  const crc = crc32(Buffer.from('abcd'));
+  const names = { fine: { raw, method: 8, crc, size: 4 }, wrong: { raw, method: 8, crc: 1, size: 4 }, plain: 'abcd' };
+  const zf = ZipReader.open(save('count.zip', zipBytes(Object.entries(names))));
+  const spent = (name) => {
+    const before = zf.unpacked();
+    try {
+      zf.read(name);
+    } catch (error) {
+      assert.equal(name, 'wrong', error);
+    }
+    return zf.unpacked() - before;
+  };
+  assert.deepEqual(['fine', 'wrong', 'plain'].map(spent), [3 * raw.length + 4, 3 * raw.length + 2 ** 24, 4]);
+  zf.close();
+});
+
+test('the relations of parts are not opened past what one package may unpack to', () => {
+  const targets = Array.from({ length: 20 }, (_, i) => `${i}.xml`);
+  const far = Object.fromEntries(targets.map((name) => [`word/_rels/${name}.rels`, relations([]) + ' '.repeat(16_700_000)]));
+  const path = word('relations.docx', '', '', { 'word/media/i.png': '1', 'word/_rels/document.xml.rels': relations(targets), ...far });
+  const real = ZipReader.prototype.read;
+  let opened = 0;
+  ZipReader.prototype.read = function read(name) {
+    opened += 1;
+    return real.call(this, name);
+  };
+  try {
+    assert.deepEqual(extract(path).parts[0].rows, ['hi']);
+  } finally {
+    ZipReader.prototype.read = real;
+  }
+  assert.equal(opened, 2 + 17);
 });
 
 test('a name of the file is one short line in a refusal and in a manifest', () => {

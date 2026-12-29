@@ -10,7 +10,7 @@ import { type MimeLimits, countBytes } from './docseams.js';
 
 /** The unpacked XML one OOXML package may bring, all parts together. */
 export const XML_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
-/** What all members read of one package may unpack to, also those that are then past another limit. */
+/** What all members read of one package may unpack to, also those that are then past another limit; a packed byte counts for three. */
 export const ZIP_MAX_UNPACKED_BYTES = 256 * 1024 * 1024;
 /** The XML elements of one part, and of all parts together. */
 export const XML_MAX_ELEMENTS = 1_600_000;
