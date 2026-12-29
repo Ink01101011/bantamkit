@@ -9,6 +9,10 @@
  */
 import { cmpCodepoint } from '../pysem.js';
 
+// What a recall says of its two arguments, a query and a file.
+export const RECALL_NEEDS_QUERY_OR_FILE = 'memory_recall needs a query or a file.';
+export const QUERY_IGNORED = '(query ignored: file was given)';
+
 export const REF_RE =
   /(?<![A-Za-z0-9_./~-])(\/?(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*)(?::[0-9]+(?:-[0-9]+)?|#([A-Za-z_][A-Za-z0-9_.]*))?/g;
 export const URL_RE = /[a-z][a-z0-9+.-]*:\/\/[^ \t\n<>"')]*/g;

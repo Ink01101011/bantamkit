@@ -126,6 +126,7 @@ async function serve(options: Options): Promise<void> {
     import('./mcp/server.js'),
     import('./mcp/transport.js'),
     import('./storage/retention.js'),
+    import('./lazymodules.js').then(({ loadLate }) => loadLate()),
   ]);
   const wire = new RawStdioTransport();
   const server = buildServer(memory, wire, await version());

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { HookPlatform } from './hookchildren.js';
-import { keptCli, keptManifest, keptPrefix } from './npminstall.js';
+import { npmInstall } from './lazymodules.js';
 import type { SeenInstall, UpdatePlatform } from './updatesignal.js';
 
 /** This module's own directory: `<package>/dist` in an install, `runtime-ts/dist` in a checkout. */
@@ -42,6 +42,7 @@ const UPDATE_PROBE = path.resolve(HERE, '..', '..', 'tools', 'hooks', 'update-pr
  * PATH has no `node` either (job66/#171).
  */
 function keptInstall(home: string): SeenInstall | null {
+  const { keptCli, keptManifest, keptPrefix } = npmInstall();
   const prefix = keptPrefix(home);
   const manifest = keptManifest(prefix);
   try {

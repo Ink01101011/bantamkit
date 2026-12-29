@@ -854,8 +854,8 @@ kind = "function"
 why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
 
 # J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
-# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
-# from the generated `.recallfile` (crabpot's docs/compiler/rules.md, *J95-5*).
+# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone (crabpot's docs/compiler/rules.md, *J95-5*). `fileLinks` has one
+# again, for when its module is loaded: `runtime-ts/src/lazymodules.ts`.
 
 # J90-2 (#316 G4: storage/lock, storage/hotindex generated).
 
@@ -960,6 +960,97 @@ kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` starts `python -P -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
 
 [[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "dream"
+py_name = "dream_pass"
+kind = "function"
+why = "The generated `dream.dream`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "dreamReply"
+py_name = "dream_reply"
+kind = "function"
+why = "The generated `dream.dream_reply`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "parseSkill"
+py_name = "skill_parse"
+kind = "function"
+why = "The generated `skillfile.parse_skill`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "readState"
+py_name = "skill_state"
+kind = "function"
+why = "The generated `skillfile.read_state`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "validate"
+py_name = "skill_validate"
+kind = "function"
+why = "The generated `skillfile.validate`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "isSkillFileError"
+py_name = "is_skill_file_error"
+kind = "function"
+why = "An `isinstance` of the generated `skillfile.SkillFileError`: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "maybeSpawn"
+py_name = "start_retention"
+kind = "function"
+why = "The generated `retention.maybe_spawn`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "olderHooks"
+py_name = "start_older_hooks"
+kind = "function"
+why = "The generated `updatesignal.older_hooks`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "updateSignal"
+py_name = "start_update_signal"
+kind = "function"
+why = "The generated `updatesignal.update_signal`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "firstTokenTab"
+py_name = "config_first_tab"
+kind = "function"
+why = "The generated `grantconfig.first_token_tab`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "parseConfigDocument"
+py_name = "config_document"
+kind = "function"
+why = "The generated `grantconfig.parse_config_document`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "fileLinks"
+py_name = "touch_file_links"
+kind = "function"
+why = "The generated `recallfile.file_links`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "loadGraph"
+py_name = "touch_load_graph"
+kind = "function"
+why = "`load` of the generated `graph.TouchGraph`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"
@@ -1022,7 +1113,7 @@ module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyWriteExclusiveSynced"
 py_name = "py_write_exclusive_synced"
 kind = "function"
-why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is `pyWriteTextExclusive` (`newlines` true) or `pyWriteBytesExclusive` followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
+why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is an O_EXCL create and a write of the text (`newlines` true) or of its bytes, followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

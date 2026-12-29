@@ -9,9 +9,10 @@ import * as fs from '../osfs.js';
 
 import { BantamError } from '../errors.js';
 import { cmpCodepoint, pyStrip } from '../pysem.js';
+import { isSkillFileError, parseSkill, readState, validate } from '../lazymodules.js';
 import { frame } from '../replynative.js';
 import { tokenizeLabel } from '../skilllabel.js';
-import { parseSkill, readState, SKILL_FILE, SkillFileError, skillsRoot, validate } from '../skillfile.js';
+import { SKILL_FILE, skillsRoot } from '../skillpaths.js';
 import { DUPLICATE } from '../storage/hotindex.js';
 import type { Fact } from './factfile.js';
 import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent, pyRealpath } from './pyfs.js';
@@ -80,7 +81,7 @@ export function promotedNames(home: string): ReadonlySet<string> {
   try {
     skills = readState(home).skills;
   } catch (e) {
-    if (e instanceof SkillFileError || (e !== null && typeof e === 'object' && 'code' in e)) return EMPTY;
+    if (isSkillFileError(e) || (e !== null && typeof e === 'object' && 'code' in e)) return EMPTY;
     throw e;
   }
   const out = new Set<string>();
@@ -196,7 +197,7 @@ export class SkillStore {
     try {
       doc = parseSkill(text);
     } catch (e) {
-      if (e instanceof SkillFileError) throw new BantamError(oneLine(`malformed skill ${p}: ${e.message}`));
+      if (isSkillFileError(e)) throw new BantamError(oneLine(`malformed skill ${p}: ${e.message}`));
       throw e;
     }
     const broken = validate(doc, pyName(pyParent(p)));

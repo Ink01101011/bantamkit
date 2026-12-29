@@ -88,6 +88,7 @@ import {
   tokens,
 } from './store.js';
 import { statSync } from '../osfs.js';
+import { oneLine } from '../textutil.js';
 
 /**
  * The two layer names this pass knows. A read-only GRANT is deliberately not one of them: a
@@ -1126,4 +1127,108 @@ function pyMax(values: readonly FactValue[]): FactValue {
   let best: FactValue = values[0] as FactValue;
   for (const value of values.slice(1)) if (pyCompareLt(best, value)) best = value;
   return best;
+}
+
+// The whole diff as prose: what merged, what was dated, what moved, what it cost.
+//
+// THE HONESTY SENTENCE AT THE END IS NOT DECORATION. Row 5 was planned as a token saving
+// and J45-1 measured that it is not one: the profile store has no `index.md` on disk, its
+// index is derived at read time, and nothing loads it into a prompt — so deduplicating it
+// frees approximately zero prompt bytes. The value is that one ruling now has one copy
+// instead of two that can disagree, and the reply says which of those two things the
+// operator just bought.
+//
+// `formatFixed3` and not `toFixed(3)` for the two similarity figures: see the header of
+// this file. CPython's `.3f` rounds ties to EVEN and they are reachable.
+export function dreamReply(status: string, result: DreamResult): string {
+  const lines: string[] = [];
+  if (status === 'nothing-to-consolidate' && result.refused.length > 0) {
+    lines.push(
+      `nothing was consolidated: ${result.refused.length} fact(s) of ${result.projectRoot} and ` +
+        `${result.profileRoot} were left alone, each named below with the reason.`,
+    );
+  } else if (status === 'nothing-to-consolidate') {
+    lines.push(
+      `nothing to consolidate: ${result.projectRoot} and ${result.profileRoot} ` +
+        'hold no fact under the same name, and no project fact carries a relative ' +
+        'date this pass will resolve.',
+    );
+  } else {
+    const identical = result.merged.filter((merge) => merge.kind === 'identical').length;
+    const diverged = result.merged.length - identical;
+    const verb = status === 'consolidated' ? 'consolidated' : 'would consolidate';
+    lines.push(
+      `${verb} ${result.merged.length} cross-layer name collision(s) — ${identical} ` +
+        `byte-identical, ${diverged} diverged and unioned — and rewrote ` +
+        `${result.rewritten.length} project fact(s). The survivor stays in the ` +
+        `project layer; the profile copy moves to ${result.archiveDir} and is NOT ` +
+        'deleted: restore it by name.',
+    );
+  }
+  for (const merge of result.merged) {
+    lines.push(
+      `- ${pyText(merge.name)} (${merge.kind}, name+description similarity ` +
+        `${formatFixed3(merge.jaccard)}) — body ${merge.bodyBefore} -> ${merge.bodyAfter} ` +
+        `bytes, ${merge.blocksAdded} block(s) kept from the ${merge.consumedLayer} ` +
+        `copy, survivor in ${merge.survivorLayer}`,
+    );
+    if (merge.kind === 'diverged') {
+      lines.push(
+        `- ${pyText(merge.name)} leaves the profile store, so it answers in no other project; what stays is the ` +
+          "project's text with what the profile copy adds. If this store came with a repository, read that text first",
+      );
+    }
+  }
+  for (const record of result.superseded) {
+    lines.push(
+      `- superseded '${record.subject}': the ${record.lostLayer} copy ` +
+        `(${record.lostDate}) lost to the ${record.keptLayer} copy ` +
+        `(${record.keptDate}); the older claim is kept verbatim under ` +
+        `'${SUPERSEDED_HEADING}'`,
+    );
+  }
+  for (const hit of result.absolutised) {
+    lines.push(
+      `- dated ${pyText(hit.name)} (${hit.layer}): '${hit.term}' -> ${hit.resolved}, ` +
+        `resolved against that fact's own mtime ${hit.basis}, not today`,
+    );
+  }
+  for (const hit of result.unresolved) {
+    lines.push(
+      `- left alone in ${pyText(hit.name)} (${hit.layer}): '${hit.term}' — no exact day ` +
+        'follows from an mtime, so nothing was substituted',
+    );
+  }
+  for (const [name, reason] of result.refused) {
+    lines.push(`- refused ${pyText(name)}: ${reason}`);
+  }
+  for (const pair of result.similarUnmerged) {
+    lines.push(
+      `- similar but NOT merged: ${pyText(pair.projectName)} (project) and ` +
+        `${pyText(pair.profileName)} (profile) score ${formatFixed3(pair.jaccard)}; this pass merges ` +
+        'on name equality only, so nothing was done about it',
+    );
+  }
+  lines.push(
+    `project index ${result.indexBefore} -> ${result.indexAfter} bytes against a ` +
+      `${result.budget}-byte budget; the profile index (derived, no file on disk) ` +
+      `${result.profileIndexBefore} -> ${result.profileIndexAfter}; fact bytes ` +
+      `across both layers ${result.factBytesBefore} -> ${result.factBytesAfter}.`,
+  );
+  if (status === 'refused-budget') {
+    lines.push(
+      `NOTHING WAS WRITTEN: the merged index would be ${result.indexAfter} bytes ` +
+        `against a ${result.budget}-byte budget. Call \`memory_compact\` to archive ` +
+        'the stalest facts, then run this again.',
+    );
+  } else if (result.dryRun) {
+    lines.push('DRY RUN: nothing was written. Re-run with dry_run false to apply it.');
+  }
+  lines.push(
+    'This is a correctness pass, not a token saving: the profile index is derived ' +
+      'at read time and is not loaded from a file, so consolidating it frees ' +
+      'approximately no prompt bytes. What it buys is one copy of a ruling instead ' +
+      'of two that can diverge.',
+  );
+  return lines.map((line) => oneLine(line)).join('\n');
 }
