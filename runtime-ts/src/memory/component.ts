@@ -1215,7 +1215,12 @@ export class Memory {
     let rows: ((i: number, p: Pool) => Array<Row | null>) | null = null;
     if (everyRow) {
       scorer = new QueryScorer(query);
-      rows = (i: number, p: Pool) => p.names.map((n) => sides[i]?.row(n) ?? null);
+      rows = (i: number, p: Pool) => {
+        // Looked up before the map: mypyc 2.4.1 breaks a `?.` inside it.
+        const side = sides[i];
+        if (!side) return p.names.map(() => null);
+        return p.names.map((n) => side.row(n) ?? null);
+      };
     }
     const weights = context === null ? null : contextWeights(context);
     const hits = pickHits(
