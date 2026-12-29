@@ -232,6 +232,10 @@ def test_what_a_folder_holds(both, top):
     git(f"{top}/a", "clone", "-q", "--bare", repo, f"{top}/a/bare")
     put(f"{repo}/.git/.workflow/not-counted")
     put(f"{top}/b/c/.Workflow-Jobs/x")
+    put(f"{top}/b/.bantamkit/memory/f")
+    put(f"{top}/b/d/.Bantamkit/f")
+    memories = both("lookInto", f"{top}/b")["memories"]
+    assert sorted(memories) == [f"{top}/b/.bantamkit", f"{top}/b/d/.Bantamkit"]
     assert both("lookInto", f"{top}/b")["state"] == f"{top}/b/c/.Workflow-Jobs"
     # one name before and one after U+E000: UTF-16 order is not code point order
     put(f"{top}/a/\U0001f600/.git", "gitdir: x")
@@ -253,7 +257,7 @@ def test_a_mount(both, top):
     try:
         put(f"{at}/inside", "not counted")
         assert both("lookInto", f"{top}/a") == {
-            "bytes": 0, "state": "", "worktrees": [], "repos": [], "mount": at,
+            "bytes": 0, "state": "", "memories": [], "worktrees": [], "repos": [], "mount": at,
         }  # fmt: skip
         assert both("deviceOf", at) != both("deviceOf", f"{top}/a")
         assert both("rename", at, f"{top}/moved") in ("busy", None)
@@ -825,6 +829,34 @@ def test_changes_that_git_was_told_not_to_see(both, top):
     assert git(repo, "status", "--porcelain") == ""
 
 
+@posix_only
+def test_a_hidden_file_that_git_must_not_read(both, top):
+    repo = repository(top)
+    put(f"{repo}/f.txt")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "two")
+    git(repo, "update-index", "--skip-worktree", "f.txt")
+
+    def large():
+        with open(f"{repo}/f.txt", "wb") as file:
+            file.truncate(64_000_001)
+
+    makes = {
+        "a device": lambda: os.symlink("/dev/zero", f"{repo}/f.txt"),
+        "a pipe": lambda: os.mkfifo(f"{repo}/f.txt"),
+        "a link to the same text": lambda: os.symlink("same", f"{repo}/f.txt"),
+        "a file over the limit": large,
+    }
+    put(f"{repo}/same")
+    for what, make in makes.items():
+        os.remove(f"{repo}/f.txt")
+        make()
+        began = time.monotonic()
+        assert both("changedFiles", repo, False) == ["f.txt"], what
+        assert both("treeOf", repo)["clean"] is False, what
+        assert time.monotonic() - began < 20, what
+
+
 def test_what_was_made_after_a_time(both, top):
     before = int(time.time() * 1000) - 1
     time.sleep(0.02)
@@ -933,6 +965,8 @@ def test_what_is_merged(both, top):
     assert both("isMerged", repo, open_, "HEAD") is False
     assert both("isMerged", repo, open_, "refs/heads/side") is True
     assert both("isMerged", repo, clash, "HEAD") is False
+    # the branch that the worktree has checked out is no place where it was merged
+    assert both("isMerged", repo, open_, "refs/heads/open") is False
     assert both("isMerged", repo, open_, "refs/heads/none") is None
     for other in ("open@{0}", "open~0", "open^{commit}", "x-g" + git(open_, "rev-parse", "HEAD")):
         assert both("isMerged", repo, open_, f"refs/heads/{other}") is None

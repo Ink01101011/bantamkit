@@ -6601,7 +6601,14 @@ def wf_users_of(real, *_):
 
 def wf_look_into(p, *_):
     """`lookInto` (host.ts)."""
-    seen = {"bytes": 0, "state": "", "worktrees": [], "repos": [], "mount": ""}
+    seen = {
+        "bytes": 0,
+        "state": "",
+        "memories": [],
+        "worktrees": [],
+        "repos": [],
+        "mount": "",
+    }
     try:
         top = _os.lstat(_wf_path(p))
         if not _wf_is_folder(top):
@@ -6620,6 +6627,8 @@ def wf_look_into(p, *_):
                 low = name.lower()
                 if not in_git and seen["state"] == "" and low in _WF_STATE:
                     seen["state"] = full
+                if not in_git and low == ".bantamkit":
+                    seen["memories"].append(full)
                 if not in_git and low == ".git":
                     seen["repos" if folder else "worktrees"].append(at)
                 if not folder:
@@ -6646,11 +6655,30 @@ def _wf_without_state(folder, out):
     return [r for r in records if not r.startswith(state)]
 
 
+_WF_HASH_MAX_BYTES = 64_000_000
+
+
+def _wf_hashable(p):
+    """`hashable` (host.ts): a file that git may read, no link, pipe or device in its place."""
+    try:
+        st = _os.lstat(_wf_path(p))
+    except (OSError, ValueError, _JsTypeError):
+        return False
+    return _stat.S_ISREG(st.st_mode) and st.st_size <= _WF_HASH_MAX_BYTES
+
+
 def _wf_rewritten(top, rows):
     """`rewritten` (host.ts): the files whose content is not that of the index."""
     out = []
-    for at in range(0, len(rows), 500):
-        part = [(row.partition("\t")[2], row.split(" ", 2)[1]) for row in rows[at : at + 500]]
+    files = []
+    for row in rows:
+        name = row.partition("\t")[2]
+        if _wf_hashable(f"{top}/{name}"):
+            files.append((name, row.split(" ", 2)[1]))
+        else:
+            out.append(name)
+    for at in range(0, len(files), 500):
+        part = files[at : at + 500]
         ran = _wf_git(top, ["hash-object", "--", *(name for name, _ in part)])
         if ran is None:
             return None
@@ -6793,6 +6821,11 @@ def wf_is_merged(repo, worktree, into, *_):
         named = _wf_git(repo, ["show-ref", "--verify", "--quiet", into])
         if named is None or named[0] != 0:
             return None
+        own = _wf_git(worktree, ["symbolic-ref", "--quiet", "HEAD"])
+        if own is None or own[0] > 1:
+            return None
+        if own[1].strip() == into:
+            return False
     commit = head[1].strip()
     ran = _wf_git(repo, ["merge-base", "--is-ancestor", commit, into])
     if ran is None or ran[0] > 1:
