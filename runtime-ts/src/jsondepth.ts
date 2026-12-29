@@ -78,6 +78,25 @@ export function tooManyValues(what: string): string {
   return `${what} holds more than ${MAX_JSON_VALUES} values, so this refuses to read it`;
 }
 
+/** CPython reads no int of more digits. */
+const INT_DIGITS = 4300;
+const LONG_RUN = /(?<![0-9.])[0-9]{4301,}(?![0-9.eE])/;
+
+/** The refusal for a document `holdsLongNumber` finds, `what` naming what was being read. */
+export function longNumber(what: string): string {
+  return `${what} holds a number of more than ${INT_DIGITS} digits, so this refuses to read it`;
+}
+
+/** Whether JSON `text` holds an int of more than 4,300 digits outside its strings. */
+export function holdsLongNumber(text: string): boolean {
+  // Such a run covers one of these places.
+  for (let i = INT_DIGITS; i < text.length; i += INT_DIGITS) {
+    const c = text.charCodeAt(i);
+    if (c >= 0x30 && c <= 0x39) return LONG_RUN.test(text) && LONG_RUN.test(text.replace(JSON_STRING, '""'));
+  }
+  return false;
+}
+
 const JSON_STRING = /"[^"\\]*(?:\\[\u0000-\uffff][^"\\]*)*"?/g;
 
 function commasAndOpeners(text: string): number {

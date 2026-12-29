@@ -33,10 +33,10 @@
  * at that refused port, so a probe that regressed to fetching by URL cannot reach a real index.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -422,7 +422,7 @@ test('#201: the probe asks the registry npm is configured for, and pip through i
   assert.equal(parsed.pypi?.latest, SERVED);
   assert.deepEqual(
     JSON.parse(readFileSync(argv, 'utf8')),
-    ['install', '--dry-run', '--no-deps', '--ignore-installed', '--retries', '0',
+    ['install', '--dry-run', '--no-deps', '--ignore-installed', '--only-binary', 'bantamkit', '--retries', '0',
       '--disable-pip-version-check', '-q', '--report', '-', 'bantamkit'],
     'pip was not asked with bantamkit.selfupdate.index_command()',
   );
@@ -541,6 +541,14 @@ test('the probe leaves a record it cannot read as it is, and replaces one that i
     await probe(home, served());
     chmodSync(file, 0o600);
     assert.deepEqual(readFileSync(file), before);
+  });
+  await t.test('a pipe is not waited for', { skip: process.platform === 'win32' }, async () => {
+    const other = newHome();
+    execFileSync('mkfifo', [recordFile(other)]);
+    const ended = await Promise.race([probe(other, served()).then(() => true), sleep(20000).then(() => false)]);
+    if (!ended) writeFileSync(recordFile(other), ''); // lets the waiting probe go
+    assert.ok(ended, 'the probe waits for a writer');
+    assert.ok(statSync(recordFile(other)).isFIFO());
   });
   for (const text of ['{"npm": ', '[1]', 'null']) {
     writeRecord(home, text);

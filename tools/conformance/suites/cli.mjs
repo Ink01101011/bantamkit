@@ -594,8 +594,14 @@ const UPDATE_ARMS = [
   },
   {
     id: 'behind-installer-failed',
-    installed: '0.30.0', shape: 'registry', source: '/s', latest: '0.31.0',
+    installed: '0.30.0', shape: 'registry', source: '/s', latest: '0.31.0', after: '0.30.0',
     environment: NPM_PREFIX_TREE, installer: { code: 7, output: 'ERR! EACCES\n' },
+  },
+  // Stopped between two steps: what is read back is not what there was, and its words hold an escape.
+  {
+    id: 'behind-installer-stopped-half-way',
+    installed: '0.30.0', shape: 'registry', source: '/s', latest: '0.31.0', after: null,
+    environment: NPM_PREFIX_TREE, installer: { code: 127, output: 'killed\u001b[2J\n' },
   },
   // J65-19 (#128): the installer exited 0 and the tree did NOT take the version it was told to
   // install. `after` is what the install reports afterwards — the old version, or nothing
@@ -657,6 +663,7 @@ const UPDATE_ARMS = [
   { id: 'garbage-version-blank', installed: '0.30.0', shape: 'registry', source: '/s', body: '{"version": "  ", "install": [{"metadata": {"version": "  "}}]}' },
   // The path the reference READ until J65-19 is garbage on both sides now (#135): the reference
   // no longer reads pypi.org's `info.version`, and the port never did.
+  { id: 'garbage-no-version', installed: '0.30.0', shape: 'registry', source: '/s', latest: 'npm:other@1.0.0' },
   { id: 'garbage-the-old-pypi-path', installed: '0.30.0', shape: 'registry', source: '/s', body: '{"info": {"version": "0.31.0"}}' },
 ];
 
@@ -666,6 +673,7 @@ const UPDATE_COMMAND_ARMS = [
   'behind-global-tree',
   'behind-installer-said-nothing',
   'behind-installer-failed',
+  'behind-installer-stopped-half-way',
   'behind-but-the-tree-kept-the-old-version',
   'behind-but-nothing-readable-afterwards',
   'behind-and-the-tree-reports-it-padded',
@@ -835,7 +843,7 @@ async function nodeUpdateAnswers(ctx, arms, pairs) {
 const DISPATCH_ARMS = [
   { id: 'up-to-date', installed: '0.30.0', shape: 'registry', latest: '0.30.0', full: true },
   { id: 'behind', installed: '0.30.0', shape: 'registry', latest: '0.31.0', installer: { code: 0, output: 'added 1 package\n' } },
-  { id: 'behind-installer-failed', installed: '0.30.0', shape: 'registry', latest: '0.31.0', installer: { code: 7, output: 'ERR! EACCES\n' } },
+  { id: 'behind-installer-failed', installed: '0.30.0', shape: 'registry', latest: '0.31.0', after: '0.30.0', installer: { code: 7, output: 'ERR! EACCES\n' } },
   // J65-19 (#128): exit 0 from the installer and the tree still at the old version is a refusal
   // on stderr with exit 1 — through the dispatcher, on both sides.
   { id: 'behind-but-not-installed', installed: '0.30.0', shape: 'registry', latest: '0.31.0', after: '0.30.0', installer: { code: 0, output: 'changed 1 package in 1s\n' } },
@@ -1472,7 +1480,7 @@ function updateRegistryCases(spec, py, node) {
       kind: 'json',
       expected: {
         python: [
-          'install --dry-run --no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit',
+          'install --dry-run --no-deps --ignore-installed --only-binary bantamkit --retries 0 --disable-pip-version-check -q --report - bantamkit',
           `install --upgrade bantamkit==${STUB_LATEST}`,
         ],
         node: [
@@ -3313,7 +3321,7 @@ export async function run(ctx) {
     kind: 'json',
     expected: {
       python: {
-        command: '<sys.executable> -P -m pip install --dry-run --no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit',
+        command: '<sys.executable> -P -m pip install --dry-run --no-deps --ignore-installed --only-binary bantamkit --retries 0 --disable-pip-version-check -q --report - bantamkit',
         document: '{"install": [{"metadata": {"version": "0.31.0"}}]}',
         timeout: 10,
       },

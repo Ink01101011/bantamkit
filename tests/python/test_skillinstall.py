@@ -7,6 +7,7 @@ Every home is a tmp dir; nothing reaches the real `~/.bantamkit`. Every fixture 
 from __future__ import annotations
 
 import errno
+import json
 import os
 import re
 from pathlib import Path
@@ -343,6 +344,22 @@ def test_a_use_leaves_probation_for_good(tmp_path):
     assert "probation_until" not in state["skills"]["fixing-a"]
     assert si.probation_step(state, {}, tmp_path, stamp_at(90)) == []
     assert target(tmp_path, "fixing-a").is_dir()
+
+
+def test_undo_removes_no_folder_but_the_one_of_its_skill(tmp_path):
+    """Whatever the state file says."""
+    _installed(tmp_path)
+    file = tmp_path / ".bantamkit" / "skills-state.json"
+    victim = tmp_path / "victim"
+    for place in (victim, victim / ".bantamkit/skills/other", tmp_path / "fixing-a"):
+        place.mkdir(parents=True, exist_ok=True)
+        (place / "keep").write_text("k", encoding="utf-8")
+        state = json.loads(file.read_text(encoding="utf-8"))
+        state["skills"]["fixing-a"]["path"] = str(place)
+        file.write_text(json.dumps(state), encoding="utf-8")
+        with pytest.raises(sf.SkillFileError, match="is not the folder of the skill fixing-a"):
+            si.undo("fixing-a", tmp_path)
+        assert (place / "keep").exists()
 
 
 def test_undo_right_after_an_install_removes_it(tmp_path):

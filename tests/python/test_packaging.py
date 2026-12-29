@@ -37,6 +37,7 @@ here without a guard. A missing backend is a loud error, not a quiet skip.
 from __future__ import annotations
 
 import configparser
+import hashlib
 import importlib.util
 import json
 import os
@@ -653,9 +654,13 @@ def _runtime_index(folder: Path, version: str, runtime_sha256: str) -> Path:
     return page
 
 
-def _runtime_on_index(tmp_path: Path, index: Path, **env: str) -> subprocess.CompletedProcess[str]:
+def _runtime_on_index(
+    tmp_path: Path, index: Path, wheel_sha256: str | None = None, **env: str
+) -> subprocess.CompletedProcess[str]:
     pin = tmp_path / "pin.json"
-    pin.write_text(json.dumps(PIN), encoding="utf-8")
+    served = [hashlib.sha256(w.read_bytes()).hexdigest() for w in index.rglob("*.whl")]
+    wheel = {"wheel_sha256": wheel_sha256 or (served or ["-"])[0]}
+    pin.write_text(json.dumps(PIN | wheel), encoding="utf-8")
     program = (
         'body="$(awk \'/^runtime_on_index\\(\\)/ {on=1} on {print} on && /^}/ {exit}\' "$1")"; '
         '[ -n "$body" ] || { echo "no runtime_on_index in $1"; exit 3; }; eval "$body"; shift; '
@@ -687,6 +692,13 @@ def test_the_release_asks_the_index_for_the_pinned_runtime(
     _runtime_index(tmp_path, version, runtime_sha256)
     done = _runtime_on_index(tmp_path, tmp_path / "simple")
     assert (done.returncode, says in done.stdout) == (code, True), done.stdout + done.stderr
+
+
+@_NEEDS_BASH
+def test_a_wheel_of_other_bytes_with_the_right_line_in_it_is_refused(tmp_path):
+    _runtime_index(tmp_path, "7.8.9", "a" * 64)
+    done = _runtime_on_index(tmp_path, tmp_path / "simple", wheel_sha256="b" * 64)
+    assert (done.returncode, "b" * 64 in done.stdout) == (1, True), done.stdout + done.stderr
 
 
 @_NEEDS_BASH

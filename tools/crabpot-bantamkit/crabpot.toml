@@ -1684,7 +1684,7 @@ module = "runtime-ts/src/updateseams.ts"
 name = "readRecordText"
 py_name = "uc_read_record_text"
 kind = "function"
-why = "Python is the reference: the read of the hand-written `load_record`, `Path(path).read_text(encoding='utf-8-sig')` (one leading BOM stripped, universal newlines), answered `[found, text]`: `FileNotFoundError` / `NotADirectoryError` are `[False, None]`, any other `OSError` or a `ValueError` (`UnicodeDecodeError`, an embedded NUL) `[True, None]`; anything else raises as it did. Node: `readFileSync` and a fatal `TextDecoder`. `--suite updatecheck` (absent, directory, unreadable, non-UTF-8, BOM arms)."
+why = "Python is the reference: the read of the hand-written `load_record`, `Path(path).read_text(encoding='utf-8-sig')` (one leading BOM stripped, universal newlines), answered `[found, text]`: `FileNotFoundError` / `NotADirectoryError` are `[False, None]`, any other `OSError` or a `ValueError` (`UnicodeDecodeError`, an embedded NUL), what is no regular file and what holds more than `most` bytes `[True, None]`; anything else raises as it did. Node: `openRegular`, `readFileSync` and a fatal `TextDecoder`. `--suite updatecheck` (absent, directory, unreadable, non-UTF-8, BOM arms)."
 
 [[adapter]]
 module = "runtime-ts/src/updateseams.ts"

@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 import type { HookPlatform } from './hookchildren.js';
 import { npmInstall } from './lazymodules.js';
+import { readRegular } from './regularfile.js';
+import { quoteWords } from './shellwords.js';
 import type { SeenInstall, UpdatePlatform } from './updatesignal.js';
 
 /** This module's own directory: `<package>/dist` in an install, `runtime-ts/dist` in a checkout. */
@@ -31,7 +33,9 @@ const DREAM_SCRIPT = `(async () => {
 
 /**
  * The detached writer, which lives in the CHECKOUT and not in the package: `<repo>/tools/hooks` from
- * `<repo>/runtime-ts/dist`, and absent from an npm install, where the signal logs `missing`.
+ * `<repo>/runtime-ts/dist`, and absent from an npm install, where the signal logs `missing`. In an
+ * install the path is that of a package called `tools`, so it is taken only beside `tsconfig.json`,
+ * which a checkout has and the package does not.
  */
 const UPDATE_PROBE = path.resolve(HERE, '..', '..', 'tools', 'hooks', 'update-probe.mjs');
 
@@ -46,10 +50,10 @@ function keptInstall(home: string): SeenInstall | null {
   const prefix = keptPrefix(home);
   const manifest = keptManifest(prefix);
   try {
-    const parsed = JSON.parse(fs.readFileSync(manifest, 'utf8')) as { version?: unknown };
+    const parsed = JSON.parse(readRegular(manifest).toString('utf8')) as { version?: unknown };
     const version = parsed && typeof parsed.version === 'string' ? parsed.version.trim() : '';
     if (version === '') return null;
-    return { path: manifest, version, command: `"${process.execPath}" "${keptCli(prefix)}" --update` };
+    return { path: manifest, version, command: `${quoteWords([process.execPath, keptCli(prefix)])} --update` };
   } catch {
     return null;
   }
@@ -59,7 +63,7 @@ const UPDATE: UpdatePlatform = {
   install: keptInstall,
   // `update-probe.mjs` asks both registries.
   probeKeys: ['npm', 'pypi'],
-  probeCommand: () => (fs.existsSync(UPDATE_PROBE) ? [process.execPath, UPDATE_PROBE] : null),
+  probeCommand: () => (fs.existsSync(path.join(HERE, '..', 'tsconfig.json')) && fs.existsSync(UPDATE_PROBE) ? [process.execPath, UPDATE_PROBE] : null),
   // Its own process group, so the host reaping this hook does not reap it; no pipe it could hold
   // open; and unref'd, so this process exits while it runs.
   startProbe: (argv) => {

@@ -148,6 +148,7 @@ from crabpot_runtime import _JS_UNDEFINED
 
 import bantamkit.stdlib312 as _stdlib312  # noqa: F401  (a name of the hand-written module)
 from bantamkit._generated import updatecheck as _g
+from bantamkit._generated.shellwords import quote_words as _quote_words
 from bantamkit._generated.versioncmp import compare_versions  # noqa: F401 - public re-export
 
 __all__ = [
@@ -282,7 +283,7 @@ def update_command() -> str:
     `updateCommand` seam), so rebinding it here reaches the sentence.
     """
     flags = "-P" if _on_pythonpath() else "-E -P"
-    return f'"{sys.executable}" {flags} -m bantamkit.mcpserver --update'
+    return f"{_quote_words([sys.executable])} {flags} -m bantamkit.mcpserver --update"
 
 
 def _on_pythonpath() -> bool:

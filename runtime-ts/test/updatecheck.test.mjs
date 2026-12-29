@@ -778,12 +778,12 @@ test('the source writes nothing and reaches no network', () => {
   // `updateseams.ts` and the comparator into `versioncmp.ts` (over `versionseams.ts`, which also
   // holds the trim), so the file and URL imports are theirs now; the scan below covers all four files.
   // J103-A3 (#316 U7): the depth limit and its prescan come from `jsondepth.ts`, which imports
-  // nothing at all (asserted below).
+  // nothing at all (asserted below). The seams take the open that waits for nobody and the quoting.
   assert.deepEqual(imported.sort(), ['./jsondepth.js', './updateseams.js', './versioncmp.js', './versionseams.js', 'node:os', 'node:path']);
   const depth = code(readFileSync(join(dirname(SRC), 'jsondepth.ts'), 'utf8'));
   assert.deepEqual([...depth.matchAll(/from '([^']+)'/g)].map((m) => m[1]), []);
   const seams = code(readFileSync(join(dirname(SRC), 'updateseams.ts'), 'utf8'));
-  assert.deepEqual([...seams.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['node:fs', 'node:url']);
+  assert.deepEqual([...seams.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['./regularfile.js', './shellwords.js', 'node:fs', 'node:url']);
   const versions = ['versioncmp.ts', 'versionseams.ts'].map((name) => code(readFileSync(join(dirname(SRC), name), 'utf8')));
   assert.deepEqual([...versions.join('\n').matchAll(/from '([^']+)'/g)].map((m) => m[1]), ['./versionseams.js']);
 

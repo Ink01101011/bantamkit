@@ -36,8 +36,9 @@ def fail(message: str) -> None:
 def npm_advisories() -> list[tuple[str, str]]:
     """(id, what it says) of each advisory; the id is the GHSA name its address ends with."""
     npm = shutil.which("npm") or fail("npm is not on PATH")
+    # `offline` in the environment or an .npmrc makes npm report no advisory instead of failing.
     done = subprocess.run(
-        [npm, "audit", "--omit=dev", "--json"], cwd=RUNTIME_TS, capture_output=True, text=True,
+        [npm, "audit", "--omit=dev", "--json", "--offline=false"], cwd=RUNTIME_TS, capture_output=True, text=True,
         encoding="utf-8", check=False,
     )
     try:

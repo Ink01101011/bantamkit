@@ -53,6 +53,24 @@ All notable changes to bantamkit are recorded here. The format follows
   writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
   [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
 
+### Security
+
+- `--update` takes only a version from the package index. Any other text is refused before an installer
+  runs.
+- In Python, `--update` and the hook's check for a new version take wheels only, so pip builds nothing
+  to answer them. An index with no wheel of bantamkit gets "no matching distribution".
+- After an installer that failed, `--update` reads the install back. It says that nothing was changed
+  only if that is so, and otherwise that the update was stopped half way and how to repair it.
+- The words of npm, pip and the index are shown without control characters, and cut when they are long.
+- The hooks of an npm install no longer look for the version writer of a checkout.
+- An update record that is no regular file, or is larger than 1 MB, counts as unreadable and is not
+  waited for.
+- The update command that is shown quotes a path with `$`, a backquote or a quote in it, so a shell
+  takes it as it is.
+- Undoing a skill, or removing one, refuses a folder that is not the skill's own.
+- An answer of a model with a number of more than 4,300 digits is refused with the same words on both
+  runtimes.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.

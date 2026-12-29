@@ -228,6 +228,9 @@ def index_command() -> list[str]:
     should carry, not a 10-second silence; `--disable-pip-version-check` so the one request
     stays one. Measured against a loopback simple index in `test_selfupdate.py`: 0.15 s.
 
+    `--only-binary` because pip builds an sdist to learn its version, which runs the code in it,
+    and a question must run none. Every release has a wheel for every platform.
+
     `sys.executable -P -m pip` for the reason `upgrade_command` gives: the pip that answers
     must be the pip that installs.
     """
@@ -240,6 +243,8 @@ def index_command() -> list[str]:
         "--dry-run",
         "--no-deps",
         "--ignore-installed",
+        "--only-binary",
+        DISTRIBUTION,
         "--retries",
         "0",
         "--disable-pip-version-check",

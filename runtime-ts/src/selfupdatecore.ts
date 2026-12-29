@@ -17,11 +17,13 @@ import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
-import { closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from './osfs.js';
+import { closeSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from './osfs.js';
+import { readRegular } from './regularfile.js';
 import { parseIndexText } from './selfupdateseams.js';
 import { shlexJoin } from './shellwords.js';
 import { exclusive } from './storage/lock.js';
-import { KEY, loadRecord, SOURCE_ABSENT } from './updatecheck.js';
+import { oneLine, shownText, truncate } from './textutil.js';
+import { isVersion, KEY, loadRecord, SOURCE_ABSENT } from './updatecheck.js';
 import { parseRecordText } from './updateseams.js';
 import { compareVersions } from './versioncmp.js';
 import { fill, trimText } from './versionseams.js';
@@ -109,6 +111,22 @@ export const COMMAND_FAILED =
   '{program} {installed} is still installed; nothing was changed.\n' +
   '{printed}\n' +
   '{output}';
+
+/** The same where the install read back is not the one there was: it was stopped between two steps. */
+const CUT_OFF =
+  'the update command exited {code}: {command}\n' +
+  '{program} now reports {found}, not {installed}: the update was stopped half way. Run the command above to repair it.\n' +
+  '{printed}\n' +
+  '{output}';
+
+/** The most bytes shown of an installer's words, and of the reason an index gave no answer. */
+const WORDS_MAX = 65536;
+const REASON_MAX = 2000;
+
+/** Another program's words, shown as data: no control characters, and no more than `most` bytes. */
+function said(text: string, most: number): string {
+  return truncate(shownText(text.replaceAll('\r\n', '\n')), most);
+}
 
 /**
  * The installer exited 0 and the install does not report the version it was told to install
@@ -204,7 +222,7 @@ export interface UpdateHost {
   readonly upgradeCommand: (latest: string) => string[];
   /** Captured, never run, in every test. */
   readonly installer: (command: string[]) => [number, string];
-  /** What the install reports after the installer exited 0. */
+  /** What the install reports after the installer ran. */
   readonly installedVersion: () => string | null;
   readonly recordPath: () => string;
 }
@@ -234,7 +252,8 @@ export function latestAt(text: string, path: readonly (string | number)[]): stri
   const [parsed, payload] = nestedDeeperThan(text, PARSE_JSON_DEPTH) ? [false, null] : parseIndexText(text);
   if (!parsed) throw notAVersion(NOT_JSON);
   const version = versionAt(payload, path);
-  if (version === '') throw notAVersion(NO_VERSION_FIELD);
+  // What is no version (`npm:other@1`, a URL, `file:`) would have the installer fetch something else.
+  if (!isVersion(version)) throw notAVersion(NO_VERSION_FIELD);
   return version;
 }
 
@@ -293,7 +312,7 @@ export async function updateWalk(
     const failed = host.failure(e);
     if (failed === null) throw e;
     if (failed.timedOut) throw new UpdateRefused(fill(TIMED_OUT, { timeout: seconds(timeout) }));
-    throw new UpdateRefused(fill(UNREACHABLE, { reason: failed.reason }));
+    throw new UpdateRefused(fill(UNREACHABLE, { reason: said(failed.reason, REASON_MAX) }));
   }
   const latest = latestAt(body, host.versionPath);
 
@@ -324,15 +343,20 @@ export async function updateWalk(
   const command = host.upgradeCommand(latest);
   const rendered = shlexJoin(command);
   const [code, output] = host.installer(command);
-  const words = trimText(output);
+  const words = said(trimText(output), WORDS_MAX);
   const printed = words === '' ? NO_OUTPUT : words;
+  const found = host.installedVersion();
+  const reported = found === null ? NO_INSTALLED_VERSION : truncate(oneLine(found), REASON_MAX);
   if (code !== 0) {
+    // "Nothing was changed" is read off the disk too: npm takes the old files away before it writes.
+    const same = found !== null && compareVersions(found, installed) === 0;
     throw new UpdateRefused(
-      fill(COMMAND_FAILED, {
+      fill(same ? COMMAND_FAILED : CUT_OFF, {
         code,
         command: rendered,
         program: PROGRAM,
         installed,
+        found: reported,
         printed: PRINTED,
         output: printed,
       }),
@@ -342,14 +366,13 @@ export async function updateWalk(
   // exited 0 has said nothing about which version it left behind. So the install is read back and
   // compared by the same comparator (`0.30` and `0.30.0` are one release), and a mismatch, or
   // nothing readable at all, is a refusal carrying the installer's words.
-  const found = host.installedVersion();
   if (found === null || compareVersions(found, latest) !== 0) {
     throw new UpdateRefused(
       fill(NOT_INSTALLED, {
         latest,
         command: rendered,
         program: PROGRAM,
-        found: found ?? NO_INSTALLED_VERSION,
+        found: reported,
         printed: PRINTED,
         output: printed,
       }),
@@ -433,7 +456,7 @@ function heldRecord(path: string): Record<string, unknown> | null {
   if (source === SOURCE_ABSENT) return {};
   let text: string;
   try {
-    text = readFileSync(path).toString('utf8');
+    text = readRegular(path).toString('utf8');
   } catch {
     return null;
   }

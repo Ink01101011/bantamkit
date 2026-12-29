@@ -321,6 +321,7 @@ function heldRecord(updatecheck, file) {
   if (source === updatecheck.SOURCE_ABSENT) return {};
   let text;
   try {
+    if (!fs.statSync(file).isFile()) return null;   // a pipe would be waited for
     text = fs.readFileSync(file, 'utf8');
   } catch {
     return null;
