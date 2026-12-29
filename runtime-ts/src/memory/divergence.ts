@@ -38,7 +38,7 @@
 import { cmpCodepoint, pyLower, pyRepr, pyStrip } from '../pysem.js';
 import { readRegularText } from '../regularfile.js';
 import { statSync } from '../osfs.js';
-import { FactParseError, parseFrontmatter, splitFactText, tooLongFile } from './factfile.js';
+import { FactParseError, parseFrontmatter, splitFactText, tooLongFile, MAX_FACT_BYTES } from './factfile.js';
 import { MEMORY_DIR_ENV, resolveProjectStore } from './layers.js';
 import {
   PyOSError,
@@ -56,7 +56,6 @@ import {
   pyOSErrorText,
   pyParent,
   pyParents,
-  pyReadText,
   pyResolve,
   pyScandirNames,
   pyScandirProbe,
@@ -345,7 +344,7 @@ function canonicalRepoRoot(start?: string | null): string {
     const marker = pyJoin(directory, '.git');
     if (pyIsDir(marker)) return directory;
     if (pyIsFile(marker)) {
-      const text = pyStrip(pyReadText(marker));
+      const text = pyStrip(readRegularText(marker, MAX_FACT_BYTES));
       if (!text.startsWith('gitdir:')) return directory;
       let gitdir = pyJoin(pyStrip(text.slice(text.indexOf(':') + 1)));
       if (!pyIsAbsolute(gitdir)) gitdir = pyResolve(pyJoin(directory, gitdir));

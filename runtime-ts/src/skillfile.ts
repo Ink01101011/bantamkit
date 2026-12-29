@@ -21,7 +21,7 @@ import { isOsError } from './oserror.js';
 import { renameSync } from './osfs.js';
 import { dumpJsonJs, parseJsonJs, type PyJsDocument } from './pyjson.js';
 import { cmpCodepoint, pyRepr, pyRstripChars, pyStrip } from './pysem.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
 import { SKILL_FILE, skillsRoot } from './skillpaths.js';
 import { exclusive, removeDeadTemp } from './storage/lock.js';
 import { parseNow } from './storage/retention.js';
@@ -1105,7 +1105,7 @@ export function historyAdd(skillDir: string, version: number): void {
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     throw new SkillFileError(`version must be a whole number from 1, not ${version}`);
   }
-  const data = readRegular(path.join(skillDir, SKILL_FILE));
+  const data = readSmall(path.join(skillDir, SKILL_FILE));
   const dst = path.join(skillDir, 'references', 'history', `v${version}.md`);
   if (lexists(dst)) throw new SkillFileError(`history already holds v${version} of ${path.basename(skillDir)}`);
   fs.mkdirSync(path.dirname(dst), { recursive: true });

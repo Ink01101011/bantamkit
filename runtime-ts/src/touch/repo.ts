@@ -38,7 +38,7 @@ import * as path from 'node:path';
 
 import { findProgram, gitStart, gitProgram, PATHEXT_DEFAULT, programEnv } from '../gitsafe.js';
 import { pyStrip } from '../pysem.js';
-import { readRegular } from '../regularfile.js';
+import { readRegular, readSmall } from '../regularfile.js';
 import { writeOver } from '../storage/logsegment.js';
 
 export const GIT_TIMEOUT_MS = 2000;
@@ -379,7 +379,7 @@ export function headPrint(repo: Repo): string {
   };
   const read = (p: string): string => {
     try {
-      return pyStrip(readRegular(p).toString('utf8'));
+      return pyStrip(readSmall(p).toString('utf8'));
     } catch {
       return '-';
     }

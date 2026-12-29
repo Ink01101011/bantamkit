@@ -12,6 +12,10 @@ held back from the SDK until the requests are answered (`_Taken`). The port does
 same rules (`runtime-ts/src/mcp/transport.ts`, `finish`): a request that waits for the client's own
 answer is given up at once, and a wait in which nothing is finished ends after `END_WAIT_S`.
 
+A CLIENT THAT READS NO ANSWERS IS NOT READ EITHER: above `OWED_MAX_BYTES` no line is carried out
+until some answers are written (`_Taken.room`), by the same count as in the port. `AHEAD_MAX_BYTES`
+are read ahead, so that the end of stdin is seen; an end behind more than that is not.
+
 A HOST THAT CLOSED ITS READ END ENDS THE SESSION QUIETLY (job66/#181): exit 0, nothing on stderr,
 the same as the port and the same as stdin EOF. Stdin is read on a DAEMON thread, because a blocking
 `readline` on an anyio worker thread is one a cancelled task group must wait for.
@@ -32,6 +36,7 @@ import contextvars
 import os
 import sys
 import threading
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
 from typing import Any
@@ -80,11 +85,13 @@ class _DaemonLines:
 
     `anyio.wrap_file` reads on a worker thread the task group has to wait for, so a session
     whose stdout broke could not end until stdin did. A daemon thread is abandoned instead.
-    One line is read ahead at most: the thread blocks until the loop has taken the last one.
+    The thread blocks while more than `AHEAD_MAX_BYTES` wait for the loop. `on_end` is called when
+    the stream has ended, which may be long before the last line is taken.
     """
 
-    def __init__(self, text: Any) -> None:
+    def __init__(self, text: Any, on_end: Callable[[], None] | None = None) -> None:
         self._text = text
+        self._on_end = on_end
         self._stop: Callable[[], None] | None = None
 
     def stop(self) -> None:
@@ -97,10 +104,23 @@ class _DaemonLines:
 
     async def _lines(self) -> AsyncIterator[str]:
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=1)
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        ahead, room = 0, asyncio.Event()
+
+        async def keep(line: str | None) -> None:
+            nonlocal ahead
+            queue.put_nowait(line)
+            if line is None:
+                if self._on_end is not None:
+                    self._on_end()
+                return
+            ahead += len(line)
+            while ahead > _frames.AHEAD_MAX_BYTES:
+                room.clear()
+                await room.wait()
 
         def hand(line: str | None) -> concurrent.futures.Future[None]:
-            put = queue.put(line)
+            put = keep(line)
             try:
                 return asyncio.run_coroutine_threadsafe(put, loop)
             except RuntimeError:  # the loop is closed, and an unused coroutine warns on stderr
@@ -143,6 +163,8 @@ class _DaemonLines:
         threading.Thread(target=pump, name="bantamkit-stdin", daemon=True).start()
         try:
             while (line := await queue.get()) is not None:
+                ahead -= len(line)
+                room.set()
                 if silence is not None:
                     if loop.time() > until:
                         return
@@ -181,7 +203,11 @@ class _Taken:
     def __init__(self) -> None:
         self._requests: set[_Request] = set()
         self._frames = 0
+        self._bytes = 0
+        self._sizes: deque[int] = deque()
         self._finished = 0
+        self._eased = anyio.Event()
+        self._ended = False
 
     def take(self) -> _Request:
         request = _Request()
@@ -193,6 +219,7 @@ class _Taken:
         if request in self._requests:
             self._requests.discard(request)
             self._finished += 1
+            self._ease()
 
     def answered(self, asked: Any) -> None:
         """The client answered the question `asked`: the request that put it goes on."""
@@ -200,19 +227,51 @@ class _Taken:
             if request.asked == asked:
                 request.asked = None
 
-    def sent(self) -> None:
+    def sent(self, size: int = 0) -> None:
         self._frames += 1
+        self._bytes += size
+        self._sizes.append(size)
 
-    def written(self) -> None:
+    def written(self, *, never: bool = False) -> None:
+        """The oldest frame is written; with `never` the newest one, which will not be."""
         self._frames -= 1
+        if self._sizes:
+            self._bytes -= self._sizes.pop() if never else self._sizes.popleft()
         self._finished += 1
+        self._ease()
+
+    def _crowded(self) -> bool:
+        each = (len(self._requests) + self._frames) * _frames.OWED_EACH_BYTES
+        return self._bytes + each > _frames.OWED_MAX_BYTES
+
+    def _ease(self) -> None:
+        if not self._eased.is_set() and not self._crowded():
+            self._eased.set()
+
+    def end(self) -> None:
+        """Stdin has ended: from now on nobody is waited for without a limit."""
+        self._ended = True
+        self._eased.set()
+
+    async def room(self) -> bool:
+        """Wait while the client is owed too much to carry out another request. False: stdin has
+        ended, and nothing was finished for `END_WAIT_S`."""
+        while self._crowded():
+            if self._ended:
+                return await self._until(lambda owed: not self._crowded())
+            self._eased = anyio.Event()
+            await self._eased.wait()
+        return True
 
     async def finish(self) -> bool:
         """Wait until the client is owed nothing. False: nothing was finished for `END_WAIT_S`."""
+        return await self._until(lambda owed: not owed and self._frames <= 0)
+
+    async def _until(self, done: Callable[[list[_Request]], bool]) -> bool:
         finished, since = self._finished, anyio.current_time()
         while True:
             owed = [r for r in self._requests if r.asked is None]
-            if not owed and self._frames <= 0:
+            if done(owed):
                 return True
             if self._finished != finished or any(r.runs for r in owed):
                 finished, since = self._finished, anyio.current_time()
@@ -238,10 +297,14 @@ class _Lines:
         return self._lines()
 
     async def _lines(self) -> AsyncIterator[str]:
+        waited = True
         async for line in self._inner:
             if self.write_stream is None:
                 yield line
                 continue
+            waited = await self._taken.room()
+            if not waited:  # that was the wait of `finish` already
+                break
             decision = _frames.decide_frame(line, self._serves)
             if decision["act"] == "pass":
                 kind = decision["kind"]
@@ -251,7 +314,8 @@ class _Lines:
                 yield line
             elif decision["act"] == "answer":
                 await self.write_stream.send(SessionMessage(_Answer(decision["frame"])))  # type: ignore[arg-type]
-        if self._waits and not await self._taken.finish() and self._leave is not None:
+        finished = waited and (not self._waits or await self._taken.finish())
+        if not finished and self._leave is not None:
             self._leave()
 
 
@@ -337,15 +401,19 @@ class _Writes:
             and "_meta" not in msg.params
         ):
             msg.params = {"_meta": {}, **msg.params}
-        self._taken.sent()
+        answers = isinstance(msg, types.JSONRPCResponse | types.JSONRPCError)
         try:
-            await self._inner.send(item)
-        except BaseException:
-            self._taken.written()  # it never will be
-            raise
+            # What the SDK's writer would do, done here: the length counts while the frame waits.
+            text = msg.model_dump_json(by_alias=True, exclude_unset=True)
+            self._taken.sent(len(text))
         finally:
-            if isinstance(msg, types.JSONRPCResponse | types.JSONRPCError):
+            if answers:  # its frame counts now, and not the request too
                 self._taken.settle(request)
+        try:
+            await self._inner.send(replace(item, message=_Answer(text)))  # type: ignore[arg-type]
+        except BaseException:
+            self._taken.written(never=True)
+            raise
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -405,7 +473,8 @@ async def serve_stdio(server: Any, *, leave: Callable[[], None] | None = None) -
     try:
         text = _sdk_stdio._UnownedTextWrapper(buffer, encoding="utf-8", errors="replace")
         loop = asyncio.get_running_loop()
-        reader, taken = _DaemonLines(text), _Taken()
+        taken = _Taken()
+        reader = _DaemonLines(text, taken.end)
         lines = _Lines(reader, tools, taken, leave)
         # fd 1 is claimed HERE, exactly as `stdio_server()` claims it when handed no stdout, so
         # the buffer the frames go through is one this function can reach afterwards (#181,

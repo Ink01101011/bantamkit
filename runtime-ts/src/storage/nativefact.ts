@@ -9,8 +9,9 @@
  * so both runtimes read a native fact with this code and the codec below.
  */
 import { BantamError } from '../errors.js';
-import { parseFrontmatter, pySplit, pyStrip } from '../memory/factfile.js';
-import { PyOSError, PyUnicodeDecodeError, pyOSErrorText, pyReadText } from '../memory/pyfs.js';
+import { MAX_FACT_BYTES, parseFrontmatter, pySplit, pyStrip } from '../memory/factfile.js';
+import { PyOSError, PyUnicodeDecodeError, pyOSErrorText } from '../memory/pyfs.js';
+import { readRegularText } from '../regularfile.js';
 
 /**
  * `key:\n  - a\n  - b` is the same list to PyYAML as `key:\n- a\n- b`, and the codec reads only
@@ -92,7 +93,7 @@ export function parseNative(p: string): {
 } {
   let text: string;
   try {
-    text = pyReadText(p);
+    text = readRegularText(p, MAX_FACT_BYTES);
   } catch (e) {
     if (e instanceof PyOSError || e instanceof PyUnicodeDecodeError) {
       // J103-UX (review row a): `str(OSError)` through `pyOSErrorText`; in Python a `PyOSError`

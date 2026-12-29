@@ -881,6 +881,20 @@ why = "The platform's own flags: `open(path, 'rb')` with an opener that adds `O_
 
 [[adapter]]
 module = "runtime-ts/src/regularfile.ts"
+name = "readSmall"
+py_name = "read_small"
+kind = "function"
+why = "`readRegular` with the same limit in both halves; a larger file is an `OSError` with `EFBIG`. `runtime-ts/test/regularfile.test.mjs`, `tests/python/test_regularfile.py`."
+
+[[adapter]]
+module = "runtime-ts/src/regularfile.ts"
+name = "readTranscript"
+py_name = "read_transcript"
+kind = "function"
+why = "`readRegular` with the same limit in both halves; a larger file is an `OSError` with `EFBIG`. `runtime-ts/test/regularfile.test.mjs`, `tests/python/test_regularfile.py`."
+
+[[adapter]]
+module = "runtime-ts/src/regularfile.ts"
 name = "readRegularText"
 py_name = "read_regular_text"
 kind = "function"

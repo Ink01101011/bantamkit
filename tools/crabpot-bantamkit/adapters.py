@@ -231,6 +231,8 @@ __all__ = [
     "read_file_sync",
     "read_regular",
     "read_regular_text",
+    "read_small",
+    "read_transcript",
     "read_sync",
     "readdir_sync",
     "rename_sync",
@@ -461,35 +463,54 @@ _NO_WAIT = getattr(_os, "O_NONBLOCK", 0) | getattr(_os, "O_NOCTTY", 0)
 _NO_FILE = (_errno.ENXIO, _errno.EOPNOTSUPP, _errno.ENOTSUP)
 
 
-def _regular_opener(path, flags):
+def _regular_opener(path, flags, most=float("inf")):
     """An `open` opener that takes regular files only (regularfile.ts): opened without waiting, looked
-    at through the descriptor. A folder is left to `open`, which refuses it with its own error."""
+    at through the descriptor. A folder is left to `open`, which refuses it with its own error. A file
+    of more than `most` bytes is not read."""
     try:
         fd = _os.open(path, flags | _NO_WAIT)
     except OSError as error:
         if error.errno in _NO_FILE:
             raise OSError(_errno.EINVAL, "Not a regular file", path) from None
         raise
-    mode = _os.fstat(fd).st_mode
-    if _stat.S_ISREG(mode) or _stat.S_ISDIR(mode):
+    st = _os.fstat(fd)
+    known = _stat.S_ISREG(st.st_mode) or _stat.S_ISDIR(st.st_mode)
+    if known and st.st_size <= most:
         return fd
     _os.close(fd)
+    if known:
+        raise OSError(_errno.EFBIG, "File too large", path)
     raise OSError(_errno.EINVAL, "Not a regular file", path)
 
 
+def _up_to(most):
+    """`_regular_opener` for a file of at most `most` bytes."""
+    if most is None:
+        return _regular_opener
+    return lambda path, flags: _regular_opener(path, flags, most)
+
+
 def read_regular(path, most=None, *_):
-    """`readRegular` (regularfile.ts): every byte of a regular file, of `most` bytes at most."""
-    with open(_node_path(path, "fs.openSync"), "rb", opener=_regular_opener) as handle:
-        if isinstance(most, (int, float)) and _os.fstat(handle.fileno()).st_size > most:
-            raise OSError(_errno.EFBIG, "File too large", path)
+    """`readRegular` (regularfile.ts): every byte of a regular file of at most `most`."""
+    with open(_node_path(path, "fs.openSync"), "rb", opener=_up_to(most)) as handle:
         return handle.read()
 
 
-def read_regular_text(path, *_):
-    """`readRegularText` (regularfile.ts): `py_read_text` of a regular file."""
+def read_small(path, *_):
+    """`readSmall` (regularfile.ts)."""
+    return read_regular(path, 64_000_000)
+
+
+def read_transcript(path, *_):
+    """`readTranscript` (regularfile.ts)."""
+    return read_regular(path, 512_000_000)
+
+
+def read_regular_text(path, most=None, *_):
+    """`readRegularText` (regularfile.ts): `py_read_text` of a regular file of at most `most` bytes."""
     try:
         path = _store_path(path, "pyReadText")
-        with open(path, encoding="utf-8", opener=_regular_opener) as handle:
+        with open(path, encoding="utf-8", opener=_up_to(most)) as handle:
             return handle.read()
     except UnicodeDecodeError as error:
         wrapped = PyUnicodeDecodeError(str(error))

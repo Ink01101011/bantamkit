@@ -21,7 +21,6 @@ import {
   pyName,
   pyParent,
   pyParents,
-  pyReadText,
   pyRealpath,
   pyRepr,
   pyResolve,
@@ -35,6 +34,7 @@ import {
   pyOSErrorText,
 } from './pyfs.js';
 import { statSync } from '../osfs.js';
+import { readRegularText } from '../regularfile.js';
 import { isInside } from './atomicwrite.js';
 import { pyStrip } from './factfile.js';
 import { MemoryValidationError, refusedByStore } from './store.js';
@@ -262,10 +262,10 @@ export function loadGrants(projectStore: string): string[] {
     if (size > MAX_CONFIG) {
       throw refusedByStore(`invalid memory config ${configPath}: the file has ${size} bytes, and at most ${MAX_CONFIG} are read`);
     }
-    text = pyReadText(configPath);
+    text = readRegularText(configPath, MAX_CONFIG);
   } catch (e) {
     if (e instanceof MemoryValidationError) throw e;
-    // `pyReadText` raises a `PyOSError` (CPython's `str(e)` is `pyOSErrorText`, J89-4b) or a
+    // `readRegularText` raises a `PyOSError` (CPython's `str(e)` is `pyOSErrorText`, J89-4b) or a
     // `PyUnicodeDecodeError` (its message is CPython's).
     const why = e instanceof PyOSError ? pyOSErrorText(e) : e instanceof Error ? e.message : String(e);
     throw refusedByStore(`invalid memory config ${configPath}: ${why}`);
@@ -281,7 +281,7 @@ export function loadGrants(projectStore: string): string[] {
   try {
     data = parseConfigDocument(text);
   } catch (e) {
-    // `except (yaml.YAMLError, OSError, UnicodeDecodeError)`. `pyReadText` raises the last
+    // `except (yaml.YAMLError, OSError, UnicodeDecodeError)`. `readRegularText` raises the last
     // two with CPython's own text; the first is where this port's reason differs — see the
     // ruling on `parseConfigDocument` (grantconfig.ts).
     throw refusedByStore(

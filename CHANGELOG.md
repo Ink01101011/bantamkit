@@ -72,6 +72,8 @@ All notable changes to bantamkit are recorded here. The format follows
 - The update command that is shown quotes a path with `$`, a backquote or a quote in it, so a shell
   takes it as it is.
 - Undoing a skill, or removing one, refuses a folder that is not the skill's own.
+- A `SKILL.md` of more than 64 MB, and a transcript of more than 512 MB, counts as unreadable and is not
+  read into memory.
 - An answer of a model with a number of more than 4,300 digits is refused with the same words on both
   runtimes.
 
@@ -123,6 +125,15 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 
 #### Memory
 
+- In Python, calls that one client sends without waiting for the answers are carried out in the order they
+  came when they use the same store. A save could land after a later save of the same name, so an
+  acknowledged text was lost. Node did this already; reads still run side by side.
+- The server stops taking requests while a client leaves more than 64 MB of answers unread, and goes on
+  when it reads. Its memory grew without a limit before.
+- `restore` refuses a name that a live fact in another file holds already, and names that file. It made a
+  second fact of that name before.
+- A fact that another process archives while the store is read is left out; `memory_dream`, `memory_compact`
+  and the other tools failed with "No such file or directory" before.
 - A save never replaces a file under `facts/` that holds another fact; it is refused and says which file.
 - `memory` commands that archive a fact move the file it was read from, and a merge that cannot archive
   every original writes nothing.
