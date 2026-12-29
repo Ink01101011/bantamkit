@@ -65,14 +65,17 @@ documents.
 - An XML part with very many namespace declarations no longer takes time that grows with their square on
   Node.
 - PDF: very many comments, escapes or parentheses in a row no longer make Node refuse a file that Python
-  reads.
+  reads, and a name written in very many escapes no longer takes over a gigabyte in Python.
 - Names and format codes that a file brings are printed on one line and cut after 1,024 characters (128
   for the names in a PDF) in refusals, manifests and pages, so they can no longer pass for lines of
-  bantamkit. A mark that turns the direction of text is printed as a space.
+  bantamkit. A mark that turns the direction of text is printed as a space. The name of the document
+  itself is printed on one line, too.
+- A manifest gives at most 67,108,864 characters to the rows it shows and 16,777,216 to what is left out,
+  and counts the lines past that. Many sheets that name one part could make it gigabytes long.
 - A UTF-16 part of a `.docx` or `.xlsx` that declares another encoding is read in Python as on Node; an
   error of a Python library came out before.
-- The parts of one `.docx` or `.xlsx` are unpacked up to 268,435,456 bytes together; the sheets past that
-  are counted as not read.
+- The parts of one `.docx` or `.xlsx` are unpacked up to 268,435,456 bytes together, where a packed
+  byte counts for three; the sheets past that are counted as not read.
 - A `.doc` or `.rtf` whose path starts with a dash is no longer taken for an option of `textutil`.
 
 ### Removed
