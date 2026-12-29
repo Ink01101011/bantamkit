@@ -64,6 +64,29 @@ def test_a_disk_that_ignores_case_keeps_the_file_that_opens(tmp_path):
     assert (root / "facts" / "Beta.md").read_text(encoding="utf-8") == text("alpha")
 
 
+def test_a_file_that_opens_under_the_name_and_is_not_listed_is_kept(tmp_path):
+    names = {"deploy.MD": "deploy", "note\u017f.md": "notes", "\ufb01le.md": "file"}
+    for i, (file, name) in enumerate(names.items()):
+        root = bed(tmp_path / str(i), {file: text("zeta")})
+        if (root / "facts" / f"{name}.md").exists():
+            with pytest.raises(MemoryValidationError, match="would overwrite that file"):
+                MemoryStore(root).save("project", name, "something else entirely", "new")
+        assert (root / "facts" / file).read_text(encoding="utf-8") == text("zeta")
+
+
+def test_restore_and_archive_go_by_the_fact_not_by_the_file(tmp_path):
+    root = bed(tmp_path / "s", {"k.md": text("omega")})
+    (root / "archive").mkdir()
+    (root / "archive" / "q.md").write_text(text("y"), encoding="utf-8")
+    store = MemoryStore(root)
+    with pytest.raises(MemoryValidationError, match="no archived fact 'q' under .*q.md holds 'y'"):
+        store.restore("q")
+    store.restore("y")
+    assert names_in(root / "facts") == ["k.md", "y.md"]
+    with pytest.raises(MemoryValidationError, match="no fact 'k' under"):
+        store.archive("k")
+
+
 def test_an_update_a_number_for_a_name_and_a_new_fact_are_saved_as_before(tmp_path):
     root = bed(tmp_path / "s", {"beta.md": text("beta"), "7.md": text("7")})
     store = MemoryStore(root)
@@ -217,6 +240,20 @@ def test_a_call_indexes_a_bounded_number_of_words_and_names_what_is_left(repo):
     assert jobs == {"a", "b", "c"}
     assert ".shiftwork/archive/d.json.gz" in left
     assert {h["job"] for h in generated.search_jobs(root, "needle", home)} == set("abcd")
+
+
+def test_damaged_archives_are_named_and_never_hide_the_good_ones(repo):
+    home, root = map(str, repo)
+    archive = repo[1] / ".shiftwork" / "archive"
+    for i in range(70):
+        (archive / f"a{i}.json.gz").write_bytes(b"not a gzip file, but long enough")
+    pack(repo[1], "z", "needle here")
+    left: list[str] = []
+    assert len(generated.search_jobs(root, "needle", home, left)) == 1
+    assert len(left) == 70
+    assert "calling again does not help" in left[0]
+    pack(repo[1], "a0", "needle mended")
+    assert len(generated.search_jobs(root, "mended", home)) == 1
 
 
 def test_ordinary_archives_are_all_found_by_the_first_call(repo):

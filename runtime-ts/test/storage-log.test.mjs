@@ -426,9 +426,11 @@ test('write_over and rotate write a temp then rename it (J88-2, #316 G2)', async
     const wrote = trace.splice(0);
     mkdirSync(join(d, 'adir'));
     writeFileSync(join(d, 'adir', 'f'), 'y');
+    chmodSync(join(d, 'adir'), 0o755); // whatever the umask is
     assert.throws(() => writeOver(join(d, 'adir'), Buffer.from('x')));
     const refused = trace.splice(0);
     writeFileSync(p, '{"ts":"a"}\n'.repeat(4));
+    chmodSync(p, 0o644);
     assert.equal(new LogSegment(p).rotate(1), true);
     const rotated = trace.filter((t) => t.includes('tmp') || t.startsWith('fsync') || t.startsWith('fdatasync'));
     assert.deepEqual(wrote, ['open tmp wx 384', 'write tmp', 'close tmp', 'rename tmp w.bin']);

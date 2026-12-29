@@ -428,12 +428,14 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     trace.clear()
     (tmp_path / "adir").mkdir()
     (tmp_path / "adir" / "f").write_bytes(b"y")
+    (tmp_path / "adir").chmod(0o755)  # whatever the umask is
     with pytest.raises(OSError):
         write_over(tmp_path / "adir", b"x")
     refused = trace[:]
     trace.clear()
     p = tmp_path / "x.jsonl"
     p.write_bytes(b'{"ts":"a"}\n' * 4)
+    p.chmod(0o644)
     assert LogSegment(p).rotate(1) is True
     rotated = [t for t in trace if "tmp" in t or t == "fsync"]
     monkeypatch.undo()

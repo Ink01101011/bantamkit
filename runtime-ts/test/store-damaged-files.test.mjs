@@ -62,6 +62,39 @@ test('a disk that ignores case: the file that opens is the one that is kept', (t
   assert.equal(read(root, 'facts', 'Beta.md'), text('alpha'));
 });
 
+test('a file that opens under the name and is not listed, or is listed under other letters, is kept', (t) => {
+  for (const [file, name] of [['deploy.MD', 'deploy'], ['note\u017f.md', 'notes'], ['\ufb01le.md', 'file'], ['\u212aite.md', 'kite']]) {
+    const root = bed(t, { [file]: text('zeta') });
+    const store = new MemoryStore(root);
+    if (fs.existsSync(join(root, 'facts', `${name}.md`))) {
+      assert.throws(() => store.save('project', name, 'something else entirely', 'new'), /would overwrite that file/, name);
+      if (file === 'deploy.MD') assert.throws(() => store.save('project', name, 'something else entirely', 'new'), /deploy\.md opens a file that is not listed as a fact/);
+    } else assert.equal(store.save('project', name, 'something else entirely', 'new').status, 'saved');
+    assert.equal(read(root, 'facts', file), text('zeta'), name);
+  }
+  const own = bed(t, { 'Deploy.md': text('deploy') });
+  if (fs.existsSync(join(own, 'facts', 'deploy.md'))) assert.equal(new MemoryStore(own).save('project', 'deploy', 'the deploy words', 'new').status, 'saved');
+});
+
+test('restore brings the fact that was asked for, whatever its file is called', (t) => {
+  const root = bed(t, { 'q.md': text('y') });
+  fs.mkdirSync(join(root, 'archive'));
+  fs.renameSync(join(root, 'facts', 'q.md'), join(root, 'archive', 'q.md')); // as `compact` moves it
+  fs.writeFileSync(join(root, 'archive', 'zeta-old.md'), text('zeta'));
+  const store = new MemoryStore(root);
+  assert.throws(() => store.restore('q'), /no archived fact 'q' under .*; q\.md holds 'y'/);
+  store.restore('y');
+  assert.equal(read(root, 'facts', 'y.md'), text('y'));
+  store.restore('zeta');
+  assert.deepEqual(fs.readdirSync(join(root, 'archive')), []);
+});
+
+test('archive of a name nobody has says so, though a file has that name', (t) => {
+  const root = bed(t, { 'y.md': text('zeta') });
+  assert.throws(() => new MemoryStore(root).archive('y'), /no fact 'y' under/);
+  assert.equal(read(root, 'facts', 'y.md'), text('zeta'));
+});
+
 test('an update, a number for a name and a new fact are saved as before', (t) => {
   const root = bed(t, { 'beta.md': text('beta'), '7.md': text('7') });
   const store = new MemoryStore(root);
@@ -103,14 +136,14 @@ test('a fact file or a skill far too large is not read, and the others are found
   fs.truncateSync(big, 5_000_000);
   const skipped = [];
   assert.deepEqual(new MemoryStore(root).recall('walnut', 5, false, 0, skipped).map((h) => h.name), ['good']);
-  assert.match(skipped[0].reason, /the file has 5000000 bytes, and at most 1048576 characters are read/);
+  assert.match(skipped[0].reason, /the file has 5000000 bytes, and at most 1048576 characters are read: shorten it/);
   const skills = join(root, 'skills');
   fs.mkdirSync(join(skills, 'vast'), { recursive: true });
   const vast = join(skills, 'vast', 'SKILL.md');
   fs.writeFileSync(vast, `---\nname: vast\ndescription: d\n---\n${'x'.repeat(5_000_000)}`);
   const left = [];
   assert.deepEqual(new SkillStore([skills]).candidates(left), []);
-  assert.match(left[0].reason, /could not be read/);
+  assert.match(left[0].reason, /SKILL\.md has 50\d+ bytes, and at most 4194304 are read/);
 });
 
 test('a save that could not take the lock says so, any other does not', (t) => {
@@ -207,7 +240,7 @@ test('an archive of very many words is found by its first ones and named', (t) =
   pack(sw, 'small', 'needle here');
   const left = [];
   assert.deepEqual(retention.searchJobs(root, 'needle', home, left), [{ job: 'small', file: 'f', line: 1 }]);
-  assert.deepEqual(left, ['.shiftwork/archive/many.json.gz']);
+  assert.deepEqual(left, ['.shiftwork/archive/many.json.gz (only 200000 different words; calling again does not help)']);
   assert.equal(retention.searchJobs(root, 'w5', home).length, 1);
 });
 
@@ -222,6 +255,34 @@ test('one call indexes a bounded number of new words, and the next goes on', (t)
   assert.deepEqual(first[0], ['a', 'b', 'c']);
   assert.equal(first[1], true);
   assert.deepEqual(search()[0], ['a', 'b', 'c', 'd']);
+});
+
+test('damaged and oversized archives are named and never hide the good ones', (t) => {
+  const { home, root, sw } = jobs(t);
+  const at = (name) => join(sw, 'archive', `${name}.json.gz`);
+  for (let i = 0; i < 70; i += 1) fs.writeFileSync(at(`a${i}`), 'not a gzip file, but long enough');
+  const half = zlib.gzipSync(Buffer.alloc(9_000_000)); // unpacks, and is no JSON
+  for (let i = 0; i < 20; i += 1) fs.writeFileSync(at(`b${i}`), Buffer.concat([half, Buffer.alloc(60_000)]));
+  pack(sw, 'z', 'needle here');
+  let hits = [];
+  let calls = 0;
+  let left;
+  for (; hits.length === 0 && calls < 5; calls += 1) hits = retention.searchJobs(root, 'needle', home, (left = []));
+  assert.equal(hits.length, 1);
+  assert.equal(left.length, 90);
+  assert.match(left[0], /\(damaged, or over 64000000 bytes; calling again does not help\)/);
+  pack(sw, 'a0', 'needle mended');
+  assert.equal(retention.searchJobs(root, 'mended', home).length, 1);
+});
+
+test('many large archives that only seem to match do not hide the one that does', (t) => {
+  const { home, root, sw } = jobs(t);
+  const pad = 'lorem ipsum\n'.repeat(1_200_000);
+  for (let i = 0; i < 5; i += 1) pack(sw, `a${i}`, `zebra\n${pad}crossing\n`);
+  pack(sw, 'z', 'zebra crossing');
+  let hits = [];
+  for (let calls = 0; hits.length === 0 && calls < 3; calls += 1) hits = retention.searchJobs(root, 'zebra crossing', home);
+  assert.deepEqual(hits, [{ job: 'z', file: 'f', line: 1 }]);
 });
 
 test('ordinary archives are all found by the first call, and nothing is left', (t) => {
