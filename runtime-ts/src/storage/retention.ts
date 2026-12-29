@@ -692,6 +692,8 @@ interface Sync {
 
 const stampOf = (p: string): string => lstatStamp(p) ?? '';
 
+const damaged = (file: string): string => `${file} (damaged, or over ${ARCHIVE_MAX_BYTES} bytes; ${NO_HELP})`;
+
 function unreadableDoc(job: string, file: string, stamp: string): IndexDoc {
   return { file, name: job, description: '', type: UNREADABLE, keywords: [], links: [], tags: [], refs: [], mtime_ns: stamp, size: 0 };
 }
@@ -715,8 +717,10 @@ function unindexed(root: string, dir: string, prefix: string, held: Map<string, 
     const st = name.endsWith('.json.gz') ? regular(path.join(arch, name)) : null;
     if (st === null) continue;
     const r = rel(root, path.join(arch, name));
+    // Before the read: an archive that is written whole while it is read has another stamp at the next call.
+    const stamp = stampOf(path.join(arch, name));
     const known = held.get(r);
-    if (known !== undefined && (known.type !== UNREADABLE || known.mtime_ns === stampOf(path.join(arch, name)))) continue;
+    if (known !== undefined && (known.type !== UNREADABLE || known.mtime_ns === stamp)) continue;
     if (sync.bytes >= SYNC_BYTES || sync.words.size >= SYNC_WORDS) {
       sync.left.push(r);
       continue;
@@ -725,7 +729,7 @@ function unindexed(root: string, dir: string, prefix: string, held: Map<string, 
     const got = unpacked(path.join(arch, name));
     if (got === null) {
       sync.bytes += Math.min(64 * Number(st.size), FAILED_BYTES);
-      adds.set(job, unreadableDoc(job, r, stampOf(path.join(arch, name))));
+      adds.set(job, unreadableDoc(job, r, stamp));
       continue;
     }
     sync.bytes += got[0].length;
@@ -760,7 +764,7 @@ export function syncJobs(home: string, root: string, left: string[] = []): ColdI
   for (const [job, d] of adds) docs.set(job, d);
   for (const d of docs.values()) {
     if (d.type === UNREADABLE) {
-      if (isFile(path.join(root, d.file))) left.push(`${d.file} (damaged, or over ${ARCHIVE_MAX_BYTES} bytes; ${NO_HELP})`);
+      if (isFile(path.join(root, d.file))) left.push(damaged(d.file));
     } else if (d.keywords.length >= DOC_WORDS_MAX) left.push(`${d.file} (only ${DOC_WORDS_MAX} different words; ${NO_HELP})`);
   }
   return cold;
@@ -1009,7 +1013,10 @@ export function searchJobs(root: string, search: string, home: string, left: str
     const doc = cold.doc(job);
     if (doc === null) continue;
     const got = unpacked(path.join(root, doc.file));
-    if (got === null) continue;
+    if (got === null) {
+      if (isFile(path.join(root, doc.file))) left.push(damaged(doc.file)); // indexed when it was whole
+      continue;
+    }
     const bundle = got[1];
     for (const r of Object.keys(bundle).sort(cmpCodepoint)) {
       const value = bundle[r];
