@@ -101,3 +101,15 @@ def test_the_public_names_are_unchanged():
     assert workplan.touches_refusal("a", ["../x"]) == (
         'node a touches "../x", which is not a plain relative path'
     )
+
+
+def test_a_plan_that_holds_back_too_often_is_refused_and_a_long_chain_is_planned():
+    crowd = [{"id": f"n{i}", "touches": ["a"]} for i in range(1000)]
+    assert plan(crowd) == {
+        "result": "error",
+        "reason": "too many nodes touch the same paths: the plan holds nodes back more than 100000 "
+        "times; plan fewer nodes at a time",
+    }
+    assert len(plan(crowd[:100])["held"]) == 4950
+    chain = [{"id": f"n{i}", "depends_on": [f"n{i - 1}"] if i else []} for i in range(20000)]
+    assert plan(chain)["width"] == 1  # each batch read from all nodes, it is minutes

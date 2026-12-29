@@ -65,6 +65,18 @@ export interface PlanError {
 
 export type PlanResult = PlanOk | PlanError;
 
+/** A node whose dependencies are all in earlier batches, and where it stands in the input. */
+interface Ready {
+  id: string;
+  priority: number;
+  index: number;
+}
+
+/** The paths of held nodes one plan may look at; each hold is a row of the answer. */
+const MAX_LOOKS = 100_000;
+const tooManyHolds = (): string =>
+  `too many nodes touch the same paths: the plan holds nodes back more than ${MAX_LOOKS} times; plan fewer nodes at a time`;
+
 const refuse = (reason: string): PlanError => ({ result: 'error', reason });
 
 /**
@@ -221,7 +233,22 @@ export function plan(input: readonly unknown[]): PlanResult {
     }
   }
 
-  // 3 — the batches.
+  // 3 — the batches. A node is ready when the last of its dependencies, repeats counted, is emitted.
+  const waiting: number[] = nodes.map((node) => node.depends_on.length);
+  const dependents = new Map<string, number[]>();
+  for (const [index, node] of nodes.entries()) {
+    for (const dep of node.depends_on) {
+      const held = dependents.get(dep);
+      if (held === undefined) dependents.set(dep, [index]);
+      else held.push(index);
+    }
+  }
+  let ready: Ready[] = [];
+  const admit = (index: number): void => {
+    ready.push({ id: nodes[index]!.id, priority: nodes[index]!.priority ?? 0, index });
+  };
+  for (let index = 0; index < nodes.length; index += 1) if (waiting[index] === 0) admit(index);
+  let looks = 0;
   const emitted = new Set<string>();
   const batches: string[][] = [];
   const sequence: string[] = [];
@@ -229,46 +256,46 @@ export function plan(input: readonly unknown[]): PlanResult {
   let width = 0;
 
   while (emitted.size < nodes.length) {
-    /**
-     * Carry the input index explicitly rather than leaning on `Array.prototype.sort` being stable.
-     * It is, in every Node this package supports — but the tie-break is the thing the conformance
-     * gate compares against Python, and a reader has to be able to SEE that it is insertion order
-     * and not a property of the sort.
-     */
-    const ready: { id: string; priority: number; index: number }[] = [];
-    for (const [index, node] of nodes.entries()) {
-      if (emitted.has(node.id)) continue;
-      if (node.depends_on.every((dep) => emitted.has(dep))) {
-        ready.push({ id: node.id, priority: node.priority ?? 0, index });
-      }
-    }
-
     // Nothing is ready and something is left: the remainder contains a cycle.
     if (ready.length === 0) {
       return refuse(`the graph has a cycle: ${cyclePath(nodes, emitted).join(' -> ')}`);
     }
 
-    // Priority descending, then insertion order.
+    // Priority descending, then insertion order: the input index is carried, and not left to the sort
+    // being stable, because it is the tie-break that both runtimes have to agree on.
     ready.sort((a, b) => b.priority - a.priority || a.index - b.index);
 
     const batch: string[] = [];
     /** path -> the first admitted node of this batch that writes it. */
     const owner = new Map<string, string>();
+    const later: Ready[] = [];
+    const admitted: Ready[] = [];
     for (const entry of ready) {
       const touches = nodes[entry.index]!.touches ?? [];
-      const clash = touches.find((path) => owner.has(path));
-      if (clash !== undefined) {
-        held.push({ id: entry.id, batch: batches.length, by: owner.get(clash)!, path: clash });
+      const at = touches.findIndex((path) => owner.has(path));
+      if (at >= 0) {
+        looks += at + 1;
+        if (looks > MAX_LOOKS) return refuse(tooManyHolds());
+        held.push({ id: entry.id, batch: batches.length, by: owner.get(touches[at]!)!, path: touches[at]! });
+        later.push(entry);
         continue;
       }
       batch.push(entry.id);
+      admitted.push(entry);
       for (const path of touches) if (!owner.has(path)) owner.set(path, entry.id);
     }
+    ready = later;
     // `ready` is non-empty and its first entry clashes with nothing, so the sweep still advances.
     batches.push(batch);
     for (const id of batch) {
       emitted.add(id);
       sequence.push(id);
+    }
+    for (const entry of admitted) {
+      for (const index of dependents.get(entry.id) ?? []) {
+        waiting[index]! -= 1;
+        if (waiting[index] === 0) admit(index);
+      }
     }
     if (batch.length > width) width = batch.length;
   }
