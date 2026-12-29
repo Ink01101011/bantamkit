@@ -30,7 +30,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { dumpJsonJs } from './pyjson.js';
-import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyStrip, pyStripChars } from './pysem.js';
+import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyRstripChars, pyStrip, pyStripChars } from './pysem.js';
 import { wellFormed } from './memory/factfile.js';
 import { frame } from './replynative.js';
 import { tokenizeLabel } from './skilllabel.js';
@@ -251,8 +251,10 @@ function inside(rootReal: string, rel: string): string | null {
 function namedPaths(text: string, rootReal: string): Set<string> {
   const out = new Set<string>();
   for (const raw of text.split(PATH_SPLIT)) {
-    let tok = raw.split(':')[0]!.replace(/\.+$/, '');
-    while (tok.startsWith('./')) tok = tok.slice(2);
+    const whole = pyRstripChars(raw.split(':')[0]!, '.');
+    let from = 0;
+    while (whole.startsWith('./', from)) from += 2;
+    const tok = whole.slice(from);
     if (!tok.includes('/') && !tok.includes('.')) continue;
     if (NEVER_NAMED.has(tok.split('/')[0]!)) continue;
     if (inside(rootReal, tok) !== null) out.add(tok);

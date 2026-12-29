@@ -295,7 +295,7 @@ export function sortedNames(values: readonly FactValue[]): FactValue[] {
   }
   const lt = (x: FactValue, y: FactValue): boolean =>
     pyEqualValue(x, y) ? false : pyCompareLt(x, y);
-  const a = [...values];
+  let a = [...values];
   const n = a.length;
   if (n < 2) return a;
   let k: number;
@@ -303,7 +303,7 @@ export function sortedNames(values: readonly FactValue[]): FactValue[] {
     let i = 2;
     while (i < n && lt(a[i]!, a[i - 1]!)) i += 1;
     k = i;
-    a.splice(0, k, ...a.slice(0, k).reverse());
+    a = [...a.slice(0, k).reverse(), ...a.slice(k)];
   } else {
     let i = 2;
     while (i < n && !lt(a[i]!, a[i - 1]!)) i += 1;
@@ -887,8 +887,8 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
       name,
       PROJECT_LAYER,
     );
-    hits.push(...resolvedHits);
-    unresolved.push(...unresolvedHits);
+    for (const hit of resolvedHits) hits.push(hit);
+    for (const hit of unresolvedHits) unresolved.push(hit);
     let description: FactValue;
     let links: FactValue[];
     let added: number;
@@ -910,8 +910,8 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
         name,
         PROFILE_LAYER,
       );
-      hits.push(...otherResolved);
-      unresolved.push(...otherUnresolved);
+      for (const hit of otherResolved) hits.push(hit);
+      for (const hit of otherUnresolved) unresolved.push(hit);
       [body, added, records] = mergeBodies(
         body,
         otherBody,
@@ -971,8 +971,8 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     const fact = byProject.get(key)!;
     const basis = pyMtimeDate(projectPath(name));
     const [body, resolvedHits, unresolvedHits] = absolutise(fact.body, basis, name, PROJECT_LAYER);
-    hits.push(...resolvedHits);
-    unresolved.push(...unresolvedHits);
+    for (const hit of resolvedHits) hits.push(hit);
+    for (const hit of unresolvedHits) unresolved.push(hit);
     if (body !== fact.body) planned.set(key, { ...fact, body });
   }
 
@@ -1040,7 +1040,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     const rewritten = sortedNames([...written.values()].map((fact) => fact.name));
     const kept = merged.filter((merge) => !left.has(pyHashKey(merge.name)));
     const allSuperseded: Superseded[] = [];
-    for (const merge of kept) allSuperseded.push(...merge.superseded);
+    for (const merge of kept) for (const s of merge.superseded) allSuperseded.push(s);
     return {
       applied,
       dryRun,

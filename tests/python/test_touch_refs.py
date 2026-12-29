@@ -163,7 +163,7 @@ def test_no_head_yet_answers_none_for_renames(tmp_path):
 
 def test_a_url_is_blanked_as_url_re_finds_it():
     rng = random.Random(7)
-    pieces = ["://", "://", *":/.+-09azA#~_)", "http", "x.py", "a/b.ts", " ", "\n", "é", "\U0001f600"]
+    pieces = ["://", "://", *":/.+-09azA#~_)é \n\U0001f600", "http", "x.py", "a/b.ts"]
     urls = 0
     for _ in range(20_000):
         text = "".join(rng.choices(pieces, k=rng.randrange(1, 25)))
