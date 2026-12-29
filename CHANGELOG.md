@@ -62,7 +62,7 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - What git ignores in a folder counts as the unit's own only in a worktree that came after the job named it.
 - No path that is, holds or lies in a `.bantamkit` folder is deleted, but for a worktree whose facts git holds.
 - `paths` of `op: cleanup` works without a record of this machine only when the job's `workspace_root` is
-  one that a new job could have, also where other jobs signed on.
+  one that a new job could have. Where other jobs signed on, only this machine's records of them count.
 - `update` no longer drops or renames the kind of `evidence` of a unit that has run.
 - A second job file with the id of another job no longer uses that job's rights to delete.
 - A worktree stays when a changed file in it is marked `assume-unchanged` or `skip-worktree`, and a

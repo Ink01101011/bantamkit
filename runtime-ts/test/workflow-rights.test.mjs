@@ -204,14 +204,18 @@ test('a missing or damaged record: the path stays, and the answer says why', her
   ];
   for (const bad of damaged) {
     writeFileSync(file, bad);
-    assert.match(reasons(change(state, 'cleanup'))[0], /^the record on this machine, .*\.json, cannot be read; look at it, then delete it yourself/);
+    assert.match(reasons(change(state, 'cleanup'))[0], /^the record on this machine, .*\.json, cannot be read, and the workspace_root holds .*; look at it and delete it yourself$/);
   }
-  for (const [key, value] of [['state', `${state}x`], ['root', `${w.ws}x`], ['place', w.top], ['paths', {}], ['paths', { [`${w.ws}/a`]: { as: 'worktree', was: '' } }]]) {
+  const others = [
+    ['state', `${state}x`, FOREIGN], ['root', `${w.ws}x`, NO_RECORD], ['place', w.top, FOREIGN], ['paths', {}, FOREIGN],
+    ['paths', { [`${w.ws}/a`]: { as: 'worktree', was: '' } }, NO_RECORD],
+  ];
+  for (const [key, value, says] of others) {
     writeFileSync(file, JSON.stringify({ ...good, [key]: value }));
-    assert.match(reasons(change(state, 'cleanup'))[0], NO_RECORD, key);
+    assert.match(reasons(change(state, 'cleanup'))[0], says, key);
   }
   rmSync(file);
-  assert.match(reasons(change(state, 'cleanup'))[0], NO_RECORD);
+  assert.match(reasons(change(state, 'cleanup'))[0], FOREIGN);
   writeFileSync(file, text);
   assert.deepEqual(change(state, 'cleanup').removed.map((r) => r.path), [`${w.ws}/a`]);
 });
@@ -257,7 +261,7 @@ test('add, update and a follow-up declare too; a file that came from elsewhere g
   edit(state, (drive) => delete drive.cleanup);
   assert.equal(change(state, 'add', { units: [unit('G', { temp: `${w.ws}/g` })] }).result, 'changed');
   assert.deepEqual(Object.keys(read(recordsOf(w)[0]).paths), [`${w.ws}/g`]);
-  assert.match(reasons(next(state))[0], NO_RECORD);
+  assert.match(reasons(next(state))[0], FOREIGN);
 });
 
 const refusedRoots = {
@@ -506,12 +510,21 @@ test('`paths` without a record: jobs that signed on do not make a folder of some
   const other = open(w, [unit('A', { temp: `${mine}/tmp` })], mine, 'other');
   sign('other', { state: other, evidence: [] });
   ask();
-  // a job of this id did sign on there, but the folder has more than the job names
-  put(`${mine}/Letters/1`);
+  // a job of this id did sign on there: its file may be this one, and proves nothing
   sign('j', { state, evidence: [] });
   ask();
+  // a job of this machine names all that is there: it was there before
+  put(`${mine}/Letters/1`);
+  const helper = open(w, [unit('A', { temp: `${mine}/Taxes`, evidence: `${mine}/Letters` })], mine, 'helper');
+  sign('helper', { state: helper, evidence: [`${mine}/Letters`] });
+  ask();
   rmSync(`${mine}/Letters`, { recursive: true });
-  assert.deepEqual(change(state, 'cleanup', { paths: [`${mine}/Taxes`] }).removed.map((r) => r.path), [`${mine}/Taxes`]);
+  ask();
+  // a plain folder that is only called a worktree
+  const second = open(w, [unit('A', { worktree: `${mine}/Taxes` })], mine, 'second');
+  sign('second', { state: second, evidence: [] });
+  ask();
+  assert.ok(existsSync(`${mine}/Taxes/1`));
 });
 
 test('the note in the job file leaves out what was made after the start', here, (t) => {

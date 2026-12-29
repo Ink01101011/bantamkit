@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { readExt } from 'ex-workflow';
 import type { DriveState, DriveWorkflow } from 'ex-workflow/drive';
-import { pyHome, pyLexists, pyName, PyOSError, pyReadText, pyScandirNames, PyUnicodeDecodeError, pyUnlink } from '../memory/pyfs.js';
+import { pyHome, pyLexists, PyOSError, pyReadText, pyScandirNames, PyUnicodeDecodeError, pyUnlink } from '../memory/pyfs.js';
 import { placeOf, SIGNED, TRASH } from './cleanup.js';
 import { firstStart, ignoredBelow } from './found.js';
 import { bornAfter, fileId, fileSize, gitPlace, pathKind, privateFolder, realPath, savePrivate } from './host.js';
@@ -379,6 +379,22 @@ const DOUBT =
   'was there when the job named it, and nothing shows that it was made after its unit started; look at it, then delete it yourself';
 const OLDER = 'nothing shows that it was made after the job named it; look at it, then delete it yourself';
 
+/**
+ * What this machine's record of the job at `state` shows to be a job's work in the folder `place`: the paths
+ * where nothing stood when they were named, and its worktrees. No job file is asked: its text, its id and what
+ * it calls evidence prove nothing.
+ */
+function madeIn(place: string, state: string): string[] {
+  const seen = readRecord(fileOf(state));
+  if (seen === null || seen === 'damaged' || seen.state !== state || seen.place !== place) return [];
+  const out: string[] = [];
+  for (const [path, { as, was }] of Object.entries(seen.paths)) {
+    if (was !== '' && (as !== 'worktree' || pathKind(`${path}/.git`) !== 'file')) continue;
+    out.push(path.startsWith(`${seen.root}/`) ? place + path.slice(seen.root.length) : path);
+  }
+  return out;
+}
+
 /** What may be deleted of the job in the file `opened`. `confirmed`: paths that a person named in this very call. */
 export function rightsOf(state: DriveWorkflow, opened: string, confirmed: string[] = []): Rights {
   const { id, workspace_root: root } = driveOf(state).job;
@@ -386,8 +402,7 @@ export function rightsOf(state: DriveWorkflow, opened: string, confirmed: string
   const file = own === null ? '' : fileOf(own);
   const seen = own === null ? null : readRecord(file);
   const mine = seen !== null && seen !== 'damaged' && seen.state === own && seen.root === root && seen.place === placeOf(root) ? seen : null;
-  // Asked once. Without a record only the file says that what its units name is theirs, so that counts only where
-  // a job of this id signed on; what other jobs name counts where they did.
+  // asked once
   const told: string[] = [];
   const problemOf = (): string => {
     if (told.length === 0) told.push(root === undefined ? '' : strangeRoot(root).slice(`workspace_root ${root} `.length));
@@ -396,9 +411,7 @@ export function rightsOf(state: DriveWorkflow, opened: string, confirmed: string
   const strangeRoot = (at: string): string => {
     const signed = signedOn(placeOf(at));
     if (signed === null) return `workspace_root ${at} cannot be read`;
-    const names = signed.flatMap((s) => s.paths);
-    if (signed.some((s) => pyName(s.state) === `${id}.json`)) names.push(...namesOf(Object.values(driveOf(state).units)));
-    return problemOfRoot(at, repoOf(opened), id, names, false);
+    return problemOfRoot(at, repoOf(opened), id, signed.flatMap((s) => madeIn(placeOf(at), s)), false);
   };
   const unknown = (path: string): string => {
     const why =
