@@ -4,7 +4,7 @@
  * dispatch `hookadapter.ts` holds (generated into the Python). The Python twin is the hand-written
  * `run_hook` in `bantamkit/hookadapter.py`. NOT COMPILED: it awaits.
  */
-import { execFile, type ChildProcess } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -70,20 +70,20 @@ const GIT_READ_MS = 500;
 /** `git` of `touch/repo.ts`, started; what is returned waits for its answer, with the same limits. */
 export function startGit({ program, argv, cwd, env }: GitCall): () => Promise<string | null> {
   const end = performance.now() + GIT_TIMEOUT_MS;
-  let child: ChildProcess | undefined;
-  let late = false;
+  let stop: () => void = () => undefined;
   const answer = new Promise<string | null>((settle) => {
-    child = execFile(program, argv, { cwd, env, windowsHide: true, maxBuffer: GIT_MAX_BUFFER, killSignal: 'SIGKILL' }, (e, out) => settle(e || late ? null : out));
+    const child = execFile(program, argv, { cwd, env, windowsHide: true, maxBuffer: GIT_MAX_BUFFER, killSignal: 'SIGKILL' }, (e, out) => settle(e ? null : out));
     child.stdin?.end();
+    stop = () => {
+      settle(null);
+      child.kill('SIGKILL'); // it holds no lock (`GIT_OPTIONAL_LOCKS`)
+      // A program it started may keep the pipes: they are not waited for.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
   }).catch(() => null);
   return () => {
-    const timer = setTimeout(() => {
-      late = true;
-      child?.kill('SIGKILL'); // it holds no lock (`GIT_OPTIONAL_LOCKS`)
-      // A program it started may keep the pipes: they are not waited for.
-      child?.stdout?.destroy();
-      child?.stderr?.destroy();
-    }, Math.max(end - performance.now(), GIT_READ_MS));
+    const timer = setTimeout(stop, Math.max(end - performance.now(), GIT_READ_MS));
     return answer.finally(() => clearTimeout(timer));
   };
 }
