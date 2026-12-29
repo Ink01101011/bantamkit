@@ -255,16 +255,29 @@ interface Run {
   anchors: Map<string, PyValue> | null;
   /** The length of each long text or number that a keyword measured. */
   lengths: Map<string | bigint, number>;
-  /** The references being followed on end against one value (`at`: what it holds, or itself). */
+  /** The reference being followed. */
+  last: Reference | null;
+}
+
+/** A reference being followed: against what (what the value holds, or itself), and inside which one. */
+interface Reference {
   at: unknown;
-  laps: number;
+  ref: string;
+  up: Reference | null;
 }
 
 /**
- * This many references on end against one value are a circle, which no work would bring to an answer:
- * then the sentence is that one. `contract._Run.refuse` reads the same number from Python's stack.
+ * The same reference twice on end against one value is a circle, which no work would bring to an
+ * answer: then the sentence is that one. `contract._Run.refuse` reads the same from Python's stack.
  */
-const CIRCLE = 50;
+function inCircle(last: Reference | null): boolean {
+  const seen = new Set<string>();
+  for (let each = last; each !== null && each.at === last!.at; each = each.up) {
+    if (seen.has(each.ref)) return true;
+    seen.add(each.ref);
+  }
+  return false;
+}
 
 function context(root: PyValue, draft: Draft, rootDraft: Draft, run: Run): Ctx {
   const all = { root, draft, rootDraft, run, first: false } as Ctx;
@@ -273,12 +286,12 @@ function context(root: PyValue, draft: Draft, rootDraft: Draft, run: Run): Ctx {
 }
 
 const newRun = (): Run => ({
-  left: MAX_VISITS * VISIT, weights: new Map(), found: new Map(), anchors: null, lengths: new Map(), at: null, laps: 0,
+  left: MAX_VISITS * VISIT, weights: new Map(), found: new Map(), anchors: null, lengths: new Map(), last: null,
 });
 
 function spend(run: Run, price: number): void {
   run.left -= price;
-  if (run.left < 0) throw new PyJsonSchemaRefusal(run.laps > CIRCLE ? refCycleSentence() : tooManyVisitsSentence());
+  if (run.left < 0) throw new PyJsonSchemaRefusal(inCircle(run.last) ? refCycleSentence() : tooManyVisitsSentence());
 }
 
 /** The price of comparing with `value`: of each value in it, and of its texts. */
@@ -1588,16 +1601,14 @@ function spendOnTwins(value: PyValue, run: Run): void {
 }
 
 /** One more reference against `instance`. What comes back is what `left` puts back. */
-function enter(instance: PyValue, run: Run): [unknown, number] {
-  const before: [unknown, number] = [run.at, run.laps];
-  const at = instance.t === 'list' || instance.t === 'dict' ? instance.v : instance;
-  run.laps = run.at === at ? run.laps + 1 : 1;
-  run.at = at;
-  return before;
+function enter(instance: PyValue, ref: string, run: Run): Reference | null {
+  const up = run.last;
+  run.last = { at: instance.t === 'list' || instance.t === 'dict' ? instance.v : instance, ref, up };
+  return up;
 }
 /** `left(run, enter(…), descend(…))`: in one expression, for a deep output is as deep a stack. */
-function left(run: Run, before: [unknown, number], errors: PyValidationError[]): PyValidationError[] {
-  [run.at, run.laps] = before;
+function left(run: Run, before: Reference | null, errors: PyValidationError[]): PyValidationError[] {
+  run.last = before;
   return errors;
 }
 
@@ -1959,17 +1970,17 @@ const KEYWORDS: Record<string, Keyword> = {
 
   /** `_keywords.ref`: `descend(instance, resolved.contents)` — no path, no `$ref` in the schema path. */
   $ref(value, instance, _schema, _emit, descend, ctx) {
-    return left(ctx.run, enter(instance, ctx.run), descend(instance, resolveRef(refValue('$ref', value), ctx)));
+    return left(ctx.run, enter(instance, `$ref ${refValue('$ref', value)}`, ctx.run), descend(instance, resolveRef(refValue('$ref', value), ctx)));
   },
 
   /** `_keywords.dynamicRef` is `_validate_reference(ref=dynamicRef)` — the same lookup. */
   $dynamicRef(value, instance, _schema, _emit, descend, ctx) {
-    return left(ctx.run, enter(instance, ctx.run), descend(instance, resolveRef(refValue('$dynamicRef', value), ctx)));
+    return left(ctx.run, enter(instance, `$dynamicRef ${refValue('$dynamicRef', value)}`, ctx.run), descend(instance, resolveRef(refValue('$dynamicRef', value), ctx)));
   },
 
   /** `_legacy_keywords.recursiveRef` never reads its value; in one resource it is the root. */
   $recursiveRef(_value, instance, _schema, _emit, descend, ctx) {
-    return left(ctx.run, enter(instance, ctx.run), descend(instance, ctx.root));
+    return left(ctx.run, enter(instance, '$recursiveRef', ctx.run), descend(instance, ctx.root));
   },
 
   unevaluatedItems: unevaluatedItemsWith(evaluatedIndexes2020),

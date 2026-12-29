@@ -477,18 +477,23 @@ class _Run:
             self.refuse()
 
     def refuse(self) -> None:
-        """More references on end against one value than `CIRCLE` in `pyjsonschema.ts` are a circle.
-        They are the frames of the library's reference keywords that wait on the stack."""
-        laps, at, frame = 0, None, sys._getframe()
+        """The same reference twice on end against one value is a circle (`inCircle` in
+        `pyjsonschema.ts`). A reference is a waiting frame of the library's keyword."""
+        seen: list[tuple[object, object]] = []
+        at, frame = None, sys._getframe()
         while frame is not None:
-            if frame.f_code in _REFERENCES:
+            code = frame.f_code
+            if code in _REFERENCES:
                 instance = frame.f_locals["instance"]
-                if laps and instance is not at:
+                if seen and instance is not at:
                     break
-                laps, at = laps + 1, instance
+                recursive = code is _legacy.recursiveRef.__code__  # its value is never read
+                each = code, None if recursive else frame.f_locals[code.co_varnames[1]]
+                if each in seen:
+                    raise PyJsonSchemaRefusal(_schemacheck.ref_cycle_sentence())
+                seen.append(each)
+                at = instance
             frame = frame.f_back  # type: ignore[assignment]
-        if laps > 50:
-            raise PyJsonSchemaRefusal(_schemacheck.ref_cycle_sentence())
         raise PyJsonSchemaRefusal(_schemacheck.too_many_visits_sentence())
 
     def visit(self, schema: object) -> None:

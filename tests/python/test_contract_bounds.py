@@ -204,8 +204,16 @@ def test_a_long_name_above_many_places_is_written_once():
 
 
 def test_a_circle_of_dear_laps_is_still_a_circle():
-    schema = {"enum": list(range(40_000)), "$ref": "#"}
-    assert schema_error("1", schema).startswith("the schema refers back to itself")
+    for size in (30_000, 400_000):
+        schema = {"enum": list(range(size)), "$ref": "#"}
+        assert schema_error("1", schema).startswith("the schema refers back to itself")
+
+
+def test_a_chain_of_references_is_no_circle():
+    chain = {f"c{i}": {"$ref": f"#/$defs/c{i + 1}"} for i in range(100)}
+    chain["c100"] = {"allOf": [{"$ref": "#/$defs/e"}] * 2000}
+    schema = {"$defs": {**chain, "e": {"enum": list(range(10_000))}}, "$ref": "#/$defs/c0"}
+    assert schema_error("1", schema) == TOO_MANY
 
 
 def test_a_circle_keeps_its_sentence():

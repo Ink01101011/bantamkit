@@ -118,9 +118,17 @@ test('long names and numbers are paid for', () => {
   assert.equal(schemaError(JSON.stringify(`${long}t`), { $defs: { t }, allOf: Array(15_000).fill({ $ref: '#/$defs/t' }) }), TOO_MANY);
 });
 
+test('a chain of references is no circle', () => {
+  const $defs = { e: { enum: Array.from({ length: 10_000 }, (_, i) => i) }, c100: { allOf: Array(2000).fill({ $ref: '#/$defs/e' }) } };
+  for (let i = 0; i < 100; i += 1) $defs[`c${i}`] = { $ref: `#/$defs/c${i + 1}` };
+  assert.equal(schemaError('1', { $defs, $ref: '#/$defs/c0' }), TOO_MANY);
+});
+
 test('a circle of dear laps is still a circle, and a list of 506 links is followed', () => {
-  const dear = { enum: Array.from({ length: 40_000 }, (_, i) => i), $ref: '#' };
-  assert.match(schemaError('1', dear), /^the schema refers back to itself/);
+  for (const length of [30_000, 400_000]) {
+    const dear = { enum: Array.from({ length }, (_, i) => i), $ref: '#' };
+    assert.match(schemaError('1', dear), /^the schema refers back to itself/);
+  }
   const node = { type: 'object', properties: { value: { type: 'integer' }, next: { $ref: '#/$defs/n' } }, required: ['value', 'next'] };
   let list = null;
   for (let i = 0; i < 506; i += 1) list = { value: i, next: list };
