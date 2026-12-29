@@ -72,10 +72,10 @@ interface Ready {
   index: number;
 }
 
-/** The paths of held nodes one plan may look at; each hold is a row of the answer. */
-const MAX_LOOKS = 100_000;
+/** The holds of one plan: each is a row of the answer. Ten more paths looked at count as one more. */
+const MAX_HOLDS = 2_500_000;
 const tooManyHolds = (): string =>
-  `too many nodes touch the same paths: the plan holds nodes back more than ${MAX_LOOKS} times; plan fewer nodes at a time`;
+  `too many nodes touch the same paths: the plan holds nodes back more than ${MAX_HOLDS} times; plan fewer nodes at a time`;
 
 const refuse = (reason: string): PlanError => ({ result: 'error', reason });
 
@@ -248,7 +248,7 @@ export function plan(input: readonly unknown[]): PlanResult {
     ready.push({ id: nodes[index]!.id, priority: nodes[index]!.priority ?? 0, index });
   };
   for (let index = 0; index < nodes.length; index += 1) if (waiting[index] === 0) admit(index);
-  let looks = 0;
+  let tenths = 0;
   const emitted = new Set<string>();
   const batches: string[][] = [];
   const sequence: string[] = [];
@@ -274,8 +274,8 @@ export function plan(input: readonly unknown[]): PlanResult {
       const touches = nodes[entry.index]!.touches ?? [];
       const at = touches.findIndex((path) => owner.has(path));
       if (at >= 0) {
-        looks += at + 1;
-        if (looks > MAX_LOOKS) return refuse(tooManyHolds());
+        tenths += 10 + at;
+        if (tenths > MAX_HOLDS * 10) return refuse(tooManyHolds());
         held.push({ id: entry.id, batch: batches.length, by: owner.get(touches[at]!)!, path: touches[at]! });
         later.push(entry);
         continue;

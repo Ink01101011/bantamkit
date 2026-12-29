@@ -483,12 +483,12 @@ test('#127: a null depends_on and a null priority are the defaults, not contradi
 });
 
 test('a plan that holds back too often is refused, and a long chain is planned', () => {
-  const crowd = Array.from({ length: 1000 }, (_, i) => ({ id: `n${i}`, touches: ['a'] }));
+  const crowd = Array.from({ length: 2240 }, (_, i) => ({ id: `n${i}`, touches: ['a'] }));
   assert.deepEqual(plan(crowd), {
     result: 'error',
-    reason: 'too many nodes touch the same paths: the plan holds nodes back more than 100000 times; plan fewer nodes at a time',
+    reason: 'too many nodes touch the same paths: the plan holds nodes back more than 2500000 times; plan fewer nodes at a time',
   });
-  assert.equal(plan(crowd.slice(0, 100)).held.length, 4950);
+  assert.equal(plan(crowd.slice(0, 2000)).held.length, 1_999_000);
   const chain = Array.from({ length: 20000 }, (_, i) => ({ id: `n${i}`, depends_on: i ? [`n${i - 1}`] : [] }));
   assert.equal(plan(chain).width, 1);
 });
