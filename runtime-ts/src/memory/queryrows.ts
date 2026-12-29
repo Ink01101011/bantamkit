@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import * as fs from '../osfs.js';
 
+import { readRegular } from '../regularfile.js';
 import { statStamp } from '../storage/statstamp.js';
 import { flatOf, layerTermsOf, type Row, sidecarPath, termCount, termsPath } from './queries.js';
 
@@ -163,7 +164,7 @@ export function layerQueries(home: string, root: string): LayerQueries | null {
     const sidecar = sidecarPath(home, root);
     // Most stores have none, and every recall asks: a refused read costs an Error.
     if (!fs.existsSync(sidecar)) return null;
-    raw = fs.readFileSync(sidecar);
+    raw = readRegular(sidecar);
   } catch {
     return null;
   }

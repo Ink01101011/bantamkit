@@ -25,6 +25,7 @@
 import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
+import { readRegular } from '../regularfile.js';
 import { KeptRows, LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
 import { pyHalved } from '../pysem.js';
 import { pyPathSha256, pyRealpath } from './pyfs.js';
@@ -352,7 +353,7 @@ export class UsageLedger {
     }
     let lines = 0;
     try {
-      lines = countNewlines(fs.readFileSync(this.path));
+      lines = countNewlines(readRegular(this.path));
     } catch {
       /* unreadable right after the write: no fold this time */
     }

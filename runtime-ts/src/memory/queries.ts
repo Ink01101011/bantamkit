@@ -65,7 +65,7 @@ type Dict = Map<string, PyValue>;
 function docOf(p: string): Dict | null {
   let raw: Buffer;
   try {
-    raw = fs.readFileSync(p);
+    raw = readRegular(p);
   } catch {
     return null;
   }
@@ -227,7 +227,7 @@ function cached(p: string, sha: string): Map<string, Row> | null {
   let doc: unknown;
   try {
     // The BOM is KEPT, so it fails the parse as Python's `json.loads` fails on it.
-    doc = JSON.parse(pyDecodeUtf8(fs.readFileSync(p)));
+    doc = JSON.parse(pyDecodeUtf8(readRegular(p)));
   } catch {
     return null;
   }
@@ -370,7 +370,7 @@ export { sidecarEntries };
 export function layerTerms(home: string, root: string): Map<string, Row> {
   let raw: Buffer;
   try {
-    raw = fs.readFileSync(sidecarPath(home, root));
+    raw = readRegular(sidecarPath(home, root));
   } catch {
     return new Map();
   }
