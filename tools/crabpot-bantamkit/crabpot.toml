@@ -1002,6 +1002,27 @@ kind = "function"
 why = "An `isinstance` of the generated `skillfile.SkillFileError`: only when its module is loaded differs (Node: with the first skill or skills state read)."
 
 [[adapter]]
+module = "runtime-ts/src/hookstart.ts"
+name = "startRetention"
+py_name = "start_retention"
+kind = "function"
+why = "The generated `retention.maybe_spawn`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/hookstart.ts"
+name = "olderHooks"
+py_name = "start_older_hooks"
+kind = "function"
+why = "The generated `updatesignal.older_hooks`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/hookstart.ts"
+name = "updateSignal"
+py_name = "start_update_signal"
+kind = "function"
+why = "The generated `updatesignal.update_signal`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"

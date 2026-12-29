@@ -28,7 +28,16 @@ export async function load(url, context, next) {
 `,
 );
 const register = join(scratch, 'register.mjs');
-writeFileSync(register, `import { register } from 'node:module';\nregister(${JSON.stringify(pathToFileURL(hooks).href)});\n`);
+// The hooks on the thread see a module that is loaded with `require` too; an older Node has only the others.
+writeFileSync(
+  register,
+  `import * as module from 'node:module';
+import { writeSync } from 'node:fs';
+if (module.registerHooks) {
+  module.registerHooks({ load(url, context, next) { writeSync(2, ${JSON.stringify(MARK)} + url + '\\n'); return next(url, context); } });
+} else module.register(${JSON.stringify(pathToFileURL(hooks).href)});
+`,
+);
 
 let n = 0;
 function newHome(records = {}) {
@@ -75,6 +84,13 @@ for (const [event, more] of [
 
 test('the parser of a skill file is not loaded where no skill is', () => {
   none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, ['skillfile.js']);
+});
+
+test('only the start of a session loads retention and the update signal', () => {
+  const start = ['retention.js', 'updatesignal.js', 'updatecheck.js'];
+  none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, start);
+  const { names } = hook('SessionStart', newHome(), { source: 'startup' });
+  assert.deepEqual(start.filter((name) => !names.has(name)), []);
 });
 
 test('no hook loads the dream pass: it runs in a child', () => {

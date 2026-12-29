@@ -78,7 +78,6 @@ import { dropGitAnswers, keepGitAnswers } from './gitsafe.js';
 import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
-import { maybeSpawn } from './storage/retention.js';
 import { replaceFile } from './storage/tempfile.js';
 import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
@@ -90,7 +89,8 @@ import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './work
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
 import { readRegular } from './regularfile.js';
-import { olderHooks, updateSignal, type UpdateSignal } from './updatesignal.js';
+import { olderHooks, startRetention, updateSignal } from './hookstart.js';
+import type { UpdateSignal } from './updatesignal.js';
 import { oneLine, shownText } from './textutil.js';
 /** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
 export { nativeMemoryDir } from './hooknative.js';
@@ -654,7 +654,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   // RETENTION (#204, J69-6): at most once a day, a detached silent child prunes, folds,
   // rotates and archives closed `.shiftwork` jobs under this session's cwd. Never inline,
   // never waited for; only a spawn this hook could not make is a log line.
-  if (maybeSpawn(run.home, cwd) === 'failed') {
+  if (startRetention(run.home, cwd) === 'failed') {
     log(run, { event: 'SessionStart', warn: 'retention: the child could not be started' });
   }
   // J103-B7: the session's opening says it every time (startup, resume, clear, compact) and

@@ -4571,6 +4571,25 @@ def is_skill_file_error(e, *_):
     return isinstance(e, skillfile.SkillFileError)
 
 
+def start_retention(home, cwd, *_):
+    """`startRetention` (runtime-ts/src/hookstart.ts), as the two below."""
+    from . import retention
+
+    return retention.maybe_spawn(home, cwd)
+
+
+def start_older_hooks(home, *_):
+    from . import updatesignal
+
+    return updatesignal.older_hooks(home)
+
+
+def start_update_signal(platform, home, warn, *_):
+    from . import updatesignal
+
+    return updatesignal.update_signal(platform, home, warn)
+
+
 def spawn_retention_child(cwd, home, *_):
     """`spawnRetentionChild` (runtime-ts/src/storage/retentionspawn.ts): the reference's spawn
     (`maybe_spawn`): `python -m bantamkit.storage.retention <cwd> <home>`, detached and silent
