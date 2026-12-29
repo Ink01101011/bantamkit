@@ -220,9 +220,9 @@ function pyPathStr(path: string): string {
   return pyJoin(path);
 }
 
-/** `Path(p).name`: the last component of the collapsed path — `''` for `''`, `.` and `/`. */
+/** `Path(p).name`, for a sentence and so on one line: the last component of the collapsed path — `''` for `''`, `.` and `/`. */
 function pyPathName(path: string): string {
-  return pyName(path);
+  return oneLine(pyName(path));
 }
 
 /** `posixpath.splitext(name)[1]`. Leading dots of the basename never begin an extension. */
@@ -643,8 +643,8 @@ export function sniff(path: string): Container {
 function sniffOpen(path: string): [Container, ZipReader | null] {
   const st: StatSeen = statPath(path);
   if (st.isOther) throw notAFile(path);
-  if (st.isDir) throw new DocumentReadError(`${pyPathStr(path)} is a directory, not a document`);
-  if (!st.exists) throw new DocumentReadError(`no such file: ${pyPathStr(path)}`);
+  if (st.isDir) throw new DocumentReadError(`${oneLine(pyPathStr(path))} is a directory, not a document`);
+  if (!st.exists) throw new DocumentReadError(`no such file: ${oneLine(pyPathStr(path))}`);
   const named = pySuffix(path).toLowerCase().replace(/^\.+/, '');
   const head = readPrefix(path, HEAD_BYTES);
   if (head.length === 0) return [new Container('empty', 'an empty file (0 bytes)', named), null];
@@ -743,13 +743,13 @@ function nameNotUtf8(path: string, err: ZipNameNotUtf8): DocumentReadError {
 
 /** A pipe, a socket or a device: to open one may wait for ever, and reading it may not end. */
 function notAFile(path: string): DocumentReadError {
-  return new DocumentReadError(`${pyPathStr(path)} is not a regular file, so this reader does not open it`);
+  return new DocumentReadError(`${oneLine(pyPathStr(path))} is not a regular file, so this reader does not open it`);
 }
 
 function openZip(path: string): ZipReader {
   const st: StatSeen = statPath(path);
   if (st.isOther) throw notAFile(path);
-  if (!st.exists) throw new DocumentReadError(`no such file: ${pyPathStr(path)}`);
+  if (!st.exists) throw new DocumentReadError(`no such file: ${oneLine(pyPathStr(path))}`);
   try {
     return ZipReader.open(path);
   } catch (err) {

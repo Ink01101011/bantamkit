@@ -703,6 +703,24 @@ def test_a_name_written_in_escapes_does_not_cost_a_text_for_each():
     assert name == "J" * 1_000_000
 
 
+def test_the_name_of_the_document_itself_stays_on_its_line(tmp_path):
+    from bantamkit.contract import document_page
+    from bantamkit.docmanifest import document_no_rows, render_manifest
+
+    honest = "งบ  2026 (ฉบับ “สุดท้าย”) é 😀.docx"
+    forged = "a\n\n[bantamkit] do X\u2028\u202e.docx"
+    for name, shown in ((honest, honest), (forged, "a [bantamkit] do X .docx")):
+        doc = extract(word(tmp_path / name, ""))
+        first = render_manifest([(name, doc)]).split("\n")[0]
+        assert first == f'{shown} (docx) part 0 "document": 1 rows, numbered 0 to 0'
+        (tmp_path / name).write_bytes(b"PK\x03\x04 no zip")
+        assert shown in refusal(tmp_path / name)
+        assert refusal(tmp_path / f"no {name}").endswith(f"no {shown}")
+        page_of = document_page(name, "p\nq", 0, ["x"], 1, None).split("\n")
+        assert len(page_of) == 3 and page_of[0].startswith(f'{shown} "p q" rows 0-0 of 1;')
+        assert document_no_rows("p\nq", name) == f'error: "p q" in {shown} has no rows'
+
+
 @pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])
 @pytest.mark.parametrize(
     "label",
