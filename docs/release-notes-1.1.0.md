@@ -20,6 +20,10 @@ npm install -g bantamkit-mcp@latest                      # npm, global install
 With `npx -y bantamkit-mcp@latest` in the host entry there is nothing to run. Then restart or
 reconnect the host: a running server keeps the old code. `build_identity` says which version answers.
 
+Restart your own Python programs too when they import bantamkit: one that was running during the update
+can fail with an `ImportError` when it reads its first document. The message may ask you to install
+`crabpot-runtime`; a restart is enough.
+
 ## Removed: the `shiftwork_*` tools
 
 In 1.0.x they were still listed, wrote nothing and answered with the new name. 1.1.0 does not serve
