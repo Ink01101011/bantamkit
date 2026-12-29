@@ -3327,7 +3327,7 @@ function hvMimeParameters(value: string): HvList {
       param.type = 'invalid-parameter';
       let t: HvList;
       [t, value] = hvInvalidParameter(value);
-      param.items.push(...t.items);
+      for (const item of t.items) param.items.push(item);
     }
     if (value) {
       mp.items.push(term(';', 'parameter-separator'));

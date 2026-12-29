@@ -301,7 +301,7 @@ function foldersOwn(folder: string, env: Record<string, string>): [string, strin
   }
   if (!asked) return null;
   if (all) {
-    folders.push(...users.keys());
+    for (const key of users.keys()) folders.push(key);
     users.clear();
   }
   const out: [string, string][] = [];

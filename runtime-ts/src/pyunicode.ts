@@ -86,6 +86,21 @@ function inRanges(ranges: readonly number[], cp: number): boolean {
   return low * 2 < ranges.length && ranges[low * 2]! <= cp;
 }
 
+/** Category `Me`, the enclosing marks, as `[first, last, ...]`. */
+const ENCLOSING: readonly number[] = [
+  0x488, 0x489, 0x1abe, 0x1abe, 0x20dd, 0x20e0, 0x20e2, 0x20e4, 0xa670, 0xa672,
+];
+
+/** `unicodedata.category(chr(cp)) in ("Mn", "Mc")`. */
+export function isJoiningMark(cp: number): boolean {
+  return inRanges(MARKS, cp);
+}
+
+/** `unicodedata.category(chr(cp))[0] in "LNM"`. */
+export function isWordchar(cp: number): boolean {
+  return isAlnum(cp) || inRanges(MARKS, cp) || inRanges(ENCLOSING, cp);
+}
+
 /** `unicodedata.category(chr(cp)) not in ("Cc", "Cf", "Cn", "Co", "Cs")`. */
 export function isGraphic(cp: number): boolean {
   if (cp < 0x7f) return cp >= 0x20;

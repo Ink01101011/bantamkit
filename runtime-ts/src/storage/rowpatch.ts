@@ -272,8 +272,17 @@ export function patchedIndex(
 
   const texts: Array<[string, string]> = [];
   const free = freeRows(names);
-  for (const i of touchedParts(changes, shardOf)) {
-    const text = patchPart(part(`p${i}`, h.posts[i]!), changes, shardOf, i, names, free);
+  // Every part asks for the part of every term: each is worked out once, however many there are.
+  const homes = new Map<string, number>();
+  const home = (t: string): number => {
+    const held = homes.get(t);
+    if (held !== undefined) return held;
+    const i = shardOf(t);
+    homes.set(t, i);
+    return i;
+  };
+  for (const i of touchedParts(changes, home)) {
+    const text = patchPart(part(`p${i}`, h.posts[i]!), changes, home, i, names, free);
     now.posts[i] = text.slice(0, 16);
     texts.push([`p${i}`, text]);
   }

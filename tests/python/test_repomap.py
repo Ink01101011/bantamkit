@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -787,3 +788,12 @@ def test_an_integral_float_count_is_the_whole_count(tmp_path):
     (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
     assert repo_map(tmp_path, iterations=2.0).ranked == repo_map(tmp_path, iterations=2).ranked
     assert repo_map(tmp_path, per_file=1.0).ranked == repo_map(tmp_path, per_file=1).ranked
+
+
+def test_a_line_of_many_comments_is_stripped_in_one_pass():
+    start = time.monotonic()
+    for unit, language in (("/**/", "ecma"), ("''''''", "python"), ('""""""', "python")):
+        assert strip_noncode(unit * 200_000, language) == [" " * 200_000]
+    assert strip_noncode("a'''b'''c\"\"\"d'''e", "python") == ["a c"]
+    assert strip_noncode("a/*b*/c/*/d*/e//f", "ecma") == ["a c e"]
+    assert time.monotonic() - start < 10

@@ -14,7 +14,8 @@ import * as hotindex from '../dist/storage/hotindex.js';
 import * as indexdoc from '../dist/storage/indexdoc.js';
 import { PostingTable } from '../dist/octopick.js';
 import {
-  CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, parseRun, patchPart, printed, termRun, touchedParts,
+  CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, parseRun, patchPart, printed, runIn, tableOf,
+  termRun, touchedParts,
 } from '../dist/storage/rowparts.js';
 
 /** A names column of 2,000 rows, none free. */
@@ -289,4 +290,34 @@ test('hotindex.ts hands on the helpers of indexdoc.ts, which nothing leads back 
   const names = [...reached].map((file) => relative(src, file));
   assert.ok(names.includes('octopick.ts') && names.includes('pyjson.ts'));
   assert.deepEqual(names.filter((name) => /hotindex|memory.store/.test(name)), []);
+});
+
+test('a table of a part has the runs that a search for each term finds', () => {
+  const text = printed([...WORDS, 'ab', 'b', 'ab'].map((t, i) => `${t}\t${i},1,1\n`).join(''));
+  const table = tableOf(text);
+  for (const t of [...WORDS, 'ab', 'b', 'absent', 'a', '1', text.slice(0, 16), '']) assert.equal(runIn(table, t), termRun(text, t), JSON.stringify(t));
+  assert.equal(table[1].size, WORDS.length + 2);
+  assert.equal(tableOf(printed(''))[1].size, 0);
+  for (const bad of ['a\t0,1,1', 'a\t0,1,1\nb\n', 'a\t0,1,1\n\n', 'a\t0\t1\n']) assert.throws(() => tableOf(printed(bad)), DamagedPart, JSON.stringify(bad));
+});
+
+test('a row with many terms changes a part as many rows with one term each do', () => {
+  const terms = (from, to, code) => Array.from({ length: to - from }, (_, i) => [`t${from + i}`, code]);
+  const text = printed(terms(0, 300, 1).map(([t]) => `${t}\t0,2,1\n`).join(''));
+  // Of the terms of row 1 100 leave, 50 change, 150 stay and 40 are new: in one step, and term by term.
+  const after = [...terms(100, 150, 2), ...terms(150, 300, 1), ...terms(300, 340, 1)];
+  let slow = text;
+  for (const [t, code] of terms(0, 300, 1)) slow = patchPart(slow, one(1, [[t, code]], after.filter(([u]) => u === t)), all, 3, NAMES);
+  for (const [t, code] of terms(300, 340, 1).sort(([a], [b]) => (a < b ? -1 : 1))) slow = patchPart(slow, one(1, [], [[t, code]]), all, 3, NAMES);
+  assert.equal(patchPart(text, one(1, terms(0, 300, 1), after), all, 3, NAMES), slow);
+});
+
+test('a patch of many terms costs by the part, not by the term and the part', () => {
+  const n = 60_000;
+  const terms = (code) => Array.from({ length: n }, (_, i) => [`term${i}`, code]);
+  const text = printed(terms(1).map(([t]) => `${t}\t0,1,1\n`).join(''));
+  const start = Date.now();
+  const got = patchPart(text, one(0, terms(1), terms(2)), all, 3, NAMES);
+  assert.equal(got, printed(terms(1).map(([t]) => `${t}\t0,1,2\n`).join('')));
+  assert.ok(Date.now() - start < 10_000, `${Date.now() - start} ms`);
 });

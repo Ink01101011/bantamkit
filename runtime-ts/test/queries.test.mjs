@@ -97,7 +97,7 @@ function tokenizeSlow(text) {
     if (nospaceTable(ch.codePointAt(0))) {
       flushWord();
       run.push(ch);
-    } else if (/^[\p{L}\p{N}\p{M}]$/u.test(ch)) {
+    } else if (pyWordchar(ch)) {
       flushRun();
       word += ch;
     } else {
@@ -307,6 +307,7 @@ test('the constants', () => {
 // ------------------------------------------------------------- 2.3: the ranker, save, backfill
 
 import { Memory } from '../dist/memory/component.js';
+import { pyWordchar } from '../dist/pysem.js';
 import { MemoryStore } from '../dist/memory/store.js';
 
 /** The reference's `home` fixture: a scratch HOME/USERPROFILE and index, Retention off. */

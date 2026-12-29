@@ -11,6 +11,7 @@ import json
 import random
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -263,3 +264,23 @@ def test_node_and_python_make_and_read_the_same_index(tmp_path):
         refused += any(answers[name] != good[name] for name in asked)
         path.write_bytes(held)
     assert refused == len(given["places"])
+
+
+def test_a_view_of_many_terms_is_the_views_of_each(tmp_path):
+    facts = tmp_path / "facts"
+    facts.mkdir()
+    words = [[f"f{i}k{k}" for k in range(600)] for i in range(100)]
+    for i, own in enumerate(words):
+        front = f"name: n{i}\ndescription: common {' '.join(own)}\ntype: project\n"
+        (facts / f"n{i}.md").write_text(f"---\n{front}---\nbody\n", encoding="utf-8")
+    docs = [doc for _, doc in sorted(HotIndex(tmp_path, "facts", tmp_path).docs().items())]
+    stamps = {"dir_mtime_ns": "17", "full_at": "then", "loose": [], "skipped": _JsMap([])}
+    index = rowindex.RowIndex("", "facts", "/src")
+    index.build(docs, stamps)
+    terms = [*[f"z{i}" for i in range(60_000)], *words[7], "common", "n5"]
+    start = time.monotonic()
+    many = plain(index.view(terms)["runs"])
+    assert time.monotonic() - start < 10
+    assert [term for term, _ in many] == [*words[7], "common", "n5"]
+    for term, run in [*many[:5], *many[-2:]]:
+        assert plain(index.view([term])["runs"]) == [[term, run]]

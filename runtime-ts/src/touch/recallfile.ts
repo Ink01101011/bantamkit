@@ -91,17 +91,17 @@ interface LinkGraph {
 
 /** Strong-edge facts in graph order, then weak-only ones by decayed weight desc, then name. */
 export function linkedNames(graph: LinkGraph, p: string, now: string): string[] {
-  const out: string[] = [];
+  const out = new Set<string>();
   const strong = graph.strong && Object.hasOwn(graph.strong, p) ? graph.strong[p] : [];
   for (const edge of Array.isArray(strong) ? strong : []) {
-    if (Array.isArray(edge) && edge.length > 0 && typeof edge[0] === 'string' && !out.includes(edge[0])) out.push(edge[0]);
+    if (Array.isArray(edge) && edge.length > 0 && typeof edge[0] === 'string') out.add(edge[0]);
   }
   const tNow = parseTs(now);
   const weakOf = graph.weak && Object.hasOwn(graph.weak, p) ? graph.weak[p] : {};
   const weak: Array<[number, string]> = [];
   if (weakOf !== null && typeof weakOf === 'object' && !Array.isArray(weakOf)) {
     for (const [fact, stamps] of Object.entries(weakOf as Record<string, unknown>)) {
-      if (out.includes(fact) || !Array.isArray(stamps)) continue;
+      if (out.has(fact) || !Array.isArray(stamps)) continue;
       let w = 0.0;
       for (const ts of stamps) {
         const t = typeof ts === 'string' ? parseTs(ts) : NaN;
@@ -112,8 +112,7 @@ export function linkedNames(graph: LinkGraph, p: string, now: string): string[] 
     }
   }
   weak.sort((a, b) => b[0] - a[0] || cmpCodepoint(a[1], b[1]));
-  for (const [, f] of weak) out.push(f);
-  return out;
+  return [...out, ...weak.map(([, f]) => f)];
 }
 
 /**

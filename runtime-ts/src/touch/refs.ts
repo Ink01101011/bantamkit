@@ -7,7 +7,7 @@
  * blanked first (same length, spaces), so a URL is never a path. ASCII classes only: the two
  * engines disagree on Unicode classes.
  */
-import { cmpCodepoint } from '../pysem.js';
+import { cmpCodepoint, pyRstripChars } from '../pysem.js';
 
 // What a recall says of its two arguments, a query and a file.
 export const RECALL_NEEDS_QUERY_OR_FILE = 'memory_recall needs a query or a file.';
@@ -18,13 +18,16 @@ export const REF_RE =
 export const URL_RE = /[a-z][a-z0-9+.-]*:\/\/[^ \t\n<>"')]*/g;
 const EXT = /\.[A-Za-z][A-Za-z0-9]{0,7}$/;
 export const RENAME_HOPS = 32;
-// J95-1C (#316 G7, generated): `URL_RE` and `REF_RE` as split separators, the same source text
-// with the URL wrapped in a group. A split by a regex with groups answers the text between the
+// J95-1C (#316 G7, generated): `URL_RE` and `REF_RE` as split separators. A split by a regex with groups answers the text between the
 // matches and each match's groups in order, scanning as `matchAll` does (leftmost match, the next
 // scan from its end; neither pattern matches the empty string), so the pieces at 1, 4, 7, ... of
 // `REF_SPLIT` are each match's group 1 and those at 2, 5, 8, ... its group 2 (`undefined` when
 // it took no part). crabpot lowers `split` and not `matchAll` or a `replace` callback.
-const URL_SPLIT = /([a-z][a-z0-9+.-]*:\/\/[^ \t\n<>"')]*)/;
+//
+// `URL_SPLIT` finds the spans of `URL_RE` and looks once at each run of scheme characters, where `URL_RE`
+// looks at the rest of the run again from every letter in it: what stands in a run before its first letter
+// is group 1 and no part of the URL, group 2 is the URL.
+const URL_SPLIT = /(?<![a-z0-9+.-])([0-9+.-]*)([a-z][a-z0-9+.-]*:\/\/[^ \t\n<>"')]*)/;
 const REF_SPLIT =
   /(?<![A-Za-z0-9_./~-])(\/?(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*)(?::[0-9]+(?:-[0-9]+)?|#([A-Za-z_][A-Za-z0-9_.]*))?/;
 
@@ -39,7 +42,7 @@ const cpLen = (s: string): number => [...s].length;
 function blankUrls(text: string): string {
   if (!text.includes('://')) return text;
   const pieces = text.split(URL_SPLIT);
-  for (let i = 1; i < pieces.length; i += 2) pieces[i] = ' '.repeat(pieces[i]!.length);
+  for (let i = 2; i < pieces.length; i += 3) pieces[i] = ' '.repeat(pieces[i]!.length);
   return pieces.join('');
 }
 
@@ -52,7 +55,7 @@ export function extractRefs(text: string): string[] {
   const seen = new Set<string>();
   const pieces = runs.join(' ').split(REF_SPLIT);
   for (let i = 1; i + 1 < pieces.length; i += 3) {
-    const p = pieces[i]!.replace(/\.+$/, ''); // a sentence's full stop is not the path's
+    const p = pyRstripChars(pieces[i]!, '.'); // a sentence's full stop is not the path's
     const sym = pieces[i + 1];
     if (!p || (!p.includes('/') && !EXT.test(p))) continue;
     const raw = sym ? `${p}#${sym}` : p;
@@ -77,25 +80,82 @@ export function factRefs(description: string, keywords: readonly string[], body:
   return out;
 }
 
+/** The files whose last components are the same, and, once asked for, the same files by one component more. */
+class Under {
+  readonly files: string[] = [];
+  private longer: Map<string, Under> | null = null;
+  private readonly length: number; // of the common suffix, its leading `/` not counted; -1 for none
+
+  constructor(length: number) {
+    this.length = length;
+  }
+
+  /** The files whose next component is `part`. */
+  next(part: string): Under | undefined {
+    if (this.longer === null) {
+      const by = new Map<string, Under>();
+      for (const f of this.files) {
+        const end = f.length - this.length - 1; // where the next component ends
+        if (end < 0) continue; // the suffix is all of `f`
+        const start = end === 0 ? 0 : f.lastIndexOf('/', end - 1) + 1;
+        const key = f.slice(start, end);
+        let u = by.get(key);
+        if (u === undefined) {
+          u = new Under(f.length - start);
+          by.set(key, u);
+        }
+        u.files.push(f);
+      }
+      this.longer = by;
+    }
+    return this.longer.get(part);
+  }
+}
+
 /** The tracked files of a repo, repo-relative with `/` separators. */
 export class FileSet {
   readonly files: Set<string>;
-  private readonly sorted: string[];
+  private readonly all = new Under(-1);
 
   constructor(files: readonly string[]) {
     this.files = new Set(files);
-    this.sorted = [...this.files].sort(cmpCodepoint);
+    for (const f of [...this.files].sort(cmpCodepoint)) this.all.files.push(f);
   }
 
   /** `[p]` when tracked; else the longest tracked `f` that `p` ends with as `.../f`; else the
    * tracked files ending with `/p`, sorted. */
   matches(p: string): string[] {
     if (this.files.has(p)) return [p];
-    const deeper = this.sorted
-      .filter((f) => p.endsWith(`/${f}`))
-      .sort((a, b) => cpLen(b) - cpLen(a) || cmpCodepoint(a, b));
-    if (deeper.length > 0) return deeper.slice(0, 1);
-    return this.sorted.filter((f) => f.endsWith(`/${p}`));
+    // From the last component on, as far as a tracked file ends with what was read.
+    let deeper: string | null = null;
+    let u: Under | undefined = this.all;
+    let end = p.length;
+    while (end >= 0) {
+      const start = end === 0 ? 0 : p.lastIndexOf('/', end - 1) + 1;
+      u = u.next(p.slice(start, end));
+      if (u === undefined) break;
+      const suffix = p.slice(start);
+      if (start > 0 && this.files.has(suffix)) deeper = suffix;
+      end = start - 1;
+    }
+    if (deeper !== null) return [deeper];
+    return u === undefined ? [] : [...u.files];
+  }
+
+  /** The fewest trailing components of `p` that `matches` answers with `[p]`; else `p`. */
+  shortest(p: string): string {
+    let u: Under | undefined = this.all;
+    let end = p.length;
+    while (end >= 0) {
+      const start = end === 0 ? 0 : p.lastIndexOf('/', end - 1) + 1;
+      u = u.next(p.slice(start, end));
+      const suffix = p.slice(start);
+      // A tracked suffix is what every longer one is answered with.
+      if (start === 0 || u === undefined || this.files.has(suffix)) return p;
+      if (u.files.length === 1 && u.files[0] === p) return suffix;
+      end = start - 1;
+    }
+    return p;
   }
 }
 
@@ -110,7 +170,7 @@ export function resolveRef(
   let p = hash < 0 ? raw : raw.slice(0, hash);
   const sym = hash < 0 ? '' : raw.slice(hash + 1);
   if (p.startsWith(`${top}/`)) p = p.slice(top.length + 1);
-  p = p.replace(/\/+$/, '');
+  p = pyRstripChars(p, '/');
   if (p.startsWith('./')) p = p.slice(2);
   const next = (k: string): string | undefined =>
     renames instanceof Map ? renames.get(k) : Object.hasOwn(renames, k) ? renames[k] : undefined;
@@ -126,11 +186,5 @@ export function resolveRef(
 
 /** The fewest trailing components `s` with `fs.matches(s) == [path]`; else the full path. */
 export function shortestSuffix(p: string, fs: FileSet): string {
-  const parts = p.split('/');
-  for (let k = 1; k < parts.length; k += 1) {
-    const s = parts.slice(-k).join('/');
-    const m = fs.matches(s);
-    if (m.length === 1 && m[0] === p) return s;
-  }
-  return p;
+  return fs.shortest(p);
 }

@@ -449,17 +449,17 @@ kind = "function"
 # anything but a `str` (TypeError) and `str.lower` answers an exact `str` of any `str`, a subclass
 # included (it is the base method, not an override).
 contract = "str"
-why = "Python is the reference: `pyNfkcLower` is `unicodedata.normalize('NFKC', s).lower()` (retrieval.py's tokenizer); Node's spelling differs only where its ICU has Unicode data CPython's tables do not (code points CPython leaves unassigned)."
+why = "Python is the reference: `pyNfkcLower` is `unicodedata.normalize('NFKC', s).lower()` (retrieval.py's tokenizer) of CPython 3.12: both sides fold by Unicode 15.0 whatever the engine's own version is, so a newer character stays as it is."
 
 [[adapter]]
 module = "runtime-ts/src/pysem.ts"
 name = "pyWordchar"
 py_name = "py_wordchar"
 kind = "function"
-# J94-3P: the adapter is `unicodedata.category(ch)[0] in "LNM"`: an exact `bool` for any `str`
+# J94-3P: the adapter is `category(ch)[0] in "LNM"`: an exact `bool` for any `str`
 # (`category` refuses anything else, TypeError), as `pyWordchar` answers a boolean.
 contract = "bool"
-why = "Python is the reference: `pyWordchar` is `unicodedata.category(ch)[0] in 'LNM'` (retrieval.py's `_wordchar`), with `pyNfkcLower`'s Unicode-version drift."
+why = "Python is the reference: `pyWordchar` is `unicodedata.category(ch)[0] in 'LNM'` (retrieval.py's `_wordchar`), by the package's Unicode 15.0 table on Node and on every interpreter whose own table is another."
 
 # J94-3 (#316 G6: skilllabel).
 
@@ -471,7 +471,7 @@ kind = "function"
 # J94-3P: the adapter is `unicodedata.category(ch) in ("Mn", "Mc")`: an exact `bool` for any `str`
 # (`category` refuses anything else, TypeError), as `pyMark` answers a boolean.
 contract = "bool"
-why = "Python is the reference: `pyMark` is `unicodedata.category(ch) in ('Mn', 'Mc')` (skillmine.py's `_label_units`, which `tokenizeLabel` ports), with `pyNfkcLower`'s Unicode-version drift."
+why = "Python is the reference: `pyMark` is `unicodedata.category(ch) in ('Mn', 'Mc')` (skillmine.py's `_label_units`, which `tokenizeLabel` ports), by the same table as `pyWordchar`."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

@@ -2437,7 +2437,7 @@ function mirrorName(value: unknown): string | null {
 function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
   const raw: string[] = [];
   const listed = meta['links'];
-  if (Array.isArray(listed)) raw.push(...listed.map((x) => pyText(x)));
+  if (Array.isArray(listed)) for (const x of listed) raw.push(pyText(x));
   for (const whole of body.match(WIKILINK) ?? []) raw.push(whole.slice(2, -2)); // group 1 of `[[…]]`
   const out: string[] = [];
   for (const item of raw) {

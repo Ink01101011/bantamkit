@@ -373,23 +373,27 @@ function stripLines(text: string, language: string): string[] {
         line = line.slice(at + 3);
         delim = '';
       }
-      for (;;) {
-        const double = line.indexOf('"""');
-        const single = line.indexOf("'''");
-        if (double < 0 && single < 0) break;
-        let at: number;
-        if (double < 0) at = single;
-        else if (single < 0) at = double;
-        else at = double < single ? double : single;
-        const opener = line.slice(at, at + 3);
+      // Each search goes on from where the last block ended, and one that found nothing is not made again.
+      let kept = '';
+      let from = 0;
+      let double = line.indexOf('"""');
+      let single = line.indexOf("'''");
+      while (double >= 0 || single >= 0) {
+        const at = double < 0 || (single >= 0 && single < double) ? single : double;
+        const opener = at === single ? "'''" : '"""';
+        kept += line.slice(from, at);
         const close = line.indexOf(opener, at + 3);
         if (close < 0) {
           delim = opener;
-          line = line.slice(0, at);
+          from = line.length;
           break;
         }
-        line = line.slice(0, at) + ' ' + line.slice(close + 3);
+        kept += ' ';
+        from = close + 3;
+        if (double >= 0 && double < from) double = line.indexOf('"""', from);
+        if (single >= 0 && single < from) single = line.indexOf("'''", from);
       }
+      line = kept + line.slice(from);
       const hashAt = line.indexOf('#');
       if (hashAt >= 0) line = line.slice(0, hashAt);
     } else {
@@ -402,17 +406,20 @@ function stripLines(text: string, language: string): string[] {
         line = line.slice(at + 2);
         delim = '';
       }
-      for (;;) {
-        const at = line.indexOf('/*');
-        if (at < 0) break;
+      let kept = '';
+      let from = 0;
+      for (let at = line.indexOf('/*'); at >= 0; at = line.indexOf('/*', from)) {
+        kept += line.slice(from, at);
         const close = line.indexOf('*/', at + 2);
         if (close < 0) {
           delim = '*/';
-          line = line.slice(0, at);
+          from = line.length;
           break;
         }
-        line = line.slice(0, at) + ' ' + line.slice(close + 2);
+        kept += ' ';
+        from = close + 2;
       }
+      line = kept + line.slice(from);
       const slashAt = line.indexOf('//');
       if (slashAt >= 0) line = line.slice(0, slashAt);
     }

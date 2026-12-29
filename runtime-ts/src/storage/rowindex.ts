@@ -19,13 +19,16 @@ import { readRegular } from '../regularfile.js';
 import { BLOCK, headOf, headText, isoAt, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { SHARDS, dumpIndex, shardOf, type Field, type IndexDoc } from './indexdoc.js';
 import { exclusive, removeStaleTemps } from './lock.js';
-import { CODE_KEYWORDS, CODE_NAME, DamagedPart, parseRun, printed, termRun } from './rowparts.js';
+import { CODE_KEYWORDS, CODE_NAME, DamagedPart, MANY_TERMS, parseRun, printed, runIn, tableOf, termRun, type PartTable } from './rowparts.js';
 import { docOfRow, patchedIndex, readAll, rowOfDoc, rowsIn, wholeIndex, type RowSource } from './rowpatch.js';
 import { statStamp } from './statstamp.js';
 import { replaceFile } from './tempfile.js';
 
 /** An index whose last full refresh is older takes its next one full: an edit in place moves no directory. */
 const FULL_REFRESH_EVERY_MS = 600_000;
+
+/** How many runs, and terms without one, are held between two calls. */
+const RUNS_HELD = 4096;
 
 /** What a recall reads: columns, runs and rows of one and the same head, whatever the index holds by then. */
 export interface IndexView {
@@ -55,6 +58,8 @@ export class RowIndex {
   private headStat: string | null = null;
   /** part -> its text, whose print is right. Used only while the head names that print. */
   private parts = new Map<string, string>();
+  /** Number of a postings part -> its print and its table, where many terms were asked for. */
+  private tables = new Map<number, [string, PartTable]>();
   /** term -> [print of its part, its run]. */
   private runs = new Map<string, [string, number[] | null]>();
   /** A names column, name -> row in it, and its free rows. */
@@ -206,6 +211,11 @@ export class RowIndex {
     const h = this.held();
     const names = h.cols.name;
     const [, rows, free] = this.tableOf(names);
+    const live = this.docCount();
+    const rowOf = (name: string): number | undefined => rows.get(name);
+    if (terms.length > 4 * MANY_TERMS) {
+      return { cols: h.cols, live, total: h.lens_total, runs: this.manyRuns(terms, h, free), rowOf };
+    }
     const runs = new Map<string, number[]>();
     for (const t of terms) {
       const i = shardOf(t);
@@ -214,12 +224,50 @@ export class RowIndex {
       if (got === undefined || got[0] !== print) {
         const run = termRun(this.part(`p${i}`, print), t);
         got = [print, run === null ? null : parseRun(run, names, free)];
-        if (this.runs.size >= 4096) this.runs = new Map();
+        if (this.runs.size >= RUNS_HELD) this.runs = new Map();
         this.runs.set(t, got);
       }
       if (got[1] !== null) runs.set(t, got[1]);
     }
-    return { cols: h.cols, live: this.docCount(), total: h.lens_total, runs, rowOf: (name) => rows.get(name) };
+    return { cols: h.cols, live, total: h.lens_total, runs, rowOf };
+  }
+
+  /** The runs of many terms: a part that is asked for more than a few gets a table, held for the next call. */
+  private manyRuns(terms: readonly string[], h: IndexHead, free: readonly number[]): Map<string, number[]> {
+    const asked = Array.from({ length: SHARDS }, (): string[] => []);
+    const found = new Map<string, number[]>();
+    for (const t of terms) {
+      const i = shardOf(t);
+      const got = this.runs.get(t);
+      if (got === undefined || got[0] !== h.posts[i]) asked[i]!.push(t);
+      else if (got[1] !== null) found.set(t, got[1]);
+    }
+    for (let i = 0; i < SHARDS; i += 1) {
+      const mine = asked[i]!;
+      if (mine.length === 0) continue;
+      const print = h.posts[i]!;
+      const text = this.part(`p${i}`, print);
+      const held = this.tables.get(i);
+      let table = held !== undefined && held[0] === print ? held[1] : null;
+      if (table === null && mine.length > MANY_TERMS) {
+        table = tableOf(text);
+        this.tables.set(i, [print, table]);
+      }
+      for (const t of mine) {
+        const run = table === null ? termRun(text, t) : runIn(table, t);
+        if (run === null && table !== null) continue; // as quick to ask again
+        const numbers = run === null ? null : parseRun(run, h.cols.name, free);
+        if (numbers !== null) found.set(t, numbers);
+        if (this.runs.size >= RUNS_HELD) this.runs = new Map();
+        this.runs.set(t, [print, numbers]);
+      }
+    }
+    const runs = new Map<string, number[]>();
+    for (const t of terms) {
+      const run = found.get(t);
+      if (run !== undefined) runs.set(t, run);
+    }
+    return runs;
   }
 
   /** How many documents there are. */

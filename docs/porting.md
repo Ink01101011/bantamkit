@@ -5199,12 +5199,14 @@ The six rows removed are G3's for the skill layer (`SKILL_LAYER`, `SkillStore` a
 `skillRoots`, `triggersEnabled`, `isSkillStore`, `fireOn`): since J94-6 the component imports
 `./skills.js` inside the call.
 
-**One Unicode row drifts with the interpreter's tables.** `pyMark` asks CPython's `unicodedata`
-(Unicode 15.0.0 on 3.12.13) in Python and Node's `\p{…}` patterns (Unicode 17.0 on v26.13.0) on Node:
-93 marks differ, each unassigned in CPython's tables. The words a recall is matched on (`WORDCHAR`,
-`pyNfkcLower`) drift the same way, for characters newer than Unicode 15.0 only: both are kept because
-stored search words depend on them. What `repr()` prints and what a `pattern` group name takes on npm
-is Unicode 15.0 on every Node.
+**The words of a recall are Unicode 15.0's everywhere.** The characters of a word (`pyWordchar`), the marks
+(`pyMark`) and the folding (`pyNfkcLower`) do not move with the engine. Node reads the package's own table
+(`pyunicode.ts`). Python asks CPython's `unicodedata` where that is 15.0.0 (3.12) and the generated table on any
+other version (14.0 on 3.11, 15.1 on 3.13, 16.0 on 3.14). A character newer than 15.0 is no word character and
+is not folded; the 62 letters of 15.0 that 3.11 cannot fold are spelled out in the adapter. All 0x110000 code
+points give the same words on Python 3.11 to 3.14 and on Node. On Node about 9,800 characters newer than 15.0
+are split otherwise than in 1.0.0. What `repr()` prints and what a `pattern` group name takes on npm is
+Unicode 15.0 on every Node too.
 
 **The `rmSync` correction (J94-8).** J94-4's port of Node's `binding.rmSync` stopped at the first
 failed entry. Node calls libc++'s `std::filesystem::remove_all`, and libc++ clears the error code

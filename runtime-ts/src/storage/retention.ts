@@ -354,7 +354,7 @@ function walk(d: string): string[] {
     } catch {
       continue;
     }
-    if (st.isDirectory()) out.push(...walk(p));
+    if (st.isDirectory()) for (const f of walk(p)) out.push(f);
     else if (st.isFile()) out.push(p);
   }
   return out;
@@ -364,8 +364,8 @@ function jobFiles(sw: string, name: string, job: string): string[] {
   const files = [path.join(sw, name)];
   const log = path.join(sw, `${name}.log.jsonl`);
   if (regular(log) !== null) files.push(log);
-  if (job !== 'checkpoint') files.push(...walk(path.join(sw, `briefs-${job}`)), ...walk(path.join(sw, `notes-${job}`)));
-  return files;
+  if (job === 'checkpoint') return files;
+  return [...files, ...walk(path.join(sw, `briefs-${job}`)), ...walk(path.join(sw, `notes-${job}`))];
 }
 
 const rel = (root: string, p: string): string => path.relative(root, p).split(path.sep).join('/');

@@ -1278,7 +1278,7 @@ export function sortScored<T extends { score: number; name: FactValue }>(scored:
       : pyEqualValue(x.name, y.name)
         ? false
         : pyCompareLt(x.name, y.name);
-  const a: T[] = [...scored];
+  let a: T[] = [...scored];
   const n = a.length;
   if (n < 2) return a;
   // `count_run`
@@ -1287,7 +1287,7 @@ export function sortScored<T extends { score: number; name: FactValue }>(scored:
     let i = 2;
     while (i < n && lt(a[i]!, a[i - 1]!)) i += 1;
     k = i;
-    a.splice(0, k, ...a.slice(0, k).reverse());
+    a = [...a.slice(0, k).reverse(), ...a.slice(k)];
   } else {
     let i = 2;
     while (i < n && !lt(a[i]!, a[i - 1]!)) i += 1;
@@ -2528,7 +2528,7 @@ export class MemoryStore {
       reserve =
         this.indexBudget -
         undegradedIndexCeiling(this.indexBudget) +
-        (all.length === 0 ? 0 : Math.max(...all));
+        all.reduce((most, n) => Math.max(most, n), 0);
     }
     // `min(reserve, self.index_budget // 2)`: floor division, and the budget is >= 1 here
     // because both CLIs refuse a smaller one at the edge.

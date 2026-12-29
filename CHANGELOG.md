@@ -135,6 +135,20 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - A pipe or a device under the name of a saved-queries or usage file no longer makes a command wait.
 - `dream` names a fact whose file name does not match, and goes on with the others.
 
+#### Search and touch
+
+- A fact, a document or a path with a very long run of the same characters no longer holds up recall,
+  the prompt hook or the build of the index: the time to read a text now grows with its length alone.
+- A recall with thousands of different words, and an update of the index after facts with very many
+  words changed, take time by the size of the store and no longer by the words times that size.
+- What counts as a letter in a recall, and how it is folded, is now Unicode 15.0 on every Node and every
+  supported Python, so the two agree in the index they share. On Node about 9,800 characters newer than
+  Unicode 15.0 are therefore split otherwise than in 1.0.0; ordinary text is not.
+- `memory_recall` with a `file` stays quick in a repository with thousands of files of the same name, and
+  when a fact names thousands of paths.
+- On Node, an archive with more than about 120,000 facts that share a word, and a document checked
+  against a schema with as many faults or keys, get their answer and not a `RangeError`.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
