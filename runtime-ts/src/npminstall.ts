@@ -103,6 +103,8 @@ export function spawnCommand(command: readonly string[], timeoutMs?: number): Sp
     env: programEnv(),
     encoding: 'utf8',
     shell: win,
+    // Past this the child is stopped, an installer between two steps; the default is 1 MB.
+    maxBuffer: 64 * 1024 * 1024,
     ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
   });
   return {

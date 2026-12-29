@@ -320,6 +320,22 @@ test('a use leaves probation for good', () => {
   assert.ok(statSync(target(h, 'fixing-a')).isDirectory());
 });
 
+test('undo removes no folder but the one of its skill, whatever the state file says', () => {
+  const h = home();
+  installed(h);
+  const file = join(h, '.bantamkit', 'skills-state.json');
+  const wrong = [join(h, 'victim'), join(h, 'victim', '.bantamkit', 'skills', 'other'), join(h, 'fixing-a'), join(h, '.claude', 'skills', 'fixing-a')];
+  for (const place of wrong) {
+    mkdirSync(place, { recursive: true });
+    writeFileSync(join(place, 'keep'), 'k');
+    const state = JSON.parse(readFileSync(file, 'utf8'));
+    state.skills['fixing-a'].path = place;
+    writeFileSync(file, JSON.stringify(state));
+    assert.throws(() => si.undo('fixing-a', h), /is not the folder of the skill fixing-a, so it was left as it is$/);
+    assert.ok(existsSync(join(place, 'keep')), place);
+  }
+});
+
 test('undo right after an install removes it', () => {
   const h = home();
   installed(h);

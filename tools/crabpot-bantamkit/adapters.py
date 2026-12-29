@@ -5499,13 +5499,20 @@ def is_os_error(e, *_):
 UC_RECORD_KEY = "pypi"
 
 
-def uc_read_record_text(path, *_):
-    """`readRecordText(path)` -> `[found, text]`: the hand-written `load_record`'s read,
+def _read_at_most(path, most):
+    """The text of a regular file, a BOM dropped; `None` when it holds more than `most` bytes."""
+    with open(path, encoding="utf-8-sig", opener=_regular_opener) as handle:
+        return None if _os.fstat(handle.fileno()).st_size > most else handle.read()
+
+
+def uc_read_record_text(path, most, *_):
+    """`readRecordText(path, most)` -> `[found, text]`: the hand-written `load_record`'s read,
     `Path(path).read_text(encoding='utf-8-sig')`. Nothing there (`FileNotFoundError`,
     `NotADirectoryError`) is `[False, None]`; any other `OSError`, and a `ValueError`
-    (`UnicodeDecodeError`, an embedded NUL), is `[True, None]`."""
+    (`UnicodeDecodeError`, an embedded NUL), is `[True, None]`, and so is what is no regular file or
+    holds more than `most` bytes."""
     try:
-        text = _pathlib.Path(path).read_text(encoding="utf-8-sig")
+        text = _read_at_most(path, most)
     except (FileNotFoundError, NotADirectoryError):
         return [False, None]
     except (OSError, ValueError):

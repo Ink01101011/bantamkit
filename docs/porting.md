@@ -670,7 +670,8 @@ so the two "the index answered and it was not the index" refusals stay comparabl
 version check asks the package manager the install goes through — `npm view --prefix <root>
 bantamkit-mcp@latest --json --fetch-retries=0` on the port (the dist-tag's manifest, `version`
 at the top level, so the parser is unchanged) and `<sys.executable> -P -m pip install --dry-run
---no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit`
+--no-deps --ignore-installed --only-binary bantamkit --retries 0 --disable-pip-version-check -q
+--report - bantamkit`
 on the reference (pip's installation report, format 1, the version at
 `install[0].metadata.version`) — so `npm_config_registry`, `.npmrc`, `PIP_INDEX_URL`,
 `pip.conf`, `HTTPS_PROXY` and a mirror's auth are honoured by the check exactly as the install

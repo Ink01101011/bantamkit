@@ -155,6 +155,15 @@ export type Source = typeof SOURCE_ABSENT | typeof SOURCE_UNREADABLE | typeof SO
  * are not versions here, and neither registry serves either.
  */
 const VERSION = /^[0-9]+(?:\.[0-9A-Za-z_+-]+)*$/;
+/** A longer text is no version; a line that shows one holds a command after it. */
+const VERSION_MAX = 64;
+/** A larger record is not read: it holds two short entries. */
+export const RECORD_MAX = 1024 * 1024;
+
+/** Whether `text` is a version, for the record's reader and for `--update`, which hands it to an installer. */
+export function isVersion(text: string): boolean {
+  return text.length <= VERSION_MAX && VERSION.test(text);
+}
 
 /**
  * The `YYYY-MM-DD` prefix, and only the prefix. Whatever follows it is the writer's business:
@@ -209,7 +218,7 @@ export function recordPath(home: string = homedir()): string {
  * reason.
  */
 export function loadRecord(path: string = recordPath()): LoadedRecord {
-  const [found, text] = readRecordText(path);
+  const [found, text] = readRecordText(path, RECORD_MAX);
   if (!found) return { source: SOURCE_ABSENT, record: null };
   // Everything else is a state, not an exception: `EISDIR`, `EACCES`, and bytes that are not
   // UTF-8 (`updateseams.readRecordText`).
@@ -248,7 +257,7 @@ function latestIn(record: Record<string, unknown>, key: string): string | null {
   const latest = (entry as Record<string, unknown>)['latest'];
   if (typeof latest !== 'string') return null;
   const trimmed = trimText(latest);
-  return VERSION.test(trimmed) ? trimmed : null;
+  return isVersion(trimmed) ? trimmed : null;
 }
 
 /**

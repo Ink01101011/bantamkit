@@ -196,3 +196,112 @@ def test_pin_json_has_an_integrity_for_each_of_ours():
     ours = pin.keys() & package["dependencies"].keys()
     assert ours == {"ex-workflow", "octopick"}
     assert all(pin[name]["npm_integrity"].startswith("sha512-") for name in ours)
+
+
+# --- phase 4, cut out of the script, with an `npm` and a registry of this test's own ---
+
+_PHASE_4 = """
+script="$1"; export BED="$2"; NPM_ALREADY="$3"
+for name in sha1_of folder_packs_to npm_holds; do
+  body="$(awk -v s="$name() {" 'index($0, s) == 1 {on=1} on {print} on && /^}/ {exit}' "$script")"
+  [ -n "$body" ] || { echo "no $name in $script"; exit 9; }
+  eval "$body"
+done
+say() { echo "$*"; }; phase() { echo "$*"; }; ok() { echo "ok: $*"; }; note() { echo "note: $*"; }
+die() { echo "REFUSED: $*"; exit 1; }
+sleep() { :; }
+npm() {
+  case "$1" in
+    pack) [ -z "${NO_PACK:-}" ] || return 1; cp index.js "$3/bantamkit-mcp-1.0.0.tgz" ;;
+    publish)
+      [ -z "${LATE:-}" ] || echo "$LATE" > index.js
+      cp index.js "$BED/registry"
+      return "${NPM_EXIT:-0}" ;;
+  esac
+}
+curl() {
+  [ -f "$BED/registry" ] && [ -z "${SILENT:-}" ] || return 22
+  printf '{"dist":{"shasum":"%s"}}' "$(sha1_of "$BED/registry")"
+}
+export -f npm curl sha1_of
+REPO="$BED/it's \\"a\\" repo"; OUT_DIR="$BED/out"
+NPM_VERSION=1.0.0; TGZ="$OUT_DIR/bantamkit-mcp-1.0.0.tgz"
+NPM_PUBLISH_ARGS=(--access public)
+if [ "$NPM_ALREADY" = phase-6 ]; then
+  registry_state() { REGISTRY_ANSWER=yes; }
+  eval "$(awk '/^verify_npm\\(\\)/ {on=1}
+    on && /--- installing the PUBLISHED/ {print "}"; exit} on {print}' "$script")"
+  verify_npm; exit 0
+fi
+eval "$(awk '/^phase "phase 4\\/7/ {on=1} /^# =+ phase 5/ {exit} on {print}' "$script")"
+echo "on to PyPI"
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")
+@pytest.mark.parametrize(
+    ("folder", "registry", "already", "env", "goes_on", "published"),
+    [
+        ("checked", None, "no", {}, True, "checked"),
+        ("checked", None, "no", {"NPM_EXIT": "1"}, True, "checked"),
+        ("changed", None, "no", {}, False, None),
+        ("checked", None, "no", {"LATE": "changed"}, False, "changed"),
+        ("checked", "checked", "yes", {}, True, "checked"),
+        ("checked", "another", "yes", {}, False, "another"),
+    ],
+    ids=["same", "same-exit-1", "changed-before", "changed-by-publish", "resumed", "resumed-other"],
+)
+def test_npm_gets_the_bytes_that_were_checked_or_pypi_gets_nothing(
+    tmp_path, folder, registry, already, env, goes_on, published
+):
+    package = tmp_path / "it's \"a\" repo" / "runtime-ts"
+    package.mkdir(parents=True)
+    (tmp_path / "out").mkdir()
+    (package / "index.js").write_text(f"{folder}\n", encoding="utf-8")
+    (tmp_path / "out" / "bantamkit-mcp-1.0.0.tgz").write_text("checked\n", encoding="utf-8")
+    if registry is not None:
+        (tmp_path / "registry").write_text(f"{registry}\n", encoding="utf-8")
+    script = "set -euo pipefail\n" + _PHASE_4
+    done = subprocess.run(
+        ["bash", "-c", script, "bash", str(PUBLISH_SH), str(tmp_path), already],
+        capture_output=True, text=True, encoding="utf-8", check=False, env={**os.environ, **env},
+    )
+    said = done.stdout + done.stderr
+    assert (done.returncode == 0, "on to PyPI" in said) == (goes_on, goes_on), said
+    held = tmp_path / "registry"
+    assert (held.read_text().strip() if held.exists() else None) == published, said
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")
+@pytest.mark.parametrize(
+    ("registry", "already", "env", "code", "says"),
+    [
+        ("changed", "phase-6", {}, 1, "does not answer with the tarball that was checked"),
+        ("checked", "phase-6", {}, 0, "the checked tarball"),
+        ("checked", "yes", {"SILENT": "1"}, 1, "the registry gave no shasum"),
+        ("checked", "no", {"NO_PACK": "1"}, 1, "npm pack failed in runtime-ts"),
+    ],
+    ids=["phase-6-other", "phase-6-same", "resumed-silent", "no-pack"],
+)
+def test_the_registry_s_bytes_are_asked_for_again_and_each_stop_names_its_reason(
+    tmp_path, registry, already, env, code, says
+):
+    package = tmp_path / "it's \"a\" repo" / "runtime-ts"
+    package.mkdir(parents=True)
+    (tmp_path / "out").mkdir()
+    (package / "index.js").write_text("checked\n", encoding="utf-8")
+    (tmp_path / "out" / "bantamkit-mcp-1.0.0.tgz").write_text("checked\n", encoding="utf-8")
+    (tmp_path / "registry").write_text(f"{registry}\n", encoding="utf-8")
+    script = "set -euo pipefail\n" + _PHASE_4
+    done = subprocess.run(
+        ["bash", "-c", script, "bash", str(PUBLISH_SH), str(tmp_path), already],
+        capture_output=True, text=True, encoding="utf-8", check=False, env={**os.environ, **env},
+    )
+    said = done.stdout + done.stderr
+    assert (done.returncode, says in said) == (code, True), said
+
+
+def test_no_path_of_the_repository_is_put_into_the_text_of_another_program():
+    script = PUBLISH_SH.read_text(encoding="utf-8")
+    assert "require('$" not in script
+    assert "cd '$" not in script

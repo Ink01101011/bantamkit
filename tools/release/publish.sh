@@ -241,6 +241,34 @@ map_pep440_to_semver() {   # 0.37.0b1 -> 0.37.0-beta.1 ; 0.37.0rc2 -> 0.37.0-rc.
   printf '%s\n' "$1" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)a([0-9]+)$/\1-alpha.\2/; s/^([0-9]+\.[0-9]+\.[0-9]+)b([0-9]+)$/\1-beta.\2/; s/^([0-9]+\.[0-9]+\.[0-9]+)rc([0-9]+)$/\1-rc.\2/'
 }
 
+# npm publishes a fresh pack of the folder, not the tarball the phases before it checked. These two
+# say whether the bytes are the same: of a pack made now, and of what the registry holds.
+# tests/python/test_release_scripts.py runs them out of this file.
+sha1_of() { # file -> its sha1, npm's `dist.shasum`
+  node -e 'process.stdout.write(require("crypto").createHash("sha1").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$1"
+}
+folder_packs_to() { # package folder, checked tarball, scratch folder -> 0: a pack made now has its bytes, 1: it has not, 2: no pack
+  rm -f "$3/$(basename "$2")"
+  mkdir -p "$3"
+  ( cd "$1" && npm pack --pack-destination "$3" >/dev/null 2>&1 ) || return 2
+  [ -f "$3/$(basename "$2")" ] && [ "$(sha1_of "$3/$(basename "$2")")" = "$(sha1_of "$2")" ]
+}
+npm_holds() { # npm version, checked tarball, attempts -> 0: these bytes, 1: others, 2: no answer
+  local remote="" attempt=0
+  while [ "$attempt" -lt "$3" ]; do
+    remote="$(curl -sS --max-time 30 "https://registry.npmjs.org/bantamkit-mcp/$1" 2>/dev/null \
+      | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(t).dist.shasum||""))}catch{}})' \
+      || true)"
+    [ -n "$remote" ] && break
+    attempt=$((attempt + 1))
+    say "      the registry does not carry it (attempt $attempt); waiting 5 s"
+    sleep 5
+  done
+  [ -n "$remote" ] || return 2
+  REMOTE_SHA1="$remote"
+  [ "$remote" = "$(sha1_of "$2")" ]
+}
+
 # The npm dist-tag for a semver version: `beta` for any prerelease (a `-` in it), nothing for a
 # stable one. Without --tag, npm moves `latest` -- and `npx bantamkit-mcp@latest` with it.
 npm_dist_tag() {
@@ -252,7 +280,7 @@ npm_dist_tag() {
 
 # Whether an index serves the crabpot-runtime that pin.json names: pip downloads that version, and
 # the RUNTIME_SHA256 inside the wheel must be the pin's, because every generated module compares it
-# at import. Only the index may answer. `--isolated` drops PIP_FIND_LINKS (CLAUDE.md has the
+# at import, and the wheel's own bytes must be the pin's wheel_sha256. Only the index may answer. `--isolated` drops PIP_FIND_LINKS (CLAUDE.md has the
 # operator set it) and PIP_CONFIG_FILE=/dev/null every pip.conf; with either, the local wheelhouse
 # would answer for PyPI. The wheel is read, never imported.
 # runtime-py/tests/test_packaging.py reads this function out of this file and pins it.
@@ -281,9 +309,12 @@ if found != [pin["runtime_sha256"]]:
     print(f"{wanted} on {index} declares runtime sha256 {', '.join(found) or '(none)'}, pin.json "
           f"wants {pin['runtime_sha256']}: every generated module would refuse to import.")
     sys.exit(1)
-same = hashlib.sha256(wheel.read_bytes()).hexdigest() == pin["wheel_sha256"]
-print(f"{wanted} on {index} is the pinned runtime"
-      + ("" if same else " (its wheel is not byte-equal to pin.json's wheel_sha256)"))
+got = hashlib.sha256(wheel.read_bytes()).hexdigest()
+if got != pin["wheel_sha256"]:  # the line above is text in the wheel, which any wheel can carry
+    print(f"{wanted} on {index} is a wheel with sha256 {got}, pin.json wants "
+          f"{pin['wheel_sha256']}: these are not the bytes that were checked.")
+    sys.exit(1)
+print(f"{wanted} on {index} is the pinned runtime")
 PY
 }
 
@@ -456,9 +487,9 @@ if [ "$NPM_VERSION" != "$VERSION" ] || [ -n "$NPM_DIST_TAG" ]; then
   say "  publish  : npm publish ${NPM_PUBLISH_ARGS[*]}  (a prerelease never moves @latest)"
 fi
 
-PKG_VERSION="$(node -p "require('$REPO/runtime-ts/package.json').version" 2>/dev/null || true)"
-LOCK_VERSION="$(node -p "require('$REPO/runtime-ts/package-lock.json').version" 2>/dev/null || true)"
-LOCK_ROOT_VERSION="$(node -p "require('$REPO/runtime-ts/package-lock.json').packages[''].version" 2>/dev/null || true)"
+PKG_VERSION="$(node -p 'require(process.argv[1]).version' "$REPO/runtime-ts/package.json" 2>/dev/null || true)"
+LOCK_VERSION="$(node -p 'require(process.argv[1]).version' "$REPO/runtime-ts/package-lock.json" 2>/dev/null || true)"
+LOCK_ROOT_VERSION="$(node -p 'require(process.argv[1]).packages[""].version' "$REPO/runtime-ts/package-lock.json" 2>/dev/null || true)"
 
 check_site() { # label, value -- an npm-side site, so it must carry the npm spelling
   if [ "${2:-}" != "$NPM_VERSION" ]; then
@@ -747,7 +778,7 @@ say "  --- $PYTEST_LABEL: started in the background (pid $PYTEST_PID); its log p
 
 gate "ruff check runtime-py tools" "$RUFF" check "$REPO/runtime-py" "$REPO/tools"
 if [ "$NODE_BUILT" -eq 1 ]; then
-  gate "$NPM_GATE" bash -c "cd '$REPO/runtime-ts' && npm test --ignore-scripts"
+  gate "$NPM_GATE" bash -c 'cd "$1/runtime-ts" && npm test --ignore-scripts' bash "$REPO"
 else
   say "  --- $NPM_GATE"
   gate_result "$NPM_GATE (its build failed, above)" 1
@@ -985,6 +1016,12 @@ if [ "$NPM_ALREADY" = "yes" ]; then
   note "SKIPPED: the registry already carries bantamkit-mcp@$NPM_VERSION."
   note "npm forbids republishing a version, so skipping is the only correct behaviour here --"
   note "not a convenience, and it is what lets a half-done release be finished by rerunning."
+  HELD=0
+  npm_holds "$NPM_VERSION" "$TGZ" 6 || HELD=$?
+  [ "$HELD" -ne 2 ] || die "the registry gave no shasum for bantamkit-mcp@$NPM_VERSION, so its bytes could
+         not be checked. Nothing was uploaded to PyPI; run this again."
+  [ "$HELD" -eq 0 ] || die "the registry's bantamkit-mcp@$NPM_VERSION is not the tarball this run built and checked
+         (shasum $REMOTE_SHA1, here $(sha1_of "$TGZ")). Nothing was uploaded to PyPI."
 else
   say "  npm publish ${NPM_PUBLISH_ARGS[*]}, with NO --otp."
   say '  npm answers with a CALLBACK URL to open in a browser. Its output is streamed'
@@ -992,43 +1029,40 @@ else
   say ''
   # No pipe, no capture, no wrapper: stdout and stderr are this script's own, unbuffered by
   # anything we control, so the callback URL reaches the person running this.
-  if ( cd "$REPO/runtime-ts" && npm publish "${NPM_PUBLISH_ARGS[@]}" ); then
-    ok "npm publish returned 0"
-  else
-    # A NON-ZERO npm publish IS NOT PROOF THAT NOTHING WAS PUBLISHED (0.35.6, 2026-09-26).
-    # The registry stamped bantamkit-mcp@0.35.6 at 13:20:32Z with this run's own tarball, and
-    # npm then printed "You cannot publish over the previously published versions: 0.35.6"
-    # and exited 1 -- its own second PUT, after the browser authentication, colliding with
-    # its first. This script stopped there and PyPI was not uploaded, so the release sat
-    # half-done until a rerun. So the registry decides, not npm's exit code: when it carries
-    # this version AND its dist.shasum is the sha1 of the tarball built above, the publish
-    # happened and this run carries on to phase 6, which verifies it by running it. A version
-    # the registry carries with ANY other shasum is someone else's artifact and a stop.
-    # `npm pack` is deterministic for the same tree -- measured: the 0.35.6 phase-2 tarball
-    # and the registry's copy are both sha1 5d376813f2c8fadba24bd3312b7d365c08f67865.
-    say ''
-    note "npm publish exited non-zero. Asking the registry whether it published anyway."
-    LOCAL_SHA1="$(node -e 'process.stdout.write(require("crypto").createHash("sha1").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$TGZ")"
-    REMOTE_SHA1=""
-    attempt=0
-    while [ "$attempt" -lt 6 ]; do
-      REMOTE_SHA1="$(curl -sS --max-time 30 "https://registry.npmjs.org/bantamkit-mcp/$NPM_VERSION" 2>/dev/null \
-        | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(t).dist.shasum||""))}catch{}})' \
-        || true)"
-      [ -n "$REMOTE_SHA1" ] && break
-      attempt=$((attempt + 1))
-      say "      the registry does not carry it (attempt $attempt); waiting 5 s"
-      sleep 5
-    done
-    if [ -z "$REMOTE_SHA1" ]; then
-      die "npm publish failed (its output is above), and registry.npmjs.org does not carry
-         bantamkit-mcp@$NPM_VERSION after 30 s. Nothing was uploaded to PyPI."
-    elif [ "$REMOTE_SHA1" != "$LOCAL_SHA1" ]; then
-      die "npm publish failed, and registry.npmjs.org carries bantamkit-mcp@$NPM_VERSION with shasum
-         $REMOTE_SHA1 -- not $LOCAL_SHA1, the tarball this run built. That is a different
+  SAME=0
+  folder_packs_to "$REPO/runtime-ts" "$TGZ" "$OUT_DIR/npm-again" || SAME=$?
+  [ "$SAME" -ne 2 ] || die "npm pack failed in runtime-ts; run it there to see why. Nothing was published."
+  [ "$SAME" -eq 0 ] || die "a pack of runtime-ts made now is not the tarball that was checked
+         ($TGZ): a file changed since phase 2. Nothing was published."
+  PUBLISHED=0
+  ( cd "$REPO/runtime-ts" && npm publish "${NPM_PUBLISH_ARGS[@]}" ) || PUBLISHED=$?
+  # A NON-ZERO npm publish IS NOT PROOF THAT NOTHING WAS PUBLISHED (0.35.6, 2026-09-26).
+  # The registry stamped bantamkit-mcp@0.35.6 at 13:20:32Z with this run's own tarball, and
+  # npm then printed "You cannot publish over the previously published versions: 0.35.6"
+  # and exited 1 -- its own second PUT, after the browser authentication, colliding with
+  # its first. This script stopped there and PyPI was not uploaded, so the release sat
+  # half-done until a rerun. So the registry decides, not npm's exit code: when it carries
+  # this version AND its dist.shasum is the sha1 of the tarball built above, the publish
+  # happened and this run carries on to phase 6, which verifies it by running it. A version
+  # the registry carries with ANY other shasum is someone else's artifact and a stop.
+  # `npm pack` is deterministic for the same tree -- measured: the 0.35.6 phase-2 tarball
+  # and the registry's copy are both sha1 5d376813f2c8fadba24bd3312b7d365c08f67865.
+  # After an exit of 0 the same question is asked: npm packed the folder once more to publish it.
+  say ''
+  [ "$PUBLISHED" -eq 0 ] || note "npm publish exited non-zero. Asking the registry whether it published anyway."
+  HELD=0
+  npm_holds "$NPM_VERSION" "$TGZ" 6 || HELD=$?
+  if [ "$HELD" -eq 1 ]; then
+    die "registry.npmjs.org carries bantamkit-mcp@$NPM_VERSION with shasum $REMOTE_SHA1 --
+         not $(sha1_of "$TGZ"), the tarball this run built and checked. That is a different
          artifact under this version. Nothing was uploaded to PyPI."
-    fi
-    ok "npm publish exited non-zero, but the registry carries THIS tarball (sha1 $LOCAL_SHA1) -- continuing"
+  elif [ "$HELD" -eq 2 ] && [ "$PUBLISHED" -ne 0 ]; then
+    die "npm publish failed (its output is above), and registry.npmjs.org does not carry
+         bantamkit-mcp@$NPM_VERSION after 30 s. Nothing was uploaded to PyPI."
+  elif [ "$HELD" -eq 2 ]; then
+    note "npm publish returned 0, but the registry does not show the version yet; phase 6 asks again."
+  else
+    ok "the registry carries THIS tarball (sha1 $REMOTE_SHA1)"
   fi
 fi
 
@@ -1086,7 +1120,10 @@ done
 if [ "$NPM_LANDED" != "yes" ]; then
   die "bantamkit-mcp@$NPM_VERSION is still not on registry.npmjs.org."
 fi
-ok "registry.npmjs.org carries bantamkit-mcp@$NPM_VERSION"
+# Phase 4 goes on when the registry is slow to show the version, so the bytes are compared here too.
+npm_holds "$NPM_VERSION" "$TGZ" 6 || die "registry.npmjs.org does not answer with the tarball that was checked
+         for bantamkit-mcp@$NPM_VERSION (shasum ${REMOTE_SHA1:-unknown}, here $(sha1_of "$TGZ"))."
+ok "registry.npmjs.org carries bantamkit-mcp@$NPM_VERSION, the checked tarball"
 
 say "  --- installing the PUBLISHED tarball and driving it over stdio"
 # npm's own metadata cache can answer ETARGET for minutes after a successful publish.

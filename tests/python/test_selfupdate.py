@@ -274,7 +274,10 @@ def test_an_installer_that_fails_refuses_and_hands_back_what_the_command_said():
     """
     installer = _recording_installer(code=1, output="ERROR: Could not find a version")
     with pytest.raises(UpdateRefused) as caught:
-        update("0.30.0", REGISTRY, fetch=_fetch("0.31.0"), installer=installer)
+        update(
+            "0.30.0", REGISTRY, fetch=_fetch("0.31.0"), installer=installer,
+            installed_version=_landed("0.30.0"),
+        )
 
     assert str(caught.value).splitlines() == [
         f"the update command exited 1: {shlex.join(installer.commands[0])}",
@@ -644,12 +647,14 @@ NETWORK_CALLS = {"__import__", "import_module", "urlopen", "create_connection", 
 SU_SEAMS = {
     "su_parse_index_text",
     "close_sync", "open_sync", "path_dirname", "path_join", "process_pid", "random_bytes",
-    "read_file_sync", "rename_sync", "stat_sync", "uc_parse_record_text", "unlink_sync",
+    "read_regular", "rename_sync", "stat_sync", "uc_parse_record_text", "unlink_sync",
     "write_file_sync",
 }
 #: The generated modules it imports: the depth limit, the lock, the quoting, the record's reader,
 #: the order.
-SU_MODULES = {"jsondepth", "lock", "shellwords", "updatecheck", "versioncmp", "versionseams"}
+SU_MODULES = {
+    "jsondepth", "lock", "shellwords", "textutil", "updatecheck", "versioncmp", "versionseams",
+}
 
 
 def _network_reached(tree: ast.AST) -> set[str]:

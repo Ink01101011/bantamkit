@@ -32,6 +32,7 @@ import { currentInstall, Undetermined } from './mcp/identity.js';
 import { bantamkitDirFor, ensureBantamkitGitignore } from './memory/store.js';
 import { compareVersions, keptCli, keptManifest, keptPrefix, PACKAGE, runInstaller, shlexJoin } from './npminstall.js';
 import { dumpJson, fromJs, type PyValue } from './pyjson.js';
+import { oneLine, truncate } from './textutil.js';
 
 const dumps = (value: unknown, indent: number | null = null, sortKeys = false): string =>
   dumpJson(fromJs(value), { indent, sortKeys });
@@ -201,7 +202,7 @@ export function ownCommand(options: CommandOptions = {}): OwnCommand {
   // creates `bantamkitDir` itself, so an installer that made nothing writes nothing here.
   if (bantamkitDir !== null) ensureBantamkitGitignore(bantamkitDir, !bantamkitDirExistedBefore);
   const refused = `could not make the kept install at ${prefix}, so no host configuration was changed: ${rendered} exited ${code}`;
-  if (code !== 0) throw new InstallError(`${refused}: ${lastLine(output)}`);
+  if (code !== 0) throw new InstallError(`${refused}: ${truncate(oneLine(lastLine(output)), 2000)}`);
   if (!existsSync(cli)) throw new InstallError(`${refused} but left no ${cli}`);
   return { command: node, args: [cli] };
 }
