@@ -78,8 +78,10 @@ def _served(integrity: str) -> tuple[int, bytes]:
 def _files(folder: Path, version: str = "0.1.0", integrity: str | None = OURS) -> list[str]:
     ours = {"rev": "-"} | ({"npm_integrity": integrity} if integrity else {})
     pin, package = folder / "pin.json", folder / "package.json"
-    pin.write_text(json.dumps({"packages": {"ours": ours, "not-a-dependency": {}}}))
-    package.write_text(json.dumps({"dependencies": {"ours": version, "a-stranger": "^1.0.0"}}))
+    pins = {"packages": {"ours": ours, "not-a-dependency": {}}}
+    pin.write_text(json.dumps(pins), encoding="utf-8")
+    needs = {"dependencies": {"ours": version, "a-stranger": "^1.0.0"}}
+    package.write_text(json.dumps(needs), encoding="utf-8")
     return [str(pin), str(package)]
 
 
@@ -145,7 +147,7 @@ def test_a_package_without_a_pin_is_not_passed_over(npm, tmp_path, pinned, says)
 
 
 def test_a_check_that_breaks_is_a_problem(npm, tmp_path):
-    (tmp_path / "pin.json").write_text("{")
+    (tmp_path / "pin.json").write_text("{", encoding="utf-8")
     call = ["check_own_on_npm", sys.executable, str(tmp_path / "pin.json"), "-", npm]
     done = subprocess.run(
         ["bash", "-c", _CALL, "bash", str(PUBLISH_SH), *call], capture_output=True, text=True,
@@ -167,7 +169,7 @@ def test_the_stand_in_serves_the_pinned_tarball_and_no_other(tmp_path):
     )
     assert (done.returncode, done.stdout) == (1, "") and THEIRS in done.stderr
     tarball.write_bytes(TARBALL)
-    with subprocess.Popen(call, stdout=subprocess.PIPE, text=True) as server:
+    with subprocess.Popen(call, stdout=subprocess.PIPE, text=True, encoding="utf-8") as server:
         try:
             url = server.stdout.readline().strip()
             with urllib.request.urlopen(f"{url}/ours", timeout=10) as got:
