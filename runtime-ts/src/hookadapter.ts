@@ -79,11 +79,11 @@ import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { replaceFile } from './storage/tempfile.js';
-import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
+import { changed, loadTurn, saveTurn, snapshot, snapshotOf, takeTurn } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
-import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
+import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus, type Repo } from './touch/repo.js';
 import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
@@ -221,6 +221,8 @@ export interface HookHost {
   viaEnabled?: () => boolean;
   /** stdout, the environment and the children (`hookchildren.ts`). Every entry that dispatches hands it in. */
   platform?: HookPlatform;
+  /** Starts the repository's `workStatus`; `endTurn` gets its answer. Without it git is waited for. */
+  startStatus?: (repo: Repo) => void;
 }
 
 /**
@@ -234,7 +236,7 @@ export interface HookRun {
   readonly sessionLine: (home: string) => string | null;
   readonly randomBytes: (size: number) => Buffer;
   readonly viaEnabled: () => boolean;
-  /** Absent only in a run that just logs (`logHookFailure`). */
+  /** Absent only in a run that just logs. */
   readonly platform: HookPlatform | undefined;
   readonly home: string;
   readonly state: string;
@@ -243,6 +245,9 @@ export interface HookRun {
   readonly dreamState: string;
   /** The scope whose entry pinned the store this process binds, for the log. */
   storeScope: string | null;
+  readonly startStatus: ((repo: Repo) => void) | undefined;
+  /** Ends a turn whose `workStatus` was started, with its answer. */
+  endTurn?: (out: string | null) => void;
   /** What is left of this process's wait for the ledger lock, in ms; absent before the first wait. */
   ledgerWaitMs?: number;
 }
@@ -261,6 +266,7 @@ export function newRun(host: HookHost = {}): HookRun {
     randomBytes: host.randomBytes ?? randomBytes,
     viaEnabled: host.viaEnabled ?? viaEnabled,
     platform: host.platform,
+    startStatus: host.startStatus,
   };
 }
 
@@ -1254,21 +1260,39 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
 // Folded in from tool-metrics' `hooks/scripts/log_event.py`; the field names are that file's,
 // so an events.jsonl written by either program reads in either.
 /**
- * UserPromptSubmit opens a turn (#200, E5): one `git status` snapshot at the current seq. Port
- * of `_turn_open`: before the short-prompt / slash-command skip; outside a repo or when git
- * fails nothing is written. Never throws, never emits.
+ * UserPromptSubmit opens a turn (#200, E5): one `git status` snapshot at the current seq, before the
+ * short-prompt / slash-command skip; outside a repo or when git fails nothing is written. Never
+ * throws, never emits.
+ *
+ * With `run.startStatus` the shell ends it (`run.endTurn`). The old turn file is taken first: were it
+ * there after a kill, Stop would name what was edited before this prompt. A repository with this
+ * hook's own files in it is asked before they are written.
  */
 function turnOpen(run: HookRun, input: HookInput): void {
+  const miss = (): void => log(run, { event: 'UserPromptSubmit', touch: 'miss' });
   try {
     const repo = findRepo(String(input.cwd || process.cwd()));
     if (repo === null) return;
-    const snap = snapshot(repo);
-    if (snap !== null) {
-      const session = String(input.session_id || '');
-      saveTurn(run.state, session, snap, currentSeq(run.state, session));
+    const session = String(input.session_id || '');
+    const seq = currentSeq(run.state, session);
+    if (run.startStatus === undefined || relPath(repo, run.state) !== null) {
+      const snap = snapshot(repo);
+      if (snap !== null) saveTurn(run.state, session, snap, seq);
+      return;
     }
+    const putBack = takeTurn(run.state, session);
+    run.endTurn = (out) => {
+      try {
+        const snap = snapshotOf(repo, out);
+        if (snap === null) putBack();
+        else saveTurn(run.state, session, snap, seq);
+      } catch {
+        miss();
+      }
+    };
+    run.startStatus(repo);
   } catch {
-    log(run, { event: 'UserPromptSubmit', touch: 'miss' });
+    miss();
   }
 }
 
@@ -2656,16 +2680,5 @@ function runArm(run: HookRun, input: HookInput, proposeLine: (home: string) => s
   }
 }
 
-/** The sync core whole: `hookInput` then `dispatchHook`, for a shell that loads `proposeLine` itself. */
-export function runHookText(raw: string, platform: HookPlatform, proposeLine: (home: string) => string | null): void {
-  const run = newRun({ platform });
-  const input = hookInput(run, raw);
-  if (input !== null) dispatchHook(run, input, proposeLine);
-}
-
-// The async shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`.
-
-/** The `catch` half of the contract, so `cli.ts` states it in one line. */
-export function logHookFailure(e: unknown): void {
-  log(newRun(), { event: 'error', error: String((e instanceof Error && e.stack) || e) });
-}
+// The shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`; what fails
+// past it is `hookfailure.ts`'s line.

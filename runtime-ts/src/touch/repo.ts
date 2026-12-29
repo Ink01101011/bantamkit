@@ -261,14 +261,31 @@ export function relPath(repo: Repo, p: string): string | null {
   return rel.split(path.sep).join('/').normalize('NFC');
 }
 
-export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
+/** One run of git, not yet started. */
+export interface GitCall {
+  readonly program: string;
+  readonly argv: string[];
+  readonly cwd: string;
+  readonly env: Record<string, string>;
+}
+
+export function gitCall(repo: Repo, args: string[]): GitCall | null {
   const program = gitProgram();
   const start = program === null ? null : gitStart(repo.top);
   if (program === null || start === null) return null;
+  return { program, argv: [...start.args, '-c', 'core.quotepath=off', ...args], cwd: repo.top, env: start.env };
+}
+
+export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
+  const call = gitCall(repo, args);
+  return call === null ? null : gitRun(call, timeoutMs);
+}
+
+export function gitRun(call: GitCall, timeoutMs: number = GIT_TIMEOUT_MS): string | null {
   try {
-    const r = spawnSync(program, [...start.args, '-c', 'core.quotepath=off', ...args], {
-      cwd: repo.top,
-      env: start.env,
+    const r = spawnSync(call.program, call.argv, {
+      cwd: call.cwd,
+      env: call.env,
       timeout: timeoutMs,
       windowsHide: true,
       encoding: 'buffer',
@@ -294,11 +311,14 @@ export function joinParts(base: string, parts: readonly string[]): string {
 }
 
 /**
- * `git status --porcelain=v1 -z -uall`; `null` when git fails. A submodule is listed when its commit
+ * `git status --porcelain=v1 -z -uall`. A submodule is listed when its commit
  * moved, never for the state of its files: that would be a git under the submodule's configuration.
  */
+export const WORK_STATUS = ['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=dirty'];
+
+/** `null` when git fails. */
 export function workStatus(repo: Repo): string | null {
-  return git(repo, ['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=dirty']);
+  return git(repo, WORK_STATUS);
 }
 
 /** The tracked files, repo-relative (`git ls-files -z`); `null` when git fails. */

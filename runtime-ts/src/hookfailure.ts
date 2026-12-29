@@ -1,5 +1,5 @@
 /**
- * The `error` line of `--hook`'s log, for `cli.ts`: the same line `hookadapter.logHookFailure` writes, by a
+ * The `error` line of `--hook`'s log, for `cli.ts`: a line like those of `hookadapter.ts`, by a
  * module that reaches neither the store nor the hook adapter. A hook whose modules cannot be loaded (a
  * package that is missing from the install) still ends with exit 0 and this line.
  *

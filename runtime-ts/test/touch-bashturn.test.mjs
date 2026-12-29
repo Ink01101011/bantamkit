@@ -5,13 +5,14 @@
  */
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { startGit } from '../dist/hookshell.js';
 import { changed, findRepo, loadTurn, saveTurn, snapshot } from '../dist/touch/index.js';
 
 const CLI = join(dirname(dirname(fileURLToPath(import.meta.url))), 'dist', 'cli.js');
@@ -137,4 +138,91 @@ test('Stop outside a repo or without a turn records nothing', () => {
   writeFileSync(join(r, 'x.txt'), 'x\n');
   hook({ hook_event_name: 'Stop' }, { home, cwd: r, session: 's2' });
   assert.ok(!existsSync(join(home, '.bantamkit', 'touch')));
+});
+
+// ---- the prompt hook's git runs beside its work: its limits, and what a kill leaves
+
+const POSIX = { skip: process.platform === 'win32' ? 'a program made of a shell script' : false };
+const PROMPT = { hook_event_name: 'UserPromptSubmit', prompt: 'hi' };
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A repository with a turn already open, and a `git` first on PATH that is this script. */
+function turnBed(script) {
+  const d = tmp();
+  const home = join(d, 'home');
+  mkdirSync(home);
+  const r = repoBed(d);
+  hook(PROMPT, { home, cwd: r });
+  const turn = join(home, '.bantamkit', 'hooks', 'ledger-s1.turn.json');
+  const bin = join(d, 'bin');
+  mkdirSync(bin);
+  const pid = join(d, 'pid');
+  if (script !== null) writeFileSync(join(bin, 'git'), `#!/bin/sh\necho $$ > '${pid}'\n${script}\n`, { mode: 0o755 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: script === null ? bin : `${bin}:${process.env.PATH}` };
+  return { home, r, turn, old: readFileSync(turn, 'utf8'), pid: () => Number(readFileSync(pid, 'utf8')), env };
+}
+
+for (const [name, script, least, most] of [
+  ['hangs', 'exec sleep 30', 2000, 8000],
+  ['hangs and refuses to end', "trap '' TERM\nwhile :; do sleep 0.1; done", 2000, 8000],
+  ['leaves a program that holds its output', 'sleep 9 &\nexit 0', 2000, 8000],
+  ['prints more than 64 MiB', 'exec head -c 67108865 /dev/zero', 0, 8000],
+  ['prints more than 64 MiB of errors', 'exec head -c 67108865 /dev/zero >&2', 0, 8000],
+  ['fails after an answer', "printf ' M a.txt\\0'\nexit 3", 0, 8000],
+  ['is not installed', null, 0, 8000],
+]) {
+  test(`a git that ${name}: the prompt hook ends, the turn before stays, git is gone`, POSIX, () => {
+    const bed = turnBed(script);
+    const from = performance.now();
+    const r = spawnSync(process.execPath, [CLI, '--hook'], { input: JSON.stringify({ cwd: bed.r, session_id: 's1', ...PROMPT }), encoding: 'utf8', env: bed.env });
+    const took = performance.now() - from;
+    assert.deepEqual([r.status, r.stderr], [0, '']);
+    assert.ok(took >= least && took < most, `${took} ms`);
+    assert.equal(readFileSync(bed.turn, 'utf8'), bed.old);
+    if (script !== null) assert.equal(alive(bed.pid()), false);
+  });
+}
+
+test('a prompt hook killed while git runs leaves no turn, and Stop names nothing', POSIX, async () => {
+  const bed = turnBed('exec sleep 3');
+  writeFileSync(join(bed.r, 'before.txt'), 'edited before the prompt\n');
+  const child = spawn(process.execPath, [CLI, '--hook'], { stdio: ['pipe', 'ignore', 'ignore'], env: bed.env });
+  child.stdin.end(JSON.stringify({ cwd: bed.r, session_id: 's1', ...PROMPT }));
+  const ended = new Promise((resolve) => child.on('exit', resolve));
+  for (let i = 0; i < 400 && existsSync(bed.turn); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  child.kill('SIGKILL');
+  await ended;
+  assert.equal(existsSync(bed.turn), false);
+  hook({ hook_event_name: 'Stop' }, { home: bed.home, cwd: bed.r });
+  assert.equal(existsSync(join(bed.home, '.bantamkit', 'touch')), false);
+});
+
+test('a git that only waited for a reader is not killed for the time the hook took', POSIX, async () => {
+  const d = tmp();
+  const call = { program: '/bin/sh', argv: ['-c', 'head -c 300000 /dev/zero'], cwd: d, env: { PATH: process.env.PATH } };
+  const answer = startGit(call);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2300); // the hook's own work, longer than git may take
+  assert.equal((await answer())?.length, 300000);
+});
+
+test('a git that cannot be started answers null', async () => {
+  const d = tmp();
+  const call = { program: join(d, 'none'), argv: ['status'], cwd: d, env: {} };
+  assert.equal(await startGit(call)(), null);
+  rmSync(d, { recursive: true });
+  assert.equal(await startGit({ ...call, program: process.execPath })(), null);
+});
+
+test('a repository that holds the files of the hook is asked before they are written', () => {
+  const r = repoBed(tmp());
+  hook({ ...PROMPT, prompt: 'a prompt long enough' }, { home: r, cwd: r });
+  const [, status] = loadTurn(join(r, '.bantamkit', 'hooks'), 's1');
+  assert.deepEqual([...status.keys()], ['dirty.txt']);
 });

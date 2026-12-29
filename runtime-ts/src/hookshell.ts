@@ -4,11 +4,13 @@
  * dispatch `hookadapter.ts` holds (generated into the Python). The Python twin is the hand-written
  * `run_hook` in `bantamkit/hookadapter.py`. NOT COMPILED: it awaits.
  */
+import { execFile, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { dispatchHook, hookInput, newRun } from './hookadapter.js';
 import { NODE_PLATFORM } from './hookio.js';
+import { GIT_MAX_BUFFER, GIT_TIMEOUT_MS, gitCall, WORK_STATUS, type GitCall } from './touch/repo.js';
 
 /**
  * Read the whole of stdin. One JSON object is the entire input contract.
@@ -36,7 +38,15 @@ async function readStdin(): Promise<string> {
  */
 export async function runHook(): Promise<void> {
   let auditLine: Line = noLine;
-  const run = newRun({ platform: NODE_PLATFORM, sessionLine: (home) => auditLine(home) });
+  let status: ReturnType<typeof startGit> | null = null;
+  const run = newRun({
+    platform: NODE_PLATFORM,
+    sessionLine: (home) => auditLine(home),
+    startStatus: (repo) => {
+      const call = gitCall(repo, WORK_STATUS);
+      status = call && startGit(call);
+    },
+  });
   const raw = await readStdin();
   const input = hookInput(run, raw);
   if (input === null) return;
@@ -47,7 +57,35 @@ export async function runHook(): Promise<void> {
       lineOf(run.home, LINE_FILES.propose, () => import('./skillpropose.js')),
     ]);
   }
-  dispatchHook(run, input, proposeLine);
+  try {
+    dispatchHook(run, input, proposeLine);
+  } finally {
+    run.endTurn?.(status && (await (status as ReturnType<typeof startGit>)()));
+  }
+}
+
+// What a git that is out of time still gets: until here its output had no reader.
+const GIT_READ_MS = 500;
+
+/** `gitRun`, started; what is returned waits for its answer, with the same limits. */
+export function startGit({ program, argv, cwd, env }: GitCall): () => Promise<string | null> {
+  const end = performance.now() + GIT_TIMEOUT_MS;
+  let child: ChildProcess | undefined;
+  let late = false;
+  const answer = new Promise<string | null>((settle) => {
+    child = execFile(program, argv, { cwd, env, windowsHide: true, maxBuffer: GIT_MAX_BUFFER, killSignal: 'SIGKILL' }, (e, out) => settle(e || late ? null : out));
+    child.stdin?.end();
+  }).catch(() => null);
+  return () => {
+    const timer = setTimeout(() => {
+      late = true;
+      child?.kill('SIGKILL'); // it holds no lock (`GIT_OPTIONAL_LOCKS`)
+      // A program it started may keep the pipes: they are not waited for.
+      child?.stdout?.destroy();
+      child?.stderr?.destroy();
+    }, Math.max(end - performance.now(), GIT_READ_MS));
+    return answer.finally(() => clearTimeout(timer));
+  };
 }
 
 /** One line of the session header for a home, or none. */

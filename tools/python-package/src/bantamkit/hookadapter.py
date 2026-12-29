@@ -48,6 +48,7 @@ from crabpot_runtime import _JS_UNDEFINED
 from ._generated import gitsafe as _gitsafe
 from ._generated import hookadapter as _generated
 from ._generated import hookledger as _hookledger
+from ._generated import repo as _repo
 from ._generated._crabpot_adapters import _os_text
 from .hooknative import (  # noqa: F401 - every moved name stays importable from here
     NATIVE_EXPORT_MAX,
@@ -432,13 +433,45 @@ def _no_line(home: Any) -> Any:
     return None
 
 
+def _no_answer() -> str | None:
+    return None
+
+
+def _start_git(call: Any) -> Any:
+    """`startGit` of `hookshell.ts`: `git` of `touch/repo.ts` on a thread, with its limits; what is
+    returned waits for its answer."""
+    import threading
+
+    found: list[str | None] = [None]
+
+    def ask() -> None:
+        found[0] = _repo.git_run(call)
+
+    asked = threading.Thread(target=ask, daemon=True)
+    asked.start()
+
+    def answer() -> str | None:
+        asked.join()
+        return found[0]
+
+    return answer
+
+
 def run_hook(stdin: Any = None) -> None:
     """`bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out.
 
     `mcpserver` wraps this in the same `except -> log -> 0` the Node CLI has. stdin is read whole
     and decoded ONCE (Q2, D3)."""
     _seams()
-    run = _generated.new_run(_HOST)
+    answer: Any = _no_answer
+
+    def start(repo: Any, *_: Any) -> None:
+        nonlocal answer
+        call = _repo.git_call(repo, _repo.WORK_STATUS)
+        if call is not None:
+            answer = _start_git(call)
+
+    run = _generated.new_run({**_HOST, "startStatus": start})
     stream = sys.stdin.buffer if stdin is None else stdin
     raw = stream.read()
     if isinstance(raw, bytes):
@@ -447,7 +480,14 @@ def run_hook(stdin: Any = None) -> None:
     if payload is None:
         return
     event = payload.get("hook_event_name")
-    _generated.dispatch_hook(run, payload, _propose_line if event == "SessionStart" else _no_line)
+    try:
+        _generated.dispatch_hook(
+            run, payload, _propose_line if event == "SessionStart" else _no_line
+        )
+    finally:
+        end_turn = run.get("endTurn")
+        if end_turn is not None:
+            end_turn(answer())
 
 
 def log_hook_failure(e: BaseException) -> None:
