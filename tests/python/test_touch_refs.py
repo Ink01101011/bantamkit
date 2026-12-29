@@ -4,9 +4,18 @@ Mirrored by runtime-ts/test/touch-refs.test.mjs; tools/conformance/suites/touch-
 compares the two runtimes.
 """
 
+import random
 import subprocess
+import time
 
-from bantamkit.touch.refs import FileSet, extract_refs, fact_refs, resolve_ref, shortest_suffix
+from bantamkit.touch.refs import (
+    URL_RE,
+    FileSet,
+    extract_refs,
+    fact_refs,
+    resolve_ref,
+    shortest_suffix,
+)
 from bantamkit.touch.repo import find_repo, head_print, ls_files, renames
 
 FILES = [
@@ -150,3 +159,25 @@ def test_no_head_yet_answers_none_for_renames(tmp_path):
     r, _ = _git_repo(tmp_path)
     repo = find_repo(str(r))
     assert renames(repo) is None and ls_files(repo) == []
+
+
+def test_a_url_is_blanked_as_url_re_finds_it():
+    rng = random.Random(7)
+    pieces = ["://", "://", *":/.+-09azA#~_)", "http", "x.py", "a/b.ts", " ", "\n", "é", "\U0001f600"]
+    urls = 0
+    for _ in range(20_000):
+        text = "".join(rng.choices(pieces, k=rng.randrange(1, 25)))
+        blanked = URL_RE.sub(lambda m: " " * len(m[0]), text)
+        urls += blanked != text
+        assert extract_refs(text) == extract_refs(blanked), repr(text)
+    assert urls > 4000
+
+
+def test_the_time_to_read_a_text_grows_with_its_length():
+    n = 400_000
+    start = time.monotonic()
+    for run in ("a", "a.", "a+", "1a", "1"):
+        extract_refs(run * (n // len(run)) + " ://")
+    assert len(extract_refs(f"a/b{'.' * n}c")) == 1
+    assert resolve_ref(f"a{'/' * n}b", FileSet(FILES), {}, "/r") is None
+    assert time.monotonic() - start < 10

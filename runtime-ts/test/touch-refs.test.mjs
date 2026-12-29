@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FileSet, extractRefs, factRefs, resolveRef, shortestSuffix } from '../dist/touch/refs.js';
+import { FileSet, URL_RE, extractRefs, factRefs, resolveRef, shortestSuffix } from '../dist/touch/refs.js';
 import { findRepo, headPrint, lsFiles, renames } from '../dist/touch/repo.js';
 
 const FILES = ['runtime-ts/src/memory/store.ts', 'runtime-py/src/bantamkit/memory/store.py',
@@ -124,4 +124,31 @@ test('a run with no dot and no slash is no reference, and one beside it is', () 
   assert.deepEqual(extractRefs('plain words: a-b_c #x ~y'), []);
   assert.deepEqual(extractRefs('x:src/a.ts#top ~src/b.ts (src/c.ts:4), http://h/d.ts src/e.ts'), extractRefs('x:src/a.ts#top\n~src/b.ts\n(src/c.ts:4),\n\nsrc/e.ts'));
   assert.ok(extractRefs('(src/c.ts:4), src/e.ts').includes('src/e.ts'));
+});
+
+test('a URL is blanked as URL_RE finds it, whatever stands before and in it', () => {
+  // 20,000 texts of the characters a scheme, a path and the end of a URL are made of.
+  let seed = 7;
+  const below = (n) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed >>> 8) % n;
+  };
+  const PIECES = ['://', '://', ':', '/', '.', '+', '-', '0', '9', 'a', 'z', 'A', 'http', 'x.py', 'a/b.ts', '#', ' ', '\n', ')', '~', '_', 'é', '\u{1f600}'];
+  let urls = 0;
+  for (let i = 0; i < 20_000; i += 1) {
+    const text = Array.from({ length: 1 + below(24) }, () => PIECES[below(PIECES.length)]).join('');
+    const blanked = text.replace(URL_RE, (url) => ' '.repeat(url.length));
+    if (blanked !== text) urls += 1;
+    assert.deepEqual(extractRefs(text), extractRefs(blanked), JSON.stringify(text));
+  }
+  assert.ok(urls > 4000, `${urls} texts hold a URL`);
+});
+
+test('the time to read a text grows with its length, whatever is in it', () => {
+  const n = 400_000;
+  const start = Date.now();
+  for (const run of ['a', 'a.', 'a+', '1a', '1']) extractRefs(`${run.repeat(n / run.length)} ://`);
+  assert.equal(extractRefs(`a/b${'.'.repeat(n)}c`).length, 1);
+  assert.equal(resolveRef(`a${'/'.repeat(n)}b`, new FileSet(FILES), {}, '/r'), null);
+  assert.ok(Date.now() - start < 10_000, `${Date.now() - start} ms`);
 });
