@@ -36,7 +36,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { openInPlace } from './appendseams.js';
-import { modeFor, PRIVATE } from './tempfile.js';
+import { isGone, modeFor, PRIVATE } from './tempfile.js';
 import { LOCK_POLL_MS, LOCK_STALE_MS, exclusive, type ExclusiveOptions } from './lock.js';
 
 export const ROTATE_BYTES = 1_000_000;
@@ -96,9 +96,9 @@ function writeAll(fd: number, data: Buffer): void {
 
 /**
  * `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`, whose mode it takes; a new file is its
- * owner's alone. A short write renames nothing.
+ * owner's alone. A short write renames nothing, nor does a `still` that answers false right before the rename.
  */
-export function writeOver(target: string, data: Buffer): void {
+export function writeOver(target: string, data: Buffer, still?: () => boolean): boolean {
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'wx', modeFor(target));
   try {
@@ -107,11 +107,17 @@ export function writeOver(target: string, data: Buffer): void {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, target);
+    if (still === undefined || still()) {
+      fs.renameSync(tmp, target);
+      return true;
+    }
   } catch (e) {
+    if (still !== undefined && isGone(tmp)) return false; // dropped by who took the lock over
     fs.rmSync(tmp, { force: true });
     throw e;
   }
+  fs.rmSync(tmp, { force: true });
+  return false;
 }
 
 /** An unlocked appender's marker, created before it opens the log; `null` when refused. */
@@ -187,7 +193,7 @@ function drain(p: string, keep: string, offset: number, staleMs: number, pollMs:
 
 /**
  * Replace the live file by `build(its bytes)`, losing no unlocked appender's line. The CALLER
- * holds the lock; `build` answers `null` for "no rewrite"; `true` when it rewrote. Throws an
+ * holds the lock, and `still` tells whether it does; `build` answers `null` for "no rewrite"; `true` when it rewrote. Throws an
  * `fs` error (no link support, no file, a refused rename): nothing is lost then.
  */
 export function rewriteHeld(
@@ -195,6 +201,7 @@ export function rewriteHeld(
   build: (data: Buffer) => Buffer | null,
   staleMs: number = LOCK_STALE_MS,
   pollMs: number = LOCK_POLL_MS,
+  still?: () => boolean,
 ): boolean {
   const keep = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.keep`;
   fs.linkSync(p, keep);
@@ -202,7 +209,7 @@ export function rewriteHeld(
     const data = readRegular(keep);
     const body = build(data);
     if (body === null) return false;
-    writeOver(p, body);
+    if (!writeOver(p, body, still)) return false; // paused, and another holder has rewritten it
     drain(p, keep, data.length, staleMs, pollMs);
     return true;
   } finally {
@@ -495,8 +502,8 @@ export class LogSegment {
   private rewrite(build: (data: Buffer) => Buffer | null): boolean {
     return this.lock(
       this.path,
-      (held) =>
-        held && rewriteHeld(this.path, build, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS),
+      (held, still) =>
+        held && rewriteHeld(this.path, build, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS, still),
       this.lockOptions,
     );
   }

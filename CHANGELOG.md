@@ -167,6 +167,15 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
   first 1,048,576 characters of a prompt.
 
+#### Several processes at once
+
+- A server, command or hook that stood still while it was writing, in a sleeping computer for example, no longer undoes
+  what another one has saved meanwhile: facts, likely-prompt queries, the session ledger and the usage log. It sees
+  that its lock is another's by now and begins again. Beside a running 1.0.0 this holds only in part
+  (`docs/storage.md`, *Who holds a lock*).
+- A lock file dated in the future, left from before the clock was set back, no longer makes each save wait two seconds.
+- `memory_queries` says, as `memory_save` does, when it wrote without the lock because another process kept it.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.

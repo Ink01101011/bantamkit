@@ -1102,7 +1102,7 @@ export function writeProposals(home: string, doc: ProposalsDoc): string {
   const file = proposalsPath(home);
   const data = proposalsBytes(doc);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  exclusive(file, () => replaceFile(file, data, PRIVATE));
+  exclusive(file, (_held, still) => replaceFile(file, data, PRIVATE, undefined, still));
   return file;
 }
 
@@ -1657,7 +1657,7 @@ export class MinerCache {
     const file = this.path;
     const data = proposalsBytes(this.doc());
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    exclusive(file, () => replaceFile(file, data, PRIVATE));
+    exclusive(file, (_held, still) => replaceFile(file, data, PRIVATE, undefined, still));
     return file;
   }
 }

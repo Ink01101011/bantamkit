@@ -325,6 +325,6 @@ export class TouchGraph {
 
   private write(text: string): void {
     fs.mkdirSync(path.dirname(this.path), { recursive: true });
-    exclusive(this.path, () => replaceFile(this.path, `${text}\n`));
+    exclusive(this.path, (_held, still) => replaceFile(this.path, `${text}\n`, undefined, undefined, still));
   }
 }

@@ -57,6 +57,31 @@ is already there keeps its mode. Logs and fact files get the usual mode of your 
 **Lock files.** `<file>.lock` next to an index or a log, `store.lock` in a store and
 `update-check.json.lock` appear while something writes and are removed after.
 
+**Who holds a lock.** Up to 1.0.0 a storage lock was an empty file, so a holder that stood still for
+a while (a stopped process, a sleeping computer) could not see that it had lost it. The steps now:
+
+1. *Take.* Create `<file>.lock` exclusively and write `<pid> <8 hex>` into it. An empty lock is
+   somebody's, never one's own.
+2. *Take over.* A lock whose time is more than 10 s from the clock, behind it or ahead, is replaced
+   by a rename of one's own. Then, before anything is read, the temp files of what the lock guards
+   are deleted, so the rename of the former holder finds nothing.
+3. *Write.* Read the file, write the temp, look: the lock is one's own and the file still what was
+   read. Then rename. Otherwise begin again under a new lock, three times at most.
+4. *Without the lock* (the 2 s wait ran out): the same, and after the rename delete the other temps
+   of the file and look whether one's own text stands. Only then is the write answered.
+5. *Take back* (a save over the budget) only while the file still is what this save wrote.
+6. *Release* only one's own lock.
+
+A holder that was paused undoes no write of a 1.1.0 process that took its lock over. Three things
+stay open. Between the look and what follows it lies a moment, a few hundredths of a millisecond:
+there a writer without the lock can come in, and before a move (`archive`, `compact`, `restore`,
+`dream`) or a release, which have no temp to delete, so can one that takes the lock over. 1.0.0 makes
+an empty lock, deletes whatever lock is there at its release, and neither looks nor deletes temps: a
+1.0.0 process that was paused can still undo a write of 1.1.0 if its temp is newer than the takeover,
+and one of 1.1.0 paused in that moment a write of 1.0.0. And only the facts, the likely-prompt
+queries, the session ledger and the logs follow every step; an index, which can be built again, and
+the state files of the skills, the update check and Retention have only the owner.
+
 ## Capability tiers (S2)
 
 | Tier | Needs | Gives | When absent |

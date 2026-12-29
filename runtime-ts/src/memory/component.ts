@@ -453,6 +453,10 @@ export interface RecallOutcome {
   readonly fired?: string | null;
 }
 
+/** What an answer adds when `<target>.lock` was another's for the whole wait. */
+const withoutLock = (target: string): string =>
+  `\n\nThe lock ${target}.lock stayed taken, so this was written without it. If no other bantamkit is writing, remove it.`;
+
 /**
  * What `dream` DID, beside the sentence it says about it.
  *
@@ -817,22 +821,21 @@ export class Memory {
     const { now } = this.store;
     this.ledger().append(result.name as string, 'save', now(), [...(keywords ?? [])]);
     let tail = '';
+    let busy = '';
     if (queries !== null) {
       try {
         const saved = result.name as string;
         const fact = this.store.lookup(saved, false, []);
         const sha = factSha(fact !== null ? fact.source : null);
         const side = sidecarPath(pyHome(), this.store.root);
-        writeEntries(side, new Map([[saved, queries.length > 0 ? [[...queries], sha] as const : null]]));
+        if (!writeEntries(side, new Map([[saved, queries.length > 0 ? [[...queries], sha] as const : null]]))) busy = side;
       } catch (e) {
         if (!sidecarFailure(e)) throw e;
         tail = ` (queries not written: ${WRITE_FAILED})`;
       }
     }
     const { unlocked } = this.store.internals();
-    const waited = unlocked()
-      ? `\n\nThe lock ${pyJoin(this.store.root, 'store.lock')} stayed taken, so this was written without it. If no other bantamkit is writing, remove it.`
-      : '';
+    const waited = unlocked() ? withoutLock(pyJoin(this.store.root, 'store')) : busy !== '' ? withoutLock(busy) : '';
     return { reply: `saved '${result.name}'${note}${tail}${waited}`, status: 'saved' };
   }
 
@@ -1477,16 +1480,18 @@ export class Memory {
       plan.get(at)!.set(name, queries.length > 0 ? [[...queries], factSha(fact.source)] : null);
     }
     const home = pyHome();
+    let note = '';
     for (const [at, entries] of plan) {
+      const side = sidecarPath(home, this.layers[at]![1].root);
       try {
-        writeEntries(sidecarPath(home, this.layers[at]![1].root), entries);
+        if (!writeEntries(side, entries)) note = pyStrip(withoutLock(side));
       } catch (e) {
         if (!(e instanceof SidecarWriteError || e instanceof PyOSError)) throw e;
         return refused(WRITE_FAILED);
       }
     }
     const remaining = this.missingOf(this.namedFacts()).length;
-    return { result: 'written', written: facts.length, remaining };
+    return { result: 'written', written: facts.length, remaining, ...(note === '' ? {} : { note }) };
   }
 
   /** `includeArchived`: each layer's archived matches, in layer order, up to `budget`. */

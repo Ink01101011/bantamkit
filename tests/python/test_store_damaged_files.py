@@ -192,7 +192,7 @@ def test_a_save_that_could_not_take_the_lock_says_so(tmp_path):
     assert memory.save("project", "one", "walnut kettle", "b") == "saved 'one'"
     lock = root / "store.lock"
     lock.touch()
-    os.utime(lock, (time.time() + 60, time.time() + 60))  # held, and not stale
+    os.utime(lock, (time.time() + 5, time.time() + 5))  # held, and not stale
     reply = memory.save("project", "two", "copper wire", "b")
     assert reply.startswith(f"saved 'two'\n\nThe lock {lock} stayed taken, so this was written")
     lock.unlink()

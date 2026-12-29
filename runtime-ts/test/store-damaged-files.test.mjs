@@ -200,7 +200,7 @@ test('a save that could not take the lock says so, any other does not', (t) => {
   assert.equal(save('one', 'walnut kettle'), "saved 'one'");
   const lock = join(root, 'store.lock');
   fs.writeFileSync(lock, '');
-  const later = new Date(Date.now() + 60_000); // held, and not stale
+  const later = new Date(Date.now() + 5_000); // held, and not stale
   fs.utimesSync(lock, later, later);
   assert.match(save('two', 'copper wire'), /^saved 'two'\n\nThe lock .*store\.lock stayed taken, so this was written without it\./);
   fs.rmSync(lock);

@@ -85,7 +85,7 @@ import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
 import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
 import { entryMode, errorAt } from './indexseams.js';
-import { exclusive } from '../storage/lock.js';
+import { dropTemps, exclusive, LOCK_TURNS } from '../storage/lock.js';
 import { lstatStamp } from '../storage/statstamp.js';
 import {
   asPyOSError,
@@ -474,6 +474,31 @@ export function refusedByStore(message: string): MemoryValidationError {
   return new MemoryValidationError(oneLine(message));
 }
 
+/** Thrown inside a store's lock when it is another's by now: the body runs again under a new one. */
+class LockLost extends Error {
+  constructor(readonly root: string) {
+    super(`${pyJoin(root, 'store.lock')} was taken over`);
+  }
+}
+
+/** A save's fact file: the text it wrote and the text that was there, `null` for no file. */
+interface Written {
+  path: string;
+  mine: string;
+  was: string | null;
+}
+
+/** Whether the file `path` reads as `was`; `null` is no file. */
+function textIs(path: string, was: string | null): boolean {
+  if (was === null) return !pyExists(path);
+  try {
+    return pyReadText(path) === was;
+  } catch (e) {
+    if (!(e instanceof PyOSError)) throw e;
+    return false;
+  }
+}
+
 /** Which file `path` opens, for comparing two names; the path itself when it opens none, or the disk has no number for it. */
 function fileId(path: string): string {
   try {
@@ -550,6 +575,8 @@ export interface StoreInternals {
   factPath(name: FactValue): string;
   indexLine(fact: Fact): string;
   writeFact(fact: Fact): void;
+  /** Asked before a file is moved: throws when the store's lock was taken over. */
+  look(): void;
   rebuildIndex(): void;
   afterWrite(): void;
   locked<T>(body: () => T): T;
@@ -1409,6 +1436,11 @@ export class MemoryStore {
   /** What the running save has read of `facts/`; null outside a save. */
   private saveReads: SaveReads | null = null;
   private wroteUnlocked = false;
+  /** `exclusive`'s look while the store's lock is held. */
+  private still: () => boolean = () => true;
+  /** What a save over the budget has still to take back, and the answer of one that wants only its index. */
+  private undo: Written | null = null;
+  private landed: SaveResult | null = null;
 
   constructor(root: string, options: MemoryStoreOptions = {}) {
     this.root = pyJoin(root);
@@ -1653,14 +1685,29 @@ export class MemoryStore {
     return this.lockedInPlace(() => {
       this.saveReads = new Map();
       try {
-        return this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt, instead);
+        this.takeBack();
+        this.landed ??= this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt);
+        const saved = this.landed;
+        if (saved.status === 'saved' && !instead()) this.rebuildIndex(true);
+        return saved;
       } finally {
         this.saveReads = null;
       }
     });
   }
 
-  /** `saveExempt` past its argument checks, with the store's lock held. */
+  /** Undo a save that the budget refused, unless its file holds another writer's text by now. */
+  private takeBack(): void {
+    if (this.undo === null) return;
+    const { path, mine, was } = this.undo;
+    const unchanged = (): boolean => this.still() && textIs(path, mine);
+    if (was !== null) pyWriteTextAtomic(path, was, undefined, unchanged); // a temp and a rename, as the write it undoes (J89-1F)
+    else if (unchanged()) pyUnlink(path);
+    this.look(); // the lock was lost: once more under the next one
+    this.undo = null;
+  }
+
+  /** `saveExempt` past its argument checks, with the store's lock held; `index.md` is its caller's. */
   private saveLocked(
     type: string,
     name: string,
@@ -1671,7 +1718,6 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
-    instead: () => boolean,
   ): SaveResult {
     const newTokens = tokens(`${name} ${description}`);
     let existing: Fact | null = null;
@@ -1723,11 +1769,12 @@ export class MemoryStore {
       outcome,
       status: status === 'active' ? null : status,
     };
+    const stamp = lstatStamp(path);
     const existed = exists ? pyReadText(path) : null;
     // #141, the 555 shape: every directory was already there, so the fact write is the first
     // syscall the mode refuses. Only the "exists, not writable" codes become the sentence.
     try {
-      this.writeFact(fact);
+      this.writeFact(fact, () => (stamp !== null && lstatStamp(path) === stamp) || textIs(path, existed));
     } catch (e) {
       if (e instanceof PyOSError && NOT_WRITABLE_CODES.has(e.code)) throw this.unwritable(e);
       throw e;
@@ -1738,12 +1785,11 @@ export class MemoryStore {
       this.checkIndexBudget(true);
     } catch (e) {
       if (!(e instanceof MemoryBudgetExceeded)) throw e;
-      if (existed === null) pyUnlink(path);
-      else pyWriteTextAtomic(path, existed); // a temp and a rename, as the write it undoes (J89-1F)
+      this.undo = { path, mine: formatFact(fact), was: existed };
+      this.takeBack();
       this.rebuildIndex(true);
       throw e;
     }
-    if (!instead()) this.rebuildIndex(true);
     return { status: 'saved', name, similar: null, ...(skipped.length > 0 ? { skipped } : {}) };
   }
 
@@ -2538,16 +2584,23 @@ export class MemoryStore {
     let size = all.reduce((total, bytes) => total + bytes, 0);
     const before = size;
     const archived: ArchivedFact[] = [];
+    const moved = new Set<Fact>();
+    let turns = 0;
     this.lockedInPlace(() => {
+      turns += 1;
       for (const fact of this.byEviction(facts, this.usageLedger().lastUsedMap())) {
         if (size <= target) break;
+        // Again under a new lock: another writer may have saved the fact meanwhile.
+        if (turns > 1 && (moved.has(fact) || !this.readsAs(fact, fact.source ?? this.factPath(fact.name)))) continue;
         // THE FILE THE FACT WAS READ FROM, not `facts/<name>.md` (#122). The two are the same
         // path for every fact this store wrote; they part on a hand-edited file whose
         // frontmatter names another fact, and there `factPath(fact.name)` moved the WRONG file
         // — the newest fact, under the name of the stalest — or raised for a name no file
         // carries. `lint` names the mismatch.
         const path = fact.source ?? this.factPath(fact.name);
+        this.look();
         this.moveToArchive(path);
+        moved.add(fact);
         const bytes = sizes.get(fact)!;
         size -= bytes;
         archived.push({
@@ -2729,14 +2782,21 @@ export class MemoryStore {
   archive(name: string): void {
     const [source, destination] = this.leaving(name);
     const archive = pyJoin(this.root, 'archive');
+    let moved = false; // by a turn before this one, whose lock was taken over
     this.locked(() => {
-      if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) throw alreadyArchived(name);
-      pyMkdirParents(archive);
-      pyReplace(source, destination);
+      if (!moved) {
+        if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) throw alreadyArchived(name);
+        pyMkdirParents(archive);
+        this.look();
+        pyReplace(source, destination);
+        moved = true;
+      }
       try {
         this.rebuildIndex();
       } catch (error) {
+        this.look();
         pyReplace(destination, source);
+        moved = false;
         this.rebuildIndex();
         throw error;
       }
@@ -2835,6 +2895,7 @@ export class MemoryStore {
       for (const [name, live] of head) {
         const kept = place(name);
         if (pyLexists(kept)) break;
+        this.look();
         pyReplace(live, kept);
         moved.push(name);
       }
@@ -2911,20 +2972,25 @@ export class MemoryStore {
     const source = this.archivedFile(name, archive);
     const destination = this.factPath(name);
     const facts = pyJoin(this.root, 'facts');
+    let moved = false; // as in `archive`
     this.locked(() => {
-      if (this.reachable(destination, facts, FACTS_UNREACHABLE)) {
+      if (!moved && this.reachable(destination, facts, FACTS_UNREACHABLE)) {
         throw refusedByStore(
           `fact '${name}' is already live; refusing to overwrite it from archive`,
         );
       }
-      if (pyLexists(destination)) {
+      if (!moved && pyLexists(destination)) {
         throw refusedByStore(
           `facts/${name}.md already exists but cannot be read as a fact; refusing to restore over it`,
         );
       }
       this.facts(); // parse BEFORE the move, not after it
       pyMkdirParents(facts);
-      pyReplace(source, destination);
+      if (!moved) {
+        this.look();
+        pyReplace(source, destination);
+        moved = true;
+      }
       // THE FINAL `rebuildIndex()` IS INSIDE THIS TRY, and job44's reconciliation is why: it
       // used to sit AFTER this block, uncovered, so a failure there — measured by driving the
       // real fault (`index.md` a directory) rather than reading the code shape — left the fact
@@ -2937,7 +3003,9 @@ export class MemoryStore {
         this.checkIndexBudget();
         this.rebuildIndex();
       } catch (error) {
+        this.look();
         pyReplace(destination, source);
+        moved = false;
         this.rebuildIndex();
         throw error;
       }
@@ -2996,6 +3064,7 @@ export class MemoryStore {
       factPath: (name) => this.factPath(name),
       indexLine: (fact) => this.indexLine(fact),
       writeFact: (fact) => this.writeFact(fact),
+      look: () => this.look(),
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
@@ -3020,14 +3089,41 @@ export class MemoryStore {
 
   /** `locked` for a caller whose `ensureDirs` has just checked the store's place. */
   private lockedInPlace<T>(body: () => T): T {
+    const guarded = [pyJoin(this.root, 'facts', '*'), pyJoin(this.root, 'index.md')];
+    const turn = (): T =>
+      exclusive(
+        pyJoin(this.root, 'store'),
+        (held, still) => {
+          this.wroteUnlocked = !held;
+          this.still = still;
+          return body();
+        },
+        { guarded },
+      );
     try {
-      return exclusive(pyJoin(this.root, 'store'), (held) => {
-        this.wroteUnlocked = !held;
-        return body();
-      });
+      for (let left = LOCK_TURNS - 1; left > 0; left -= 1) {
+        try {
+          return turn();
+        } catch (e) {
+          if (!(e instanceof LockLost) || e.root !== this.root) throw e;
+          this.indexSeen = null;
+        }
+      }
+      return turn();
+    } catch (e) {
+      if (!(e instanceof LockLost) || e.root !== this.root) throw e;
+      throw refusedByStore(`${e.message} again and again, so the write was given up; try it once more`);
     } finally {
       this.indexSeen = null;
+      this.still = () => true;
+      this.undo = null;
+      this.landed = null;
     }
+  }
+
+  /** Throw when the lock this write runs under is another's by now (`docs/storage.md`, *Who holds a lock*). */
+  private look(): void {
+    if (!this.still()) throw new LockLost(this.root);
   }
 
   private factPath(name: FactValue): string {
@@ -3460,12 +3556,20 @@ export class MemoryStore {
    * onto the fact, and unlinked on any failure before the error goes on up. `*.md` listings
    * never see it.
    */
-  private writeFact(fact: Fact): void {
+  private writeFact(fact: Fact, unchanged: () => boolean = () => true): void {
     // `pyWriteTextAtomic` IS this shape, written once (J89-1F): open `wx`, a loop until every
     // byte is written, close, rename, unlink on failure. A failed write names no file, as
     // CPython's buffered `write` raises it (`[Errno 27] File too large`); before, libuv's text
     // and the temp's path came through `writeFileSync`.
-    pyWriteTextAtomic(this.factPath(fact.name), formatFact(fact));
+    // `unchanged`: the file is what the save has read. Another by the rename, and it begins again.
+    const path = this.factPath(fact.name);
+    const text = formatFact(fact);
+    let landed = pyWriteTextAtomic(path, text, undefined, () => this.still() && unchanged());
+    if (landed && this.wroteUnlocked) {
+      dropTemps(path);
+      landed = textIs(path, text);
+    }
+    if (!landed) throw new LockLost(this.root);
   }
 
   /**
@@ -3489,7 +3593,7 @@ export class MemoryStore {
       mode = entryMode(file);
     }
     try {
-      pyWriteTextAtomic(file, text, mode < 0 ? undefined : mode & 0o7777);
+      if (!pyWriteTextAtomic(file, text, mode < 0 ? undefined : mode & 0o7777, this.still)) throw new LockLost(this.root);
     } catch (e) {
       throw e instanceof PyOSError ? errorAt(e, index) : e;
     }

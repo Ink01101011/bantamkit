@@ -731,7 +731,8 @@ function rebuildIfPresent(store: MemoryStore): void {
 function consume(store: MemoryStore, name: FactValue): boolean {
   const destination = archivePath(store, name);
   pyMkdirParents(pyParent(destination));
-  const { factPath } = store.internals();
+  const { factPath, look } = store.internals();
+  look();
   return moveToNew(factPath(name), destination);
 }
 
@@ -1075,6 +1076,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   const pairs = new Set(consumed.map((n) => pyHashKey(n)));
   const apply = (): void => {
     for (const [key, survivor] of planned) {
+      if (written.has(key) || left.has(key)) continue; // by a turn whose lock was taken over
       const name = survivor.name;
       let why = reasonToLeave(project, projectPath(name), byProject.get(key)!);
       if (why === '' && pairs.has(key)) {
@@ -1092,7 +1094,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     }
     for (const name of consumed) {
       const key = pyHashKey(name);
-      if (left.has(key)) continue;
+      if (left.has(key) || moved.includes(name)) continue;
       const there = profilePath(name);
       // A profile copy that is a link to the project's file reads as the survivor by now.
       if (!holds(profile, there, [byProfile.get(key)!, written.get(key)!])) refused.push([name, changedSince(there)]);

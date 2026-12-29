@@ -119,15 +119,16 @@ def fact_sha(path: Path | str | None) -> str:
     return _g.fact_sha(None if path is None else str(path))
 
 
-def write_entries(path: Path | str, entries: dict[str, tuple[list[str], str] | None]) -> None:
+def write_entries(path: Path | str, entries: dict[str, tuple[list[str], str] | None]) -> bool:
     """Merge `entries` into the sidecar under its lock; `None` removes a name. A malformed
     sidecar is replaced. Raises `OSError` when the sidecar cannot be written (the TypeScript's
-    `SidecarWriteError`, with its message), and leaves no tmp file behind."""
+    `SidecarWriteError`, with its message), and leaves no tmp file behind. Answers
+    whether the lock was held."""
     held = _JsMap(
         [[name, None if e is None else [list(e[0]), e[1]]] for name, e in entries.items()]
     )
     try:
-        _g.write_entries(str(path), held)
+        return bool(_g.write_entries(str(path), held))
     except _g.SidecarWriteError as error:
         raise OSError(str(error)) from None
 
