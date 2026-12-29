@@ -96,6 +96,16 @@ import {
   subschemas,
   unsupportedPatternSentence,
   valueKey,
+  COMPARE,
+  ERROR,
+  ERROR_CHARACTER,
+  ERROR_PASSED,
+  LOOK,
+  MAX_VISITS,
+  tooManyVisitsSentence,
+  UNIQUE,
+  VISIT,
+  VISIT_BOOL,
   type Draft,
 } from './schemacheck.js';
 
@@ -174,7 +184,14 @@ const isDict = (v: PyValue | boolean): v is { t: 'dict'; v: Map<string, PyValue>
 const get = (schema: PyValue | boolean, key: string): PyValue | undefined =>
   isDict(schema) ? schema.v.get(key) : undefined;
 
-const cpLength = (s: string): number => [...s].length;
+/** `len(s)`: the code points, a lone surrogate being one. */
+function cpLength(s: string): number {
+  let length = s.length;
+  for (let i = 1; i < s.length; i += 1) {
+    if ((s.charCodeAt(i) & 0xfc00) === 0xdc00 && (s.charCodeAt(i - 1) & 0xfc00) === 0xd800) length -= 1;
+  }
+  return length;
+}
 
 const asNumber = (v: PyValue): number => (v.t === 'int' ? Number(v.v) : (v as { v: number }).v);
 
@@ -218,8 +235,87 @@ interface Ctx {
   draft: Draft;
   /** The ROOT's dialect — anchors are found by the resource's specification, not the leaf's. */
   rootDraft: Draft;
+  run: Run;
+  /** Only the first error is asked for (`isValid`): the engine stops there, as a Python generator does. */
+  first: boolean;
+  /** The same with the other answer to `first`. */
+  twin: Ctx;
+}
+
+/** One check: what it has left to spend (`schemacheck.MAX_VISITS`), and what it found out. */
+interface Run {
+  left: number;
+  /** The price of each place of the schema. */
+  weights: Map<Map<string, PyValue>, number>;
+  /** What each reference points at. */
+  found: Map<string, PyValue>;
   /** Every anchor of the root, read at the first reference by name. */
   anchors: Map<string, PyValue> | null;
+  /** The length of each long text that a keyword measured. */
+  lengths: Map<string, number>;
+  /** The references followed on end against the value `at`, and the most there were. */
+  at: PyValue | null;
+  laps: number;
+  most: number;
+}
+
+/** More references on end than Python's stack holds: a circle, which would never come to an answer. */
+const CIRCLE = 200;
+
+function context(root: PyValue, draft: Draft, rootDraft: Draft, run: Run): Ctx {
+  const all = { root, draft, rootDraft, run, first: false } as Ctx;
+  all.twin = { ...all, first: true, twin: all };
+  return all;
+}
+
+const newRun = (): Run => ({
+  left: MAX_VISITS * VISIT, weights: new Map(), found: new Map(), anchors: null, lengths: new Map(), at: null, laps: 0, most: 0,
+});
+
+function spend(run: Run, price: number): void {
+  run.left -= price;
+  if (run.left < 0) throw new PyJsonSchemaRefusal(run.most > CIRCLE ? refCycleSentence() : tooManyVisitsSentence());
+}
+
+/** The values in `value`, itself included. */
+function valuesIn(value: PyValue): number {
+  let count = 1;
+  if (value.t === 'list') for (const each of value.v) count += valuesIn(each);
+  else if (value.t === 'dict') for (const each of value.v.values()) count += valuesIn(each);
+  return count;
+}
+
+/** The price of reading one place of the schema, whatever the value: `contract._price` on Python. */
+function priceOf(schema: Map<string, PyValue>): number {
+  let price = VISIT + LOOK * schema.size;
+  for (const [keyword, value] of schema) {
+    if (keyword === 'const' || keyword === 'enum') price += COMPARE * valuesIn(value);
+    else if (keyword === 'required' || keyword === 'type') price += value.t === 'list' ? LOOK * value.v.length : 0;
+    else if (NAMED.has(keyword) && value.t === 'dict') {
+      price += LOOK * value.v.size;
+      for (const each of value.v.values()) if (each.t === 'list') price += LOOK * each.v.length;
+    }
+  }
+  return price;
+}
+const NAMED = new Set(['properties', 'patternProperties', 'dependentRequired', 'dependentSchemas', 'dependencies']);
+
+function visit(run: Run, schema: Map<string, PyValue>): void {
+  let price = run.weights.get(schema);
+  if (price === undefined) {
+    price = priceOf(schema);
+    run.weights.set(schema, price);
+  }
+  spend(run, price);
+}
+
+const spendOnError = (run: Run, message: string): void => spend(run, ERROR + ERROR_CHARACTER * cpLength(message));
+
+/** Add `errors` to `out`; whether that is all that is asked for. */
+function add(out: PyValidationError[], errors: readonly PyValidationError[], ctx: Ctx): boolean {
+  // One by one: more errors than a call takes arguments are no stack overflow.
+  for (const error of errors) out.push(error);
+  return ctx.first && out.length > 0;
 }
 
 type Emit = (
@@ -277,8 +373,13 @@ function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): Py
     requirePyValue(schema, 'the schema', true);
   }
   const c = ctx ?? rootCtx(schema);
-  if (schema === true) return [];
-  if (schema === false) return [falseSchemaError(instance, c.draft)];
+  if (schema === true || schema === false) {
+    spend(c.run, VISIT_BOOL);
+    if (schema) return [];
+    const error = falseSchemaError(instance, c.draft);
+    spendOnError(c.run, error.message);
+    return [error];
+  }
   if (schema.t === 'bool') return iterErrors(instance, schema.v, c);
   if (schema.t !== 'dict') {
     throw new PyJsonSchemaUnsupported(`a schema must be an object or a boolean, got ${schema.t}`);
@@ -286,23 +387,31 @@ function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): Py
   // `Validator.evolve` re-dispatches on the subschema's own `$schema`, defaulting to the
   // enclosing class.
   const draft = dialectOf(schema, c.draft);
-  const here: Ctx = draft === c.draft ? c : { ...c, draft };
+  let here = c;
+  if (draft !== c.draft) {
+    here = context(c.root, draft, c.rootDraft, c.run);
+    if (c.first) here = here.twin;
+  }
+  visit(c.run, schema.v);
   const table = KEYWORDS_BY_DRAFT[draft];
 
   const out: PyValidationError[] = [];
   for (const [keyword, value] of applicable(schema.v, draft)) {
     const fn = table[keyword];
     if (fn === undefined) continue; // an annotation, or a keyword of another dialect — jsonschema skips it too
-    const emit: Emit = (message, extra = {}) => ({
-      message,
-      validator: extra.validator ?? keyword,
-      instance,
-      schema,
-      path: [],
-      context: extra.context ?? [],
-      parent: null,
-      draft,
-    });
+    const emit: Emit = (message, extra = {}) => {
+      spendOnError(c.run, message);
+      return {
+        message,
+        validator: extra.validator ?? keyword,
+        instance,
+        schema,
+        path: [],
+        context: extra.context ?? [],
+        parent: null,
+        draft,
+      };
+    };
     const descend: Descend = (childInstance, childSchema, path) => {
       if (childSchema === undefined) return [];
       // `Validator.descend` handles a boolean subschema and RETURNS, before the loop that
@@ -314,20 +423,26 @@ function iterErrors(instance: PyValue, schema: PyValue | boolean, ctx?: Ctx): Py
       if (path !== undefined) for (const e of errors) e.path.unshift(path);
       return errors;
     };
-    // One by one: more errors than a call takes arguments are no stack overflow.
-    for (const error of fn(value, instance, schema, emit, descend, here)) out.push(error);
+    const errors = fn(value, instance, schema, emit, descend, here);
+    if (errors.length === 0) continue;
+    spend(c.run, ERROR_PASSED * errors.length);
+    if (add(out, errors, here)) break;
   }
   return out;
 }
 
 const isValid = (instance: PyValue, schema: PyValue | boolean, ctx: Ctx): boolean =>
-  iterErrors(instance, schema, ctx).length === 0;
+  iterErrors(instance, schema, ctx.first ? ctx : ctx.twin).length === 0;
+
+/** Every error, though only the first one of the caller's is asked for. */
+const everyError = (instance: PyValue, schema: PyValue | boolean, ctx: Ctx): PyValidationError[] =>
+  iterErrors(instance, schema, ctx.first ? ctx.twin : ctx);
 
 /** The context a bare `iterErrors(instance, schema)` call runs under: the schema is the root. */
 function rootCtx(schema: PyValue | boolean): Ctx {
   const draft = dialectOf(schema, 2020);
   const root: PyValue = typeof schema === 'boolean' ? { t: 'bool', v: schema } : schema;
-  return { root, draft, rootDraft: draft, anchors: null };
+  return context(root, draft, draft, newRun());
 }
 
 /** `extras_msg`: `"'a', 'b'", "were"`. */
@@ -340,7 +455,8 @@ function extrasMsgValues(extras: PyValue[]): [string, string] {
 }
 
 /** `find_additional_properties`, in instance order. */
-function findAdditionalProperties(instance: Map<string, PyValue>, schema: PyValue | boolean): string[] {
+function findAdditionalProperties(instance: Map<string, PyValue>, schema: PyValue | boolean, run: Run): string[] {
+  spend(run, LOOK * instance.size);
   const properties = get(schema, 'properties');
   const known = properties && properties.t === 'dict' ? properties.v : new Map<string, PyValue>();
   const pp = get(schema, 'patternProperties');
@@ -1166,16 +1282,16 @@ function resolveAnchor(name: string, ctx: Ctx): PyValue {
   const keys = ctx.rootDraft === 2020 ? ['$anchor', '$dynamicAnchor'] : ctx.rootDraft === 2019 ? ['$anchor'] : [];
   // Under draft 7 and earlier an anchor is a fragment-only `$id` below the root, which the
   // eager scan refused with the document; nothing is left here to match.
-  if (ctx.anchors === null) {
-    ctx.anchors = new Map();
+  if (ctx.run.anchors === null) {
+    ctx.run.anchors = new Map();
     for (const [, sub] of subschemas(ctx.root)) {
       for (const k of keys) {
         const v = sub.get(k);
-        if (v !== undefined && v.t === 'str' && !ctx.anchors.has(v.v)) ctx.anchors.set(v.v, { t: 'dict', v: sub });
+        if (v !== undefined && v.t === 'str' && !ctx.run.anchors.has(v.v)) ctx.run.anchors.set(v.v, { t: 'dict', v: sub });
       }
     }
   }
-  const found = ctx.anchors.get(name);
+  const found = ctx.run.anchors.get(name);
   if (found !== undefined) return found;
   throw new PyJsonSchemaRefusal(noSuchAnchorSentence(name));
 }
@@ -1185,9 +1301,13 @@ function resolveRef(ref: string, ctx: Ctx): PyValue {
   if (ref === '' || ref === '#') return ctx.root;
   // One the eager scan did not see, for example under a keyword that no dialect knows.
   if (!ref.startsWith('#')) throw new PyJsonSchemaRefusal(refOutsideSentence(ref));
-  const fragment = ref.slice(1);
-  if (fragment.startsWith('/')) return resolvePointer(fragment, ctx.root);
-  return resolveAnchor(fragment, ctx);
+  let found = ctx.run.found.get(ref);
+  if (found === undefined) {
+    const fragment = ref.slice(1);
+    found = fragment.startsWith('/') ? resolvePointer(fragment, ctx.root) : resolveAnchor(fragment, ctx);
+    ctx.run.found.set(ref, found);
+  }
+  return found;
 }
 
 const refValue = (keyword: string, value: PyValue): string => {
@@ -1199,11 +1319,18 @@ const refValue = (keyword: string, value: PyValue): string => {
 
 // --------------------------------------------------------------- unevaluated*, two ways
 
+/** A walk over what `schema` evaluates reads it once more, and each part of the value. */
+function spendOnWalk(parts: number, schema: PyValue | boolean, run: Run): void {
+  spend(run, LOOK * parts + VISIT_BOOL);
+  if (isDict(schema)) visit(run, schema.v);
+}
+
 /**
  * `_utils.find_evaluated_property_keys_by_schema` (2020-12). A list, not a set, because the
  * reference's is — membership is all it is used for, so the duplicates do not matter.
  */
 function evaluatedKeys2020(instance: Map<string, PyValue>, schema: PyValue | boolean, ctx: Ctx): string[] {
+  spendOnWalk(instance.size, schema, ctx.run);
   if (typeof schema === 'boolean' || schema.t === 'bool') return [];
   const keys: string[] = [];
   const sub = (child: PyValue | boolean): string[] => evaluatedKeys2020(instance, child, ctx);
@@ -1261,6 +1388,7 @@ function evaluatedByIf<T>(
  * the sentence that comes out of it is the reference's sentence.
  */
 function evaluatedKeys2019(instance: Map<string, PyValue>, schema: PyValue | boolean, ctx: Ctx): string[] {
+  spendOnWalk(instance.size, schema, ctx.run);
   if (typeof schema === 'boolean' || schema.t === 'bool') return [];
   const keys: string[] = [];
   const sub = (child: PyValue | boolean): string[] => evaluatedKeys2019(instance, child, ctx);
@@ -1294,6 +1422,7 @@ const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 
 /** `_utils.find_evaluated_item_indexes_by_schema` (2020-12). */
 function evaluatedIndexes2020(instance: PyValue[], schema: PyValue | boolean, ctx: Ctx): number[] {
+  spendOnWalk(instance.length, schema, ctx.run);
   if (typeof schema === 'boolean' || schema.t === 'bool') return [];
   if (get(schema, 'items') !== undefined) return range(instance.length);
   const idx: number[] = [];
@@ -1323,6 +1452,7 @@ function evaluatedIndexes2020(instance: PyValue[], schema: PyValue | boolean, ct
 
 /** `_legacy_keywords.find_evaluated_item_indexes_by_schema` (2019-09). */
 function evaluatedIndexes2019(instance: PyValue[], schema: PyValue | boolean, ctx: Ctx): number[] {
+  spendOnWalk(instance.length, schema, ctx.run);
   if (typeof schema === 'boolean' || schema.t === 'bool') return [];
   const idx: number[] = [];
   const sub = (child: PyValue | boolean): number[] => evaluatedIndexes2019(instance, child, ctx);
@@ -1380,7 +1510,7 @@ function unevaluatedPropertiesWith(walker: (instance: Map<string, PyValue>, sche
       if (evaluated.has(name)) continue;
       // `for _ in validator.descend(...)`: appended ONCE PER ERROR, so a subschema that
       // fails a property twice names it twice. Reproduced.
-      for (const _ of iterErrors(v, value, ctx)) unevaluated.push(name);
+      for (const _ of everyError(v, value, ctx)) unevaluated.push(name);
     }
     if (unevaluated.length === 0) return [];
     if (value.t === 'bool' && !value.v) {
@@ -1396,6 +1526,43 @@ function unevaluatedPropertiesWith(walker: (instance: Map<string, PyValue>, sche
 
 // ------------------------------------------------------------------------- the keywords
 
+/** `len(text)`, counted once for a long one. */
+function textLength(text: string, run: Run): number {
+  if (text.length < 1000) return cpLength(text);
+  let length = run.lengths.get(text);
+  if (length === undefined) {
+    length = cpLength(text);
+    run.lengths.set(text, length);
+  }
+  return length;
+}
+
+/** What `uniqueItems` reads: every value in the list, and the texts. */
+function spendOnTwins(value: PyValue, run: Run): void {
+  let price = UNIQUE;
+  if (value.t === 'str') price += textLength(value.v, run);
+  else if (value.t === 'list') for (const each of value.v) spendOnTwins(each, run);
+  else if (value.t === 'dict') {
+    for (const [name, each] of value.v) {
+      price += textLength(name, run);
+      spendOnTwins(each, run);
+    }
+  }
+  spend(run, price);
+}
+
+/** `descend` through a reference, counting those that follow each other against one value. */
+function follow(instance: PyValue, target: PyValue, descend: Descend, run: Run): PyValidationError[] {
+  const { at, laps } = run;
+  run.laps = at === instance ? laps + 1 : 1;
+  run.at = instance;
+  if (run.laps > run.most) run.most = run.laps;
+  const errors = descend(instance, target);
+  run.at = at;
+  run.laps = laps;
+  return errors;
+}
+
 const KEYWORDS: Record<string, Keyword> = {
   type(value, instance, _schema, emit, _descend, ctx) {
     // `ensure_list`: a bare string becomes a one-element list, anything else passes through.
@@ -1405,38 +1572,36 @@ const KEYWORDS: Record<string, Keyword> = {
     return [emit(`${reprValue(instance)} is not of type ${reprs}`)];
   },
 
-  properties(value, instance, _schema, _emit, descend) {
+  properties(value, instance, _schema, _emit, descend, ctx) {
     if (instance.t !== 'dict' || value.t !== 'dict') return [];
     const out: PyValidationError[] = [];
     for (const [property, subschema] of value.v) {
       const child = instance.v.get(property);
-      if (instance.v.has(property)) out.push(...descend(child!, subschema, property));
+      if (instance.v.has(property) && add(out, descend(child!, subschema, property), ctx)) break;
     }
     return out;
   },
 
-  required(value, instance, _schema, emit) {
+  required(value, instance, _schema, emit, _descend, ctx) {
     if (instance.t !== 'dict' || value.t !== 'list') return [];
     const out: PyValidationError[] = [];
     for (const property of value.v) {
       const name = (property as { v: string }).v;
       if (!instance.v.has(name)) {
-        out.push(emit(`${reprValue(property)} is a required property`));
+        if (add(out, [emit(`${reprValue(property)} is a required property`)], ctx)) break;
       }
     }
     return out;
   },
 
-  additionalProperties(value, instance, schema, emit, descend) {
+  additionalProperties(value, instance, schema, emit, descend, ctx) {
     if (instance.t !== 'dict') return [];
-    const extras = findAdditionalProperties(instance.v, schema);
+    const extras = findAdditionalProperties(instance.v, schema, ctx.run);
     if (value.t === 'dict') {
       const out: PyValidationError[] = [];
-      // `set(...)` in Python — iteration order is a hash order this port cannot reproduce.
-      // Every error here descends into a subschema and carries its own `path`, so the ORDER
-      // is the only thing that differs and `best_match` sorts on `path` before order. Sorted
-      // for determinism; see the ruled case.
-      for (const extra of sortedByStr(extras)) out.push(...descend(instance.v.get(extra)!, value, extra));
+      // A `set` in the library, whose order is a hash order: `contract.py` gives it this order, so
+      // that both stop at the same error and have spent the same.
+      for (const extra of sortedByStr(extras)) if (add(out, descend(instance.v.get(extra)!, value, extra), ctx)) break;
       return out;
     }
     if (!pyTruthy(value) && extras.length > 0) {
@@ -1455,36 +1620,36 @@ const KEYWORDS: Record<string, Keyword> = {
     return [];
   },
 
-  patternProperties(value, instance, _schema, _emit, descend) {
+  patternProperties(value, instance, _schema, _emit, descend, ctx) {
     if (instance.t !== 'dict' || value.t !== 'dict') return [];
     const out: PyValidationError[] = [];
     for (const [pattern, subschema] of value.v) {
       for (const [k, v] of instance.v) {
-        if (reSearch(pattern, k)) out.push(...descend(v, subschema, k));
+        if (reSearch(pattern, k) && add(out, descend(v, subschema, k), ctx)) return out;
       }
     }
     return out;
   },
 
-  propertyNames(value, instance, _schema, _emit, descend) {
+  propertyNames(value, instance, _schema, _emit, descend, ctx) {
     if (instance.t !== 'dict') return [];
     const out: PyValidationError[] = [];
     // No `path`: jsonschema descends on the KEY with no path component, so the error points
     // at the object and not at a property that does not exist.
-    for (const property of instance.v.keys()) out.push(...descend({ t: 'str', v: property }, value));
+    for (const property of instance.v.keys()) if (add(out, descend({ t: 'str', v: property }, value), ctx)) break;
     return out;
   },
 
-  prefixItems(value, instance, _schema, _emit, descend) {
+  prefixItems(value, instance, _schema, _emit, descend, ctx) {
     if (instance.t !== 'list' || value.t !== 'list') return [];
     const out: PyValidationError[] = [];
     const n = Math.min(instance.v.length, value.v.length);
-    for (let i = 0; i < n; i += 1) out.push(...descend(instance.v[i]!, value.v[i]!, i));
+    for (let i = 0; i < n; i += 1) if (add(out, descend(instance.v[i]!, value.v[i]!, i), ctx)) break;
     return out;
   },
 
   /** `_keywords.items` (2020-12): everything past `prefixItems`. */
-  items(value, instance, schema, emit, descend) {
+  items(value, instance, schema, emit, descend, ctx) {
     if (instance.t !== 'list') return [];
     const pi = get(schema, 'prefixItems');
     const prefix = pi && pi.t === 'list' ? pi.v.length : 0;
@@ -1497,7 +1662,7 @@ const KEYWORDS: Record<string, Keyword> = {
       return [emit(`Expected at most ${prefix} ${item} but found ${extra} extra: ${reprValue(rest)}`)];
     }
     const out: PyValidationError[] = [];
-    for (let i = prefix; i < total; i += 1) out.push(...descend(instance.v[i]!, value, i));
+    for (let i = prefix; i < total; i += 1) if (add(out, descend(instance.v[i]!, value, i), ctx)) break;
     return out;
   },
 
@@ -1619,14 +1784,14 @@ const KEYWORDS: Record<string, Keyword> = {
     return [emit(`${reprValue(instance)} ${message}`)];
   },
 
-  minLength(value, instance, _schema, emit) {
-    if (instance.t !== 'str' || cpLength(instance.v) >= asNumber(value)) return [];
+  minLength(value, instance, _schema, emit, _descend, ctx) {
+    if (instance.t !== 'str' || textLength(instance.v, ctx.run) >= asNumber(value)) return [];
     const message = asNumber(value) === 1 ? 'should be non-empty' : 'is too short';
     return [emit(`${reprValue(instance)} ${message}`)];
   },
 
-  maxLength(value, instance, _schema, emit) {
-    if (instance.t !== 'str' || cpLength(instance.v) <= asNumber(value)) return [];
+  maxLength(value, instance, _schema, emit, _descend, ctx) {
+    if (instance.t !== 'str' || textLength(instance.v, ctx.run) <= asNumber(value)) return [];
     const message = asNumber(value) === 0 ? 'is expected to be empty' : 'is too long';
     return [emit(`${reprValue(instance)} ${message}`)];
   },
@@ -1643,8 +1808,9 @@ const KEYWORDS: Record<string, Keyword> = {
     return [emit(`${reprValue(instance)} ${message}`)];
   },
 
-  uniqueItems(value, instance, _schema, emit) {
+  uniqueItems(value, instance, _schema, emit, _descend, ctx) {
     if (!pyTruthy(value) || instance.t !== 'list') return [];
+    spendOnTwins(instance, ctx.run);
     const keys = new Set(instance.v.map(valueKey));
     return keys.size === instance.v.length ? [] : [emit(`${reprValue(instance)} has non-unique elements`)];
   },
@@ -1660,7 +1826,7 @@ const KEYWORDS: Record<string, Keyword> = {
     return [];
   },
 
-  dependentRequired(value, instance, _schema, emit) {
+  dependentRequired(value, instance, _schema, emit, _descend, ctx) {
     if (instance.t !== 'dict' || value.t !== 'dict') return [];
     const out: PyValidationError[] = [];
     for (const [property, dependency] of value.v) {
@@ -1669,27 +1835,27 @@ const KEYWORDS: Record<string, Keyword> = {
       for (const each of dependency.v) {
         const name = (each as { v: string }).v;
         if (!instance.v.has(name)) {
-          out.push(emit(`${reprValue(each)} is a dependency of ${reprValue({ t: 'str', v: property })}`));
+          if (add(out, [emit(`${reprValue(each)} is a dependency of ${reprValue({ t: 'str', v: property })}`)], ctx)) return out;
         }
       }
     }
     return out;
   },
 
-  dependentSchemas(value, instance, _schema, _emit, descend) {
+  dependentSchemas(value, instance, _schema, _emit, descend, ctx) {
     if (instance.t !== 'dict' || value.t !== 'dict') return [];
     const out: PyValidationError[] = [];
     for (const [property, dependency] of value.v) {
       if (!instance.v.has(property)) continue;
-      out.push(...descend(instance, dependency));
+      if (add(out, descend(instance, dependency), ctx)) break;
     }
     return out;
   },
 
-  allOf(value, instance, _schema, _emit, descend) {
+  allOf(value, instance, _schema, _emit, descend, ctx) {
     if (value.t !== 'list') return [];
     const out: PyValidationError[] = [];
-    for (const subschema of value.v) out.push(...descend(instance, subschema));
+    for (const subschema of value.v) if (add(out, descend(instance, subschema), ctx)) break;
     return out;
   },
 
@@ -1697,9 +1863,9 @@ const KEYWORDS: Record<string, Keyword> = {
     if (value.t !== 'list') return [];
     const allErrors: PyValidationError[] = [];
     for (const subschema of value.v) {
-      const errs = iterErrors(instance, subschema, ctx);
+      const errs = everyError(instance, subschema, ctx);
       if (errs.length === 0) return [];
-      allErrors.push(...errs);
+      for (const error of errs) allErrors.push(error);
     }
     const error = emit(`${reprValue(instance)} is not valid under any of the given schemas`, {
       context: allErrors,
@@ -1715,19 +1881,19 @@ const KEYWORDS: Record<string, Keyword> = {
     let firstValid: PyValue | null = null;
     let index = 0;
     for (; index < value.v.length; index += 1) {
-      const errs = iterErrors(instance, value.v[index]!, ctx);
+      const errs = everyError(instance, value.v[index]!, ctx);
       if (errs.length === 0) {
         firstValid = value.v[index]!;
         break;
       }
-      allErrors.push(...errs);
+      for (const error of errs) allErrors.push(error);
     }
     if (firstValid === null) {
       const error = emit(`${reprValue(instance)} is not valid under any of the given schemas`, {
         context: allErrors,
       });
       for (const child of allErrors) child.parent = error;
-      out.push(error);
+      return [error];
     }
     // `subschemas` is one shared iterator in Python: the comprehension below resumes where
     // the loop above broke, so the schemas already tried are never re-checked.
@@ -1755,17 +1921,17 @@ const KEYWORDS: Record<string, Keyword> = {
 
   /** `_keywords.ref`: `descend(instance, resolved.contents)` — no path, no `$ref` in the schema path. */
   $ref(value, instance, _schema, _emit, descend, ctx) {
-    return descend(instance, resolveRef(refValue('$ref', value), ctx));
+    return follow(instance, resolveRef(refValue('$ref', value), ctx), descend, ctx.run);
   },
 
   /** `_keywords.dynamicRef` is `_validate_reference(ref=dynamicRef)` — the same lookup. */
   $dynamicRef(value, instance, _schema, _emit, descend, ctx) {
-    return descend(instance, resolveRef(refValue('$dynamicRef', value), ctx));
+    return follow(instance, resolveRef(refValue('$dynamicRef', value), ctx), descend, ctx.run);
   },
 
   /** `_legacy_keywords.recursiveRef` never reads its value; in one resource it is the root. */
   $recursiveRef(_value, instance, _schema, _emit, descend, ctx) {
-    return descend(instance, ctx.root);
+    return follow(instance, ctx.root, descend, ctx.run);
   },
 
   unevaluatedItems: unevaluatedItemsWith(evaluatedIndexes2020),
@@ -1775,32 +1941,32 @@ const KEYWORDS: Record<string, Keyword> = {
 /** `_legacy_keywords`: the keywords whose shape or sentence is older than 2020-12. */
 const LEGACY: Record<string, Keyword> = {
   /** `items_draft3_draft4`: an object applies to every item, anything else is zipped. */
-  itemsDraft4(value, instance, _schema, _emit, descend) {
+  itemsDraft4(value, instance, _schema, _emit, descend, ctx) {
     if (instance.t !== 'list') return [];
     const out: PyValidationError[] = [];
     if (value.t === 'dict') {
-      instance.v.forEach((item, i) => out.push(...descend(item, value, i)));
+      for (const [i, item] of instance.v.entries()) if (add(out, descend(item, value, i), ctx)) break;
     } else if (value.t === 'list') {
       const n = Math.min(instance.v.length, value.v.length);
-      for (let i = 0; i < n; i += 1) out.push(...descend(instance.v[i]!, value.v[i]!, i));
+      for (let i = 0; i < n; i += 1) if (add(out, descend(instance.v[i]!, value.v[i]!, i), ctx)) break;
     }
     return out;
   },
 
   /** `items_draft6_draft7_draft201909`: an array is zipped, anything else applies to every item. */
-  itemsDraft6(value, instance, _schema, _emit, descend) {
+  itemsDraft6(value, instance, _schema, _emit, descend, ctx) {
     if (instance.t !== 'list') return [];
     const out: PyValidationError[] = [];
     if (value.t === 'list') {
       const n = Math.min(instance.v.length, value.v.length);
-      for (let i = 0; i < n; i += 1) out.push(...descend(instance.v[i]!, value.v[i]!, i));
+      for (let i = 0; i < n; i += 1) if (add(out, descend(instance.v[i]!, value.v[i]!, i), ctx)) break;
     } else {
-      instance.v.forEach((item, i) => out.push(...descend(item, value, i)));
+      for (const [i, item] of instance.v.entries()) if (add(out, descend(item, value, i), ctx)) break;
     }
     return out;
   },
 
-  additionalItems(value, instance, schema, emit, descend) {
+  additionalItems(value, instance, schema, emit, descend, ctx) {
     if (instance.t !== 'list') return [];
     // `schema.get("items", {})` is an object when absent, so the keyword applies only
     // beside a LIST `items`; `len(True)` beside a boolean one is a TypeError that escapes.
@@ -1809,7 +1975,7 @@ const LEGACY: Record<string, Keyword> = {
     const lenItems = pyLen(items);
     if (value.t === 'dict') {
       const out: PyValidationError[] = [];
-      for (let i = lenItems; i < instance.v.length; i += 1) out.push(...descend(instance.v[i]!, value, i));
+      for (let i = lenItems; i < instance.v.length; i += 1) if (add(out, descend(instance.v[i]!, value, i), ctx)) break;
       return out;
     }
     if (!pyTruthy(value) && instance.v.length > lenItems) {
@@ -1820,7 +1986,7 @@ const LEGACY: Record<string, Keyword> = {
   },
 
   /** `dependencies_draft4_draft6_draft7`: a list is `dependentRequired`, anything else a schema. */
-  dependencies(value, instance, _schema, emit, descend) {
+  dependencies(value, instance, _schema, emit, descend, ctx) {
     if (instance.t !== 'dict' || value.t !== 'dict') return [];
     const out: PyValidationError[] = [];
     for (const [property, dependency] of value.v) {
@@ -1829,11 +1995,11 @@ const LEGACY: Record<string, Keyword> = {
         for (const each of dependency.v) {
           const name = (each as { v: string }).v;
           if (!instance.v.has(name)) {
-            out.push(emit(`${reprValue(each)} is a dependency of ${reprValue({ t: 'str', v: property })}`));
+            if (add(out, [emit(`${reprValue(each)} is a dependency of ${reprValue({ t: 'str', v: property })}`)], ctx)) return out;
           }
         }
       } else {
-        out.push(...descend(instance, dependency));
+        if (add(out, descend(instance, dependency), ctx)) return out;
       }
     }
     return out;
@@ -2083,22 +2249,6 @@ export function pyRePatternUnsupported(pattern: string): boolean {
   }
 }
 
-/**
- * `[[adapter]]` `refTargets`: what a reference of `schema` points at, found as the engine finds it, or
- * `null` for one that the engine refuses if it ever comes to it. The Python half is `contract._ref_targets`.
- */
-export function refTargets(schema: PyValue, draft: Draft): (ref: string) => PyValue | null {
-  const ctx: Ctx = { root: schema, draft, rootDraft: draft, anchors: null };
-  return (ref) => {
-    try {
-      return resolveRef(ref, ctx);
-    } catch (e) {
-      if (e instanceof PyJsonSchemaRefusal || e instanceof PyJsonSchemaUnsupported) return null;
-      throw e;
-    }
-  };
-}
-
 /** The error `best_match` chooses, as `schema_error` reads it: where, what, and the value. */
 export interface SchemaFailure {
   path: (string | number)[];
@@ -2121,7 +2271,7 @@ export function schemaFailure(instance: PyValue, schema: PyValue, draft: Draft):
   const outer = patternClock;
   patternClock = { spentMs: 0 };
   try {
-    const error = bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft, anchors: null }));
+    const error = bestMatch(iterErrors(instance, schema, context(schema, draft, draft, newRun())));
     if (error === null) return null;
     return { path: absolutePath(error), message: error.message, instance: error.instance };
   } catch (e) {
@@ -2149,7 +2299,7 @@ export function validate(instance: PyValue, schema: PyValue): PyValidationError 
   const outer = patternClock;
   patternClock = { spentMs: 0 };
   try {
-    return bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft, anchors: null }));
+    return bestMatch(iterErrors(instance, schema, context(schema, draft, draft, newRun())));
   } finally {
     patternClock = outer;
   }

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 const { schemaError } = await import(new URL('../dist/contract.js', import.meta.url));
 
 const TOO_MANY =
-  'checking this output against the schema takes more than 250000 steps, so it was not checked; a schema whose ' +
+  'checking this output against the schema takes more than 1000000 steps, so it was not checked; a schema whose ' +
   '$ref or anyOf branches multiply does that: flatten it, or check a smaller output';
 const D4 = 'http://json-schema.org/draft-04/schema#';
 
@@ -41,10 +41,8 @@ test('a reference that leaves the schema is refused wherever it stands', () => {
 
 test('a check that multiplies is refused by count, and an honest one is made', () => {
   assert.equal(schemaError('1', doubling(10)), null);
-  for (const keyword of ['allOf', 'anyOf', 'oneOf']) assert.equal(schemaError('1', doubling(40, keyword)), TOO_MANY);
-  let again = { type: 'object' };
-  for (let i = 0; i < 25; i += 1) again = { allOf: [again], unevaluatedProperties: false };
-  assert.equal(schemaError('{"a":1}', again), TOO_MANY);
+  for (const keyword of ['allOf', 'anyOf', 'oneOf']) assert.equal(schemaError('"a"', doubling(40, keyword)), TOO_MANY);
+  assert.equal(schemaError('1', doubling(40, 'anyOf')), null); // the first branch is enough
   const names = { items: { required: Array.from({ length: 20000 }, (_, i) => `r${i}`) } };
   assert.equal(schemaError(JSON.stringify(Array(100).fill({})), names), TOO_MANY);
   const row = { type: 'object', properties: { a: { type: 'integer' }, b: { type: 'string' } } };
@@ -52,12 +50,53 @@ test('a check that multiplies is refused by count, and an honest one is made', (
   assert.equal(schemaError(rows, { $defs: { row }, items: { $ref: '#/$defs/row' } }), null);
 });
 
-test('reading one target under many names counts', () => {
-  const wide = { properties: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`p${i}`, { type: 'integer' }])) };
-  const spell = (i) => [...'target'].map((c, n) => ((i >> n) & 1 ? `%${c.charCodeAt(0).toString(16)}` : c)).join('');
-  const refs = Array.from({ length: 64 }, (_, i) => ({ $ref: `#/custom/${spell(i)}` }));
-  assert.equal(schemaError('{}', { custom: { target: wide }, allOf: refs.slice(0, 8) }), null);
-  assert.equal(schemaError('{}', { custom: { target: wide }, allOf: refs }), TOO_MANY);
+/** A list of nodes, each of one of `count` kinds, which hold nodes in their turn. */
+function kinds(count) {
+  const $defs = { node: { anyOf: Array.from({ length: count }, (_, i) => ({ $ref: `#/$defs/k${i}` })) } };
+  for (let i = 0; i < count; i += 1) {
+    const children = { type: 'array', items: { $ref: '#/$defs/node' } };
+    $defs[`k${i}`] = { type: 'object', properties: { type: { const: `K${i}` }, children }, required: ['type'], additionalProperties: false };
+  }
+  return { $defs, items: { $ref: '#/$defs/node' } };
+}
+
+test('both runtimes refuse at the same item', () => {
+  // The two numbers stand in `test_contract_bounds.py` too: each engine spends the same.
+  const nodes = Array.from({ length: 6860 }, (_, i) => ({ type: `K${i % 30}` }));
+  assert.equal(schemaError(JSON.stringify(nodes.slice(0, 6859)), kinds(30)), null);
+  assert.equal(schemaError(JSON.stringify(nodes), kinds(30)), TOO_MANY);
+  const items = { allOf: [{ properties: { a: true } }], properties: { b: { uniqueItems: true } }, unevaluatedProperties: false };
+  const rows = (n) => JSON.stringify(Array(n).fill({ a: 1, b: [1, 1, 'x'] }));
+  assert.match(schemaError(rows(37162), { items }), /non-unique/);
+  assert.equal(schemaError(rows(37163), { items }), TOO_MANY);
+});
+
+test('an honest recursive schema is checked, and a circle that is not entered is no circle', () => {
+  let deep = { type: 'K7' };
+  for (let i = 0; i < 4; i += 1) deep = { type: 'K7', children: [deep] };
+  assert.equal(schemaError(JSON.stringify([deep]), kinds(8)), null);
+  const whole = { $ref: '#/$defs/json' };
+  const scalars = ['null', 'boolean', 'number', 'string'].map((type) => ({ type }));
+  const json = { anyOf: [...scalars, { type: 'array', items: whole }, { type: 'object', additionalProperties: whole }] };
+  const rows = Array.from({ length: 3000 }, (_, i) => ({ id: i, name: `n${i}`, tags: ['a', 'b'], ok: true }));
+  assert.equal(schemaError(JSON.stringify(rows), { $defs: { json }, ...whole }), null);
+  const inner = { type: 'object', properties: { inner: { $ref: '#/$defs/e' } }, required: ['inner'] };
+  const e = { anyOf: [{ type: 'number' }, { type: 'string' }, { $ref: '#/$defs/paren' }] };
+  const schema = { $defs: { e, paren: { anyOf: [inner, { $ref: '#/$defs/e' }] } }, items: { $ref: '#/$defs/e' } };
+  assert.equal(schemaError(JSON.stringify(Array(100).fill([1, 'a', { inner: 1 }]).flat()), schema), null);
+});
+
+test('long texts are paid for by the character', () => {
+  const long = 'n'.repeat(200_000);
+  const twins = Array.from({ length: 5000 }, (_, i) => [i]);
+  for (const [output, schema] of [
+    [{ [long]: 1 }, { propertyNames: { allOf: Array(5000).fill({ maxLength: 1 }) } }],
+    [Array(1000).fill({}), { items: { required: [long] } }],
+    [Array(1000).fill(1), { items: { oneOf: [{ description: long }, {}] } }],
+    [twins, { allOf: Array(1600).fill({ uniqueItems: true }) }],
+  ]) {
+    assert.equal(schemaError(JSON.stringify(output), schema), TOO_MANY);
+  }
 });
 
 test('a circle keeps its sentence, and its other way out', () => {

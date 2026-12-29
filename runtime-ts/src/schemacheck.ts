@@ -25,7 +25,6 @@ import {
   PyJsonSchemaUnsupported,
   pyRePatternError,
   pyRePatternUnsupported,
-  refTargets,
 } from './pyjsonschema.js';
 
 // ------------------------------------------------------------------------ the dialect
@@ -254,8 +253,6 @@ export function noSuchAnchorSentence(name: string): string {
 // ------------------------------------------------------------------- the one resource
 
 const REF_KEYWORDS = ['$ref', '$dynamicRef', '$recursiveRef'];
-/** The keywords that have one place of the schema read more than once against one value. */
-const MULTIPLIERS = new Set([...REF_KEYWORDS, 'unevaluatedItems', 'unevaluatedProperties']);
 
 /** The keywords whose value is a schema, in ANY dialect — the walk the pre-scan takes. */
 const WALK_SUBSCHEMA = new Set([
@@ -697,21 +694,25 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
 // ------------------------------------------------------------------ what a check may cost
 
 /**
- * The visits one check may take: a visit is one place of the schema read against one place of the
- * output. Counted and not timed, so that both runtimes give one answer: the count is made from the
- * schema and the output alone, before the engine runs, and is never less than what the engine does.
+ * What one check may spend, in steps of `VISIT`. Each engine spends while it works, for what it reads
+ * and never for what it might have read, and both pay the same prices at the same places
+ * (`pyjsonschema.ts`, `contract.py`). So the sum is the same whatever the order, and so is the refusal.
  */
-const MAX_VISITS = 250_000;
-/** What one visit weighs, in characters of the values that a failing keyword quotes. */
-const VISIT = 1000;
-/** A schema that never multiplies is not counted while its places times the output's characters stay under this. */
-const SMALL = 200_000;
-/**
- * The visits allowed when a reference leads back to a place that is being read against the same value. The
- * engine may never come to it, so the schema is not refused for that; if it does, it goes round until its
- * stack ends, and each round does the work again.
- */
-const MAX_CIRCLED = 2000;
+export const MAX_VISITS = 1_000_000;
+/** One place of the schema read against one value; the prices below are in the same unit. */
+export const VISIT = 1000;
+/** Such a place that is only `true` or `false`. */
+export const VISIT_BOOL = 100;
+/** One keyword of a place, one name that it lists, one property that `additionalProperties` looks at. */
+export const LOOK = 40;
+/** One value inside `const` or `enum`. */
+export const COMPARE = 100;
+/** One value inside a list that `uniqueItems` reads; and one for each character of a text. */
+export const UNIQUE = 500;
+/** One error, each character of its sentence, and each place that it passes on its way out. */
+export const ERROR = 5000;
+export const ERROR_CHARACTER = 16;
+export const ERROR_PASSED = 300;
 
 /** The sentence both runtimes answer for a check past `MAX_VISITS`. */
 export function tooManyVisitsSentence(): string {
@@ -719,252 +720,6 @@ export function tooManyVisitsSentence(): string {
     `checking this output against the schema takes more than ${MAX_VISITS} steps, so it was not checked; ` +
     'a schema whose $ref or anyOf branches multiply does that: flatten it, or check a smaller output'
   );
-}
-
-/** A value of the output and its weight. */
-interface Sized {
-  size: number;
-  items: Sized[];
-  names: Map<string, Sized>;
-}
-
-function sized(value: PyValue): Sized {
-  const out: Sized = { size: 10, items: [], names: new Map() };
-  if (value.t === 'str') out.size += value.v.length;
-  else if (value.t === 'int') out.size += value.v > 1_000_000_000n || value.v < -1_000_000_000n ? String(value.v).length : 0;
-  else if (value.t === 'list') {
-    for (const each of value.v) {
-      const item = sized(each);
-      out.size += item.size;
-      out.items.push(item);
-    }
-  } else if (value.t === 'dict') {
-    for (const [name, each] of value.v) {
-      const item = sized(each);
-      out.size += item.size + name.length;
-      out.names.set(name, item);
-    }
-  }
-  return out;
-}
-
-/** A place of the schema: which places are read against the same value, and which against its parts. */
-interface Place {
-  /** One visit, and what its keywords quote or go through. */
-  cost: number;
-  /** The places in it, itself included. */
-  all: number;
-  /** The most that a value costs under it, and any one part of that value, as `settle` last found them. */
-  here: number;
-  below: number;
-  same: Place[];
-  refs: string[];
-  /** By position, and by name. */
-  first: Place[];
-  names: Map<string, Place>;
-  /** Every item, every property (or its name), every property that `names` lacks. */
-  items: Place[];
-  values: Place[];
-  others: Place[];
-  /** It holds `unevaluatedItems` or `unevaluatedProperties`, which reads its branches once more. */
-  again: boolean;
-}
-
-const IN_PLACE = new Set(['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'dependencies', 'dependentSchemas']);
-const PER_ITEM = new Set(['additionalItems', 'contains', 'items', 'unevaluatedItems']);
-const QUOTED = new Set(['const', 'enum', 'not']);
-const NAME_LISTS = new Set(['dependencies', 'dependentRequired', 'required']);
-
-/** What a keyword's own value adds to a visit: it is quoted, gone through, or an error for each name. */
-function weightOf(keyword: string, value: PyValue): number {
-  if (QUOTED.has(keyword)) return sized(value).size * 5;
-  if (keyword === 'properties') return value.t === 'dict' ? value.v.size * 10 : 0;
-  let names = 0;
-  if (NAME_LISTS.has(keyword)) {
-    for (const each of value.t === 'dict' ? value.v.values() : [value]) if (each.t === 'list') names += each.v.length;
-  }
-  return names * (VISIT / 2);
-}
-
-function placeOf(schema: PyValue): Place {
-  const out: Place = {
-    cost: VISIT, all: 1, here: 0, below: 0, same: [], refs: [], first: [], names: new Map(), items: [], values: [], others: [], again: false,
-  };
-  if (schema.t !== 'dict') return out;
-  for (const [keyword, value] of schema.v) {
-    out.cost += weightOf(keyword, value);
-    if (keyword === 'unevaluatedItems' || keyword === 'unevaluatedProperties') out.again = true;
-    if (keyword === '$recursiveRef') out.refs.push('#');
-    else if (keyword === '$ref' || keyword === '$dynamicRef') {
-      if (value.t === 'str') out.refs.push(value.v);
-    } else if (keyword === 'properties') {
-      if (value.t !== 'dict') continue;
-      for (const [name, each] of value.v) {
-        const place = placeOf(each);
-        out.all += place.all;
-        out.names.set(name, place);
-      }
-    } else if (IN_PLACE.has(keyword) || WALK_SUBSCHEMA.has(keyword) || keyword === 'prefixItems' || keyword === 'patternProperties') {
-      let held = [value];
-      if (value.t === 'list') held = value.v;
-      else if (value.t === 'dict' && WALK_MAP.has(keyword)) held = [...value.v.values()];
-      let into = out.others;
-      if (IN_PLACE.has(keyword)) into = out.same;
-      else if (keyword === 'prefixItems' || (keyword === 'items' && value.t === 'list')) into = out.first;
-      else if (PER_ITEM.has(keyword)) into = out.items;
-      else if (keyword === 'patternProperties' || keyword === 'propertyNames') into = out.values;
-      // a branch that fails keeps its errors until the whole schema is judged
-      const more = keyword === 'anyOf' || keyword === 'oneOf' ? 2 * VISIT : 0;
-      for (const each of held) {
-        const place = placeOf(each);
-        place.cost += more;
-        out.all += place.all;
-        into.push(place);
-      }
-    }
-  }
-  return out;
-}
-
-/** What `#/a/b` points at when it is spelled plainly and leads through objects only, else `null`: ask the engine. */
-function plainTarget(schema: PyValue, ref: string): PyValue | null {
-  if (!ref.startsWith('#/') || ref.includes('%') || ref.includes('~')) return null;
-  let at: PyValue | undefined = schema;
-  for (const name of ref.slice(2).split('/')) {
-    if (at === undefined || at.t !== 'dict') return null;
-    at = at.v.get(name);
-  }
-  return at ?? null;
-}
-
-/**
- * Set `here` and `below` of `place` and of what it holds, whatever the output is. A reference counts as what
- * its target was last found to cost, so they hold once a round over all targets changes none.
- */
-function settle(place: Place, follow: (ref: string) => Place | null): void {
-  let named = 0;
-  for (const each of place.names.values()) {
-    settle(each, follow);
-    named = Math.max(named, each.here, each.below);
-  }
-  let parts = 0;
-  for (const each of [...place.values, ...place.others, ...place.first, ...place.items]) {
-    settle(each, follow);
-    parts += Math.max(each.here, each.below);
-  }
-  let here = place.again ? Infinity : place.cost;
-  let below = named + parts;
-  for (const each of place.same) {
-    settle(each, follow);
-    here += each.here;
-    below += each.below;
-  }
-  for (const ref of place.refs) {
-    const target = follow(ref);
-    if (target === null) continue;
-    here += target.here;
-    below += target.below;
-  }
-  place.here = here;
-  place.below = below;
-}
-
-/** One visit still to follow. `again` is the second reading that `unevaluated…` makes. */
-interface Visit {
-  place: Place;
-  value: Sized;
-  again: boolean;
-  /** The visit of the same value that led here. */
-  up: Visit | null;
-}
-
-/** Refuse a check that would take more than `MAX_VISITS`: see there. */
-function refuseTooManyVisits(schema: PyValue, length: number, instance: () => PyValue, draft: Draft): void {
-  let targetOf: ((ref: string) => PyValue | null) | null = null;
-  const targets = new Map<string, Place | null>();
-  const todo: Visit[] = [];
-  let left = MAX_VISITS * VISIT;
-  let circles = false;
-  const add = (place: Place, value: Sized, up: Visit | null, again: boolean): void => {
-    left -= place.cost + value.size;
-    if (left < 0) throw new PyJsonSchemaRefusal(tooManyVisitsSentence());
-    todo.push({ place, value, again, up });
-  };
-  const whole = placeOf(schema);
-  targets.set('#', whole);
-  const follow = (ref: string): Place | null => {
-    let target = targets.get(ref);
-    if (target === undefined) {
-      let found = plainTarget(schema, ref);
-      if (found === null) {
-        targetOf ??= refTargets(schema, draft);
-        found = targetOf(ref);
-      }
-      target = found === null ? null : placeOf(found);
-      targets.set(ref, target);
-      // reading the target is work too, and a pointer has many spellings
-      if (target !== null) left -= target.all * VISIT;
-      if (left < 0) throw new PyJsonSchemaRefusal(tooManyVisitsSentence());
-    }
-    return target;
-  };
-  // Most schemas cannot multiply, and then the output need not be gone through. A value takes two characters,
-  // so this leaves half of the bound for what nested values quote.
-  for (let round = 0; round < 5; round += 1) {
-    let settled = true;
-    for (const target of [...targets.values()].reverse()) {
-      if (target === null) continue;
-      const { here, below } = target;
-      settle(target, follow);
-      if (here !== target.here || below !== target.below) settled = false;
-    }
-    if (settled) {
-      if (Math.max(whole.here, whole.below) * length <= MAX_VISITS * VISIT) return;
-      break;
-    }
-  }
-  add(whole, sized(instance()), null, false);
-  for (let visit = todo.pop(); visit !== undefined; visit = todo.pop()) {
-    const { place, value, again } = visit;
-    for (const each of place.same) {
-      add(each, value, visit, false);
-      if (again) add(each, value, visit, true);
-    }
-    for (const ref of place.refs) {
-      const target = follow(ref);
-      let before: Visit | null = visit;
-      while (before !== null && (before.place !== target || before.again !== again)) {
-        left -= VISIT / 50;
-        before = before.up;
-      }
-      if (before !== null) circles = true;
-      else if (target !== null) add(target, value, visit, again);
-    }
-    if (place.again && !again) add(place, value, visit, true);
-    for (const item of value.items) for (const each of place.items) add(each, item, null, false);
-    for (const [name, item] of value.names) {
-      const own = place.names.get(name);
-      if (own !== undefined && !again) add(own, item, null, false);
-      if (own === undefined || again) for (const each of place.others) add(each, item, null, false);
-      if (!again) for (const each of place.values) add(each, item, null, false);
-    }
-    if (!again) {
-      for (let i = 0; i < place.first.length && i < value.items.length; i += 1) add(place.first[i]!, value.items[i]!, null, false);
-    }
-  }
-  if (circles && left < (MAX_VISITS - MAX_CIRCLED) * VISIT) throw new PyJsonSchemaRefusal(refCycleSentence());
-}
-
-/** Whether a check is small whatever the output holds: no place is read twice against one value. */
-function isSmall(subs: readonly [string, Map<string, PyValue>][], length: number): boolean {
-  let weight = subs.length * VISIT;
-  for (const [, sub] of subs) {
-    for (const [keyword, value] of sub) {
-      if (MULTIPLIERS.has(keyword)) return false;
-      weight += weightOf(keyword, value);
-    }
-  }
-  return (weight / VISIT) * length <= SMALL;
 }
 
 /**
@@ -975,22 +730,11 @@ function isSmall(subs: readonly [string, Map<string, PyValue>][], length: number
  * engine validates the instance under.
  */
 export function prepareSchema(schema: PyValue): Draft {
-  return prepared(schema)[0];
-}
-
-/** `prepareSchema`, and then the bound on what checking an output of `length` characters may cost. */
-export function prepareCheck(schema: PyValue, length: number, instance: () => PyValue): Draft {
-  const [draft, subs] = prepared(schema);
-  if (!isSmall(subs, length)) refuseTooManyVisits(schema, length, instance, draft);
-  return draft;
-}
-
-function prepared(schema: PyValue): [Draft, [string, Map<string, PyValue>][]] {
   requirePyValue(schema, 'the schema', false);
   const draft = dialectOf(schema, 2020);
   const subs = subschemas(schema);
   refuseUnsupportedReferences(subs, draft);
   refuseUnsupportedPatterns(subs);
   checkSchema(schema, 'the schema', draft);
-  return [draft, subs];
+  return draft;
 }

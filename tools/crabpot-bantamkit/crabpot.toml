@@ -2099,20 +2099,6 @@ why = "FORCED (the JSON Schema engine is a library on Python and its port on Nod
 
 [[adapter]]
 module = "runtime-ts/src/contractseams.ts"
-name = "documentValue"
-py_name = "cr_document_value"
-kind = "function"
-why = "FORCED (what a `JsonDocument` is differs, the row above): the value it holds, tagged, which `schemacheck.prepareCheck` reads only to count a check that is not small. Node: `document.tagged`. Python: `_tagged(document)`. `runtime-py/tests/test_contract_bounds.py`."
-
-[[adapter]]
-module = "runtime-ts/src/pyjsonschema.ts"
-name = "refTargets"
-py_name = "schema_ref_targets"
-kind = "function"
-why = "FORCED (the JSON Schema engine is a library on Python and its port on Node): the count of a check follows a reference exactly where that runtime's engine will. Node: `resolveRef`. Python: `contract._OneSchema.lookup`, the resolver `jsonschema` is given, the value found tagged, or None where it refuses. `runtime-py/tests/test_contract_bounds.py`."
-
-[[adapter]]
-module = "runtime-ts/src/contractseams.ts"
 name = "documentFailure"
 py_name = "cr_document_failure"
 kind = "function"

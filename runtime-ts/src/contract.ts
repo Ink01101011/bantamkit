@@ -27,13 +27,12 @@
  * has to reproduce because its output is quoted verbatim into Layer 2's sentences.
  */
 import { parseErrorMessage, validationErrorMessage } from './contractrender.js';
-import { documentFailure,
-  documentValue, jsonDocument, PyBuiltinValueError, pyJsonLoads, type JsonDocument } from './contractseams.js';
+import { documentFailure, jsonDocument, PyBuiltinValueError, pyJsonLoads, type JsonDocument } from './contractseams.js';
 import { pyStrip } from './memory/factfile.js';
 import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { fromJs, PyJSONDecodeError, rawDecode, reprValue, type PyValue } from './pyjson.js';
 import { PyJsonSchemaRefusal, type SchemaFailure } from './pyjsonschema.js';
-import { clipText, prepareCheck } from './schemacheck.js';
+import { clipText, prepareSchema } from './schemacheck.js';
 
 // ------------------------------------------------------------------- reading the asset
 
@@ -190,7 +189,7 @@ export function schemaError(output: string, schema: PyValue | unknown): string |
     // engine. A schema the validator will not resolve — a reference outside the one resource, a
     // draft-3 `$schema`, a pattern outside the shared dialect or past its budget — is ANSWERED
     // with its sentence, not raised (#125), so `validate_json` says `{"valid": false, …}`.
-    failure = documentFailure(data, asPy, prepareCheck(asPy, output.length, () => documentValue(data)));
+    failure = documentFailure(data, asPy, prepareSchema(asPy));
   } catch (e) {
     if (e instanceof PyJsonSchemaRefusal) return e.message;
     throw e;

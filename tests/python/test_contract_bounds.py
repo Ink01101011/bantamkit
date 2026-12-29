@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 
+import jsonschema
 import pytest
 
 from bantamkit import contract
@@ -21,7 +22,7 @@ OUTSIDE = (
     '("#", "#/..." and "#name") are supported'
 )
 TOO_MANY = (
-    "checking this output against the schema takes more than 250000 steps, so it was not checked; "
+    "checking this output against the schema takes more than 1000000 steps, so it was not checked; "
     "a schema whose $ref or anyOf branches multiply does that: flatten it, or check a smaller "
     "output"
 )
@@ -95,30 +96,86 @@ def doubling(levels: int, keyword: str = "allOf") -> dict:
 
 def test_a_check_that_multiplies_is_refused_by_count():
     assert schema_error("1", doubling(10)) is None
-    for schema in (doubling(40), doubling(40, "anyOf"), doubling(40, "oneOf")):
-        assert schema_error("1", schema) == TOO_MANY
-    again: dict = {"type": "object"}
-    for _ in range(25):
-        again = {"allOf": [again], "unevaluatedProperties": False}
-    assert schema_error('{"a": 1}', again) == TOO_MANY
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        assert schema_error('"a"', doubling(40, keyword)) == TOO_MANY
+    assert schema_error("1", doubling(40, "anyOf")) is None  # the first branch is enough
     names = {"items": {"required": [f"r{i}" for i in range(20000)]}}
     assert schema_error(json.dumps([{}] * 100), names) == TOO_MANY
 
 
-def test_reading_one_target_under_many_names_counts():
-    wide = {"properties": {f"p{i}": {"type": "integer"} for i in range(4000)}}
-    refs = []
-    for i in range(64):
-        name = "".join(f"%{ord(c):02X}" if i >> n & 1 else c for n, c in enumerate("target"))
-        refs.append({"$ref": f"#/custom/{name}"})
-    assert schema_error("{}", {"custom": {"target": wide}, "allOf": refs[:8]}) is None
-    assert schema_error("{}", {"custom": {"target": wide}, "allOf": refs}) == TOO_MANY
+def kinds(count: int) -> dict:
+    """A list of nodes, each of one of `count` kinds, which hold nodes in their turn."""
+    defs: dict = {"node": {"anyOf": [{"$ref": f"#/$defs/k{i}"} for i in range(count)]}}
+    for i in range(count):
+        children = {"type": "array", "items": {"$ref": "#/$defs/node"}}
+        defs[f"k{i}"] = {
+            "type": "object",
+            "properties": {"type": {"const": f"K{i}"}, "children": children},
+            "required": ["type"],
+            "additionalProperties": False,
+        }
+    return {"$defs": defs, "items": {"$ref": "#/$defs/node"}}
 
 
-def test_large_honest_output_is_checked():
-    row = {"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "string"}}}
-    schema = {"$defs": {"row": row}, "items": {"$ref": "#/$defs/row"}}
-    assert schema_error(json.dumps([{"a": 1, "b": "x"}] * 10000), schema) is None
+def test_both_runtimes_refuse_at_the_same_item():
+    """The two numbers stand in `contractbounds.test.mjs` too: each engine spends the same."""
+    nodes = [{"type": f"K{i % 30}"} for i in range(6860)]
+    assert schema_error(json.dumps(nodes[:6859]), kinds(30)) is None
+    assert schema_error(json.dumps(nodes), kinds(30)) == TOO_MANY
+    walk = {
+        "allOf": [{"properties": {"a": True}}],
+        "properties": {"b": {"uniqueItems": True}},
+        "unevaluatedProperties": False,
+    }
+    rows = [{"a": 1, "b": [1, 1, "x"]}] * 37163
+    assert "non-unique" in schema_error(json.dumps(rows[:37162]), {"items": walk})
+    assert schema_error(json.dumps(rows), {"items": walk}) == TOO_MANY
+
+
+def test_an_honest_recursive_schema_is_checked():
+    deep: dict = {"type": "K7"}
+    for _ in range(4):
+        deep = {"type": "K7", "children": [deep]}
+    assert schema_error(json.dumps([deep]), kinds(8)) is None
+    scalars = [{"type": name} for name in ("null", "boolean", "number", "string")]
+    whole = {"$ref": "#/$defs/json"}
+    any_json = {
+        "anyOf": [
+            *scalars,
+            {"type": "array", "items": whole},
+            {"type": "object", "additionalProperties": whole},
+        ]
+    }
+    rows = [{"id": i, "name": f"n{i}", "tags": ["a", "b"], "ok": True} for i in range(3000)]
+    assert schema_error(json.dumps(rows), {"$defs": {"json": any_json}, **whole}) is None
+    part = {
+        "type": "object",
+        "properties": {"a": {"type": "string"}, "b": {"$ref": "#/definitions/d0"}},
+        "required": ["a"],
+    }
+    parts = json.dumps({"definitions": {f"d{i}": part for i in range(3000)}})
+    assert schema_error(parts, jsonschema.Draft7Validator.META_SCHEMA) is None
+
+
+def test_a_circle_that_is_not_entered_is_no_circle():
+    again = {"$ref": "#/$defs/e"}
+    inner = {"type": "object", "properties": {"inner": again}, "required": ["inner"]}
+    paren = {"anyOf": [inner, again]}
+    expr = {"anyOf": [{"type": "number"}, {"type": "string"}, {"$ref": "#/$defs/paren"}]}
+    schema = {"$defs": {"e": expr, "paren": paren}, "items": {"$ref": "#/$defs/e"}}
+    assert schema_error(json.dumps([1, "a", {"inner": 1}] * 100), schema) is None
+
+
+def test_long_texts_are_paid_for_by_the_character():
+    long = "n" * 200_000
+    for output, schema in (
+        ({long: 1}, {"propertyNames": {"allOf": [{"maxLength": 1}] * 5000}}),
+        ([{}] * 1000, {"items": {"required": [long]}}),
+        ([1] * 1000, {"items": {"oneOf": [{"description": long}, {}]}}),
+        ([0] * 60_000, {"items": {"allOf": [{"minimum": 10**4000}] * 2}}),
+        ([[i] for i in range(5000)], {"allOf": [{"uniqueItems": True}] * 1600}),
+    ):
+        assert schema_error(json.dumps(output), schema) == TOO_MANY
 
 
 def test_a_circle_keeps_its_sentence():
