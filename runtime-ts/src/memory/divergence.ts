@@ -37,7 +37,8 @@
  */
 import { cmpCodepoint, pyLower, pyRepr, pyStrip } from '../pysem.js';
 import { readRegularText } from '../regularfile.js';
-import { FactParseError, parseFrontmatter, splitFactText } from './factfile.js';
+import { statSync } from '../osfs.js';
+import { FactParseError, parseFrontmatter, splitFactText, tooLongFile } from './factfile.js';
 import { MEMORY_DIR_ENV, resolveProjectStore } from './layers.js';
 import {
   PyOSError,
@@ -426,6 +427,14 @@ export function nativeStoreRoot(start?: string | null): string {
  */
 export function parseFact(path: string): StoredFact {
   const p = pyJoin(path);
+  let bytes = 0;
+  try {
+    bytes = statSync(p).size;
+  } catch {
+    /* the read below says why */
+  }
+  const long = tooLongFile(bytes);
+  if (long !== null) throw refusedByStore(`malformed fact file ${p}: ${long}`);
   let text: string;
   try {
     text = readRegularText(p);

@@ -53,6 +53,22 @@ All notable changes to bantamkit are recorded here. The format follows
   writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
   [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
 
+### Security
+
+- A save never replaces a file under `facts/` that holds another fact; it is refused and says which file.
+- `memory` commands that archive a fact move the file it was read from, and a merge that cannot archive
+  every original writes nothing.
+- A fact file or a skill of more than 4 MB is skipped without being read, so one such file no longer stops
+  recall.
+- `workflow_status` with `search` indexes a bounded amount of new archives in one call and names the rest in
+  `notSearched`; [how to go on](docs/storage.md#the-cold-tier).
+- A finished job whose files are larger than 16 MB together stays where it is; `retention.json` names it.
+- A clock that was set back no longer delays when hand-edited facts are seen.
+- A save that had to write without the store's lock says so.
+- New log files are readable by their owner alone; an existing file keeps its mode.
+- A pipe or a device under the name of a saved-queries or usage file no longer makes a command wait.
+- `dream` names a fact whose file name does not match, and goes on with the others.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
