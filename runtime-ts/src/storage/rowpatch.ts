@@ -5,7 +5,7 @@
 import { lengthOf, stale, tokenizeV2 } from '../memory/retrieval.js';
 import { RowTable } from '../octopick.js';
 import { cmpCodepoint } from '../pysem.js';
-import { BLOCK, DOC_PART, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
+import { BLOCK, DOC_ROW, type DocRow, type HeadStamps, type IndexHead, type RowCols } from './indexhead.js';
 import { DUPLICATE, SHARDS, shardOf, type IndexDoc } from './indexdoc.js';
 import {
   CODE_DESCRIPTION, CODE_KEYWORDS, CODE_NAME, DamagedPart, freeRows, patchPart, printed, touchedParts, type RowChange,
@@ -70,8 +70,9 @@ function listIn(h: IndexHead, i: number, json: string, each: number): unknown[] 
 export function rowsIn(h: IndexHead, i: number, text: string): Array<DocRow | null> {
   const names = h.cols.name.slice(i * BLOCK);
   const files = h.cols.file.slice(i * BLOCK);
-  const rows = listIn(h, i, `[${text.slice(0, -1).split('\n').slice(2).join(',')}]`, 1) as Array<DocRow | null>;
-  if (!DOC_PART.test(text) || !rows.every((d, k) => {
+  const lines = text.slice(0, -1).split('\n').slice(2);
+  const rows = listIn(h, i, `[${lines.join(',')}]`, 1) as Array<DocRow | null>;
+  if (!lines.every((l) => DOC_ROW.test(l)) || !rows.every((d, k) => {
     const name = names[k]!;
     return d === null ? name === '' : name !== '' && d[1] === name && d[0] === (files[k] || `${name}.md`);
   })) throw new DamagedPart('documents');

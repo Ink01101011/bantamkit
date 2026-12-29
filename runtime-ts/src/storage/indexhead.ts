@@ -97,10 +97,8 @@ const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 
 const TEXT = '"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"';
-// A documents part: its print, its stats, and on each line a `DocRow` or `null`.
-export const DOC_PART = new RegExp(
-  `^.*\\n.*\\n(?:(?:\\[(?:${TEXT},){4}(?:\\[(?:${TEXT},?)*\\],){4}${TEXT}(?:,[0-9]+){4}\\]|null)\\n)*$`,
-);
+// A row of a documents part. For one row at a time: over a whole part of long rows Node's stack is not enough.
+export const DOC_ROW = new RegExp(`^(?:\\[(?:${TEXT},){4}(?:\\[(?:${TEXT},?)*\\],){4}${TEXT}(?:,[0-9]+){4}\\]|null)$`);
 
 /** The head `text` is, for this kind of source and this source; `null` when it is none. */
 export function headOf(text: string, kind: string, source: string): IndexHead | null {
@@ -119,7 +117,7 @@ export function headOf(text: string, kind: string, source: string): IndexHead | 
     if (
       ![name, named, types, loose, posts, blocks, [m.dir_mtime_ns ?? '', m.full_at]].every((v) => isTexts(v)) ||
       ![length, type, stale, total].every((v) => Array.isArray(v)) || typeof m.skipped !== 'object' ||
-      !(apart === null || (DOC_PART.test(`\n\n${JSON.stringify(apart)}\n`) && apart[1] === ''))
+      !(apart === null || (DOC_ROW.test(JSON.stringify(apart)) && apart[1] === ''))
     ) return null;
     const n = name.length;
     const skipped = new Map(Object.entries(m.skipped));
