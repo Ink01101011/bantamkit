@@ -77,6 +77,10 @@ The npm package now installs [Octopick](https://github.com/Ink01101011/octopick)
 library with no dependencies of its own. The Python package has no new dependency: the same code is
 built into it.
 
+The npm package also takes `ex-workflow` 1.5.2 instead of 1.5.1; the Python package has the same code built
+in. It fixes how approvals and blockers work together, which the `workflow_*` tools do not use: their
+answers and your job files stay the same.
+
 ## For people who import the Python modules
 
 `bantamkit.storage.hotindex` changed with the new index format: see [CHANGELOG](../CHANGELOG.md).
