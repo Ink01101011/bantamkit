@@ -71,6 +71,31 @@ All notable changes to bantamkit are recorded here. The format follows
 - An answer of a model with a number of more than 4,300 digits is refused with the same words on both
   runtimes.
 
+#### Reading documents
+
+These are for programs that read documents with `extract()` and for the eval harness; no MCP tool opens
+documents.
+
+- PDF: the pages of one file give at most 33,554,432 characters of text, and one code of a font stands
+  for at most 256. What is left out is counted, as with the other limits.
+- PDF: a compressed stream of very many short rows, or of one very long row, no longer takes most of a
+  minute in Python or gigabytes of memory on Node.
+- An XML part with very many namespace declarations no longer takes time that grows with their square on
+  Node.
+- PDF: very many comments, escapes or parentheses in a row no longer make Node refuse a file that Python
+  reads, and a name written in very many escapes no longer takes over a gigabyte in Python.
+- Names and format codes that a file brings are printed on one line and cut after 1,024 characters (128
+  for the names in a PDF) in refusals, manifests and pages, so they can no longer pass for lines of
+  bantamkit. A mark that turns the direction of text is printed as a space. The name of the document
+  itself is printed on one line, too.
+- A manifest gives at most 67,108,864 characters to the rows it shows and 16,777,216 to what is left out,
+  and counts the lines past that. Many sheets that name one part could make it gigabytes long.
+- A UTF-16 part of a `.docx` or `.xlsx` that declares another encoding is read in Python as on Node; an
+  error of a Python library came out before.
+- The parts of one `.docx` or `.xlsx` are unpacked up to 268,435,456 bytes together, where a packed
+  byte counts for three; the sheets past that are counted as not read.
+- A `.doc` or `.rtf` whose path starts with a dash is no longer taken for an option of `textutil`.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.

@@ -131,6 +131,8 @@ export class Face {
   readonly gaps = new Set<string>();
   /** Every text so far is its code's own character: a string is its own text. */
   same = true;
+  /** The longest text so far. */
+  longest = 1;
   private readonly sizes = new Map<number, Map<string, number>>();
 
   constructor(
@@ -163,6 +165,7 @@ export class Face {
       const text = this.textOf(glyph);
       if (text === null) this.gaps.add(char);
       this.texts.set(char, text ?? '');
+      if (text !== null && text.length > this.longest) this.longest = text.length;
       if (text !== char) this.same = false;
     }
     budget.describe(2 * (widths.size - before));
@@ -207,6 +210,13 @@ function textOf(text: string, texts: Map<string, string>): string {
   return out.join('');
 }
 
+/** How long `textOf` would be. */
+function lengthOf(text: string, texts: Map<string, string>): number {
+  let length = 0;
+  for (const char of text) length += texts.get(char)!.length;
+  return length;
+}
+
 function countGaps(text: string, gaps: Set<string>): number {
   let count = 0;
   for (const char of text) if (gaps.has(char)) count += 1;
@@ -243,7 +253,15 @@ interface Shown {
 }
 
 /** For the strings whose codes are no characters, or that have a width that is NaN. */
-function showCodes(face: Face, raw: Uint8Array, size: number, tight: number, wordTight: number, scale: number): Shown {
+function showCodes(
+  face: Face,
+  raw: Uint8Array,
+  size: number,
+  tight: number,
+  wordTight: number,
+  scale: number,
+  budget: PdfBudget,
+): Shown {
   const parts: string[] = [];
   let back = 0;
   let gaps = 0;
@@ -252,7 +270,10 @@ function showCodes(face: Face, raw: Uint8Array, size: number, tight: number, wor
     const glyph = face.font.glyph(code);
     const text = face.textOf(glyph);
     if (text === null) gaps += 1;
-    else parts.push(text);
+    else {
+      budget.show(text.length);
+      parts.push(text);
+    }
     let step = (glyph.width / 1000) * size - tight;
     if (code === 32) step -= wordTight;
     back -= step * scale;
@@ -275,6 +296,7 @@ function addUnmapped(state: PageState, face: Face, count: number): void {
 function runContent(at: Place, streams: Uint8Array[], outer: Matrix): void {
   const { reader, resources, state } = at;
   const { pieces, sideways, apart } = state;
+  const budget = reader.doc.budget;
   const fontDict = reader.doc.asDict(resources?.get('Font') ?? null);
   const faces = new Map<string, Face>();
   const saved: Matrix[] = [];
@@ -460,13 +482,15 @@ function runContent(at: Place, streams: Uint8Array[], outer: Matrix): void {
       use(face);
       back = wayBackOf(text);
       if (Number.isNaN(back)) {
-        const shown = showCodes(face, raw, size, tight, twoByte ? 0 : wordTight, scale);
+        const shown = showCodes(face, raw, size, tight, twoByte ? 0 : wordTight, scale, budget);
         vouched += shown.codes;
         addUnmapped(state, face, shown.gaps);
         place(shown.text, shown.back);
         return;
       }
     }
+    // Counted before it is made: a string of many codes may stand for far more than there is room for.
+    budget.show(texts === null || face.longest === 1 ? text.length : lengthOf(text, texts));
     vouched += text.length;
     if (gaps !== null) addUnmapped(state, face, countGaps(text, gaps));
     place(texts === null ? text : textOf(text, texts), back);

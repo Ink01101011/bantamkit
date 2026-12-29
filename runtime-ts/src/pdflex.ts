@@ -38,6 +38,9 @@ export const PDF_LIMITS = {
   reread: 8_388_608,
   /** Codes that the fonts give a text, a width or a name. */
   codes: 1_000_000,
+  /** Characters of text the pages show, and those one code may stand for: 512 bytes by the specification. */
+  text: 33_554_432,
+  entry: 256,
   /** Places of one page where a text starts. */
   places: 250_000,
   /** Nodes of the page tree. */
@@ -60,6 +63,8 @@ export class PdfBudget {
   private toRead: number = PDF_LIMITS.reread;
   private codes = 0;
   private nodes = 0;
+  /** The characters shown so far; a page that is read again starts from what it was. */
+  text: number = 0;
 
   /** A filter gave `bytes`. */
   unpack(bytes: number): void {
@@ -128,6 +133,14 @@ export class PdfBudget {
     this.codes += count;
     if (this.codes > PDF_LIMITS.codes) {
       throw new PdfLimitError(`the fonts of this file describe more than ${PDF_LIMITS.codes} codes`);
+    }
+  }
+
+  /** A page is about to show `count` characters. */
+  show(count: number): void {
+    this.text += count;
+    if (this.text > PDF_LIMITS.text) {
+      throw new PdfLimitError(`the pages of this file show more than ${PDF_LIMITS.text} characters of text`);
     }
   }
 
@@ -207,8 +220,17 @@ const MOST_KNOWN = 100_000;
  */
 const TOKENS =
   /(?:[0-9]{1,4300}[\x00\t\n\x0c\r ]+[0-9]{1,5}[\x00\t\n\x0c\r ]+R(?![A-Za-z0-9])|\/?[^\x00\t\n\x0c\r ()<>[\]{}/%]+|\([^()\\]*(?:(?:\\[\x00-\xff]|\([^()\\]*(?:\\[\x00-\xff][^()\\]*)*\))[^()\\]*)*\)|<<|<[^<>]*>|>>|%[^\r\n]*|[\x00-\xff])[\x00\t\n\x0c\r ]*/g;
-const LITERAL =
-  /\([^()\\]*(?:(?:\\[\x00-\xff]|\([^()\\]*(?:\\[\x00-\xff][^()\\]*)*\))[^()\\]*)*\)/y;
+/**
+ * V8 gives up on a pattern that repeats a group a few million times (`RangeError`). So a window
+ * longer than this has only strings without an escape in one token, and no pattern here repeats a
+ * group without a limit but `TOKENS`.
+ */
+const LONGEST = 0x40000;
+const LONG_TOKENS =
+  /(?:[0-9]{1,4300}[\x00\t\n\x0c\r ]+[0-9]{1,5}[\x00\t\n\x0c\r ]+R(?![A-Za-z0-9])|\/?[^\x00\t\n\x0c\r ()<>[\]{}/%]+|\([^()\\]*\)|<<|<[^<>]*>|>>|%[^\r\n]*|[\x00-\xff])[\x00\t\n\x0c\r ]*/g;
+/** What a string holds, and what one inside it holds, a piece at a time. */
+const IN_STRING = /(?:[^()\\]+|\\[\x00-\xff]|\([^()\\]*\)){1,4096}/y;
+const IN_INNER = /(?:[^()\\]+|\\[\x00-\xff]){1,4096}/y;
 const LITERAL_STEP = /\\[\x00-\xff]|[()]/g;
 const REF_TAIL = /[\x00\t\n\x0c\r ]+([0-9]{1,5})[\x00\t\n\x0c\r ]+R(?![A-Za-z0-9])/y;
 const REF = /^([0-9]+)[\x00\t\n\x0c\r ]+([0-9]+)[\x00\t\n\x0c\r ]+R/;
@@ -219,10 +241,10 @@ const INLINE_DATA = /\bID[\x00\t\n\x0c\r ]/g;
 const PLAIN_NUMBER = /^(?:-?[1-9][0-9]*|0|-?[0-9]*\.[0-9]+|[0-9]+)[\t\n\x0c\r ]*$/;
 const CLOSING = /^[)>\]}]/;
 const SPECIAL = /^[()<>[\]{}%]/;
-/** What `int()` and `float()` read: `+`, `_` between digits, `\x0b` around, exponents. */
-const INT = /^\x0b*[+-]?[0-9]+(?:_[0-9]+)*\x0b*$/;
+/** What `int()` and `float()` read: `+`, `_` between digits, `\x0b` around, exponents. A text with `__` is no number. */
+const INT = /^\x0b*[+-]?[0-9](?:[0-9_]*[0-9])?\x0b*$/;
 const FLOAT =
-  /^\x0b*[+-]?(?:[0-9]+(?:_[0-9]+)*(?:\.(?:[0-9]+(?:_[0-9]+)*)?)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?\x0b*$/;
+  /^\x0b*[+-]?(?:[0-9](?:[0-9_]*[0-9])?(?:\.(?:[0-9](?:[0-9_]*[0-9])?)?)?|\.[0-9](?:[0-9_]*[0-9])?)(?:[eE][+-]?[0-9](?:[0-9_]*[0-9])?)?\x0b*$/;
 const NOT_FINITE = /^\x0b*([+-]?)(?:(inf(?:inity)?)|nan)\x0b*$/i;
 
 const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
@@ -247,6 +269,28 @@ function bodyLength(token: string): number {
   let n = token.length;
   while (n > 0 && isSpace(token.charCodeAt(n - 1))) n -= 1;
   return n;
+}
+
+/** Where the string at `at` ends whose parentheses are at most one level deep; -1 for any other. */
+function shallowEnd(text: string, at: number): number {
+  let to = at + 1;
+  let inner = false;
+  for (;;) {
+    const pattern = inner ? IN_INNER : IN_STRING;
+    pattern.lastIndex = to;
+    if (pattern.test(text)) to = pattern.lastIndex;
+    const next = text.charAt(to);
+    if (next === ')') {
+      to += 1;
+      if (!inner) return to;
+      inner = false;
+    } else if (next === '(' && !inner) {
+      // `IN_STRING` ends here after so many pieces, too; then this is one more of them.
+      to += 1;
+      inner = true;
+    } else if (next === '' || next === '(') return -1;
+    else if (next === '\\' && to + 1 === text.length) return -1;
+  }
 }
 
 function unescape(escape: string): string {
@@ -275,6 +319,21 @@ function unescapeSome(text: string): string {
   return parts.join('');
 }
 
+/** The bytes of a name, its `#41` undone. */
+function nameBytes(body: string): string {
+  if (!body.includes('#')) return body;
+  // A piece ends before a `#`: a replacement holds all its matches at once.
+  const parts: string[] = [];
+  for (let at = 0; at < body.length; ) {
+    const next = body.indexOf('#', at + PIECE);
+    const stop = next === -1 ? body.length : next;
+    const part = body.slice(at, stop);
+    parts.push(part.replace(/#[0-9A-Fa-f]{2}/g, (m) => String.fromCharCode(Number.parseInt(m.slice(1), 16))));
+    at = stop;
+  }
+  return parts.join('');
+}
+
 /** The bytes between the outer parentheses, escapes undone. */
 function literalBytes(body: string): Uint8Array {
   if (!body.includes('\\')) return Buffer.from(body, 'latin1');
@@ -290,9 +349,7 @@ function hexBytes(body: string): Uint8Array {
 }
 
 function nameText(body: string): string {
-  const bytes = body.includes('#')
-    ? body.replace(/#[0-9A-Fa-f]{2}/g, (m) => String.fromCharCode(Number.parseInt(m.slice(1), 16)))
-    : body;
+  const bytes = nameBytes(body);
   return /^[\x00-\x7f]*$/.test(bytes) ? bytes : UTF8.decode(Buffer.from(bytes, 'latin1'));
 }
 
@@ -312,7 +369,9 @@ function simple(token: string): PdfValue | undefined {
   }
   const body = token.slice(0, bodyLength(token));
   if (body.startsWith('/')) return nameText(body.slice(1));
-  if (body === '' || body === 'BI' || SPECIAL.test(body) || INT.test(body)) return undefined;
+  if (body === '' || body === 'BI' || SPECIAL.test(body)) return undefined;
+  if (body.includes('__')) return new PdfKeyword(body);
+  if (INT.test(body)) return undefined;
   if (body === 'true') return true;
   if (body === 'false') return false;
   if (body === 'null') return null;
@@ -446,7 +505,7 @@ export class PdfLexer {
     while (base < text.length) {
       const part = text.slice(base, base + size);
       this.budget.read(part.length);
-      let tokens: string[] = part.match(TOKENS) ?? [];
+      let tokens: string[] = part.match(part.length > LONGEST ? LONG_TOKENS : TOKENS) ?? [];
       let next = base + part.length;
       if (next < text.length) {
         next -= tokens.pop()!.length;
@@ -629,8 +688,8 @@ export class PdfLexer {
   /** Where a string ends that the window cut or whose parentheses are more than one level deep. */
   private literalEnd(at: number): number {
     if (this.lostAt !== -1 && at >= this.lostAt && !this.insideString(at)) throw endless();
-    LITERAL.lastIndex = at;
-    if (LITERAL.test(this.text)) return LITERAL.lastIndex;
+    const end = shallowEnd(this.text, at);
+    if (end !== -1) return end;
     const opened: number[] = [];
     const starts: number[] = [];
     const ends: number[] = [];

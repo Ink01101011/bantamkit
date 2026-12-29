@@ -155,6 +155,7 @@ from __future__ import annotations
 import html
 import re
 import types
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -409,10 +410,21 @@ def _document(doc: object) -> Document:
     """The generated `Document` as this module's frozen one (the pdf/doc/rtf arms build that)."""
     if isinstance(doc, Document):
         return doc
+    # Sheets that name one part share its lists, and share the tuples made of them.
+    made: dict[int, tuple] = {}
+
+    def once(items: list, make: Callable[[list], tuple]) -> tuple:
+        if id(items) not in made:
+            made[id(items)] = make(items)
+        return made[id(items)]
+
+    def omissions(items: list) -> tuple[Omission, ...]:
+        return tuple(_omission(o) for o in items)
+
     return Document(
         doc.kind,  # type: ignore[attr-defined]
         tuple(
-            Part(p.name, _int(p.index), tuple(p.rows), tuple(_omission(o) for o in p.omissions))
+            Part(p.name, _int(p.index), once(p.rows, tuple), once(p.omissions, omissions))
             for p in doc.parts  # type: ignore[attr-defined]
         ),
         tuple(_omission(o) for o in doc.omissions),  # type: ignore[attr-defined]
