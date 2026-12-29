@@ -48,6 +48,7 @@ import {
   type PyDict,
   readHostFile,
   settingsPath,
+  hostBytes,
   writeHostFile,
 } from './hostfile.js';
 import {
@@ -137,9 +138,22 @@ function readConfig(path: string): PyDict {
   return replacedRead(path) ?? readHostFile(path);
 }
 
-/** The host file written, or handed to a test's own writer (Python's `_write_config`). */
-function writeConfig(path: string, data: PyDict): void {
-  if (!replacedWrite(path, data)) writeHostFile(path, data);
+/** How often a change is made again after the host wrote its file in between. */
+const WRITE_TRIES = 3;
+
+/**
+ * `change` made to the host file and written. The host may write the same file at any moment, and what
+ * it wrote is the user's: where the file changed since it was read, or no longer holds the change just
+ * after, it is read and changed again. So a report of success is never about a file without the change.
+ */
+function changeConfig(path: string, change: (data: PyDict) => void): void {
+  for (let left = WRITE_TRIES; left > 0; left -= 1) {
+    const seen = hostBytes(path);
+    const data = readConfig(path);
+    change(data);
+    if (replacedWrite(path, data) || writeHostFile(path, data, seen)) return;
+  }
+  throw refusal(`${path} was changed by another program each time this wrote it; close the host, then run this again`);
 }
 
 /**
@@ -211,11 +225,14 @@ export function install(host: Host, command: string, args: string[], force = fal
   const wanted = entryFor(host, command, args);
 
   const data = readConfig(path);
-  const raw = data.v.get(key);
-  if (raw !== undefined && raw.t !== 'dict') {
-    throw refusal(`${path} has a '${key}' that is not an object; refusing to touch it`);
-  }
-  const servers: PyDict = raw === undefined ? pyDict() : raw;
+  const serversOf = (from: PyDict): PyDict => {
+    const raw = from.v.get(key);
+    if (raw !== undefined && raw.t !== 'dict') {
+      throw refusal(`${path} has a '${key}' that is not an object; refusing to touch it`);
+    }
+    return raw === undefined ? pyDict() : raw;
+  };
+  const servers = serversOf(data);
 
   // MEMBERSHIP, not a null test: `"bantamkit": null` is an entry (`PY_NONE`, not `undefined`).
   const existing = servers.v.get(ENTRY);
@@ -236,9 +253,11 @@ export function install(host: Host, command: string, args: string[], force = fal
   }
 
   const copied = backup(path);
-  servers.v.set(ENTRY, lift(wanted));
-  data.v.set(key, servers);
-  writeConfig(path, data);
+  changeConfig(path, (now) => {
+    const into = serversOf(now);
+    into.v.set(ENTRY, lift(wanted));
+    now.v.set(key, into);
+  });
 
   const lines = [
     `installed bantamkit into ${host}`,
@@ -498,10 +517,11 @@ const strAt = (dict: PyDict, key: string): string | undefined => {
  *   1. `tools/hooks/install.mjs` wrote `node <abs>/tools/hooks/bantamkit-hook.mjs`, and its own
  *      ownership test was the literal `bantamkit-hook`. That token is in the FILENAME, so it is
  *      there whatever the checkout is called — this arm is path-independent and stays exact.
- *   2. This module, before the marker, wrote `<interpreter> <entry point> --hook`. Recognising
- *      it needs the command to name bantamkit, which is the defect itself: on an install path
- *      that does not carry the word, such an entry says nothing about who wrote it and NO
- *      entry-local test can claim it. `--install-hooks` never shipped (it is new in 0.35.4), so
+ *   2. This module, before the marker, wrote `<program> <arguments> --hook`: `<node> <...>/dist/cli.js`
+ *      of the npm package or of a checkout, `<python> [-E] [-P] -m bantamkit.mcpserver`, or
+ *      `<...>/bantamkit-mcp`; `docs/hooks.md` tells a person to write `npx bantamkit-mcp --hook`. The PROGRAM is what is asked for, never a word that stands somewhere: a
+ *      user's own `python3 ~/bantamkit-tools/audit.py --hook` is theirs. A `dist/cli.js` in a folder
+ *      of another name says nothing about who wrote it, and NO entry-local test can claim it. `--install-hooks` never shipped (it is new in 0.35.4), so
  *      that population is bounded to this repository's own development checkouts; `docs/hooks.md`
  *      says so and says to delete those by hand.
  *
@@ -512,9 +532,32 @@ const strAt = (dict: PyDict, key: string): string | undefined => {
 function isLegacyOurs(hook: PyDict): boolean {
   if (strAt(hook, 'type') !== 'command') return false;
   const command = strAt(hook, 'command');
-  if (command === undefined || !command.includes('bantamkit')) return false;
-  return command.includes('bantamkit-hook') || command === '--hook' || command.endsWith(' --hook');
+  if (command === undefined) return false;
+  // more than one command, or an output that goes somewhere: a line somebody wrote around ours
+  if (/[;&|<>`\n]/.test(command.replace(/'[^']*'|"[^"]*"/g, ''))) return false;
+  // one blank between two words, and none in a word
+  const line = (command.match(SHELL_WORD) ?? []).map((word) => word.replace(/['"]/g, '').replace(/\s/g, '_')).join(' ');
+  return OUR_LINES.some((form) => form.test(line)) || OLD_SCRIPT.test(command);
 }
+
+/** A word as a shell splits a line; its quotes are still on it. */
+const SHELL_WORD = /(?:'[^']*'|"[^"]*"|[^\s'"])+/g;
+/**
+ * What our installers wrote, and what our documents tell a person to write: the command by itself or
+ * through `env`, `npx` or `uvx`, `cli.js` by node, the module by python, and the script of a checkout by node.
+ */
+const OUR_LINES = [
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?bantamkit-mcp(?:\.exe|\.cmd)? --hook$/,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:npx|uvx)(?:\.cmd|\.exe)?(?: (?:--from|--package|-p) \S+| -\S+)* bantamkit-mcp(?:@\S+)? --hook$/,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? \S*[\\/](?:runtime-ts|bantamkit-mcp|bantamkit)[\\/]dist[\\/]cli\.js --hook$/i,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:python|pypy|py)[tw\d.]*(?:\.exe)?(?: -[A-Za-z]+)* -m bantamkit\.mcpserver --hook$/i,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? (?:\S*[\\/])?tools[\\/]hooks[\\/]bantamkit-hook\.mjs$/i,
+];
+/**
+ * `tools/hooks/install.mjs` wrote the path without quotes, so one with a blank is several words. No
+ * second path, option or script starts in it: `node /me/run.mjs /x/tools/…` runs something else.
+ */
+const OLD_SCRIPT = /^(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? (?:[A-Za-z]:)?[\\/](?!.*\s(?:[\\/~$]|-\S))(?!.*\.[cm]?js\s).*[\\/]tools[\\/]hooks[\\/]bantamkit-hook\.mjs$/;
 
 /**
  * A marker-less entry whose command is, to the byte, the one THIS install writes (0.40.1).
@@ -806,8 +849,9 @@ export function installHooks(options: HookOptions = {}): string {
   }
 
   const copied = backup(path);
-  data.v.set('hooks', asPyValue(hooks));
-  writeConfig(path, data);
+  changeConfig(path, (now) => {
+    now.v.set('hooks', asPyValue(plannedHooks(readHooks(path, now), rendered, false, rendered).hooks));
+  });
 
   const lines = [
     `installed bantamkit hooks into ${path}`,
@@ -852,7 +896,8 @@ export function removeHooks(options: HookOptions = {}): string {
   const path = claudeSettingsPath();
   const data = readConfig(path);
   const current = readHooks(path, data);
-  const { hooks, touched, removed: entries } = plannedHooks(current, '', true, ownHookCommand(options));
+  const own = ownHookCommand(options);
+  const { touched, removed: entries } = plannedHooks(current, '', true, own);
 
   if (touched.length === 0) return `no bantamkit hooks are installed in ${path}`;
 
@@ -876,8 +921,9 @@ export function removeHooks(options: HookOptions = {}): string {
   }
 
   const copied = backup(path);
-  data.v.set('hooks', asPyValue(hooks));
-  writeConfig(path, data);
+  changeConfig(path, (now) => {
+    now.v.set('hooks', asPyValue(plannedHooks(readHooks(path, now), '', true, own).hooks));
+  });
 
   const lines = [`removed bantamkit hooks from ${path}`, `  events : ${touched.join(' ')}`];
   if (copied !== null) lines.push(`  backup : ${copied}`);

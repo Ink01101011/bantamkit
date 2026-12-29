@@ -523,7 +523,7 @@ test('the removal plan names only the events that actually lose an entry', async
         {
           hooks: {
             PreToolUse: [FOREIGN],
-            Stop: [{ hooks: [{ type: 'command', command: '/opt/bantamkit/x --hook', timeout: 10 }] }],
+            Stop: [{ hooks: [{ type: 'command', command: '/opt/x/bantamkit-mcp --hook', timeout: 10 }] }],
           },
         },
         null,

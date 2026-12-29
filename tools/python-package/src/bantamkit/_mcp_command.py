@@ -86,6 +86,10 @@ def _run_hook() -> None:
     except BrokenPipeError:
         give_up(sys.stdout)
         raise
+    except RecursionError as error:
+        # The compiled `catch` leaves it alone. An input of a thousand lists in each other; its
+        # traceback says the same line a thousand times.
+        _hook_failed(RecursionError(str(error)))
 
 
 def _hook_failed(error: BaseException) -> None:

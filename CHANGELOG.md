@@ -52,6 +52,23 @@ All notable changes to bantamkit are recorded here. The format follows
 - Hooks that run at the same time no longer lose each other's records. A hook that cannot get the lock
   writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
   [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
+- Shortening `~/.claude/tool-metrics/events.jsonl` no longer loses events that other hooks write
+  meanwhile.
+
+### Security
+
+- `--install-hooks` and `--remove-hooks` take an entry without our mark for ours only if it runs our
+  program. Before, a hook of yours with `bantamkit` in its path and `--hook` at its end was removed.
+- The installer keeps what the host writes into its file meanwhile. It looks at the file just before and
+  just after its own write, tries three times, then says that the file was changed by another program.
+- The hooks no longer write `dream-state.json` through a symbolic link.
+- A very long file path in a tool call no longer makes a hook run out of memory or time.
+- A NUL in the memory folder that a project's `.mcp.json` names no longer stops every Python hook.
+- An input or a unit title of lists nested a thousand deep no longer ends a Python hook with an error.
+- A project folder whose name starts with `-` is never read as an option of Node.
+- A pipe in place of a transcript or of the event log no longer holds up a hook or the status line.
+- Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
+  first 1,048,576 characters of a prompt.
 
 ### Security
 

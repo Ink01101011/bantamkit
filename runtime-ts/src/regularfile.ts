@@ -15,7 +15,7 @@ import { closeSync, fstatSync, openSync, readFileSync } from './osfs.js';
 const FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
 
 /** What an open answers for a socket, and for a device that is not there. */
-const { ENXIO, EOPNOTSUPP, ENOTSUP } = osConstants.errno;
+const { EFBIG, ENXIO, EOPNOTSUPP, ENOTSUP } = osConstants.errno;
 const NO_FILE = new Set([ENXIO, EOPNOTSUPP, ENOTSUP]);
 
 const refusal = (path: string): PyOSError => new PyOSError(22, 'EINVAL', 'Not a regular file', path);
@@ -40,10 +40,11 @@ export function openRegular(path: string): number {
   return fd;
 }
 
-/** Every byte of the regular file `path`. */
-export function readRegular(path: string): Buffer {
+/** Every byte of the regular file `path`; one of more than `most` bytes is refused with `EFBIG`. */
+export function readRegular(path: string, most: number = Infinity): Buffer {
   const fd = openRegular(path);
   try {
+    if (most !== Infinity && fstatSync(fd).size > most) throw new PyOSError(EFBIG, 'EFBIG', 'File too large', path);
     return readFileSync(fd);
   } finally {
     closeSync(fd);

@@ -214,6 +214,33 @@ export function rewriteHeld(
   }
 }
 
+/** How often `appendLine` writes again after a rewrite came between. */
+const APPEND_TRIES = 20;
+
+/**
+ * `line` to the end of `p` without the lock; the size of the file after it. A `rewriteHeld` may put
+ * another file at `p` between the open and the write. The name then no longer leads to the file that
+ * was written: once the rewriter is done, a line it did not take over is written again. `p` may be a
+ * link, as every log in the home may: somebody keeps it on another disk.
+ */
+export function appendLine(p: string, line: string): number {
+  const data = Buffer.from(`${line}\n`, 'utf8');
+  for (let left = APPEND_TRIES; ; left -= 1) {
+    const fd = fs.openSync(p, 'a+');
+    let at = 0;
+    let now: fs.Stats;
+    try {
+      at = fs.fstatSync(fd).ino;
+      writeAll(fd, data);
+      now = fs.statSync(p); // while `fd` is open no other file gets this number
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (now.ino === at || left === 0) return now.size;
+    if (exclusive(p, () => fs.readFileSync(p).includes(data))) return now.size;
+  }
+}
+
 /** What one `KeptRows` holds at most, in bytes of log text. */
 export const KEPT_MAX_BYTES = 4 * ROTATE_BYTES;
 

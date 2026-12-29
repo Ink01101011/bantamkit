@@ -477,9 +477,11 @@ def _regular_opener(path, flags):
     raise OSError(_errno.EINVAL, "Not a regular file", path)
 
 
-def read_regular(path, *_):
-    """`readRegular` (regularfile.ts): every byte of a regular file."""
+def read_regular(path, most=None, *_):
+    """`readRegular` (regularfile.ts): every byte of a regular file, of `most` bytes at most."""
     with open(_node_path(path, "fs.openSync"), "rb", opener=_regular_opener) as handle:
+        if isinstance(most, (int, float)) and _os.fstat(handle.fileno()).st_size > most:
+            raise OSError(_errno.EFBIG, "File too large", path)
         return handle.read()
 
 
