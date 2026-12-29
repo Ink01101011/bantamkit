@@ -13,10 +13,11 @@ import sys
 import time
 
 import pytest
+from conftest import windows_cannot_construct
+
 from bantamkit._generated.logsegment import SEGMENT_MAX_BYTES
 from bantamkit.storage import ROTATE_BYTES, LogSegment, exclusive
 from bantamkit.storage import lock as lockmod
-from conftest import windows_cannot_construct
 
 
 def test_append_read_roundtrip(tmp_path):
@@ -539,8 +540,9 @@ def test_a_write_takes_the_lock_it_is_handed(tmp_path):
     # #316 PT22: `lock` is what holds the file for `append`, `fold` and `rotate`. A Python callable
     # given to generated code gets JavaScript's arity: the call passes three arguments, and a
     # defaulted fourth parameter is `undefined`, not its Python default.
-    from bantamkit._generated import logsegment as gen
     from crabpot_runtime import _JS_UNDEFINED
+
+    from bantamkit._generated import logsegment as gen
 
     exclusive = gen.exclusive
     seen = []

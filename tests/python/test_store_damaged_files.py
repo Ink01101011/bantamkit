@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+
 from bantamkit._generated import retention as generated
 from bantamkit.memory import MemoryStore
 from bantamkit.memory.component import Memory
