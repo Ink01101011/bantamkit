@@ -37,7 +37,7 @@ const loaded: Record<string, unknown> = {};
  * loaded after that would be one of the new version among those of the old.
  */
 export async function loadLate(): Promise<void> {
-  for (const id of LATE) loaded[id] ??= await import(id);
+  await Promise.all(LATE.map(async (id) => (loaded[id] ??= await import(id))));
 }
 // `require` of an ES module is Node 20.19 / 22.12; an older Node loads them all here.
 if (!(process.features as { require_module?: boolean }).require_module) await loadLate();
