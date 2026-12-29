@@ -197,7 +197,7 @@ test('a prompt hook killed while git runs leaves no turn, and Stop names nothing
   child.stdin.end(JSON.stringify({ cwd: bed.r, session_id: 's1', ...PROMPT }));
   const ended = new Promise((resolve) => child.on('exit', resolve));
   for (let i = 0; i < 400 && existsSync(bed.turn); i++) await new Promise((resolve) => setTimeout(resolve, 10));
-  child.kill('SIGKILL');
+  child.kill('SIGKILL'); // platform-checked: this test is skipped on Windows (POSIX above)
   await ended;
   assert.equal(existsSync(bed.turn), false);
   hook({ hook_event_name: 'Stop' }, { home: bed.home, cwd: bed.r });
