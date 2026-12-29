@@ -286,7 +286,9 @@ def test_the_end_of_stdin_is_seen_while_the_client_is_owed_too_much(monkeypatch)
             taken.settle(mcpstdio._WORKS_FOR.get())
         return got, left
 
+    began = time.monotonic()
     assert asyncio.run(asyncio.wait_for(run(False), 20)) == ([], [True])
+    assert time.monotonic() - began < 2 * 0.3  # one wait, not one here and one in `finish`
     assert asyncio.run(asyncio.wait_for(run(True), 20)) == ([ping] * 3, [])
 
 

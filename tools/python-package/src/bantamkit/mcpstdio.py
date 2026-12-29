@@ -297,11 +297,13 @@ class _Lines:
         return self._lines()
 
     async def _lines(self) -> AsyncIterator[str]:
+        waited = True
         async for line in self._inner:
             if self.write_stream is None:
                 yield line
                 continue
-            if not await self._taken.room():
+            waited = await self._taken.room()
+            if not waited:  # that was the wait of `finish` already
                 break
             decision = _frames.decide_frame(line, self._serves)
             if decision["act"] == "pass":
@@ -312,7 +314,8 @@ class _Lines:
                 yield line
             elif decision["act"] == "answer":
                 await self.write_stream.send(SessionMessage(_Answer(decision["frame"])))  # type: ignore[arg-type]
-        if self._waits and not await self._taken.finish() and self._leave is not None:
+        finished = waited and (not self._waits or await self._taken.finish())
+        if not finished and self._leave is not None:
             self._leave()
 
 
