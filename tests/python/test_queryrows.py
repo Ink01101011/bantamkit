@@ -167,6 +167,15 @@ def test_a_change_of_the_files_is_seen(bed, change, before):
         bed.check()
 
 
+@pytest.mark.parametrize("before", (0, 1, 3))
+def test_a_sidecar_that_appears_is_seen_by_the_next_recall(bed, before):
+    bed.side.unlink()
+    for _ in range(before):
+        assert bed.ask() is None
+    Q.write_entries(bed.side, entries(SAVED))
+    assert bed.check() is not None
+
+
 def test_an_orphan_counts_nowhere(tmp_path, monkeypatch):
     b = Bed(tmp_path, monkeypatch, {"orphan": ["deploy"]})
     for _ in range(4):

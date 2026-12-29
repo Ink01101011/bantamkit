@@ -14,6 +14,7 @@ import sys
 
 import pytest
 
+from bantamkit.memory.retrieval import Doc, doc_terms
 from bantamkit.storage import FULL_REFRESH_EVERY_S, INDEX_VERSION, HotIndex
 from bantamkit.storage.hotindex import SHARDS, dumps, sha16, shard_of
 
@@ -945,3 +946,34 @@ def test_a_save_to_a_part_with_very_many_links_takes_little_memory(tmp_path):
     run = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", check=False)
     assert run.returncode == 0, run.stderr
     assert int(run.stdout) < 160  # MB, for 7 MB of facts
+
+
+def test_a_word_weighs_in_the_index_what_it_weighs_in_the_file_whatever_fields_hold_it(
+    tmp_path, monkeypatch
+):
+    from bantamkit.memory.store import MemoryStore
+
+    monkeypatch.setenv("BANTAMKIT_INDEX_DIR", str(tmp_path / "home"))
+    s = tmp_path / "s"
+    (s / "facts").mkdir(parents=True)
+    want = {}
+    for i in range(27):
+        name, text = f"f{i}" + "-tag" * (i % 3), "fact" + " tag" * (i // 3 % 3)
+        keywords = ["tag"] * (i // 9)
+        (s / "facts" / f"{name}.md").write_text(
+            f"---\nname: {name}\ndescription: {text}\ntype: project\ncreated: '2026-01-01'\n"
+            f"last_recalled: null\nlinks: []\nkeywords: [{', '.join(keywords)}]\n---\n\nbody\n",
+            encoding="utf-8",
+        )
+        weight = doc_terms(Doc(name, text, tuple(keywords)))[0].get("tag")
+        if weight is not None:
+            want[name] = weight
+    pool = MemoryStore(s, create=False).pool(["tag"])
+    assert pool.facts is None  # the index's answer
+    seg = pool.segs["tag"]
+    got = {
+        pool.names[start + i]: weight
+        for start, count, weight in zip(seg[::3], seg[1::3], seg[2::3], strict=True)
+        for i in range(count)
+    }
+    assert got == want

@@ -160,7 +160,10 @@ const HELD_MAX = 8;
 export function layerQueries(home: string, root: string): LayerQueries | null {
   let raw: Buffer;
   try {
-    raw = fs.readFileSync(sidecarPath(home, root));
+    const sidecar = sidecarPath(home, root);
+    // Most stores have none, and every recall asks: a refused read costs an Error.
+    if (!fs.existsSync(sidecar)) return null;
+    raw = fs.readFileSync(sidecar);
   } catch {
     return null;
   }

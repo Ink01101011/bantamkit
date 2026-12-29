@@ -1897,6 +1897,15 @@ def py_pow(x, y, *_):
         return _math.inf
 
 
+def py_halved(ms, days, *_):
+    """`pyHalved` (pysem.ts): `0.5 ** (ms / 1000 / 86400 / days)`, Infinity where `**` overflows,
+    as `py_pow`."""
+    try:
+        return 0.5 ** (_js_num(ms) / 1000 / 86400.0 / _js_num(days))
+    except OverflowError:
+        return _math.inf
+
+
 def py_nfkc_lower(text, *_):
     """`pyNfkcLower` (pysem.ts): `unicodedata.normalize('NFKC', text).lower()`, which it ports.
 

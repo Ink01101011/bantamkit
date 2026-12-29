@@ -290,6 +290,11 @@ export function pyPow(x: number, y: number): number {
   return Math.pow(x, y);
 }
 
+/** `pyPow(0.5, ms / 1000 / 86400 / days)`: what is left of a use `ms` old. One adapter call in Python. */
+export function pyHalved(ms: number, days: number): number {
+  return Math.pow(0.5, ms / 1000 / 86400.0 / days);
+}
+
 /**
  * CPython's `unicodedata.normalize('NFKC', text).lower()`. Node's spelling is
  * `normalize('NFKC').toLowerCase()`; the two agree except where Node's ICU has Unicode data

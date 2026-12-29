@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { docTerms } from '../dist/memory/retrieval.js';
 import { FULL_REFRESH_EVERY_S, HotIndex, INDEX_VERSION, SHARDS, dumpIndex, sha16, shardOf } from '../dist/storage/index.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hotindex-')));
@@ -867,4 +868,27 @@ test('a head that lands right after the read of the one before is read at the ne
   assert.deepEqual([...hi.names().keys()], ['a']);
   assert.equal(hi.refresh('fast'), 'fresh', 'the head on disk is taken, not patched');
   assert.deepEqual([...hi.names().keys()], ['a', 'b']);
+});
+
+test('a word weighs in the index what it weighs in the file, whatever fields hold it', async () => {
+  const { MemoryStore } = await import('../dist/memory/store.js');
+  const t = tmp();
+  const d = path.join(t, 's');
+  fs.mkdirSync(path.join(d, 'facts'), { recursive: true });
+  const want = new Map();
+  for (let i = 0; i < 27; i += 1) {
+    const [inName, inText, inKeywords] = [i % 3, Math.floor(i / 3) % 3, Math.floor(i / 9)];
+    const name = `f${i}${'-tag'.repeat(inName)}`;
+    const description = `fact${' tag'.repeat(inText)}`;
+    const keywords = Array.from({ length: inKeywords }, () => 'tag');
+    fs.writeFileSync(path.join(d, 'facts', `${name}.md`), `---\nname: ${name}\ndescription: ${description}\ntype: project\ncreated: '2026-01-01'\nlast_recalled: null\nlinks: []\nkeywords: [${keywords.join(', ')}]\n---\n\nbody\n`);
+    want.set(name, docTerms({ name, description, keywords })[0].get('tag'));
+  }
+  const hi = new HotIndex(d, 'facts', path.join(t, 'home'));
+  hi.refresh('fast');
+  const { names, segs } = MemoryStore.poolIndexed(hi, ['tag']);
+  const seg = segs.get('tag');
+  const got = new Map(names.filter((n) => n !== '').map((n) => [n, undefined]));
+  for (let j = 0; j < seg.length; j += 3) for (let i = 0; i < seg[j + 1]; i += 1) got.set(names[seg[j] + i], seg[j + 2]);
+  assert.deepEqual([...got].sort(), [...want].sort());
 });

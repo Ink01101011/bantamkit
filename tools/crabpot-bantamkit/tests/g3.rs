@@ -241,7 +241,7 @@ fn g3_modules_compile_together() {
         "{}",
         code("usage")
     );
-    assert!(code("usage").contains("py_pow(0.5, "));
+    assert!(code("usage").contains("py_halved("));
     let generated = common::built_package().join("bantamkit/_generated");
     for module in &modules {
         let built = generated.join(format!("{}.py", module.py_module));

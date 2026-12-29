@@ -26,7 +26,7 @@ import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
 import { KeptRows, LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
-import { pyPow } from '../pysem.js';
+import { pyHalved } from '../pysem.js';
 import { pyPathSha256, pyRealpath } from './pyfs.js';
 
 export const USAGE_HALF_LIFE_DAYS = 14.0;
@@ -194,8 +194,8 @@ function weightsOf(events: UsageEvent[], now: string): Map<string, number> {
     if (!folded && kind !== 'recall_hit' && kind !== 'body_read' && kind !== 'seed') continue;
     const ts = e.ts;
     if (ts !== heldTs || folded !== heldFolded) {
-      const age = (tNow - parseTs(ts)) / 1000 / 86400.0;
-      decay = pyPow(0.5, (folded ? age : Math.max(0.0, age)) / USAGE_HALF_LIFE_DAYS);
+      const age = tNow - parseTs(ts);
+      decay = pyHalved(!folded && age < 0 ? 0 : age, USAGE_HALF_LIFE_DAYS);
       heldTs = ts;
       heldFolded = folded;
     }

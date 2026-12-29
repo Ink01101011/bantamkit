@@ -435,6 +435,13 @@ why = "Python is the reference: `pyPow` is CPython's `float ** float` (usage.py'
 
 [[adapter]]
 module = "runtime-ts/src/pysem.ts"
+name = "pyHalved"
+py_name = "py_halved"
+kind = "function"
+why = "`pyPow` of 0.5 with the three divisions of the usage log's decay, in one call: the same operations in the same order, and Infinity where `**` overflows."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
 name = "pyNfkcLower"
 py_name = "py_nfkc_lower"
 kind = "function"

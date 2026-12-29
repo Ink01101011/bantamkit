@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { LayerQueries } from '../dist/memory/queryrows.js';
-import { BM25F, docTerms, QueryScorer, queryTerms, rankColumns, setContextWeight } from '../dist/memory/retrieval.js';
+import { BM25F, docTerms, QueryScorer, queryTerms, rankColumns, setContextWeight, weight } from '../dist/memory/retrieval.js';
 import { scoreRows } from '../dist/memory/sparserank.js';
 import { nameOrderOf } from '../dist/storage/hotindex.js';
 import { allNames, inNameOrder, pickHits, poolOf, pooledRanking, poolWeights, poolWithout, rowsByName } from '../dist/memory/store.js';
@@ -189,4 +189,22 @@ test('a pool of free rows only holds nothing', () => {
   assert.deepEqual(by(pools, [...pooledRanking(pools, ['alpha'], 0, () => new Map([['f', 1]]))]), [[1, 'f']]);
   assert.deepEqual(allNames(none), []);
   assert.equal(poolWithout(none, new Set(['f', ''])), none);
+});
+
+test('a row of a pool weighs what its fact weighs, by its place or by its name', () => {
+  const r = rng(11);
+  const kinds = ['user', 'feedback', 'project', 'reference', 'odd'];
+  for (let round = 0; round < 60; round += 1) {
+    const facts = Array.from({ length: 1 + Math.floor(r() * 30) }, (_, i) =>
+      fact(`f${String(i).padStart(2, '0')}`, r() < 0.3 ? 'SUPERSEDED store' : 'store recall', kinds[Math.floor(r() * 5)]));
+    const usage = new Map([['nobody', 3]]);
+    for (const { name } of facts) if (r() < 0.7) usage.set(name, [0, -1, NaN, 1e300, Infinity, r() * 9, r() / 1e9][Math.floor(r() * 7)]);
+    const context = r() < 0.5 ? null : new Map(facts.filter(() => r() < 0.3).map(({ name }) => [name, r() * 2 - 0.5]));
+    const plain = poolOf(facts, ['store'], true);
+    const of = new Map(facts.map((f) => [f.name, weight(f, usage, context)]));
+    for (const pool of [plain, shuffled(plain, r, 5)]) {
+      const got = poolWeights(pool, usage, context);
+      pool.names.forEach((n, i) => n !== '' && assert.ok(Object.is(got[i], of.get(n)), `${n}: ${got[i]}`));
+    }
+  }
 });

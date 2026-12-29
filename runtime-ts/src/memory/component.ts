@@ -939,11 +939,11 @@ export class Memory {
       if (named !== null) return named;
       lookup = 'miss';
     }
-    const { picked, reached, unreadable, candidates, skipped } = this.pooled(query, budget, minRatio, context, head, outcome);
+    const { picked, reached, unreadable, candidates, skipped, ledger } = this.pooled(query, budget, minRatio, context, head, outcome);
     const via = this.viaOf(picked, context);
     if (stamp) {
-      this.use(picked.map(([, fact]) => fact), 'recall_hit');
-      this.repair(picked);
+      this.use(picked.map(([, fact]) => fact), 'recall_hit', ledger);
+      this.repair(picked, ledger);
     }
     const counts = {
       budget,
@@ -969,7 +969,7 @@ export class Memory {
         ...(via === null ? [] : [via[1].name as string]),
       ]),
     );
-    if (fired !== null && stamp) this.use([fired[1]], 'recall_hit');
+    if (fired !== null && stamp) this.use([fired[1]], 'recall_hit', ledger);
     if (fired !== null) counts.returned = picked.length + archived.length + (via !== null ? 1 : 0) + 1;
     if (picked.length === 0 && archived.length === 0 && via === null && fired === null) {
       const [status, reply] = this.nothingToReport();
@@ -1128,6 +1128,7 @@ export class Memory {
     unreadable: number;
     candidates: number;
     skipped: SkippedInLayer[];
+    ledger: UsageLedger;
   } {
     // LIKELY-PROMPT QUERIES (#207 amendment 3, Q2/Q4). Every layer's sidecar is read first.
     // When none holds an entry this is the BM25F walk, bit for bit. When any does, every pool
@@ -1237,14 +1238,15 @@ export class Memory {
       for (const s of left[i]!) skipped.push({ layer: label, ...s });
     }
     const picked = hits.map(([i, fact]): [string, Fact] => [this.layers[i]![0], fact]);
-    return { picked, reached, unreadable, candidates, skipped };
+    return { picked, reached, unreadable, candidates, skipped, ledger };
   }
 
   /**
    * The usage ledger this memory reads and writes (#199 D5): keyed on the FIRST layer, the
    * project store. Every layer's use is recorded there; nothing is written into a read-only
    * layer. The reference's `usage`; private here so the published `.d.ts` names no
-   * `UsageLedger` (job66/#144: its types reach `Buffer`).
+   * `UsageLedger` (job66/#144: its types reach `Buffer`). One recall makes one and hands it on:
+   * its path is a hash of the store's real path.
    */
   private ledger(): UsageLedger {
     const make = this.factories.makeLedger;
@@ -1253,8 +1255,7 @@ export class Memory {
   }
 
   /** One `kind` event per fact, best-effort (#123). */
-  private use(facts: readonly Fact[], kind: 'recall_hit' | 'body_read'): void {
-    const ledger = this.ledger();
+  private use(facts: readonly Fact[], kind: 'recall_hit' | 'body_read', ledger: UsageLedger): void {
     const { now: clock } = this.store;
     const now = clock();
     ledger.appendUses(facts.map((fact) => fact.name).filter((name) => typeof name === 'string'), kind, now);
@@ -1265,13 +1266,12 @@ export class Memory {
    * (`stamp=false`), never a read-only layer's. A repair that cannot happen leaves the fact as
    * it was and the recall answers anyway (#123). The reference's `_repair`.
    */
-  private repair(picked: ReadonlyArray<readonly [string, Fact]>): void {
+  private repair(picked: ReadonlyArray<readonly [string, Fact]>, ledger: UsageLedger): void {
     const writable = new Map<string, MemoryStore>();
     for (const [label, store, w] of this.layers) if (w && store instanceof MemoryStore) writable.set(label, store);
-    // The ledger is made for a fact `MemoryStore.repair` may write only: one with an old stamp, or
-    // without keywords, which the ledger may hold.
+    // `MemoryStore.repair` writes only a fact with an old stamp, or one without keywords, which the
+    // ledger may hold.
     if (!picked.some(([label, fact]) => writable.has(label) && (fact.last_recalled !== null || !fact.keywords?.length))) return;
-    const ledger = this.ledger();
     const { now: clock } = this.store;
     const now = clock();
     for (const [label, fact] of picked) {
@@ -1541,8 +1541,9 @@ export class Memory {
       }
       if (fact !== null) {
         if (stamp) {
-          this.use([fact], 'body_read');
-          this.repair([[label, fact]]);
+          const ledger = this.ledger();
+          this.use([fact], 'body_read', ledger);
+          this.repair([[label, fact]], ledger);
         }
         return {
           reply: this.format(label, fact) + skippedNote(skipped),
