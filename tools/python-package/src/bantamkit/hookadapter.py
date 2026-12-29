@@ -40,14 +40,17 @@ import secrets
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from typing import Any
 
 from crabpot_runtime import _JS_UNDEFINED
 
+from ._generated import _crabpot_adapters as _adapters
 from ._generated import gitsafe as _gitsafe
 from ._generated import hookadapter as _generated
 from ._generated import hookledger as _hookledger
+from ._generated import repo as _repo
 from ._generated._crabpot_adapters import _os_text
 from .hooknative import (  # noqa: F401 - every moved name stays importable from here
     NATIVE_EXPORT_MAX,
@@ -432,13 +435,48 @@ def _no_line(home: Any) -> Any:
     return None
 
 
+def _no_answer() -> str | None:
+    return None
+
+
+#: What a git that is out of time still gets, in ms: until its answer is asked for nobody read it.
+_GIT_READ_MS = 500
+
+
+def _start_git(call: Any) -> Any:
+    """`startGit` of `hookshell.ts`: `git` of `touch/repo.ts`, started; what is returned waits for
+    its answer, with the same limits. No thread: it would wait for the hook's own work."""
+    end = time.monotonic() * 1000 + _repo.GIT_TIMEOUT_MS
+    try:
+        child = _adapters.spawn_piped([call["program"], *call["argv"]], call["cwd"], call["env"])
+    except ValueError:  # a name no system call takes
+        return _no_answer
+    if isinstance(child, OSError):
+        return _no_answer
+
+    def answer() -> str | None:
+        left = max(end - time.monotonic() * 1000, _GIT_READ_MS)
+        done = _adapters.finish_capped(child, left, _repo.GIT_MAX_BUFFER)
+        return done["stdout"].decode("utf-8", "replace") if done["status"] == 0 else None
+
+    return answer
+
+
 def run_hook(stdin: Any = None) -> None:
     """`bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out.
 
     `mcpserver` wraps this in the same `except -> log -> 0` the Node CLI has. stdin is read whole
     and decoded ONCE (Q2, D3)."""
     _seams()
-    run = _generated.new_run(_HOST)
+    answer: Any = _no_answer
+
+    def start(repo: Any, *_: Any) -> None:
+        nonlocal answer
+        call = _repo.git_call(repo, _repo.WORK_STATUS)
+        if call is not None:
+            answer = _start_git(call)
+
+    run = _generated.new_run({**_HOST, "startStatus": start})
     stream = sys.stdin.buffer if stdin is None else stdin
     raw = stream.read()
     if isinstance(raw, bytes):
@@ -447,7 +485,14 @@ def run_hook(stdin: Any = None) -> None:
     if payload is None:
         return
     event = payload.get("hook_event_name")
-    _generated.dispatch_hook(run, payload, _propose_line if event == "SessionStart" else _no_line)
+    try:
+        _generated.dispatch_hook(
+            run, payload, _propose_line if event == "SessionStart" else _no_line
+        )
+    finally:
+        end_turn = run.get("endTurn")
+        if end_turn is not None:
+            end_turn(answer())
 
 
 def log_hook_failure(e: BaseException) -> None:

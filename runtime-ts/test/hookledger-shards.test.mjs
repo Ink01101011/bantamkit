@@ -107,12 +107,13 @@ const denied = (out) => out.includes('"deny"');
 const nodeSeries = (tree) => `
 import { readFileSync } from 'node:fs';
 const load = (f) => import(${JSON.stringify(pathToFileURL(join(tree, 'dist/')).href)} + f);
-const { runHookText } = await load('hookadapter.js');
+const { dispatchHook, hookInput, newRun } = await load('hookadapter.js');
 const { NODE_PLATFORM } = await load('hookio.js');
 const outs = [];
 for (const text of JSON.parse(readFileSync(0, 'utf8'))) {
   let out = '';
-  runHookText(text, { ...NODE_PLATFORM, writeStdout: (t) => { out += t; } }, () => null);
+  const run = newRun({ platform: { ...NODE_PLATFORM, writeStdout: (t) => { out += t; } } });
+  dispatchHook(run, hookInput(run, text), () => null);
   outs.push(out);
 }
 process.stdout.write(JSON.stringify(outs));

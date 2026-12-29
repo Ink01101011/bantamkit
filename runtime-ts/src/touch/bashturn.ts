@@ -13,6 +13,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { cmpCodepoint } from '../pysem.js';
 import { replaceFile } from '../storage/tempfile.js';
 import { joinParts, type Repo, workStatus } from './repo.js';
 
@@ -22,7 +23,11 @@ export type Snapshot = Map<string, Entry>;
 const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookledger
 
 export function snapshot(repo: Repo): Snapshot | null {
-  const out = workStatus(repo);
+  return snapshotOf(repo, workStatus(repo));
+}
+
+/** `out`: what `workStatus` answered. */
+export function snapshotOf(repo: Repo, out: string | null): Snapshot | null {
   if (out === null) return null;
   const fields = out.split('\0');
   const snap: Snapshot = new Map();
@@ -44,17 +49,6 @@ export function snapshot(repo: Repo): Snapshot | null {
   return snap;
 }
 
-function codePointCmp(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
-  const n = Math.min(x.length, y.length);
-  for (let k = 0; k < n; k++) {
-    const d = x[k]!.codePointAt(0)! - y[k]!.codePointAt(0)!;
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
-
 /** Python's `!=` over the entries: a loaded turn holds whatever JSON the file held. */
 function same(a: unknown, b: unknown): boolean {
   if (a === undefined || b === undefined) return a === b;
@@ -63,20 +57,27 @@ function same(a: unknown, b: unknown): boolean {
 
 export function changed(before: Snapshot, after: Snapshot): string[] {
   const all = new Set([...before.keys(), ...after.keys()]);
-  return [...all].filter((p) => !same(before.get(p), after.get(p))).sort(codePointCmp);
+  return [...all].filter((p) => !same(before.get(p), after.get(p))).sort(cmpCodepoint);
 }
 
 function turnPath(stateDir: string, session: string): string {
   return path.join(stateDir, `ledger-${(session || 'nosession').replace(UNSAFE, '_')}.turn.json`);
 }
 
-/** `{"seq", "status"}`, keys sorted, temp then rename. Throws when unwritable. */
-export function saveTurn(stateDir: string, session: string, snap: Snapshot, seq: number): void {
+/**
+ * `{"seq", "status"}`, keys sorted, temp then rename. Throws when unwritable.
+ *
+ * `asked`: when git was asked (ms), of a snapshot saved some time after. It is the file's mtime then, and
+ * a turn asked for or saved later stays: a slow hook does not overwrite the turn of a later one.
+ */
+export function saveTurn(stateDir: string, session: string, snap: Snapshot, seq: number, asked?: number): void {
   const p = turnPath(stateDir, session);
+  if (asked !== undefined && fs.existsSync(p) && fs.statSync(p).mtimeMs > asked) return;
   fs.mkdirSync(stateDir, { recursive: true });
   // Own data properties in code-point order (a key `__proto__` included), as `fromEntries` makes them.
-  const status = Object.fromEntries([...snap.keys()].sort(codePointCmp).map((k) => [k, snap.get(k)!]));
+  const status = Object.fromEntries([...snap.keys()].sort(cmpCodepoint).map((k) => [k, snap.get(k)!]));
   replaceFile(p, JSON.stringify({ seq, status }));
+  if (asked !== undefined) fs.utimesSync(p, asked / 1000, asked / 1000);
 }
 
 export function loadTurn(stateDir: string, session: string): [number, Snapshot] | null {
