@@ -66,12 +66,6 @@ const done = (path, unit, verdict, more) => {
   finish(path, unit, verdict, more);
 };
 
-/** Starts a unit as the tool does, so that this machine knows when. */
-const begin = (...units) => {
-  const out = workflowNext({ state: STATE, units }, measure, { cleanUp, sweepTrash });
-  assert.equal(out.result, 'started', JSON.stringify(out));
-};
-
 const call = (op, args, how = measure) => workflowChange({ state: STATE, op, args }, how);
 function ok(op, args, how) {
   const out = call(op, args, how);
@@ -248,12 +242,11 @@ test('cleanup: a second one judges a kept path again, next does not', (t) => {
   writeFileSync('.gitignore', '.workflow/\n');
   git('.', 'add', '.gitignore');
   git('.', 'commit', '-qm', 'i');
-  begin('A');
   git('.', 'worktree', 'add', '-q', '-b', 'a', wt);
   writeFileSync(join(wt, 'f'), '1');
   git(wt, 'add', 'f');
   git(wt, 'commit', '-qm', 'a');
-  finish(path, 'A');
+  done(path, 'A');
   assert.match(ok('cleanup', {}, machine).kept[0].reason, /not merged/);
   git('.', 'merge', '-q', 'a');
   assert.deepEqual(workflowNext({ state: STATE }, machine, cleaner).removed, []);
@@ -277,10 +270,9 @@ test('close {cancel}: refused while a unit runs, else it cleans up first and nam
     ],
     { workspace_root: root },
   );
-  execFileSync('git', ['init', '-q'], { stdio: 'pipe' });
-  begin('A');
   for (const name of ['a', 'a-ev', 'b', 'c']) mkdirSync(at(name));
-  finish(path, 'A');
+  execFileSync('git', ['init', '-q'], { stdio: 'pipe' });
+  done(path, 'A');
   done(path, 'B', 'blocked');
   start(path, 'D');
   const cancel = { cancel: true, reason: 'enough' };
@@ -306,11 +298,10 @@ test('cleanup: a migrated job counts a worktree merged into its branch', (t) => 
   git(repo, 'init', '-q');
   git(repo, 'add', '.gitignore');
   git(repo, 'commit', '-qm', 'one');
-  begin('A');
   git(repo, 'worktree', 'add', '-q', '-b', 'unit', wt);
   git(wt, 'commit', '-qm', 'two', '--allow-empty');
   git(repo, 'branch', 'job', 'unit');
-  finish(path, 'A');
+  done(path, 'A');
   through(path, (s) => ({ ...s, ext: { ...s.ext, bantamkit: { migrated: { repo: { branch: 'job' } } } } }));
   const out = ok('cleanup', {});
   assert.deepEqual(out.removed.map((r) => r.path), [wt], JSON.stringify(out.kept));
@@ -405,12 +396,11 @@ test('cleanup deletes what a finished unit left', (t) => {
   const root = folder(t, 'ws');
   const tmp = join(root, 'a-tmp');
   const path = open(t, [{ id: 'A', title: 'a', workspace: [{ path: tmp, kind: 'temp' }] }], { workspace_root: root });
-  begin('A');
   mkdirSync(tmp);
   writeFileSync(join(tmp, 'x'), '12345');
   assert.deepEqual(ok('cleanup', {}).removed, [], 'the unit is open');
   assert.ok(existsSync(tmp));
-  finish(path, 'A');
+  done(path, 'A');
   refused(path, 'cleanup', { unit: 'Z' }, /Z/);
   refused(path, 'cleanup', { path: tmp }, /does not take "path"/);
   const out = ok('cleanup', { unit: 'A' });

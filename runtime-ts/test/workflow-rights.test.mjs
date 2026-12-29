@@ -105,7 +105,9 @@ test('what a call on this machine declared goes, and its record with the job', h
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(readFileSync(`${w.records}/.gitignore`, 'utf8'), '*\n');
   const { version, state: at, root, ran, paths } = read(file);
-  assert.deepEqual([version, at, root, ran, paths], [1, state, w.ws, ['A'], { [`${w.ws}/a`]: { as: 'folder', was: '' } }]);
+  const named = paths[`${w.ws}/a`].at;
+  assert.ok(Math.abs(named - Date.now()) < 60_000);
+  assert.deepEqual([version, at, root, ran, paths], [1, state, w.ws, ['A'], { [`${w.ws}/a`]: { as: 'folder', was: '', at: named } }]);
   assert.deepEqual(finish(state).removed.map((r) => r.path), [`${w.ws}/a`]);
   assert.equal(change(state, 'close', { cancel: true, reason: 'r' }).result, 'changed');
   assert.deepEqual(readdirSync(w.records), ['.gitignore']);
@@ -233,11 +235,11 @@ test('a worktree goes when it is the one that stood there, or came later', here,
   renameSync(`${w.ws}/swapped`, `${w.top}/away`);
   mkdirSync(`${w.ws}/swapped`);
   cpSync(`${w.top}/away`, `${w.ws}/swapped`, { recursive: true });
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'new', `${w.ws}/new`);
   assert.deepEqual(finish(state, 'A').removed.map((r) => r.path), [`${w.ws}/old`]);
   next(state);
   assert.deepEqual(reasons(finish(state, 'B')), ['is not the worktree that stood there when the job named it; delete it yourself']);
   next(state);
-  git(w.repo, 'worktree', 'add', '-q', '-b', 'new', `${w.ws}/new`);
   assert.deepEqual(finish(state, 'C').removed.map((r) => r.path), [`${w.ws}/new`]);
   assert.ok(existsSync(`${w.ws}/swapped/kept.txt`));
 });
@@ -343,27 +345,33 @@ test('a job begun by 1.0.0, whose record has no time of a start, goes on; what i
   const w = world(t);
   const state = made(w);
   const [file] = recordsOf(w);
-  const { starts, ...old } = read(file);
-  assert.ok(Math.abs(starts.A - Date.now()) < 60_000);
-  writeFileSync(file, JSON.stringify(old));
+  assert.ok(Math.abs(read(file).starts.A - Date.now()) < 60_000);
+  writeFileSync(file, JSON.stringify(byOld(read(file))));
   put(`${w.ws}/late/f`);
   assert.equal(change(state, 'update', names([`${w.ws}/a`, `${w.ws}/late`])).result, 'changed');
   const out = finish(state);
   assert.deepEqual([out.removed.map((r) => r.path), reasons(out)], [[`${w.ws}/a`], [DOUBT]]);
 });
 
-const OLDER = 'nothing shows that it was made after its unit started; look at it, then delete it yourself';
+/** The record as 1.0.0 writes it. */
+const byOld = ({ starts, paths, ...more }) => {
+  for (const p of Object.values(paths)) delete p.at;
+  return { ...more, paths };
+};
+const OLDER = 'nothing shows that it was made after the job named it; look at it, then delete it yourself';
 const spaces = (paths) => ({ units: { A: { workspace: paths.map(([kind, path]) => ({ kind, path })) } } });
 
-test('a path that was missing when it was named goes only when it was made after the start', here, (t) => {
+test('a path that was missing when it was named goes when it was made after that, before the start or later, and also for a unit that never starts', here, (t) => {
   const w = world(t);
   put(`${w.top}/usb/1`);
   put(`${w.top}/usb2/1`);
   git(w.repo, 'worktree', 'add', '-q', '-b', 'x', `${w.top}/wt`);
   const temps = ['made', 'moved', 'early'].map((n) => ({ kind: 'temp', path: `${w.ws}/${n}` }));
-  const A = { ...unit('A'), workspace: [...temps, { kind: 'worktree', path: `${w.ws}/wt` }] };
+  const A = { ...unit('A'), workspace: [...temps, { kind: 'worktree', path: `${w.ws}/wt` }, { kind: 'worktree', path: `${w.ws}/front` }] };
   const state = open(w, [A, unit('B', { temp: `${w.ws}/never` }), unit('C', {}, { depends_on: ['A'] })]);
   put(`${w.ws}/early/f`);
+  // a worktree added up front
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'front', `${w.ws}/front`);
   put(`${w.ws}/never/f`);
   workflowNext({ state, units: ['A'] }, measure, real);
   put(`${w.ws}/made/f`);
@@ -371,8 +379,8 @@ test('a path that was missing when it was named goes only when it was made after
   git(w.repo, 'worktree', 'move', `${w.top}/wt`, `${w.ws}/wt`);
   assert.equal(change(state, 'drop', { unit: 'B', reason: 'r' }).result, 'changed');
   const out = finish(state);
-  assert.deepEqual(out.removed.map((r) => r.path), [`${w.ws}/made`]);
-  assert.deepEqual(out.kept.map((k) => [k.path, k.reason]).sort(), ['early', 'moved', 'never', 'wt'].map((n) => [`${w.ws}/${n}`, OLDER]));
+  assert.deepEqual(out.removed.map((r) => r.path).sort(), ['early', 'front', 'made', 'never'].map((n) => `${w.ws}/${n}`));
+  assert.deepEqual(out.kept.map((k) => [k.path, k.reason]).sort(), ['moved', 'wt'].map((n) => [`${w.ws}/${n}`, OLDER]));
   // a path that went once is no free place for what comes there later
   renameSync(`${w.top}/usb2`, `${w.ws}/made`);
   assert.deepEqual(change(state, 'cleanup').removed, []);
@@ -386,12 +394,22 @@ test('a job begun by 1.0.0: the job file says when the unit started, and an olde
   put(`${w.top}/usb/1`);
   const state = made(w);
   const [file] = recordsOf(w);
-  const { starts, ...old } = read(file);
-  assert.ok(starts.A > 0);
-  writeFileSync(file, JSON.stringify(old));
+  writeFileSync(file, JSON.stringify(byOld(read(file))));
   rmSync(`${w.ws}/a`, { recursive: true });
   renameSync(`${w.top}/usb`, `${w.ws}/a`);
   assert.deepEqual(reasons(finish(state)), [OLDER]);
+});
+
+test('a job drafted by 1.0.0: without the moment of the naming only what was made after the start goes', here, (t) => {
+  const w = world(t);
+  const state = open(w, [unit('A', { temp: `${w.ws}/early`, build: `${w.ws}/made` }), unit('B', {}, { depends_on: ['A'] })]);
+  const [file] = recordsOf(w);
+  writeFileSync(file, JSON.stringify(byOld(read(file))));
+  put(`${w.ws}/early/f`);
+  next(state);
+  put(`${w.ws}/made/f`);
+  const out = finish(state);
+  assert.deepEqual([out.removed.map((r) => r.path), reasons(out)], [[`${w.ws}/made`], [OLDER]]);
 });
 
 test('a folder that is only called a worktree gives no right to what git ignores in it', here, (t) => {
@@ -568,11 +586,11 @@ test('a second file with the id of a job has no part in the rights of the first'
 test('a branch that is no plain name, such as one with @{1}, makes no worktree merged', here, (t) => {
   const w = world(t);
   const state = open(w, [unit('A', { worktree: `${w.ws}/a` }), unit('B', {}, { depends_on: ['A'] })]);
-  next(state);
   git(w.repo, 'worktree', 'add', '-q', '-b', 'a', `${w.ws}/a`);
   put(`${w.ws}/a/new.txt`);
   git(`${w.ws}/a`, 'add', '.');
   git(`${w.ws}/a`, 'commit', '-q', '-m', 'two');
+  next(state);
   finish(state);
   for (const branch of ['a@{0}', 'a~0', 'a^{commit}']) {
     assert.equal(change(state, 'update', { job: { branch } }).result, 'changed');

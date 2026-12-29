@@ -82,7 +82,7 @@ function ran(w, paths, { repo = w.one, id = 'j1', cleaner = real } = {}) {
   const state = open(repo, id, [unit('A', paths)], w.ws);
   start(state);
   for (const p of aside) {
-    // what was moved is older than the unit
+    // what was moved is older than the job
     cpSync(`${w.top}/aside`, p, { recursive: true, verbatimSymlinks: true });
     rmSync(`${w.top}/aside`, { recursive: true });
   }

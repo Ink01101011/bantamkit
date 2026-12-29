@@ -234,11 +234,13 @@ Under the job's lock each path is checked, and it stays if:
   holds as well;
 - this machine has no record of it, or it was there before the job named it (temp and build paths; a
   worktree may be there already);
-- nothing shows that it was made after its unit first started. So let units make their folders and
-  worktrees, or make them after `workflow_next`: one that was made between the draft and the start stays,
-  and so does the path of a unit that never started. It stays too when the disk gives no birth time or one
-  in whole seconds, and when an older folder was moved there, also by the unit itself. The computer's clock
-  is believed: if it was behind when the unit started, what was made in between counts as the unit's;
+- nothing shows that it was made for the job. Where nothing stood when the job named the path, what was made
+  there after that moment goes, before the unit starts or later: worktrees may be added up front. A path that
+  was there already when a unit named it late goes only when it was made after that unit first started, and so
+  does every path that 1.0.0 wrote down. What is older stays, such as a folder that was moved there, also by
+  the unit itself, and so does a path to which the disk gives no birth time, or one in whole seconds. What a
+  unit moves into a folder of its own goes with that folder, whatever its age. The computer's clock is
+  believed: if it was behind at the naming or the start, what was made in between counts as the job's;
 - git ignores it in a worktree that was there before the job named it: it stays until that worktree goes,
   and goes with it. In a worktree that came later, what git ignores goes, whatever its age;
 - it is a temp or build path that holds a file git tracks;

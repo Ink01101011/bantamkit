@@ -34,6 +34,8 @@ interface Declared {
    * not be told, or not whether the unit made it. Without the device number, which a restart may change.
    */
   was: string;
+  /** When nothing stood there, in ms: what is younger came after the job named it. A record of 1.0.0 lacks it. */
+  at?: number;
 }
 
 interface JobRecord {
@@ -81,7 +83,8 @@ function recordIn(text: string): JobRecord | null {
     const as = d['as'];
     const was = d['was'];
     if ((as !== 'folder' && as !== 'worktree') || typeof was !== 'string') return null;
-    known[path] = { as, was };
+    const at = d['at'];
+    known[path] = { as, was, ...(typeof at === 'number' ? { at } : {}) };
   }
   const starts: Record<string, number> = {};
   const given = v['starts'];
@@ -300,7 +303,8 @@ export function declare(before: DriveWorkflow | null, after: DriveWorkflow, file
     for (const { id, path, as } of added) {
       // named once more: what stood there the first time counts
       if (known.has(`${as} ${path}`) && paths[path] !== undefined) continue;
-      paths[path] = { as, was: wasOf(after, { ...now, paths }, repoOf(file), id, path, as) };
+      if (pathKind(path) === 'missing') paths[path] = { as, was: '', at: Date.now() };
+      else paths[path] = { as, was: wasOf(after, { ...now, paths }, repoOf(file), id, path, as) };
     }
     return { ...now, paths };
   });
@@ -310,27 +314,28 @@ export function declare(before: DriveWorkflow | null, after: DriveWorkflow, file
 const keptNote = (why: string): string => `what the units leave behind will be kept, not deleted, because this machine has no record of it: ${why}`;
 
 /**
- * `was` of a path. `''`: nothing stands there, or what stands there is the job's: made after this machine
+ * `was` of a path where something stands. `''`: it is the job's own, made after this machine
  * first started the unit that declares it, or ignored by git in a worktree of the unit's own.
  */
 function wasOf(state: DriveWorkflow, now: JobRecord, repo: string, id: string, path: string, as: string): string {
-  if (pathKind(path) === 'missing') return '';
   if (as === 'worktree') return inodeOf(path);
   if (Object.hasOwn(now.starts, id) && bornAfter(path, now.starts[id]!)) return '';
   return inOwnWorktree(state, now.paths, repo, id, path) ? '' : now.ran.includes(id) ? '?' : inodeOf(path);
 }
 
 /**
- * May what stands at `path`, where nothing was when the job named it, go as the work of a unit? It was made
- * after the unit that declares it first started, or git ignores it in a worktree that came after the job named
- * that. Whatever else came there, such as an older folder that was moved, stays.
+ * May what stands at `path` go as the work of the job? It was made after the moment when nothing stood
+ * there and the job named it; without such a moment, after the unit that declares it first started. Or git
+ * ignores it in a worktree that came after the job named that. Whatever else came there, such as an older
+ * folder that was moved, stays.
  */
 function isMade(state: DriveWorkflow, now: JobRecord, repo: string, path: string, as: string): boolean {
   for (const [id, { workspace = [] }] of Object.entries(driveOf(state).units)) {
     if (!workspace.some((e) => e.path === path)) continue;
     // a record of 1.0.0 says that it started the unit, and only the job file says when
     const start = Object.hasOwn(now.starts, id) ? now.starts[id]! : now.ran.includes(id) ? Date.parse(firstStart(state, id)) : NaN;
-    return (start > 0 && bornAfter(path, start)) || (as === 'folder' && inOwnWorktree(state, now.paths, repo, id, path));
+    const mark = now.paths[path]!.at ?? start;
+    return (mark > 0 && bornAfter(path, mark)) || (as === 'folder' && inOwnWorktree(state, now.paths, repo, id, path));
   }
   return false;
 }
@@ -372,7 +377,7 @@ export interface Rights {
 
 const DOUBT =
   'was there when the job named it, and nothing shows that it was made after its unit started; look at it, then delete it yourself';
-const OLDER = 'nothing shows that it was made after its unit started; look at it, then delete it yourself';
+const OLDER = 'nothing shows that it was made after the job named it; look at it, then delete it yourself';
 
 /** What may be deleted of the job in the file `opened`. `confirmed`: paths that a person named in this very call. */
 export function rightsOf(state: DriveWorkflow, opened: string, confirmed: string[] = []): Rights {

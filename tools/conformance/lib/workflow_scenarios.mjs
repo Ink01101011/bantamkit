@@ -574,18 +574,20 @@ function guarded(run, bed) {
 
 /** Folders that no unit made, however they are named: they stay. */
 function notMade(run, bed) {
-  const { say, put } = writer(run);
+  const { say, put, move } = writer(run);
   const at = (name) => join(bed, 'repo', name);
   put('repo/.gitignore', '.workflow/\n*.ign\n');
   put('repo/app/data.ign', 'mine');
   put('repo/app/letter', 'mine');
-  const workspace = [['app', 'worktree'], ['app/data.ign', 'temp'], ['early', 'temp'], ['made', 'temp'], ['.bantamkit', 'temp']].map(([path, kind]) => ({ path: at(path), kind }));
+  put('repo/older/f', 'mine');
+  const workspace = [['app', 'worktree'], ['app/data.ign', 'temp'], ['early', 'temp'], ['made', 'temp'], ['moved', 'temp'], ['.bantamkit', 'temp']].map(([path, kind]) => ({ path: at(path), kind }));
   open(say, { workspace_root: join(bed, 'repo') }, [{ id: 'A', title: 'a', workspace }, { id: 'B', title: 'b', depends_on: ['A'] }]);
-  put('repo/early/f', 'mine');
+  put('repo/early/f', 'x');
   say('next', { state: J }, 'started');
   put('repo/made/f', 'x');
+  move('repo/older', 'repo/moved');
   put('repo/.bantamkit/memory/f', 'mine');
-  say('complete', end('A'), ['recorded', `"path":"${at('early')}","reason":"nothing shows that it was made after its unit started`]);
+  say('complete', end('A'), ['recorded', `"removed":[{"unit":"A","path":"${at('early')}"`, `"path":"${at('moved')}","reason":"nothing shows that it was made after the job named it`]);
   say('change', change('cleanup', {}), ['changed', 'lies in a .bantamkit folder']);
   say('change', change('cleanup', { paths: [at('app/data.ign')] }), ['changed', '"removed":[]']);
 }
