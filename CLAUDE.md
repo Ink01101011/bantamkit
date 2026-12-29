@@ -13,7 +13,7 @@ cap moves (the comment above the bound names them).
 Then `.venv/bin/python -m pytest runtime-py/tests -q` and keep
 `.venv/bin/ruff check runtime-py tools` clean. Every conformance gate below
 runs the Node build, which a fresh tree also lacks:
-`cd runtime-ts && npm ci && npm run build` first. That install takes `ex-workflow` from npm;
+`cd runtime-ts && npm ci && npm run build` first. That install takes `ex-workflow` and `octopick` from npm;
 for the package sources `regen.py` reads, see `docs/porting.md`, *Packages*.
 
 ## Two runtimes, one surface — a feature lands in BOTH or it does not land
