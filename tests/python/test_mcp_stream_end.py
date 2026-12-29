@@ -190,3 +190,51 @@ def test_the_waits_are_those_of_the_compiled_module() -> None:
 
     assert mcpstdio.END_WAIT_S * 1000 == frames.END_WAIT_MS
     assert mcpstdio.LAST_LINES_S * 1000 == frames.LAST_LINES_MS
+
+
+def test_no_request_is_taken_while_the_client_is_owed_too_much():
+    """It goes on when an answer is written, and a cancelled request is owed nothing."""
+    from bantamkit._generated import frames
+
+    most = int(frames.OWED_MAX_BYTES)
+
+    async def waits(taken) -> bool:
+        try:
+            await asyncio.wait_for(taken.room(), 0.05)
+        except TimeoutError:
+            return True
+        return False
+
+    async def run():
+        taken = mcpstdio._Taken()
+        writes = mcpstdio._Writes(_Inner(), taken)
+        text = "x" * (most // 2 - 10_000)
+        for at in (1, 2):
+            assert not await waits(taken)
+            mcpstdio._WORKS_FOR.set(taken.take())
+            result = {"content": [{"type": "text", "text": text}]}
+            await writes.send(_message(JSONRPCResponse(jsonrpc="2.0", id=at, result=result)))
+        assert await waits(taken)
+        taken.written()
+        assert not await waits(taken)
+        taken.written()
+        many = [taken.take() for _ in range(most // int(frames.OWED_EACH_BYTES) + 1)]
+        assert await waits(taken)
+        waiting = asyncio.ensure_future(taken.room())
+        await asyncio.sleep(0)
+        taken.settle(many[0])
+        await asyncio.wait_for(waiting, 5)
+
+    asyncio.run(run())
+
+
+def test_ten_thousand_requests_before_the_first_read_are_all_answered(tmp_path):
+    many = 10_000
+    server = _serve(tmp_path, subprocess.PIPE)
+    server.stdin.write(_lines(*({"id": at + 1, "method": "ping"} for at in range(many))))
+    server.stdin.close()
+    seen = {json.loads(line)["id"] for line in server.stdout}
+    assert server.wait(timeout=60) == 0
+    server.stdout.close()
+    server.stderr.close()
+    assert seen == set(range(many + 1))

@@ -52,6 +52,9 @@
  *    stdin, once the client is owed nothing. A last line without its line end counts as a line. The
  *    rules and both limits are `mcpstdio.py`'s (`_Taken`) too.
  *
+ * 7. A CLIENT THAT READS NO ANSWERS IS NOT READ EITHER. Above `OWED_MAX_BYTES` stdin is paused until
+ *    some answers are written; the rest of the piece that was read is still taken.
+ *
  * NOTHING IN THIS FILE WRITES TO STDOUT EXCEPT `send`. That is the invariant the whole
  * package is under, and it is checked by `test/server.test.mjs`, which asserts that every
  * line a real session produced parses as a frame and that stdout never ends mid-line.
@@ -60,7 +63,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { decideFrame, END_WAIT_MS, LAST_LINES_MS, type PassedFrame, POLL_MS } from './frames.js';
+import { decideFrame, END_WAIT_MS, LAST_LINES_MS, OWED_EACH_BYTES, OWED_MAX_BYTES, type PassedFrame, POLL_MS } from './frames.js';
 import { takesTask } from './lineage.js';
 import { MCP_TOOLS } from './server.js';
 
@@ -114,10 +117,17 @@ export class RawStdioTransport implements Transport {
   private readonly asked = new Set<unknown>();
   /** The writers that wait for the output to drain. */
   private waiting: (() => void)[] = [];
+  /** How many entries of `inFlight` are cancelled: nobody waits for them. */
+  private cancelled = 0;
+  private paused = false;
   private lastRead = 0;
   private readonly ondata = (chunk: Buffer): void => {
     this.lastRead = performance.now();
     this.consume(chunk);
+    if (!this.closed && this.crowded()) {
+      this.paused = true;
+      this.input.pause();
+    }
   };
   private readonly onstreamerror = (error: Error): void => this.onerror?.(error);
   private readonly onoutputerror = (error: NodeJS.ErrnoException): void => {
@@ -168,6 +178,7 @@ export class RawStdioTransport implements Transport {
     this.held = [];
     this.closed = true;
     this.inFlight.clear();
+    this.cancelled = 0;
     this.newest.clear();
     this.asked.clear();
     this.onclose?.();
@@ -224,11 +235,27 @@ export class RawStdioTransport implements Transport {
     const waiting = this.waiting;
     this.waiting = [];
     for (const resolve of waiting) resolve();
+    this.goOn();
+  }
+
+  private crowded(): boolean {
+    if (this.outputGone) return false;
+    const bytes = (this.output as { writableLength?: number }).writableLength ?? 0;
+    return bytes + (this.inFlight.size - this.cancelled + this.waiting.length) * OWED_EACH_BYTES > OWED_MAX_BYTES;
+  }
+
+  private goOn(): void {
+    if (!this.paused || this.closed || this.crowded()) return;
+    this.paused = false;
+    this.input.resume();
   }
 
   /** After `close` nothing is written: the client's ids are gone, and a frame would carry a token. */
   send(message: JSONRPCMessage): Promise<void> {
-    return this.closed ? Promise.resolve() : this.write(this.frame(message));
+    if (this.closed) return Promise.resolve();
+    const written = this.write(this.frame(message));
+    this.goOn();
+    return written;
   }
 
   private write(text: string): Promise<void> {
@@ -269,6 +296,7 @@ export class RawStdioTransport implements Transport {
     const entry = typeof framed.id === 'string' ? this.inFlight.get(framed.id) : undefined;
     if (entry !== undefined) {
       this.inFlight.delete(framed.id as string);
+      if (entry.cancelled === true) this.cancelled -= 1;
       if (this.newest.get(entry.idText) === framed.id) this.newest.delete(entry.idText);
     }
     const id = entry?.idText ?? JSON.stringify(framed.id);
@@ -360,6 +388,8 @@ export class RawStdioTransport implements Transport {
     const token = named === undefined ? undefined : this.newest.get(named);
     if (token === undefined) return;
     note.params.requestId = token;
-    this.inFlight.get(token)!.cancelled = true;
+    const entry = this.inFlight.get(token)!;
+    if (entry.cancelled !== true) this.cancelled += 1;
+    entry.cancelled = true;
   }
 }

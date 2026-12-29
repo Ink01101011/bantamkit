@@ -12,6 +12,9 @@ held back from the SDK until the requests are answered (`_Taken`). The port does
 same rules (`runtime-ts/src/mcp/transport.ts`, `finish`): a request that waits for the client's own
 answer is given up at once, and a wait in which nothing is finished ends after `END_WAIT_S`.
 
+A CLIENT THAT READS NO ANSWERS IS NOT READ EITHER: above `OWED_MAX_BYTES` no line is taken until
+some answers are written (`_Taken.room`), by the same count as in the port.
+
 A HOST THAT CLOSED ITS READ END ENDS THE SESSION QUIETLY (job66/#181): exit 0, nothing on stderr,
 the same as the port and the same as stdin EOF. Stdin is read on a DAEMON thread, because a blocking
 `readline` on an anyio worker thread is one a cancelled task group must wait for.
@@ -32,6 +35,7 @@ import contextvars
 import os
 import sys
 import threading
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
 from typing import Any
@@ -181,7 +185,10 @@ class _Taken:
     def __init__(self) -> None:
         self._requests: set[_Request] = set()
         self._frames = 0
+        self._bytes = 0
+        self._sizes: deque[int] = deque()
         self._finished = 0
+        self._eased = anyio.Event()
 
     def take(self) -> _Request:
         request = _Request()
@@ -193,6 +200,7 @@ class _Taken:
         if request in self._requests:
             self._requests.discard(request)
             self._finished += 1
+            self._ease()
 
     def answered(self, asked: Any) -> None:
         """The client answered the question `asked`: the request that put it goes on."""
@@ -200,12 +208,32 @@ class _Taken:
             if request.asked == asked:
                 request.asked = None
 
-    def sent(self) -> None:
+    def sent(self, size: int = 0) -> None:
         self._frames += 1
+        self._bytes += size
+        self._sizes.append(size)
 
-    def written(self) -> None:
+    def written(self, *, never: bool = False) -> None:
+        """The oldest frame is written; with `never` the newest one, which will not be."""
         self._frames -= 1
+        if self._sizes:
+            self._bytes -= self._sizes.pop() if never else self._sizes.popleft()
         self._finished += 1
+        self._ease()
+
+    def _crowded(self) -> bool:
+        each = (len(self._requests) + self._frames) * _frames.OWED_EACH_BYTES
+        return self._bytes + each > _frames.OWED_MAX_BYTES
+
+    def _ease(self) -> None:
+        if not self._eased.is_set() and not self._crowded():
+            self._eased.set()
+
+    async def room(self) -> None:
+        """Wait while the client is owed too much to take another request."""
+        while self._crowded():
+            self._eased = anyio.Event()
+            await self._eased.wait()
 
     async def finish(self) -> bool:
         """Wait until the client is owed nothing. False: nothing was finished for `END_WAIT_S`."""
@@ -242,6 +270,7 @@ class _Lines:
             if self.write_stream is None:
                 yield line
                 continue
+            await self._taken.room()
             decision = _frames.decide_frame(line, self._serves)
             if decision["act"] == "pass":
                 kind = decision["kind"]
@@ -300,6 +329,17 @@ def _guard(arguments_of: dict[str, list[str]], taken: _Taken) -> Any:
     return guard
 
 
+def _size(message: Any) -> int:
+    """About how many characters of text an answer carries. A tool's text is in it twice."""
+    result = getattr(message, "result", None)
+    if not isinstance(result, dict):
+        return 0
+    size = 0
+    for part in (*(result.get("content") or ()), *(result.get("contents") or ())):
+        size += 2 * len(part.get("text") or "")
+    return size
+
+
 class _Writes:
     """The SDK's write stream, with `"_meta": {}` kept on `sampling/createMessage` (#268).
 
@@ -337,11 +377,11 @@ class _Writes:
             and "_meta" not in msg.params
         ):
             msg.params = {"_meta": {}, **msg.params}
-        self._taken.sent()
+        self._taken.sent(_size(msg))
         try:
             await self._inner.send(item)
         except BaseException:
-            self._taken.written()  # it never will be
+            self._taken.written(never=True)
             raise
         finally:
             if isinstance(msg, types.JSONRPCResponse | types.JSONRPCError):
