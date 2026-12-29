@@ -47,7 +47,7 @@ import {
   pyUnpack3,
 } from './contractseams.js';
 import { BantamError } from './errors.js';
-import { truncate } from './textutil.js';
+import { oneLine, shownName, truncate } from './textutil.js';
 
 /**
  * Fill a contract template: `{name}` fields from `fields` (each `str()` of its value), `{{` and
@@ -219,6 +219,12 @@ export interface ManifestDocument {
   readonly omissions?: readonly OmissionRecord[];
 }
 
+/** A text of the file in a line of ours: on one line, a name of at most 128 characters. Another value is as it is. */
+function shown(value: unknown, name: boolean = true): unknown {
+  if (typeof value !== 'string') return value;
+  return name ? shownName(value) : oneLine(value);
+}
+
 /** `x or fallback`, CPython's: `x` when `bool(x)`, else the fallback. */
 function orElse(value: unknown, fallback: unknown): unknown {
   return pyBool(value) ? value : fallback;
@@ -249,7 +255,7 @@ function omissionLine(contract: Record<string, string>, entry: unknown, omission
     return fillTemplate(sentence(contract, 'document_manifest_omitted_format'), 'document_manifest_omitted_format', {
       where: pyStrJoin(', ', pyItem(omission, 'where')),
       count: pyItem(omission, 'count'),
-      what: pyItem(omission, 'what'),
+      what: shown(pyItem(omission, 'what')),
     });
   }
   if (subject === 'unread-page') {
@@ -277,13 +283,13 @@ function omissionLine(contract: Record<string, string>, entry: unknown, omission
   if (subject === 'unmapped-text') {
     return fillTemplate(sentence(contract, 'document_manifest_omitted_unmapped'), 'document_manifest_omitted_unmapped', {
       count: pyItem(omission, 'count'),
-      what: pyItem(omission, 'what'),
+      what: shown(pyItem(omission, 'what'), false),
     });
   }
   return fillTemplate(sentence(contract, 'document_manifest_omitted_other'), 'document_manifest_omitted_other', {
     count: pyItem(omission, 'count'),
     subject,
-    what: pyItem(omission, 'what'),
+    what: shown(pyItem(omission, 'what'), false),
   });
 }
 
@@ -291,7 +297,7 @@ function packageMediaLine(contract: Record<string, string>, document: unknown, o
   return fillTemplate(sentence(contract, 'document_manifest_package_media'), 'document_manifest_package_media', {
     document,
     count: pyItem(omission, 'count'),
-    what: pyItem(omission, 'what'),
+    what: shown(pyItem(omission, 'what'), false),
     bytes: pyItem(omission, 'size'),
   });
 }
@@ -366,7 +372,7 @@ export function documentManifest(parts: unknown, documents: unknown = null): str
         document: pyItem(entry, 'document'),
         kind: pyItem(entry, 'kind'),
         index: pyItem(entry, 'index'),
-        part: pyItem(entry, 'part'),
+        part: shown(pyItem(entry, 'part')),
         rows: pyItem(entry, 'row_count'),
         last,
       }),
@@ -414,7 +420,7 @@ export function documentPage(
   const end = pyBool(rows) ? pySub(pyAdd(offset, pyLen(rows)), 1) : offset;
   const header = sentence(contract, 'document_page_header');
   const lines = [
-    fillTemplate(header, 'document_page_header', { document, part, start: offset, end, rows: rowCount }),
+    fillTemplate(header, 'document_page_header', { document, part: shown(part), start: offset, end, rows: rowCount }),
   ];
   pyIter(rows).forEach((row, i) => lines.push(`${pyStr(pyAdd(offset, i))}\t${pyStr(row)}`));
   if (pyBool(truncatedBytes)) {
@@ -422,7 +428,7 @@ export function documentPage(
     lines.push(fillTemplate(t, 'document_page_truncated', { index: end, dropped: truncatedBytes }));
   }
   if (nextOffset === null || nextOffset === undefined) {
-    lines.push(fillTemplate(sentence(contract, 'document_page_end'), 'document_page_end', { part }));
+    lines.push(fillTemplate(sentence(contract, 'document_page_end'), 'document_page_end', { part: shown(part) }));
   } else {
     const t = sentence(contract, nextKey);
     lines.push(fillTemplate(t, pyStr(nextKey), { next_offset: nextOffset }));
@@ -441,7 +447,7 @@ export function documentOffsetPastEnd(part: unknown, offset: unknown, rowCount: 
   const contract = loadContract();
   const t = sentence(contract, 'document_offset_past_end');
   return fillTemplate(t, 'document_offset_past_end', {
-    part,
+    part: shown(part),
     offset,
     rows: rowCount,
     last: pySub(rowCount, 1),
@@ -485,24 +491,24 @@ export function documentPaste(parts: unknown): string {
         document: pyItem(entry, 'document'),
         kind: pyItem(entry, 'kind'),
         index: pyItem(entry, 'index'),
-        part: pyItem(entry, 'part'),
+        part: shown(pyItem(entry, 'part')),
         rows: total,
         last,
         shown: pyLen(rows),
       }),
     );
     if (!pyBool(rows)) {
-      lines.push(fillTemplate(sentence(contract, 'document_paste_none'), 'document_paste_none', { part: pyItem(entry, 'part') }));
+      lines.push(fillTemplate(sentence(contract, 'document_paste_none'), 'document_paste_none', { part: shown(pyItem(entry, 'part')) }));
       continue;
     }
     if (pyEq(pyLen(rows), total)) {
       const t = sentence(contract, 'document_paste_complete');
-      lines.push(fillTemplate(t, 'document_paste_complete', { part: pyItem(entry, 'part'), last_shown: pyLen(rows) - 1 }));
+      lines.push(fillTemplate(t, 'document_paste_complete', { part: shown(pyItem(entry, 'part')), last_shown: pyLen(rows) - 1 }));
     } else {
       const t = sentence(contract, 'document_paste_truncated');
       lines.push(
         fillTemplate(t, 'document_paste_truncated', {
-          part: pyItem(entry, 'part'),
+          part: shown(pyItem(entry, 'part')),
           last_shown: pyLen(rows) - 1,
           first_missing: pyLen(rows),
           last,

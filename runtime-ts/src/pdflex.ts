@@ -38,6 +38,9 @@ export const PDF_LIMITS = {
   reread: 8_388_608,
   /** Codes that the fonts give a text, a width or a name. */
   codes: 1_000_000,
+  /** Characters of text the pages show, and those one code may stand for: 512 bytes by the specification. */
+  text: 33_554_432,
+  entry: 256,
   /** Places of one page where a text starts. */
   places: 250_000,
   /** Nodes of the page tree. */
@@ -60,6 +63,8 @@ export class PdfBudget {
   private toRead: number = PDF_LIMITS.reread;
   private codes = 0;
   private nodes = 0;
+  /** The characters shown so far; a page that is read again starts from what it was. */
+  text: number = 0;
 
   /** A filter gave `bytes`. */
   unpack(bytes: number): void {
@@ -128,6 +133,14 @@ export class PdfBudget {
     this.codes += count;
     if (this.codes > PDF_LIMITS.codes) {
       throw new PdfLimitError(`the fonts of this file describe more than ${PDF_LIMITS.codes} codes`);
+    }
+  }
+
+  /** A page is about to show `count` characters. */
+  show(count: number): void {
+    this.text += count;
+    if (this.text > PDF_LIMITS.text) {
+      throw new PdfLimitError(`the pages of this file show more than ${PDF_LIMITS.text} characters of text`);
     }
   }
 

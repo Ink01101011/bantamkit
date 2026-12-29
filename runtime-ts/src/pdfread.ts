@@ -96,11 +96,14 @@ class PageReader implements Source {
 
   /** What `page` leaves, and its rows. */
   page(page: PdfDict, resources: PdfDict | null, rotate: number): [PageState, string[]] {
+    const budget = this.doc.budget;
+    const before = budget.text;
     const state = this.contents(page, resources, rotate, false);
     const rows = rowsOf(state.pieces);
     if (rows !== null) return [state, rows];
     // Something starts inside a piece, which is rare: read again, every run by itself.
     this.free = true;
+    budget.text = before;
     const apart = this.contents(page, resources, rotate, true);
     this.free = false;
     return [state, rowsOf(apart.pieces)!];
@@ -140,16 +143,17 @@ function rowText(row: Piece[]): string | null {
   let line = first!.parts.join('');
   if (row.length > 1) {
     row.sort((a, b) => (a.x < b.x ? -1 : a.x > b.x ? 1 : 0));
-    line = '';
+    const said: string[] = [];
     let before: Piece | null = null;
     for (const piece of row) {
       if (before !== null) {
         if (startsInside(piece, before)) return null;
-        if (isGap(piece.x - before.endX, piece.height)) line += ' ';
+        if (isGap(piece.x - before.endX, piece.height)) said.push(' ');
       }
-      line += piece.parts.join('');
+      for (const part of piece.parts) said.push(part);
       before = piece;
     }
+    line = said.join('');
   }
   return pyStrip(line.replace(/[\t\r\n]/g, ' '));
 }

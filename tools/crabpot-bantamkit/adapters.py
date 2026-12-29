@@ -2187,13 +2187,18 @@ def _doc_refuse_overrun(member, counted, name, declared):
 def _doc_zip_read(zf, name):
     """`ZipFile.read(name)`, the one call every member read makes; its errors are the row's `raises`.
     Read with a bound, so that a member that unpacks past what it declares is neither held whole nor
-    cut to a prefix that passes its CRC (J105-PT106)."""
+    cut to a prefix that passes its CRC (J105-PT106). `zf.doc_unpacked` counts what the streams
+    gave, and the ceiling for one that failed."""
     info = zf.getinfo(name)
     cap = max(info.file_size, _DOC_RUN_ON)
     with zf.open(info) as member:
+        before = getattr(zf, "doc_unpacked", 0)
+        zf.doc_unpacked = before + _DOC_RUN_ON
         inner = getattr(member, "_decompressor", None)
         if inner is None:
-            return member.read()
+            data = member.read()
+            zf.doc_unpacked = before + info.compress_size
+            return data
         counted = member._decompressor = _DocCounted(inner, cap)
         try:
             data = member.read(cap)
@@ -2201,6 +2206,7 @@ def _doc_zip_read(zf, name):
             _doc_refuse_overrun(member, counted, name, info.file_size)
             raise
         _doc_refuse_overrun(member, counted, name, info.file_size)
+        zf.doc_unpacked = before + counted.made
         return data
 
 
@@ -2209,7 +2215,7 @@ class DocZipReader(_JsObject):
     hand-written `_zip_kind` / `_open` opened it."""
 
     _js_name = "ZipReader"
-    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close", "methodOf"})
+    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close", "methodOf", "unpacked"})
     _js_own_methods = _js_own
 
     def __init__(self, zf=None, *_):
@@ -2246,6 +2252,9 @@ class DocZipReader(_JsObject):
 
     def read(self, name, *_):
         return _doc_zip_read(self._zf, name)
+
+    def unpacked(self, *_):
+        return getattr(self._zf, "doc_unpacked", 0)
 
     def methodOf(self, name, error, *_):
         """What `read` raised `NotImplementedError` over, the flag's feature in `zipfile`'s words or
@@ -2747,7 +2756,12 @@ def _doc_xml_any_version(document):
 def doc_parse_xml(data, *_):
     data = bytes(data)
     text = _doc_xml_as_port_reads(data)
-    return _ET.fromstring(_doc_xml_any_version(data if text is None else text))
+    # UTF-16 by its first bytes is UTF-16 whatever it declares, as the port reads it: expat believes
+    # the declaration, and pyexpat raises a codec's own error for a name neither of them reads. A
+    # byte order mark still decides over the order given here.
+    order = {b"\xff\xfe": "utf-16le", b"<\x00": "utf-16le", b"\xfe\xff": "utf-16be", b"\x00<": "utf-16be"}
+    parser = _ET.XMLParser(encoding=order.get(data[:2]))
+    return _ET.fromstring(_doc_xml_any_version(data if text is None else text), parser)
 
 
 def doc_count_bytes(data, piece, *_):

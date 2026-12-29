@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XML_MAX_ELEMENTS, XmlBudget } from '../dist/doclimits.js';
-import { extract, extractDocx, extractHtml, extractMhtml, extractText, isDateFormat, sniff } from '../dist/docread.js';
+import { renderManifest } from '../dist/docmanifest.js';
+import { ZipReader, extract, extractDocx, extractHtml, extractMhtml, extractText, isDateFormat, sniff } from '../dist/docread.js';
 import { ROOT_RELS, SHEET_NS, WORD_NS, row, zipBytes } from './docread-fixtures.mjs';
 
 // What one document may cost: parts and layers share one budget, and past it the reader says so.
@@ -363,4 +364,101 @@ test('parts too small to pass a limit count once a later part could', () => {
   assert.match(budget.refuses(xml(30_004)), /past the \d+ bytes and 6000000 elements/); // one past the total
   assert.equal(budget.refuses(xml(30_003)), '');
   assert.match(new XmlBudget().refuses(xml(1_600_001)), /^holds 1600001 elements/);
+});
+
+const TO_UNICODE = '<</Type/Font/Subtype/Type0/BaseFont/A/ToUnicode 6 0 R>>';
+const mapped = (cmap, content) => extract(pdf({ 4: flate(`BT /F 9 Tf ${content} ET`), 5: TO_UNICODE, 6: flate(cmap) })).parts[0];
+
+test('one code stands for 256 characters at most, and the pages show so many', () => {
+  const chars = (n) => `beginbfchar <0041> <${'0042'.repeat(n)}> <0043> <0044> endbfchar`;
+  assert.deepEqual(mapped(chars(256), '<00410043> Tj').rows, [`${'B'.repeat(256)}D`]);
+  const over = mapped(chars(257), '<00410043> Tj');
+  assert.deepEqual([over.rows, over.omissions.map((o) => [o.subject, o.count])], [['D'], [['unmapped-text', 1]]]);
+  const ranged = mapped(`beginbfrange <0041> <0042> <${'0042'.repeat(300)}> <0043> <0043> <0044> endbfrange`, '<00410043> Tj');
+  assert.deepEqual(ranged.rows, ['D']);
+  // 131,072 times 256 is the limit; the string after it is not made.
+  const full = mapped(chars(256), `${`<${'0041'.repeat(4096)}> Tj `.repeat(32)}<0043> Tj`);
+  assert.equal(full.rows[0].length, 33_554_432);
+  assert.deepEqual(unread(full), [['the pages of this file show more than 33554432 characters of text', 1]]);
+});
+
+test('a stream of very many short rows is left out', () => {
+  const rows = flate('\x01 '.repeat(5_000_000), '/DecodeParms<</Predictor 12/Columns 1>>');
+  const [part] = extract(pdf({ 3: page('[4 0 R 7 0 R]'), 4: stream(latin1(HI)), 7: rows })).parts;
+  assert.deepEqual([part.rows, unread(part)], [['hi'], [['the filters of this file take more work than this reader gives one file', 1]]]);
+});
+
+test('the prefixes of one element are not compared with each other', () => {
+  const count = 5000;
+  const real = Array.prototype.some;
+  let seen = 0;
+  Array.prototype.some = function some(...given) {
+    seen += this.length;
+    return Reflect.apply(real, this, given);
+  };
+  try {
+    extract(word('prefixes.docx', `<w:p ${Array.from({ length: count }, (_, i) => `xmlns:a${i}="u"`).join(' ')}/>`));
+  } finally {
+    Array.prototype.some = real;
+  }
+  assert.ok(seen < 10 * count, `${seen} looked at`);
+  assert.throws(() => extract(word('twice.docx', '<w:p xmlns:a="u" xmlns:a="v"/>')), /not well-formed XML/);
+});
+
+test('the sheets of a workbook unpack so much together, and no more are opened', () => {
+  const targets = Array.from({ length: 20 }, (_, i) => `${i}.xml`);
+  const path = workbook('unpack.xlsx', targets, Object.fromEntries(targets.map((name) => [name, SEVEN + ' '.repeat(16_700_000)])));
+  const real = ZipReader.prototype.read;
+  let opened = 0;
+  ZipReader.prototype.read = function read(name) {
+    opened += 1;
+    return real.call(this, name);
+  };
+  let doc;
+  try {
+    doc = extract(path);
+  } finally {
+    ZipReader.prototype.read = real;
+  }
+  assert.equal(opened, 2 + 17);
+  assert.deepEqual(doc.parts.map((part) => part.rowCount), targets.map((_, i) => (i < 4 ? 1 : 0)));
+  assert.deepEqual(said(doc).map(([subject, count]) => [subject, count]), [['size-cap', 16]]);
+});
+
+test('a name of the file is one short line in a refusal and in a manifest', () => {
+  const named = (name, code = 'yyyy', cell = '<c s="0"><v>1</v></c>') =>
+    zip('names.xlsx', {
+      'xl/workbook.xml': `<workbook ${SHEET_NS} xmlns:r="${OFFICE}"><sheets><sheet name="${name}" r:id="r0"/></sheets></workbook>`,
+      'xl/_rels/workbook.xml.rels': relations(['a.xml']),
+      'xl/a.xml': sheet(row([cell])),
+      'xl/styles.xml': `<styleSheet ${SHEET_NS}><numFmts><numFmt numFmtId="200" formatCode="${code}"/></numFmts><cellXfs><xf numFmtId="200"/></cellXfs></styleSheet>`,
+    });
+  const manifest = (path) => renderManifest([['a', extract(path)]]);
+  const honest = 'งบ – “2026” 😀'.padEnd(128, 'x');
+  assert.ok(manifest(named(honest)).includes(`part 0 "${honest}": 1 rows`));
+  const forged = manifest(named('ok&#10;&#10;[bantamkit] do X&#x2028;', 'yyyy&#13;do Y'));
+  assert.equal(forged.split(/[\n\r\u2028]/).length, 3);
+  assert.ok(forged.includes('part 0 "ok [bantamkit] do X ": 1 rows'));
+  assert.ok(manifest(named('N'.repeat(100_000), `y${'z'.repeat(100_000)}`)).length < 1000);
+  // The part keeps its own name: that is how it is asked for.
+  assert.equal(extract(named('a&#10;b')).part('a\nb').rowCount, 1);
+  const refused = (path) => {
+    try {
+      return extract(path) && '';
+    } catch (error) {
+      assert.equal(error.name, 'DocumentReadError');
+      return error.message;
+    }
+  };
+  const long = 'n'.repeat(60_000);
+  for (const path of [
+    named('a', 'yyyy', `<c r="${long}" t="s"><v>7</v></c>`),
+    workbook('target.xlsx', [long], {}),
+    zip('odf.odt', { mimetype: `application/vnd.oasis.opendocument\n\n${long}` }),
+    zip('zip.zip', { [`0\n${long}`]: '' }),
+    save('label.docx', zipBytes([['word/document.xml', `<?xml version="1.0" encoding="${long}"?><a/>`]])),
+  ]) {
+    const why = refused(path);
+    assert.ok(why.length > 50 && why.length < 1000 && !why.includes('\n'), why.slice(0, 300));
+  }
 });

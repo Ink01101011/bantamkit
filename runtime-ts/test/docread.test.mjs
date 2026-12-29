@@ -194,6 +194,9 @@ test('a textutil that fails is reported in the words of the Python runtime', { s
     '#!/nonexistent/x\n',
     (exe) => `${exe} failed to run: [Errno 2] No such file or directory: '${exe}'`,
   );
+  // A name that starts with a dash is a file, not an option.
+  const [echo] = run('tu-echo', `${sh}for last; do :; done; if [ "$1" = -info ]; then echo 'Type: rtf'; else echo "$last"; fi\n`);
+  assert.deepEqual(extractTextutil('-output', 'rtf', echo).parts[0].rows, ['./-output']);
   // Past `spawnSync`'s default 1 MiB buffer, then capped by the ceiling handed in.
   const [exe, call] = run(
     'tu-big',

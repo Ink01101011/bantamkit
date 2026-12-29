@@ -53,6 +53,26 @@ All notable changes to bantamkit are recorded here. The format follows
   writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
   [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
 
+### Security
+
+These are for programs that read documents with `extract()` and for the eval harness; no MCP tool opens
+documents.
+
+- PDF: the pages of one file give at most 33,554,432 characters of text, and one code of a font stands
+  for at most 256. What is left out is counted, as with the other limits.
+- PDF: a compressed stream of very many short rows, or of one very long row, no longer takes most of a
+  minute in Python or gigabytes of memory on Node.
+- An XML part with very many namespace declarations no longer takes time that grows with their square on
+  Node.
+- Names and format codes that a file brings are printed on one line and cut after 128 characters in
+  refusals, manifests and pages, so they can no longer pass for lines of bantamkit. A mark that turns the
+  direction of text is printed as a space.
+- A UTF-16 part of a `.docx` or `.xlsx` that declares another encoding is read in Python as on Node; an
+  error of a Python library came out before.
+- The parts of one `.docx` or `.xlsx` are unpacked up to 268,435,456 bytes together; the sheets past that
+  are counted as not read.
+- A `.doc` or `.rtf` whose path starts with a dash is no longer taken for an option of `textutil`.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.

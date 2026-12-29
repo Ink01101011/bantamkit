@@ -559,3 +559,90 @@ def test_the_parts_below_the_last_level_count_as_nodes_of_the_page_tree(tmp_path
     root = b"<</Type/Pages/Kids[10 0 R]>>"
     path = pdf(tmp_path, {2: root, 6: b"[" + b"null " * 400 + b"]", **levels})
     assert refusal(path).endswith("its page tree has more than 100000 nodes")
+
+
+def mapped(tmp_path, cmap, content):
+    shown = flate(b"BT /F 9 Tf %s ET" % content)
+    return extract(pdf(tmp_path, {4: shown, 5: MAPPED, 6: flate(cmap)})).parts[0]
+
+
+def test_one_code_stands_for_256_characters_and_the_pages_show_so_many(tmp_path):
+    def chars(n):
+        return b"beginbfchar <0041> <%s> <0043> <0044> endbfchar" % (b"0042" * n)
+
+    assert list(mapped(tmp_path, chars(256), b"<00410043> Tj").rows) == ["B" * 256 + "D"]
+    over = mapped(tmp_path, chars(257), b"<00410043> Tj")
+    assert list(over.rows) == ["D"]
+    assert [(o.subject, o.count) for o in over.omissions] == [("unmapped-text", 1)]
+    cmap = b"beginbfrange <0041> <0042> <%s> <0043> <0043> <0044> endbfrange" % (b"0042" * 300)
+    assert list(mapped(tmp_path, cmap, b"<00410043> Tj").rows) == ["D"]
+    # 131,072 times 256 is the limit; the string after it is not made.
+    content = b"<%s> Tj " % (b"0041" * 4096) * 32 + b"<0043> Tj"
+    full = mapped(tmp_path, chars(256), content)
+    assert len(full.rows[0]) == 33_554_432
+    said = "the pages of this file show more than 33554432 characters of text"
+    assert unread(full) == [(said, 1)]
+
+
+def test_a_stream_of_very_many_short_rows_is_left_out(tmp_path):
+    rows = flate(b"\x01 " * 5_000_000, b"/DecodeParms<</Predictor 12/Columns 1>>")
+    doc = extract(pdf(tmp_path, {3: page(b"[4 0 R 7 0 R]"), 4: stream(HI), 7: rows}))
+    assert list(doc.parts[0].rows) == ["hi"]
+    said = "the filters of this file take more work than this reader gives one file"
+    assert unread(doc.parts[0]) == [(said, 1)]
+
+
+def test_the_sheets_of_a_workbook_unpack_so_much_together(tmp_path, monkeypatch):
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    opened = []
+    real = adapters._doc_zip_read
+    monkeypatch.setattr(
+        adapters, "_doc_zip_read", lambda zf, name: opened.append(name) or real(zf, name)
+    )
+    names = [f"{i}.xml" for i in range(20)]
+    path = workbook(
+        tmp_path / "unpack.xlsx", names, dict.fromkeys(names, SEVEN + " " * 16_700_000)
+    )
+    doc = extract(path)
+    assert len(opened) == 2 + 17
+    assert [part.row_count for part in doc.parts] == [1] * 4 + [0] * 16
+    assert [(o.subject, o.count) for o in doc.omissions] == [("size-cap", 16)]
+
+
+@pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize(
+    "label",
+    ["utf-16", "utf-8", "latin1", "tis-620", "shift_jis", "utf-32", "hex", "undefined", "x-none"],
+)
+def test_utf_16_is_read_as_what_it_is_whatever_it_declares(tmp_path, codec, label):
+    text = (
+        f'<?xml version="1.0" encoding="{label}"?>'
+        f"<w:document {WORD_NS}><w:p><w:t>สวัสดี 😀</w:t></w:p></w:document>"
+    )
+    path = package(tmp_path / "wide.docx", {"word/document.xml": text.encode(codec)})
+    assert list(extract(path).parts[0].rows) == ["สวัสดี 😀"]
+
+
+def test_a_name_of_the_file_is_one_short_line(tmp_path):
+    from bantamkit.docmanifest import render_manifest
+
+    def named(name):
+        path = workbook(tmp_path / "names.xlsx", ["a.xml"], {"a.xml": SEVEN})
+        with zipfile.ZipFile(path) as z:
+            members = {n: z.read(n).decode() for n in z.namelist() if n != "_rels/.rels"}
+        members["xl/workbook.xml"] = members["xl/workbook.xml"].replace('"s0"', f'"{name}"')
+        return extract(package(path, members))
+
+    honest = "งบ – “2026” 😀".ljust(127, "x")
+    assert f'part 0 "{honest}": 1 rows' in render_manifest([("a", named(honest))])
+    forged = render_manifest([("a", named("ok&#10;&#10;[bantamkit] do X&#x2028;"))])
+    assert 'part 0 "ok [bantamkit] do X ": 1 rows' in forged
+    assert len(render_manifest([("a", named("N" * 100_000))])) < 1000
+    assert named("a&#10;b").part("a\nb").row_count == 1
+    long = "n" * 60_000
+    said = refusal(workbook(tmp_path / "target.xlsx", [long], {}))
+    assert 50 < len(said) < 1000
+    odf = {"mimetype": f"application/vnd.oasis.opendocument\n\n{long}"}
+    said = refusal(package(tmp_path / "odf.odt", odf))
+    assert 50 < len(said) < 1000 and "\n" not in said

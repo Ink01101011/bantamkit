@@ -671,6 +671,7 @@ function pyError(name: string, message: string): Error {
 /** `zipfile.ZipFile` read-only: the central directory, and `read(name)` with a CRC check. */
 export class ZipReader {
   private readonly byName = new Map<string, ZipEntry>();
+  private made = 0;
 
   private constructor(
     private readonly data: Buffer,
@@ -791,6 +792,11 @@ export class ZipReader {
     return entry.fileSize;
   }
 
+  /** The bytes all reads so far unpacked: what a stream gave, not what of it was kept; `RUN_ON` for one that failed. */
+  unpacked(): number {
+    return this.made;
+  }
+
   /** `ZipFile.read(name)`; a missing member is a `KeyError` — here `RangeError`, see `readMember`. */
   read(name: string): Buffer {
     const entry = this.byName.get(name);
@@ -840,6 +846,7 @@ export class ZipReader {
       throw new ZipMemberUnreadable(name, entry.method);
     }
     const raw = data.subarray(start, start + entry.compressedSize);
+    this.made += RUN_ON;
     // Fewer bytes than declared: `ZipExtFile` reads what there is, and its next read, if the
     // member is not finished by then, finds nothing and is `EOFError`.
     const short = raw.length < entry.compressedSize;
@@ -848,6 +855,7 @@ export class ZipReader {
     const limit = entry.fileSize;
     let out: Buffer;
     let ended = false;
+    let made = raw.length;
     // THE CLAMP THE REFERENCE GETS FOR FREE, review round 5 (H1). `zipfile.ZipExtFile` stops
     // at `ZipInfo.file_size` and CRCs what it produced, so on the reference a member that
     // declares 10 bytes and holds 100,000 yields 10 bytes and `Bad CRC-32`. This reader once
@@ -856,16 +864,18 @@ export class ZipReader {
     // content), and `extract` rendered 400,000 rows. The output is cut at `file_size` here as
     // there, and nothing past `RUN_ON` is allocated for a smaller declaration.
     if (entry.method === 0) out = Buffer.from(raw.subarray(0, limit));
-    else if (entry.method === 8) ({ out, ended } = inflateRaw(raw, limit, name));
-    else if (entry.method === 12) ({ out, ended } = bunzip(raw, limit, name));
+    else if (entry.method === 8) ({ out, ended, made } = inflateRaw(raw, limit, name));
+    else if (entry.method === 12) ({ out, ended, made } = bunzip(raw, limit, name));
     else {
       const member = lzma().lzmaZipMember(raw, Math.max(limit, RUN_ON));
       if (member.capped) throw overrun(name, limit);
       out = Buffer.from(member.data.buffer, member.data.byteOffset, member.data.byteLength).subarray(0, limit);
       ended = member.eof;
+      made = member.data.length;
     }
     if (short && !ended && out.length < limit) throw cut();
     if (crc32(out) !== entry.crc) throw new BadZipFile(`Bad CRC-32 for file ${pyRepr(name)}`);
+    this.made += made - RUN_ON;
     return out;
   }
 }
@@ -911,6 +921,8 @@ interface Inflated {
   out: Buffer;
   /** The decompressor's `eof`: the stream's own end was read. */
   ended: boolean;
+  /** The bytes the stream gave before `out` was cut. */
+  made: number;
 }
 
 /**
@@ -931,13 +943,14 @@ function inflateRaw(raw: Buffer, limit: number, member: string): Inflated {
   const maxOutputLength = Math.min(Math.max(limit, RUN_ON), 0x7fffffff);
   try {
     try {
-      return { out: inflateRawSync(raw, { maxOutputLength }).subarray(0, limit), ended: true };
+      const out = inflateRawSync(raw, { maxOutputLength });
+      return { out: out.subarray(0, limit), ended: true, made: out.length };
     } catch (err) {
       const e = err as NodeJS.ErrnoException;
       if (!(err instanceof Error) || typeof e.errno !== 'number') throw err;
       if (e.code === 'Z_BUF_ERROR') {
         const out = inflateRawSync(raw, { maxOutputLength, finishFlush: zlibConstants.Z_SYNC_FLUSH });
-        return { out: out.subarray(0, limit), ended: false };
+        return { out: out.subarray(0, limit), ended: false, made: out.length };
       }
       const out = new Error(`Error ${e.errno} while decompressing data: ${e.message}`);
       // `type(zlib.error).__name__` is `error` — the class is `zlib.error`, and `error` is what
@@ -960,7 +973,7 @@ function bunzip(raw: Buffer, limit: number, member: string): Inflated {
   const { Bz2OutputLimit, bz2DecompressStream } = bz2();
   try {
     const { data, eof } = bz2DecompressStream(raw, Math.max(limit, RUN_ON));
-    return { out: Buffer.from(data.buffer, data.byteOffset, data.byteLength).subarray(0, limit), ended: eof };
+    return { out: Buffer.from(data.buffer, data.byteOffset, data.byteLength).subarray(0, limit), ended: eof, made: data.length };
   } catch (err) {
     if (!(err instanceof Bz2OutputLimit)) throw err;
   }
@@ -2115,13 +2128,15 @@ export function parseXml(data: Uint8Array): XmlElement {
       }
       const outer = stack[stack.length - 1]?.scope ?? outermost;
       let scope = outer;
+      const prefixes = new Set<string>();
       for (const [name, value] of rawAttrs) {
         if (name === 'xmlns' || name.startsWith('xmlns:')) {
           if (scope === outer) scope = { names: new Map(), replaced: [] };
           const prefix = name === 'xmlns' ? '' : name.slice(6);
           const fault = bindingFault(prefix, value);
           if (fault !== null) fail(fault);
-          if (scope.replaced.some(([before]) => before === prefix)) fail('duplicate attribute');
+          if (prefixes.has(prefix)) fail('duplicate attribute');
+          prefixes.add(prefix);
           scope.replaced.push([prefix, bound.get(prefix)]);
           bound.set(prefix, value);
         }

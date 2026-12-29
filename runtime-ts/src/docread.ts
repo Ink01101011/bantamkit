@@ -34,7 +34,7 @@
 import * as fs from 'node:fs';
 
 import { DocumentReadError } from './docerror.js';
-import { MAX_RELATION_STEPS, MIME_LIMITS, XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XmlBudget } from './doclimits.js';
+import { MAX_RELATION_STEPS, MIME_LIMITS, XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XmlBudget, ZIP_MAX_UNPACKED_BYTES } from './doclimits.js';
 import type { PdfOmission } from './docpdf.js';
 import { readPdfFile } from './docpdfseams.js';
 import {
@@ -74,6 +74,7 @@ import {
 } from './docseams.js';
 import { pyJoin, pyName, pySuffix } from './memory/pyfs.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
+import { cutName, oneLine, shownName } from './textutil.js';
 import { isAlnum } from './unicodetables.js';
 
 export const NS_S = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}';
@@ -335,7 +336,7 @@ export class Document {
     if (numeric !== null) {
       if (numeric >= 0 && numeric < this.parts.length) return this.parts[Number(numeric)] as Part;
     }
-    const names = this.parts.map((p) => pyRepr(p.name)).join(', ');
+    const names = this.parts.map((p) => pyRepr(cutName(p.name))).join(', ');
     const shown = typeof key === 'number' ? String(key) : pyRepr(key);
     throw new DocumentReadError(`no part ${shown}; this document has ${this.parts.length}: ${names}`);
   }
@@ -395,7 +396,8 @@ export class Container {
 
   constructor(kind: string, what: string, named: string) {
     this.kind = kind;
-    this.what = what;
+    // It quotes the file: a member's name, a version.
+    this.what = oneLine(what);
     this.named = named;
   }
 
@@ -578,9 +580,9 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
     if (members.has(member)) return [new Container(kind, `an OOXML package holding ${member}`, named), zf];
   }
   if (mimetype.startsWith('application/vnd.oasis.opendocument')) {
-    return [new Container('odf', `an OpenDocument package (${mimetype})`, named), zf];
+    return [new Container('odf', `an OpenDocument package (${cutName(mimetype)})`, named), zf];
   }
-  const sample = pySorted(members).slice(0, 5).join(', ') || '(empty archive)';
+  const sample = pySorted(members).slice(0, 5).map((name) => cutName(name)).join(', ') || '(empty archive)';
   return [new Container('zip', `a zip archive that is no OOXML package; it holds: ${sample}`, named), zf];
 }
 
@@ -731,7 +733,7 @@ export const ZIP_MEMBER_MAX_BYTES = 16 * 1024 * 1024;
  */
 function nameNotUtf8(path: string, err: ZipNameNotUtf8): DocumentReadError {
   return new DocumentReadError(
-    `${pyPathName(path)} is a zip but the name of one of its members (${bytesRepr(err.raw)}) ` +
+    `${pyPathName(path)} is a zip but the name of one of its members (${cutName(bytesRepr(err.raw), 512)}) ` +
       'is flagged UTF-8 and is not UTF-8, so this reader cannot read it',
   );
 }
@@ -776,12 +778,12 @@ function parsePart(data: Uint8Array, member: string, path: string): XmlElement {
     if (err instanceof XmlEncodingError) {
       const label = errorMessage(err).slice('unknown encoding: '.length);
       throw new DocumentReadError(
-        `${pyPathName(path)} is a zip but its ${member} declares the encoding ${label}, which this reader does not read`,
+        `${pyPathName(path)} is a zip but its ${shownName(member)} declares the encoding ${cutName(label)}, which this reader does not read`,
       );
     }
     if (!(err instanceof XmlParseError)) throw err;
     throw new DocumentReadError(
-      `${pyPathName(path)} is a zip but its ${member} is not well-formed XML, so this reader cannot parse it`,
+      `${pyPathName(path)} is a zip but its ${shownName(member)} is not well-formed XML, so this reader cannot parse it`,
     );
   }
 }
@@ -798,12 +800,12 @@ function readMember(zf: ZipReader, name: string, path: string): Buffer {
     declared = zf.declaredSize(name);
   } catch (err) {
     if (zf.has(name)) throw err;
-    const sample = pySorted(zf.namelist()).slice(0, 8).join(', ') || '(empty archive)';
-    throw new DocumentReadError(`${pyPathName(path)} is a zip but has no ${name}; it contains: ${sample}`);
+    const sample = pySorted(zf.namelist()).slice(0, 8).map((member) => shownName(member)).join(', ') || '(empty archive)';
+    throw new DocumentReadError(`${pyPathName(path)} is a zip but has no ${shownName(name)}; it contains: ${sample}`);
   }
   if (declared > ZIP_MEMBER_MAX_BYTES) {
     throw new DocumentReadError(
-      `${pyPathName(path)} is a zip but its ${name} declares ${declared} bytes uncompressed, ` +
+      `${pyPathName(path)} is a zip but its ${shownName(name)} declares ${declared} bytes uncompressed, ` +
         `past the ${ZIP_MEMBER_MAX_BYTES} bytes this reader parses, so this reader cannot parse it`,
     );
   }
@@ -821,16 +823,16 @@ function readMember(zf: ZipReader, name: string, path: string): Buffer {
       const unsupported = zf.methodOf(name, err);
       if (unsupported !== undefined) {
         throw new DocumentReadError(
-          `${pyPathName(path)} is a zip but its ${name} uses ${unsupported}, which this reader cannot decompress`,
+          `${pyPathName(path)} is a zip but its ${shownName(name)} uses ${unsupported}, which this reader cannot decompress`,
         );
       }
       throw new DocumentReadError(
-        `${pyPathName(path)} is a zip but its ${name} is encrypted, so this reader cannot read it without a password`,
+        `${pyPathName(path)} is a zip but its ${shownName(name)} is encrypted, so this reader cannot read it without a password`,
       );
     }
     if (isDamagedMember(err)) {
       throw new DocumentReadError(
-        `${pyPathName(path)} is a zip but its ${name} is damaged (${errorMessage(err)}), so this reader cannot read it`,
+        `${pyPathName(path)} is a zip but its ${shownName(name)} is damaged (${cutName(errorMessage(err), 512)}), so this reader cannot read it`,
       );
     }
     throw err;
@@ -859,14 +861,14 @@ function requiredPart(zf: ZipReader, member: string, path: string, budget: XmlBu
   const data = readMember(zf, member, path);
   const why = budget.refuses(data);
   if (why !== '') {
-    throw new DocumentReadError(`${pyPathName(path)} is a zip but its ${member} ${why}, so this reader cannot parse it`);
+    throw new DocumentReadError(`${pyPathName(path)} is a zip but its ${shownName(member)} ${why}, so this reader cannot parse it`);
   }
   return parsePart(data, member, path);
 }
 
 /** A part a document can do without: null when it cannot be read, or is past `budget`. */
 function optionalPart(zf: ZipReader, member: string, budget: XmlBudget): XmlElement | null {
-  if (oversized(zf, member)) return null;
+  if (oversized(zf, member) || zf.unpacked() > ZIP_MAX_UNPACKED_BYTES) return null;
   try {
     const data = zf.read(member);
     return budget.refuses(data) === '' ? parseXml(data) : null;
@@ -1153,7 +1155,7 @@ function sharedText(cell: XmlElement, raw: string, index: number | bigint | null
   const hit = index === null ? undefined : pyIndex(shared, index);
   if (hit === undefined) {
     throw new DocumentReadError(
-      `cell ${cell.get('r') ?? 'None'} indexes shared string ${raw.length > 64 ? `${pyRepr(raw.slice(0, 64))}...` : pyRepr(raw)}, ` +
+      `cell ${shownName(cell.get('r') ?? 'None')} indexes shared string ${raw.length > 64 ? `${pyRepr(raw.slice(0, 64))}...` : pyRepr(raw)}, ` +
         `but the table has ${shared.length} entries`,
     );
   }
@@ -1544,7 +1546,7 @@ function mediaOmission(media: Map<string, number>): Omission[] {
   if (media.size === 0) return [];
   const kinds = new Set<string>();
   for (const name of media.keys()) {
-    kinds.add(posixSplitextExt(name).replace(/^\.+/, '').toLowerCase() || '?');
+    kinds.add(shownName(posixSplitextExt(name)).replace(/^\.+/, '').toLowerCase() || '?');
   }
   let size = 0;
   for (const bytes of media.values()) size += bytes;
@@ -1555,6 +1557,8 @@ interface SheetRead {
   readonly rows: readonly string[];
   readonly omissions: readonly Omission[];
 }
+
+const UNPACKED = `is not opened: the parts before it unpack to more than the ${ZIP_MAX_UNPACKED_BYTES} bytes this reader unpacks`;
 
 /** A sheet past a limit: its part has no rows, and the document says how many such there are. */
 const NOTHING_READ: SheetRead = { rows: [], omissions: [] };
@@ -1591,7 +1595,7 @@ export function extractXlsx(path: string, opened: ZipReader | null = null): Docu
     let why = '';
     for (const [name, target] of sheets) {
       if (target === undefined) {
-        throw new DocumentReadError(`sheet ${pyRepr(name)} has no resolvable worksheet part`);
+        throw new DocumentReadError(`sheet ${pyRepr(cutName(name))} has no resolvable worksheet part`);
       }
       if (parts.length === XLSX_MAX_SHEETS) {
         if (why === '') why = `${sheets.length} sheets in this workbook; this reader reads ${XLSX_MAX_SHEETS}`;
@@ -1600,16 +1604,17 @@ export function extractXlsx(path: string, opened: ZipReader | null = null): Docu
       }
       let sheet = read.get(target);
       if (sheet === undefined) {
-        const data = readMember(zf, target, path);
-        const past = xml.refuses(data);
-        if (past !== '') {
+        // A sheet past a limit was unpacked, too: past this one, no more are.
+        const data = zf.unpacked() > ZIP_MAX_UNPACKED_BYTES ? null : readMember(zf, target, path);
+        const past = data === null ? UNPACKED : xml.refuses(data);
+        if (data === null || past !== '') {
           // With nothing read there is nothing to give.
           if (parts.length === unread) {
             throw new DocumentReadError(
-              `${pyPathName(path)} is a zip but its ${target} ${past}, so this reader cannot parse it`,
+              `${pyPathName(path)} is a zip but its ${shownName(target)} ${past}, so this reader cannot parse it`,
             );
           }
-          if (why === '') why = `${target} ${past}`;
+          if (why === '') why = `${shownName(target)} ${past}`;
           unread += 1;
           sheet = NOTHING_READ;
         } else {
@@ -1808,7 +1813,7 @@ export function extractMhtml(path: string, _opened: ZipReader | null = null): Do
   if (skipped.size) {
     let count = 0;
     for (const c of skipped.values()) count += c;
-    omissions = [new Omission(OMIT_MEDIA, count, skippedBytes, [], pySorted(skipped.keys()).join(', '))];
+    omissions = [new Omission(OMIT_MEDIA, count, skippedBytes, [], pySorted(skipped.keys()).map((type) => shownName(type)).join(', '))];
   }
   // The cap first: the media tally counts what this reader met UNDERNEATH it, so a caller who
   // reads that number without the cap above it has read a lower bound as a total.
@@ -1985,11 +1990,13 @@ export type TextutilRun = {
 
 /** One `textutil` call over `path`: its stdout, or the refusal that names how it failed. */
 function textutilOutput(exe: string, path: string, args: readonly string[], timeout: number): Buffer {
-  const done = runTextutil(exe, [...args, pyPathStr(path)], timeout);
+  const name = pyPathStr(path);
+  // A name that starts with a dash would be an option.
+  const done = runTextutil(exe, [...args, name.startsWith('-') ? `./${name}` : name], timeout);
   if (done.failed) throw new DocumentReadError(`cannot read ${pyPathName(path)}: ${exe} failed to run: ${done.failed}`);
   if (done.status !== 0) {
     const said = pySplitlines(pyStrip(decodeUtf8(done.stderr)));
-    const detail = said.length ? (said[said.length - 1] as string) : `exit status ${done.status}`;
+    const detail = said.length ? cutName(said[said.length - 1] as string, 512) : `exit status ${done.status}`;
     throw new DocumentReadError(`cannot read ${pyPathName(path)}: ${exe} refused it: ${detail}`);
   }
   return done.stdout;
@@ -2055,7 +2062,7 @@ export function extractTextutil(
  */
 export function extractPdf(path: string, container: Container = sniff(path)): Document {
   const read = readPdfFile(pyPathStr(path));
-  if (read.refusal !== '') throw refuse(path, container, read.refusal);
+  if (read.refusal !== '') throw refuse(path, container, oneLine(read.refusal));
   const said = (omissions: PdfOmission[]): Omission[] =>
     omissions.map((o) => new Omission(o.subject, o.count, o.size, [], o.what, o.facts));
   const parts = read.parts.map((part) => new Part(part.name, part.index, part.rows, said(part.omissions)));

@@ -16,6 +16,7 @@
  */
 import { documentError, documentManifest } from './contractrender.js';
 import { pyStr } from './contractseams.js';
+import { shownName } from './textutil.js';
 
 /** What is read off a `docread` omission: its primitive form. */
 export interface ManifestOmission {
@@ -83,5 +84,5 @@ export function renderManifest(documents: Iterable<readonly [string, ManifestDoc
  * (`read: id 12`).
  */
 export function documentNoRows(part: unknown, document: unknown): string {
-  return documentError(`"${pyStr(part)}" in ${pyStr(document)} has no rows`);
+  return documentError(`"${shownName(pyStr(part))}" in ${pyStr(document)} has no rows`);
 }
