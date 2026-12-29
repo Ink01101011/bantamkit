@@ -8,12 +8,8 @@
  * WHAT IS DELIBERATELY MISSING: nothing. Every function in the reference is reachable from
  * `memory_recall` and `memory_save`, either directly or through `component.Memory.layered`.
  */
-import {
-  type ConfigDocument,
-  type ConfigValue,
-  firstTokenTab,
-  parseConfigDocument,
-} from './grantconfig.js';
+import { firstTokenTab, parseConfigDocument } from '../lazymodules.js';
+import type { ConfigDocument, ConfigValue } from './grantconfig.js';
 import {
   asPyOSError,
   matchesMd,

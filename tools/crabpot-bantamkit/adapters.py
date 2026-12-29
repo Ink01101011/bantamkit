@@ -4533,7 +4533,7 @@ def cold_error_text(error, *_):
 
 
 def dream_pass(project, profile, dry_run, *_):
-    """`dream` (runtime-ts/src/lazymodules.ts), as the eight below."""
+    """`dream` (runtime-ts/src/lazymodules.ts), as the rest down to `start_update_signal`."""
     from .dream import dream
 
     return dream(project, profile, dry_run)
@@ -4567,6 +4567,30 @@ def is_skill_file_error(e, *_):
     from . import skillfile
 
     return isinstance(e, skillfile.SkillFileError)
+
+
+def config_first_tab(text, *_):
+    from . import grantconfig
+
+    return grantconfig.first_token_tab(text)
+
+
+def config_document(text, *_):
+    from . import grantconfig
+
+    return grantconfig.parse_config_document(text)
+
+
+def touch_file_links(file, layers, *_):
+    from . import recallfile
+
+    return recallfile.file_links(file, layers)
+
+
+def touch_load_graph(home, repo, layers, *_):
+    from . import graph
+
+    return graph.TouchGraph(home, repo).load(layers)
 
 
 def start_retention(home, cwd, *_):

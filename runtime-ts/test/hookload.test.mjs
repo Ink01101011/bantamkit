@@ -96,6 +96,10 @@ test('only the start of a session loads retention and the update signal', LAZY, 
   assert.deepEqual(start.filter((name) => !names.has(name)), []);
 });
 
+test('no hook loads the grants reader or the touch graph without a grant or a file asked for', LAZY, () => {
+  for (const event of ['UserPromptSubmit', 'SessionStart', 'Stop']) none(hook(event, newHome(), { prompt: 'a word' }).names, ['grantconfig.js', 'graph.js', 'recallfile.js']);
+});
+
 test('no hook loads the dream pass: it runs in a child', LAZY, () => {
   for (const event of ['UserPromptSubmit', 'SessionStart', 'Stop']) none(hook(event, newHome(), { prompt: 'a word' }).names, ['dream.js', 'dreamre.js']);
 });

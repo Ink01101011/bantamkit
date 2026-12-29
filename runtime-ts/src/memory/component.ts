@@ -59,7 +59,7 @@ import {
 import { loadSkill } from '../assets.js';
 import { cmpCodepoint, pyLower, pyRepr } from '../pysem.js';
 import { type TouchContext, viaEnabled, viaLabel, viaPick } from '../touch/context.js';
-import { fileLinks, QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE } from '../touch/recallfile.js';
+import { QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE } from '../touch/refs.js';
 import {
   allNames,
   DEFAULT_INDEX_BUDGET,
@@ -77,7 +77,7 @@ import {
   type SkippedFact,
 } from './store.js';
 import { UsageLedger } from './usage.js';
-import { dream, dreamReply } from '../lazymodules.js';
+import { dream, dreamReply, fileLinks } from '../lazymodules.js';
 import type { DreamResult } from './dream.js';
 import { oneLine, quoted } from '../textutil.js';
 

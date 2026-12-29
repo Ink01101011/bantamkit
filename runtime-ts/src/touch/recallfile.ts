@@ -14,17 +14,16 @@ import { USAGE_HALF_LIFE_DAYS, parseTs } from '../memory/usage.js';
 import { cmpCodepoint, pyPow, pyStrip } from '../pysem.js';
 import { type GraphLayer, TouchGraph } from './graph.js';
 import { TouchLog } from './log.js';
-import { FileSet, shortestSuffix } from './refs.js';
+import { FileSet, QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, shortestSuffix } from './refs.js';
 import { findRepo, git, lsFiles, type Repo } from './repo.js';
 import { oneLine } from '../textutil.js';
 
-export const RECALL_NEEDS_QUERY_OR_FILE = 'memory_recall needs a query or a file.';
+export { QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE };
 export const FILE_NOT_IN_REPO =
   "memory_recall file needs a git repository; the server's working directory is not inside one.";
 export const FILE_UNKNOWN = 'No tracked file in this repository matches "{file}".';
 export const FILE_AMBIGUOUS = '"{file}" matches {n} tracked files: {names}. Pass a longer suffix.';
 export const FILE_NO_FACTS = 'No memory is linked to {suffix}.';
-export const QUERY_IGNORED = '(query ignored: file was given)';
 export const AMBIGUOUS_SHOWN = 5;
 const TOUCH = new Set(['read', 'edit', 'write', 'folded']);
 

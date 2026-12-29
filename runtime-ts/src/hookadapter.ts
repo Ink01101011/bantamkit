@@ -81,7 +81,6 @@ import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { replaceFile } from './storage/tempfile.js';
 import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
-import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
 import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
@@ -89,7 +88,7 @@ import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './work
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
 import { readRegular } from './regularfile.js';
-import { maybeSpawn, olderHooks, updateSignal } from './lazymodules.js';
+import { loadGraph, maybeSpawn, olderHooks, updateSignal } from './lazymodules.js';
 import type { UpdateSignal } from './updatesignal.js';
 import { oneLine, shownText } from './textutil.js';
 /** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
@@ -1154,7 +1153,7 @@ function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext |
     const seq = currentSeq(run.state, session);
     const paths = window(new TouchLog(run.home, repo.id).tail(session, seq - TOUCH_WINDOW), seq);
     if (paths.length === 0) return null;
-    const graph = new TouchGraph(run.home, repo).load(m.layerStores());
+    const graph = loadGraph(run.home, repo, m.layerStores());
     if (graph === null) return null;
     return { weights: contextWeights(graph, paths, utcNow()), strongWindow: paths, graph };
   } catch {

@@ -854,8 +854,8 @@ kind = "function"
 why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
 
 # J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
-# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
-# from the generated `.recallfile` (crabpot's docs/compiler/rules.md, *J95-5*).
+# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone (crabpot's docs/compiler/rules.md, *J95-5*). `fileLinks` has one
+# again, for when its module is loaded: `runtime-ts/src/lazymodules.ts`.
 
 # J90-2 (#316 G4: storage/lock, storage/hotindex generated).
 
@@ -1021,6 +1021,34 @@ name = "updateSignal"
 py_name = "start_update_signal"
 kind = "function"
 why = "The generated `updatesignal.update_signal`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "firstTokenTab"
+py_name = "config_first_tab"
+kind = "function"
+why = "The generated `grantconfig.first_token_tab`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "parseConfigDocument"
+py_name = "config_document"
+kind = "function"
+why = "The generated `grantconfig.parse_config_document`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "fileLinks"
+py_name = "touch_file_links"
+kind = "function"
+why = "The generated `recallfile.file_links`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "loadGraph"
+py_name = "touch_load_graph"
+kind = "function"
+why = "`load` of the generated `graph.TouchGraph`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
 
 [[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
