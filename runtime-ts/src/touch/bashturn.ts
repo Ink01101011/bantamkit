@@ -64,27 +64,20 @@ function turnPath(stateDir: string, session: string): string {
   return path.join(stateDir, `ledger-${(session || 'nosession').replace(UNSAFE, '_')}.turn.json`);
 }
 
-/** `{"seq", "status"}`, keys sorted, temp then rename. Throws when unwritable. */
-export function saveTurn(stateDir: string, session: string, snap: Snapshot, seq: number): void {
+/**
+ * `{"seq", "status"}`, keys sorted, temp then rename. Throws when unwritable.
+ *
+ * `asked`: when git was asked (ms), of a snapshot saved some time after. It is the file's mtime then, and
+ * a turn asked for or saved later stays: a slow hook does not overwrite the turn of a later one.
+ */
+export function saveTurn(stateDir: string, session: string, snap: Snapshot, seq: number, asked?: number): void {
   const p = turnPath(stateDir, session);
+  if (asked !== undefined && fs.existsSync(p) && fs.statSync(p).mtimeMs > asked) return;
   fs.mkdirSync(stateDir, { recursive: true });
   // Own data properties in code-point order (a key `__proto__` included), as `fromEntries` makes them.
   const status = Object.fromEntries([...snap.keys()].sort(cmpCodepoint).map((k) => [k, snap.get(k)!]));
   replaceFile(p, JSON.stringify({ seq, status }));
-}
-
-/** Takes the turn file away. What is returned puts it back, unless another hook wrote a turn since. */
-export function takeTurn(stateDir: string, session: string): () => void {
-  const p = turnPath(stateDir, session);
-  try {
-    const held = fs.readFileSync(p);
-    fs.unlinkSync(p);
-    return () => {
-      if (!fs.existsSync(p)) replaceFile(p, held);
-    };
-  } catch {
-    return () => undefined;
-  }
+  if (asked !== undefined) fs.utimesSync(p, asked / 1000, asked / 1000);
 }
 
 export function loadTurn(stateDir: string, session: string): [number, Snapshot] | null {

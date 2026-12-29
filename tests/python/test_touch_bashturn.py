@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from bantamkit.hookadapter import _start_git
+from bantamkit.touch import bashturn
 from bantamkit.touch.bashturn import changed, load_turn, save_turn, snapshot
 from bantamkit.touch.repo import find_repo
 
@@ -152,21 +154,49 @@ def test_a_prompt_hook_ends_whatever_its_git_does(tmp_path, script, least):
 
 
 @posix
-def test_a_prompt_hook_killed_while_git_runs_leaves_no_turn_and_stop_names_nothing(tmp_path):
+def test_a_prompt_hook_killed_while_git_runs_stop_names_what_bash_edits_after_it(tmp_path):
     r, turn, env = _turn_bed(tmp_path, "exec sleep 3")
-    (r / "before.txt").write_text("edited before the prompt\n", encoding="utf-8")
+    old = turn.read_bytes()
     quiet = subprocess.DEVNULL
     with subprocess.Popen(HOOK, stdin=subprocess.PIPE, stdout=quiet, stderr=quiet, env=env) as hook:
         hook.stdin.write(_event(r))
         hook.stdin.close()
         for _ in range(800):
-            if not turn.exists():
+            if (tmp_path / "pid").exists():
                 break
             time.sleep(0.01)
         hook.kill()
-    assert not turn.exists()
+    assert (tmp_path / "pid").exists()
+    assert turn.read_bytes() == old
+    (r / "edited.txt").write_text("by Bash\n", encoding="utf-8")
     _hook(r, _hook_env(tmp_path / "home"), name="Stop")
-    assert not (tmp_path / "home" / ".bantamkit" / "touch").exists()
+    logs = (tmp_path / "home" / ".bantamkit" / "touch").glob("*.jsonl")
+    rows = [json.loads(line) for log in logs for line in log.read_text("utf-8").splitlines()]
+    assert [(row["path"], row["via"]) for row in rows] == [("edited.txt", "bash-turn")]
+
+
+@posix
+def test_a_git_that_only_waited_for_a_reader_is_not_killed_for_the_time_the_hook_took(tmp_path):
+    argv = ["-c", "head -c 300000 /dev/zero"]
+    call = {"program": "/bin/sh", "argv": argv, "cwd": str(tmp_path), "env": dict(os.environ)}
+    answer = _start_git(call)
+    time.sleep(2.3)  # the hook's own work, longer than git may take
+    assert len(answer()) == 300000
+
+
+def test_a_turn_asked_for_earlier_does_not_overwrite_a_later_one(tmp_path):
+    at = time.time() * 1000
+
+    def save(name, *asked):
+        snap = bashturn._map({name: [" M", "1", 1]})
+        bashturn._generated.save_turn(str(tmp_path), "s", snap, 0, *asked)
+        return list(load_turn(str(tmp_path), "s")[1])
+
+    assert save("second", at - 1000) == ["second"]
+    assert save("first", at - 2000) == ["second"]
+    assert save("third", at - 500) == ["third"]
+    assert save("stop") == ["stop"]
+    assert save("late", at - 400) == ["stop"]
 
 
 def test_a_repository_that_holds_the_files_of_the_hook_is_asked_before_they_are_written(tmp_path):

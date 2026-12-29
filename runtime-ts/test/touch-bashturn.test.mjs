@@ -98,6 +98,12 @@ function hook(payload, { home, cwd, session = 's1' }) {
   return r;
 }
 
+function touchLog(home) {
+  const dir = join(home, '.bantamkit', 'touch');
+  const log = join(dir, readdirSync(dir).find((n) => n.endsWith('.jsonl')));
+  return { log, rows: readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) };
+}
+
 test('Stop records a bash-turn write once and never an edited file', () => {
   const d = tmp();
   const home = join(d, 'home');
@@ -112,9 +118,7 @@ test('Stop records a bash-turn write once and never an edited file', () => {
   writeFileSync(join(r, 'b.txt'), 'by bash\n');
   writeFileSync(join(r, 'a.txt'), 'again, longer\n');
   hook({ hook_event_name: 'Stop' }, { home, cwd: r });
-  const dir = join(home, '.bantamkit', 'touch');
-  const log = join(dir, readdirSync(dir).find((n) => n.endsWith('.jsonl')));
-  const rows = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const { log, rows } = touchLog(home);
   const turns = rows.filter((x) => x.via === 'bash-turn').map((x) => [x.op, x.path, x.from, x.seq]);
   assert.deepEqual(turns, [['write', 'b.txt', 1, 2]]);
   const before = readFileSync(log);
@@ -166,7 +170,7 @@ function turnBed(script) {
   const pid = join(d, 'pid');
   if (script !== null) writeFileSync(join(bin, 'git'), `#!/bin/sh\necho $$ > '${pid}'\n${script}\n`, { mode: 0o755 });
   const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: script === null ? bin : `${bin}:${process.env.PATH}` };
-  return { home, r, turn, old: readFileSync(turn, 'utf8'), pid: () => Number(readFileSync(pid, 'utf8')), env };
+  return { home, r, turn, old: readFileSync(turn, 'utf8'), pidFile: pid, pid: () => Number(readFileSync(pid, 'utf8')), env };
 }
 
 for (const [name, script, least, most] of [
@@ -190,18 +194,34 @@ for (const [name, script, least, most] of [
   });
 }
 
-test('a prompt hook killed while git runs leaves no turn, and Stop names nothing', POSIX, async () => {
+test('a prompt hook killed while git runs: Stop names what Bash edits after it', POSIX, async () => {
   const bed = turnBed('exec sleep 3');
-  writeFileSync(join(bed.r, 'before.txt'), 'edited before the prompt\n');
   const child = spawn(process.execPath, [CLI, '--hook'], { stdio: ['pipe', 'ignore', 'ignore'], env: bed.env });
   child.stdin.end(JSON.stringify({ cwd: bed.r, session_id: 's1', ...PROMPT }));
   const ended = new Promise((resolve) => child.on('exit', resolve));
-  for (let i = 0; i < 400 && existsSync(bed.turn); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  for (let i = 0; i < 400 && !existsSync(bed.pidFile); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(existsSync(bed.pidFile));
   child.kill('SIGKILL'); // platform-checked: this test is skipped on Windows (POSIX above)
   await ended;
-  assert.equal(existsSync(bed.turn), false);
+  assert.equal(readFileSync(bed.turn, 'utf8'), bed.old);
+  writeFileSync(join(bed.r, 'edited.txt'), 'by Bash\n');
   hook({ hook_event_name: 'Stop' }, { home: bed.home, cwd: bed.r });
-  assert.equal(existsSync(join(bed.home, '.bantamkit', 'touch')), false);
+  assert.deepEqual(touchLog(bed.home).rows.map((r) => [r.path, r.via]), [['edited.txt', 'bash-turn']]);
+});
+
+test('a turn asked for earlier does not overwrite a later one; Stop always writes', () => {
+  const d = tmp();
+  const at = Date.now();
+  const turn = (name) => new Map([[name, [' M', '1', 1]]]);
+  const saved = () => [...loadTurn(d, 's')[1].keys()];
+  saveTurn(d, 's', turn('second'), 0, at - 1000);
+  saveTurn(d, 's', turn('first'), 0, at - 2000);
+  assert.deepEqual(saved(), ['second']);
+  saveTurn(d, 's', turn('third'), 0, at - 500);
+  assert.deepEqual(saved(), ['third']);
+  saveTurn(d, 's', turn('stop'), 0);
+  saveTurn(d, 's', turn('late'), 0, at - 400);
+  assert.deepEqual(saved(), ['stop']);
 });
 
 test('a git that only waited for a reader is not killed for the time the hook took', POSIX, async () => {

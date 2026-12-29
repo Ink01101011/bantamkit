@@ -918,6 +918,13 @@ why = "Node builtin: unlink(2), which `os.unlink` calls (the G2 path policy, `_n
 
 [[adapter]]
 module = "node:fs"
+name = "utimesSync"
+py_name = "utimes_sync"
+kind = "function"
+why = "Node builtin: a path's access and change time, in seconds as numbers (`os.utime`); a failure is CPython's OSError. Both take a fraction of a second. runtime-py/tests/test_touch_bashturn.py."
+
+[[adapter]]
+module = "node:fs"
 name = "rmdirSync"
 py_name = "rmdir_sync"
 kind = "function"

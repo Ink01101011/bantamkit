@@ -79,7 +79,7 @@ import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { replaceFile } from './storage/tempfile.js';
-import { changed, loadTurn, saveTurn, snapshot, snapshotOf, takeTurn } from './touch/bashturn.js';
+import { changed, loadTurn, saveTurn, snapshot, snapshotOf } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
@@ -1264,9 +1264,9 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
  * short-prompt / slash-command skip; outside a repo or when git fails nothing is written. Never
  * throws, never emits.
  *
- * With `run.startStatus` the shell ends it (`run.endTurn`). The old turn file is taken first: were it
- * there after a kill, Stop would name what was edited before this prompt. A repository with this
- * hook's own files in it is asked before they are written.
+ * With `run.startStatus` the shell ends it (`run.endTurn`). Until then the old turn file stays: after a
+ * kill Stop names this turn's edits, and maybe some from before the prompt, but loses none. A
+ * repository with this hook's own files in it is asked before they are written.
  */
 function turnOpen(run: HookRun, input: HookInput): void {
   const miss = (): void => log(run, { event: 'UserPromptSubmit', touch: 'miss' });
@@ -1280,12 +1280,11 @@ function turnOpen(run: HookRun, input: HookInput): void {
       if (snap !== null) saveTurn(run.state, session, snap, seq);
       return;
     }
-    const putBack = takeTurn(run.state, session);
+    const asked = Date.now();
     run.endTurn = (out) => {
       try {
         const snap = snapshotOf(repo, out);
-        if (snap === null) putBack();
-        else saveTurn(run.state, session, snap, seq);
+        if (snap !== null) saveTurn(run.state, session, snap, seq, asked);
       } catch {
         miss();
       }

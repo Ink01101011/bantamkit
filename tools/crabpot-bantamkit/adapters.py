@@ -239,6 +239,7 @@ __all__ = [
     "hook_message",
     "process_cwd",
     "unlink_sync",
+    "utimes_sync",
     "path_relative",
     "PATH_SEP",
     "sorted_path_names",
@@ -4429,6 +4430,14 @@ def unlink_sync(path, *_):
     """`fs.unlinkSync(path)`: unlink(2), which `os.unlink` calls (a directory refused by the OS:
     EPERM on macOS, EISDIR on Linux, as Node's binding gets it); a failure is CPython's OSError."""
     _os.unlink(_node_path(path, "fs.unlinkSync"))
+    return _JS_UNDEFINED
+
+
+def utimes_sync(path, atime, mtime, *_):
+    """`fs.utimesSync(path, atime, mtime)`: `os.utime`, the times in seconds as numbers."""
+    if type(atime) not in (int, float) or type(mtime) not in (int, float):
+        raise TypeError("crabpot: fs.utimesSync with times that are no numbers is outside the subset")
+    _os.utime(_node_path(path, "fs.utimesSync"), (atime, mtime))
     return _JS_UNDEFINED
 
 
