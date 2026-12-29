@@ -98,6 +98,27 @@ documents.
   byte counts for three; the sheets past that are counted as not read.
 - A `.doc` or `.rtf` whose path starts with a dash is no longer taken for an option of `textutil`.
 
+#### Workflow tools
+
+The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-deleted-and-when)):
+
+- A path is deleted only when it was made after the job named it, or, if it was there already, after its unit
+  first started. An older one stays, and `kept` says so. On a Linux disk that gives no birth time, what was
+  missing when the job named it goes as before.
+- What git ignores in a folder counts as the unit's own only in a worktree that was made after the job named it.
+- No path that is, holds or lies in a `.bantamkit` folder is deleted, but for a worktree whose facts git holds.
+- `paths` of `op: cleanup` works without a record of this machine only when the job's `workspace_root` is
+  one that a new job could have. Where other jobs signed on, only this machine's records of them count.
+- `update` no longer drops or renames the kind of `evidence` of a unit that has run.
+- A second job file with the id of another job no longer uses that job's rights to delete.
+- A worktree stays when a changed file in it is marked `assume-unchanged` or `skip-worktree`, and a
+  `check` does not take such a tree as committed. `branch` takes the name of a branch only, and the branch
+  that the worktree has checked out does not count as the place where it was merged.
+- What lies under the name of a job's lock is read up to 512 bytes, and only when it is a file. Anything
+  else is named in the answer at once.
+- `workflow_draft {"from"}` does not read a file over 64 MB. A checkpoint or a job file with half a
+  surrogate pair is refused before anything is written.
+
 ### Removed
 
 - The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.

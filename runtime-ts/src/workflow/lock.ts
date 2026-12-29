@@ -3,10 +3,11 @@
  * "checkpoint" and "clock-out"; `store.ts` turns the sentences into its own.
  */
 import { randomBytes } from 'node:crypto';
-import { closeSync, lstatSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readdirSync, readSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { beatStart, beatStop, lockHostName, pidAlive } from '../lockhost.js';
 import type { PyValue } from '../pyjson.js';
+import { openRegular } from '../regularfile.js';
 import { statStamp } from '../storage/statstamp.js';
 
 /**
@@ -119,7 +120,7 @@ export interface HeldLock {
 /** Does `held`'s file still hold the bytes this process wrote? */
 export function stillHeld(held: HeldLock): boolean {
   try {
-    return readFileSync(held.path, 'utf8') === held.content;
+    return lockText(held.path) === held.content;
   } catch {
     return false;
   }
@@ -244,6 +245,7 @@ const LOCK_NONCE_PART = /^[0-9a-f]{0,16}$/;
  */
 export function lockForeign(body: string): boolean {
   if (body === '') return false;
+  if (body.length > LOCK_MAX_BYTES) return true;
   const lines = body.split('\n');
   const pid = lines[0]!;
   if (lines.length === 1) return !LOCK_PID.test(pid);
@@ -254,6 +256,23 @@ export function lockForeign(body: string): boolean {
   return !(lines.length === 4 && lines[3] === '' && LOCK_NONCE.test(lines[2]!));
 }
 
+/** No lock is longer: what a repository put in its place may never end. */
+const LOCK_MAX_BYTES = 512;
+
+/** The text of the lock, or one byte more than a lock may have. */
+function lockText(lock: string): string {
+  const fd = openRegular(lock);
+  try {
+    const room = Buffer.alloc(LOCK_MAX_BYTES + 1);
+    return room.subarray(0, readSync(fd, room, 0, room.length, 0)).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The body of what is no file, such as a folder, a pipe or a link that leads nowhere: a foreign one. */
+const NO_FILE = 'not a file';
+
 /** A lock as a waiter saw it: `stamp` (mtime, size, inode), its `body` (text), its age. */
 export interface LockSeen {
   stamp: string;
@@ -261,14 +280,23 @@ export interface LockSeen {
   ageMs: number;
 }
 
+function deadLink(lock: string): LockSeen | null {
+  try {
+    const st = lstatSync(lock);
+    return st.isSymbolicLink() ? { stamp: '', body: NO_FILE, ageMs: Date.now() - st.mtimeMs } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `lock` as it is now, or null when it is gone or cannot be read. The stamp is read FIRST. */
 export function lockSeen(lock: string): LockSeen | null {
   try {
     const stamp = statStamp(lock);
-    const body = readFileSync(lock, 'utf8');
+    const body = statSync(lock).isFile() ? lockText(lock) : NO_FILE;
     return { stamp, body, ageMs: Date.now() - statSync(lock).mtimeMs };
   } catch {
-    return null;
+    return deadLink(lock);
   }
 }
 

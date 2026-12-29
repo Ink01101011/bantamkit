@@ -197,7 +197,8 @@ workflow_change {… "op": "resume", "args": {"text": "yes", "by": "Sam"}}
 ## What is deleted, and when
 
 Only paths that a unit declared in `workspace` (absolute), inside the job's `workspace_root`. Temp paths go when
-the run ends; a worktree when its unit, and the review of it, are finished. `evidence` always stays.
+the run ends; a worktree when its unit, and the review of it, are finished. `evidence` always stays, and
+once its unit has run `update` can neither drop it nor give it another kind.
 It happens in `workflow_next`, after `workflow_complete` and in `op: cleanup`; `workflow_plan` and
 `workflow_status` only list.
 
@@ -213,7 +214,12 @@ and `kept` says why:
 - those of a job whose record is missing or damaged.
 
 Look at them, then delete them yourself, or pass the ones that may go in `paths` of `op: cleanup`.
-That is for a path a person agreed to. Such a path still goes through the checks below.
+That is for a path a person agreed to; the call cannot tell who agreed. Such a path still goes through
+the checks below, and `paths` works only when the `workspace_root` is one that a new job could have, as
+the next paragraph says. There every file in it counts, and a job file proves nothing. Only this machine's
+records of the jobs that signed on there do: a path where nothing stood when it was named, unless something
+older was moved there. Anything else, also evidence and a worktree that was there before, makes the folder
+somebody else's, and you delete the path yourself.
 
 `workspace_root` is the repository, a folder in it such as `<repo>/.claude/worktrees`, or one folder
 of its own. A folder of its own is new, empty, or holds only what the units name, worktrees of the
@@ -226,9 +232,21 @@ Under the job's lock each path is checked, and it stays if:
 - it is outside the workspace, another spelling of its real name, a link or a mount;
 - it is, or holds, the repository, a `.git`, a state folder, a brief, another unit's path or a
   handed-off file;
+- it is, holds or lies in a `.bantamkit` folder, where facts are kept. A worktree may hold one that git
+  holds as well;
 - this machine has no record of it, or it was there before the job named it (temp and build paths; a
-  worktree may be there already). What a unit names once it has run counts as its own work, and
-  what git ignores in the unit's worktree goes with that worktree;
+  worktree may be there already);
+- nothing shows that it was made for the job. Where nothing stood when the job named the path, what was made
+  there after that moment goes, before the unit starts or later: worktrees may be added up front. A path that
+  was there already when a unit named it late goes only when it was made after that unit first started, and so
+  does every path that 1.0.0 wrote down. What is older stays, such as a folder that was moved there, also by
+  the unit itself, and so does a path whose birth time is in whole seconds. Some disks of Linux give no birth
+  time (some mounts, tmpfs, NFS): there what was missing when the job named it goes, and a path named late
+  stays. On other systems a path without a birth time stays. This is asked again right before the removal. What a
+  unit moves into a folder of its own goes with that folder, whatever its age. The computer's clock is
+  believed: if it was behind at the naming or the start, what was made in between counts as the job's;
+- git ignores it in a worktree that was there before the job named it: it stays until that worktree goes,
+  and goes with it. In a worktree that came later, what git ignores goes, whatever its age;
 - it is a temp or build path that holds a file git tracks;
 - another job uses it. Jobs that share a `workspace_root` see each other through
   `<workspace_root>/.workflow-jobs/`; do not delete that folder while a job is open. A path stays
@@ -237,8 +255,9 @@ Under the job's lock each path is checked, and it stays if:
   names that file;
 - a process uses it;
 - it holds changes that no commit holds, or a repository with commits that no remote has;
-- it is a worktree that is not clean or not merged into `HEAD` or `job.branch`. A squash or rebase
-  merge counts when merging again would change nothing on a branch (needs git 2.41);
+- it is a worktree that is not clean (a changed file marked `assume-unchanged` or `skip-worktree` counts)
+  or not merged into `HEAD` or `job.branch`; the branch that the worktree itself has checked out does not
+  count. A squash or rebase merge counts when merging again would change nothing on a branch (needs git 2.41);
 - a check cannot be made (no `lsof`, no git, no permission).
 
 A path in use, or with unsaved or unmerged work, **waits** and is looked at again, and the job cannot
@@ -266,7 +285,10 @@ Every time you have to open the source to know the next call, that text is wrong
 A job is `<repo>/.workflow/jobs/<id>.json`; add `.workflow/` to `.gitignore`. Both runtimes write the
 same bytes. A writer holds `<file>.lock`, waits up to 5 s for another, and replaces the file with a
 synced temporary one, so a reader sees the old or the new file, never a part. A dead holder's lock is
-taken over.
+taken over. What is no lock of bantamkit under that name (a folder, a link to a device, a longer file) is
+never read to its end; the answer names it, so move it away.
+
+The rights of a job belong to the file named by its id. A copy under another name gets none.
 
 When `.workflow`, `jobs` or the job file is a link that leads out of the repository, `workflow_plan` and
 `workflow_status` read the job and every other tool refuses it before it writes. Delete a link you did
@@ -287,6 +309,10 @@ A finished job is archived by [Retention](storage.md#retention) after 7 days.
   refuses the rename.
 - A closed job takes no clean-up: what a cancel names in `kept` is yours to delete.
 - `op: answer` cannot tell a person from an agent. Use it only for an answer a person gave.
+- The caller can pass every gate itself: `update` can empty `checks`, `close_checks` and `done_rows`, and
+  `check` believes the `passed` it is given. `answer` and `resume` take any name in `by`, `next` starts a
+  question unit that is named, and a cancel closes a stopped job. The gates keep an honest driver in
+  order; they do not hold one that wants to pass.
 - A job's `config` and id are fixed once it is written.
 
 ## Coming from Shiftwork

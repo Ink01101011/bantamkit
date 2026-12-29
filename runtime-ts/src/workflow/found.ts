@@ -8,7 +8,7 @@ import { readExt, writeExt } from 'ex-workflow';
 import type { DriveState, DriveWorkflow } from 'ex-workflow/drive';
 import { pyLexists } from '../memory/pyfs.js';
 import type { Keep } from './cleanup.js';
-import { ignoredIn } from './host.js';
+import { bornAfter, changedFiles, gitPlace, ignoredIn, pathKind, realPath, trackedIn } from './host.js';
 
 interface Own {
   found?: string[];
@@ -17,32 +17,42 @@ interface Own {
 const unitsOf = (state: DriveWorkflow): DriveState['units'] => readExt<DriveState>(state, 'drive')!.units;
 const foundIn = (state: DriveWorkflow): string[] => readExt<Own>(state, 'bantamkit')?.found ?? [];
 
-/** The temp and build paths of the units. */
-function pathsOf(state: DriveWorkflow, unit?: string): string[] {
-  const out: string[] = [];
-  for (const [id, fields] of Object.entries(unitsOf(state))) {
-    if (unit !== undefined && id !== unit) continue;
-    for (const { path, kind } of fields.workspace ?? []) if (kind === 'temp' || kind === 'build') out.push(path);
-  }
-  return out;
-}
+/** When the unit first started, `''` for never. */
+export const firstStart = (state: DriveWorkflow, id: string): string =>
+  state.items[id]!.transitions.find((t) => t.to.status === 'in_progress')?.at ?? '';
 
 /**
- * `after`, with a note of each path that it declares, `before` did not, and that exists. What a unit
- * declares once it has run may be its own work. What git ignores in the unit's worktree goes with the
- * worktree in any case, and would hold it back for good.
+ * Is `path` something that git ignores, all of it, in a worktree of the repository that was added beside
+ * its own working tree? A plain folder that is only called a worktree is none.
  */
-export function noteFound(before: DriveWorkflow | null, after: DriveWorkflow): DriveWorkflow {
+export function ignoredBelow(repo: string, worktree: string, path: string): boolean {
+  if (!path.startsWith(`${worktree}/`) || pathKind(`${worktree}/.git`) !== 'file') return false;
+  const place = gitPlace(worktree);
+  if (place === null || place.top !== realPath(worktree) || place.common !== gitPlace(repo)?.common) return false;
+  return (ignoredIn(worktree, path) ?? '') !== '' && trackedIn(path) === '' && changedFiles(path, true)?.length === 0;
+}
+
+/** The temp and build paths of a unit. */
+const pathsOf = (fields: DriveState['units'][string]): string[] =>
+  (fields.workspace ?? []).filter((e) => e.kind === 'temp' || e.kind === 'build').map((e) => e.path);
+
+/**
+ * `after`, with a note of each path that it declares, `before` did not, and that exists. What was
+ * made after the unit first started may be its own work. What git ignores in the unit's worktree is not
+ * noted either: `rights.ts` judges it, and a note would hold back the worktree for good.
+ */
+export function noteFound(before: DriveWorkflow | null, after: DriveWorkflow, repo: string): DriveWorkflow {
   const found = foundIn(after);
-  const known = before === null ? [] : pathsOf(before);
+  const known = new Set(found);
+  if (before !== null) for (const fields of Object.values(unitsOf(before))) for (const path of pathsOf(fields)) known.add(path);
   const added: string[] = [];
-  for (const id of Object.keys(unitsOf(after))) {
-    const worktrees = (unitsOf(after)[id]!.workspace ?? []).filter((e) => e.kind === 'worktree');
-    if (after.items[id]!.transitions.some((t) => t.to.status === 'in_progress')) continue;
-    for (const path of pathsOf(after, id)) {
-      if (known.includes(path) || found.includes(path) || added.includes(path)) continue;
-      if (!pyLexists(path)) continue;
-      if (worktrees.some((w) => path.startsWith(`${w.path}/`) && (ignoredIn(w.path, path) ?? '') !== '')) continue;
+  for (const [id, fields] of Object.entries(unitsOf(after))) {
+    const worktrees = (fields.workspace ?? []).filter((e) => e.kind === 'worktree');
+    const start = firstStart(after, id);
+    for (const path of pathsOf(fields)) {
+      if (known.has(path) || added.includes(path)) continue;
+      if (!pyLexists(path) || (start !== '' && bornAfter(path, Date.parse(start)) === true)) continue;
+      if (worktrees.some((w) => ignoredBelow(repo, w.path, path))) continue;
       added.push(path);
     }
   }

@@ -104,6 +104,8 @@ def _step(bed: Path, step: dict) -> list[str]:
             target.parent.mkdir(parents=True, exist_ok=True)
             if step["do"] == "link":
                 target.symlink_to(step["to"])
+            elif step["do"] == "move":
+                (bed / step["from"]).rename(target)
             else:
                 target.write_bytes(step["text"].encode("utf-8") if "text" in step else bytes(step["bytes"]))
         answer = ""

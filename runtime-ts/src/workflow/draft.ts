@@ -16,12 +16,13 @@ import {
   PyUnicodeDecodeError,
 } from '../memory/pyfs.js';
 import { readRegularText } from '../regularfile.js';
-import { configOf, openEngine, serialize, why, type Machine } from './engine.js';
+import { configOf, halfPair, openEngine, serialize, why, type Machine } from './engine.js';
 import { noteFound } from './found.js';
+import { fileSize } from './host.js';
 import { migrate } from './migrate.js';
 import { absoluteOf, lookAhead, refusalOf, type Measure } from './plan.js';
 import { declare, rootProblem } from './rights.js';
-import { createJob, jobPath, outsideProblem, pyOSErrorAt } from './store.js';
+import { createJob, JOB_READ_MAX_BYTES, jobPath, outsideProblem, pyOSErrorAt } from './store.js';
 import {
   budgetOf,
   driveUnit,
@@ -133,7 +134,7 @@ function fromUnits(
     state = engine.open(openInput(job, units, repo)).state;
     // ex-workflow has no place for it; the clean-up asks whether a worktree is merged there
     if (job.branch !== undefined) state = writeExt(state, 'bantamkit', { branch: job.branch });
-    state = noteFound(null, state);
+    state = noteFound(null, state, repo);
     ready = lookAhead(state, engine).ready;
   } catch (error) {
     if (!(error instanceof WorkflowError)) throw error;
@@ -143,7 +144,7 @@ function fromUnits(
   const write = input.write === true;
   if (write) {
     createJob(place.path, serialize(state));
-    const note = declare(null, state, repo, { units: [], root: true });
+    const note = declare(null, state, place.path, { units: [], root: true });
     if (note !== '') notes.push(note);
   }
   return {
@@ -187,6 +188,8 @@ function fromCheckpoint(
   if (typeof logText !== 'string') return logText;
   const config = configOf(input.config ?? {}, machine);
   const { state, notes } = migrate(checkpoint, logText.split('\n'), now, config);
+  const converted = serialize(state);
+  if (halfPair(converted)) return refuse(`${path} or its log holds a lone surrogate, which is not text; nothing was written; correct it, or give another file`);
   const { job } = readExt<{ job: DriveJob }>(state, 'drive')!;
   const place = placeOf(repo, job.id);
   if (pyLexists(place.path))
@@ -197,7 +200,7 @@ function fromCheckpoint(
   const { facts, missing } = measure(state.config as Parameters<Measure>[0], { now, starts: true, repo });
   const ready = lookAhead(state, openEngine(facts)).ready;
   const write = input.write === true;
-  if (write) createJob(place.path, serialize(state));
+  if (write) createJob(place.path, converted);
   return {
     result: write ? 'written' : 'draft',
     state: place.shown,
@@ -214,6 +217,7 @@ const notCheckpoint = (path: string, problem: string): Refusal =>
 
 /** The text of the old checkpoint or of its log; both are only read. */
 function oldText(path: string): string | Refusal {
+  if ((fileSize(path) ?? 0) > JOB_READ_MAX_BYTES) return refuse(`${path} is over ${JOB_READ_MAX_BYTES / 1_000_000} MB, so it is not read; nothing was written`);
   try {
     return readRegularText(path);
   } catch (e) {

@@ -17,7 +17,6 @@ import {
   pyLexists,
   PyOSError,
   pyParent,
-  pyReadText,
   pyReplace,
   pyScandirNames,
   PyUnicodeDecodeError,
@@ -26,7 +25,8 @@ import {
 } from '../memory/pyfs.js';
 import { chainOf, SIGNED, type Keep, type Others } from './cleanup.js';
 import { fileId, fileSize, makeFolder, pathKind, realPath, removeEmpty } from './host.js';
-import { JOB_READ_MAX_BYTES, jobPath, listJobs, StoreError } from './store.js';
+import { readRegularText } from '../regularfile.js';
+import { JOB_READ_MAX_BYTES, jobPath, listJobs, repoOf, StoreError } from './store.js';
 
 /** What a job file says about paths. */
 interface Wants {
@@ -47,7 +47,7 @@ function textOf(path: string): string | null {
   const size = fileSize(path);
   if (size === null || size < 0 || size > JOB_READ_MAX_BYTES) return null;
   try {
-    return pyReadText(path);
+    return readRegularText(path);
   } catch (e) {
     if (e instanceof PyOSError || e instanceof PyUnicodeDecodeError) return null;
     throw e;
@@ -85,13 +85,16 @@ function remove(path: string): void {
 const driveOf = (state: DriveWorkflow): DriveState => readExt<DriveState>(state, 'drive')!;
 
 /** The job's own file by its real name, so that each job has one entry. */
-function ownFile(repo: string, id: string): string {
-  const path = jobPath(repo, id);
+function ownFile(file: string, id: string): string {
+  const path = jobPath(repoOf(file), id);
   const real = realPath(path);
   if (real === null) {
     throw new StoreError(
       `the file of job ${id} is not at ${path}, where other jobs look for it; nothing was changed; give it that name, then call again`,
     );
+  }
+  if (real !== realPath(file)) {
+    throw new StoreError(`${file} says that it is job ${id}, whose file is ${path}; nothing was changed; go on with that one`);
   }
   return real;
 }
@@ -113,7 +116,7 @@ function signOff(folder: string, name: string): void {
  * starts. A job that has `ended` signs off, unless there is evidence of it. `held` (`rights.ts`): without
  * it the workspace is only what the file says, and nothing is written there.
  */
-export function signOn(state: DriveWorkflow, repo: string, ended: boolean, held: boolean): void {
+export function signOn(state: DriveWorkflow, file: string, ended: boolean, held: boolean): void {
   const { job, units } = driveOf(state);
   const root = job.workspace_root;
   if (root === undefined) return;
@@ -126,17 +129,17 @@ export function signOn(state: DriveWorkflow, repo: string, ended: boolean, held:
     }
   }
   if (declared === 0) return;
-  const own = ownFile(repo, job.id);
+  const own = ownFile(file, job.id);
   const folder = `${root}/${SIGNED}`;
   const name = entryName(own);
-  const file = `${folder}/${name}`;
+  const entry = `${folder}/${name}`;
   if (ended && evidence.every((p) => pathKind(p) === 'missing')) {
-    if (pyLexists(file)) signOff(folder, name);
+    if (pyLexists(entry)) signOff(folder, name);
     return;
   }
   if (!held) return;
   const text = `${JSON.stringify({ state: own, evidence })}\n`;
-  if (textOf(file) === text) return;
+  if (textOf(entry) === text) return;
   // more than once: another job that signs off may remove the folder in between
   for (let i = 0; i < 3; i++) {
     if (makeFolder(folder) && pathKind(folder) === 'folder' && writeEntry(folder, name, text)) return;
@@ -179,6 +182,23 @@ function entryOf(text: string): Entry | null {
     evidence.push(p);
   }
   return { state, evidence };
+}
+
+/** The files of the jobs that signed on in the folder `place`; `null` when that cannot be read. */
+export function signedOn(place: string): string[] | null {
+  const folder = `${place}/${SIGNED}`;
+  const kind = pathKind(folder);
+  if (kind === 'missing') return [];
+  const names = kind === 'folder' ? namesOf(folder) : null;
+  if (names === null) return null;
+  const out: string[] = [];
+  for (const name of names.filter((n) => n.endsWith('.json'))) {
+    const text = textOf(`${folder}/${name}`);
+    const entry = text === null ? null : entryOf(text);
+    if (entry === null) return null;
+    out.push(entry.state);
+  }
+  return out;
 }
 
 const absolute = (path: string, base: string): string => (/^(\/|[A-Za-z]:[\\/])/.test(path) ? path : `${base}/${path}`);
