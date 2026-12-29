@@ -474,6 +474,16 @@ export function refusedByStore(message: string): MemoryValidationError {
   return new MemoryValidationError(oneLine(message));
 }
 
+/** Which file `path` opens, for comparing two names; the path itself when it opens none. */
+function fileId(path: string): string {
+  try {
+    const st = statSync(path, { bigint: true });
+    return `${st.dev}:${st.ino}`;
+  } catch {
+    return path;
+  }
+}
+
 const alreadyArchived = (name: string): MemoryValidationError =>
   refusedByStore(`fact '${name}' is already archived; refusing to overwrite it`);
 
@@ -1736,27 +1746,25 @@ export class MemoryStore {
   }
 
   /**
-   * Why the file a save of `name` would write is not that fact's, or `null`. A disk that ignores case
-   * opens `Foo.md` for `foo.md`: `exists` says that the path opens, and a listed file of exactly that
-   * name comes before one that differs in case.
+   * Why the file a save of `name` would write is not that fact's, or `null`. When no listed file has
+   * exactly that name and the path opens all the same (`exists`), the disk is asked which file it opened:
+   * which letters are one letter in a file name is for the disk to say.
    */
   private occupant(name: string, exists: boolean, facts: readonly Fact[], skipped: readonly SkippedFact[]): string | null {
     const target = `${name}.md`;
-    let near: string | null = null;
-    for (const s of skipped) {
-      if (s.file === target) return s.reason;
-      if (exists && s.file.toLowerCase() === target) near = s.reason;
-    }
+    const other = (fact: Fact, file: string): string | null =>
+      pyText(fact.name) === name ? null : `fact '${pyText(fact.name)}' in ${file}: the file name does not match the fact name`;
+    for (const s of skipped) if (s.file === target) return s.reason;
     for (const fact of facts) {
-      if (fact.source === undefined) continue;
-      const file = basename(fact.source);
-      if (file !== target && !(exists && file.toLowerCase() === target)) continue;
-      const own = pyText(fact.name) === name;
-      const why = own ? null : `fact '${pyText(fact.name)}' in ${file}: the file name does not match the fact name`;
-      if (file === target) return why;
-      near = why;
+      if (fact.source !== undefined && basename(fact.source) === target) return other(fact, target);
     }
-    return near;
+    if (!exists) return null;
+    const opened = fileId(this.factPath(name));
+    for (const s of skipped) if (fileId(pyJoin(this.root, 'facts', s.file)) === opened) return s.reason;
+    for (const fact of facts) {
+      if (fact.source !== undefined && fileId(fact.source) === opened) return other(fact, basename(fact.source));
+    }
+    return `${target} opens a file that is not listed as a fact`;
   }
 
   /**
