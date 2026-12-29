@@ -654,7 +654,7 @@ const FREE_ANSWERS = [
 ];
 /** `[file, line, place in it, value]` over alpha, beta and gamma in `other-file.md` (storage_ref.py holds the same list). */
 const VALUES = [
-  ['head', 3, [0], 'x'], ['head', 3, [0], -1], ['head', 3, [0], 1.5], ['head', 4, [0], 99], ['head', 4, [0], null], ['head', 4, [0], -1],
+  ['head', 3, [0], 'x'], ['head', 3, [0], -1], ['head', 3, [0], 1.5], ['head', 3, [0], 2 ** 53 - 1], ['head', 3, [1], 1e15], ['head', 4, [0], 99], ['head', 4, [0], null], ['head', 4, [0], -1],
   ['head', 1, [0], null], ['head', 1, [0], 5], ['head', 1, [0], '../../outside'], ['head', 2, [0], 5], ['head', 2, [0], '../outside.md'],
   ['head', 2, [0], 'alpha.txt'], ['head', 0, ['stale'], [99]], ['head', 0, ['stale'], ['0']], ['head', 0, ['stale'], [1, 0]],
   ['head', 0, ['skipped'], { 'q.md': 5 }], ['head', 0, ['skipped'], { 'q.md': [5, '5', 1] }], ['head', 0, ['skipped'], { 'q.md': [null, '5', 1] }],

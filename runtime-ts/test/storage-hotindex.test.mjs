@@ -620,7 +620,7 @@ const put = (values, keys, value) => {
 const NO_HEAD = [
   [[1, 0], [null, 5, ['a']]], [[1, 0], ['../../outside', '../outside', 'x\0']],
   [[2, 0], [5, null, 'a', 'a.txt', '../outside.md', 'x/../a.md', '/a.md', 'x\0.md', '..']],
-  [[3, 0], ['x', 1e300, -1, 1.5, null, true]], [[4, 0], ['0', 99, 1, -1, 0.5, null]],
+  [[3, 0], ['x', 1e300, 2 ** 53 - 1, 1e15, -1, 1.5, null, true]], [[3, 1], [1e15]], [[4, 0], ['0', 99, 1, -1, 0.5, null]],
   [[0, 'types'], [[], [5], 'user']], [[0, 'loose'], [[5], [null]]],
   [[0, 'stale'], [[99], [-1], [0.5], ['2'], [null], [2, 2], [2, 0]]],
   [[0, 'skipped'], [
@@ -735,6 +735,22 @@ test('a documents part whose rows are not those the head names is damaged, whate
     fs.unlinkSync(path.join(t, 's', 'facts', 'e.md'));
     fact(path.join(t, 's'), 'a', 'release tag notes');
   }
+});
+
+test('a save and an outside edit write on a part whose rows hold a million and a half links', () => {
+  const t = tmp();
+  const d = path.join(t, 's');
+  const body = Array.from({ length: 95000 }, (_, i) => `[[${i.toString(16)}"]]`).join(' ');
+  for (let i = 0; i < 16; i += 1) fact(d, `n${i}`, 'alpha', { body });
+  assert.equal(hiOf(t).refresh('fast'), 'fresh');
+  fact(d, 'zz', 'release');
+  const hi = hiOf(t);
+  assert.deepEqual([...hi.query(['release']).keys()], ['release']);
+  assert.equal(hi.doc('n15').links.length, 95000);
+  fact(d, 'zz', 'quilt');
+  const asked = new HotIndex(d, 'facts', path.join(t, 'home'));
+  assert.equal(asked.refresh('full'), 'patched');
+  assert.deepEqual(asked.query(['quilt']).get('quilt').map(([n]) => n), ['zz']);
 });
 
 /** `body` with the indexes of its stores under `home`. */
