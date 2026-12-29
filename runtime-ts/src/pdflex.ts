@@ -319,6 +319,21 @@ function unescapeSome(text: string): string {
   return parts.join('');
 }
 
+/** The bytes of a name, its `#41` undone. */
+function nameBytes(body: string): string {
+  if (!body.includes('#')) return body;
+  // A piece ends before a `#`: a replacement holds all its matches at once.
+  const parts: string[] = [];
+  for (let at = 0; at < body.length; ) {
+    const next = body.indexOf('#', at + PIECE);
+    const stop = next === -1 ? body.length : next;
+    const part = body.slice(at, stop);
+    parts.push(part.replace(/#[0-9A-Fa-f]{2}/g, (m) => String.fromCharCode(Number.parseInt(m.slice(1), 16))));
+    at = stop;
+  }
+  return parts.join('');
+}
+
 /** The bytes between the outer parentheses, escapes undone. */
 function literalBytes(body: string): Uint8Array {
   if (!body.includes('\\')) return Buffer.from(body, 'latin1');
@@ -334,9 +349,7 @@ function hexBytes(body: string): Uint8Array {
 }
 
 function nameText(body: string): string {
-  const bytes = body.includes('#')
-    ? body.replace(/#[0-9A-Fa-f]{2}/g, (m) => String.fromCharCode(Number.parseInt(m.slice(1), 16)))
-    : body;
+  const bytes = nameBytes(body);
   return /^[\x00-\x7f]*$/.test(bytes) ? bytes : UTF8.decode(Buffer.from(bytes, 'latin1'));
 }
 

@@ -688,6 +688,21 @@ def test_a_long_row_of_the_tiff_predictor_is_work(tmp_path):
     assert unread(doc.parts[0]) == [(said, 1)]
 
 
+def test_a_name_written_in_escapes_does_not_cost_a_text_for_each():
+    import tracemalloc
+
+    from bantamkit._generated.pdflex import PdfLexer
+
+    lexer = PdfLexer(b"/" + b"#4a" * 1_000_000 + b" ")
+    tracemalloc.start()
+    try:
+        name = lexer.parse(0)[0]
+        assert tracemalloc.get_traced_memory()[1] < 40_000_000
+    finally:
+        tracemalloc.stop()
+    assert name == "J" * 1_000_000
+
+
 @pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])
 @pytest.mark.parametrize(
     "label",

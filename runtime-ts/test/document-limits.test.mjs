@@ -9,6 +9,7 @@ import { after, test } from 'node:test';
 import { deflateRawSync, deflateSync } from 'node:zlib';
 import { XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XML_MAX_ELEMENTS, XmlBudget } from '../dist/doclimits.js';
 import { renderManifest } from '../dist/docmanifest.js';
+import { PdfLexer } from '../dist/pdflex.js';
 import { ZipReader, extract, extractDocx, extractHtml, extractMhtml, extractText, isDateFormat, sniff } from '../dist/docread.js';
 import { ROOT_RELS, SHEET_NS, WORD_NS, crc32, row, zipBytes } from './docread-fixtures.mjs';
 
@@ -269,6 +270,12 @@ test('a row of a predictor that is longer than a block is read byte by byte, wit
     const [part] = extract(pdf({ 3: page('[4 0 R 7 0 R]'), 4: row, 7: row })).parts;
     assert.deepEqual([part.rows, unread(part)], [['hi'], [[why, 1]]]);
   }
+});
+
+test('a name written in escapes is read in pieces', () => {
+  const read = (body) => new PdfLexer(latin1(`/${body} `)).parse(0)[0];
+  assert.equal(read('#41'.repeat(100_000)), 'A'.repeat(100_000));
+  assert.equal(read(`${'x'.repeat(65_535)}#41#4${'y'.repeat(65_535)}##42#E0#B8#81`), `${'x'.repeat(65_535)}A#4${'y'.repeat(65_535)}#Bก`);
 });
 
 test('content that runs again has a limit, and the pages before it stay', () => {
