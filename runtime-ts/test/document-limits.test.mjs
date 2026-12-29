@@ -238,6 +238,26 @@ test('millions of comments, escapes, parentheses or digits in a row are no limit
   }
 });
 
+test('a run of comments is walked once, however many objects stand before it', () => {
+  const inside = Array.from({ length: 300 }, (_, i) => `%${100 + i} 0 obj<<>>\n`).join('');
+  const object = `<</Length ${HI.length}>>${inside}${'%\n'.repeat(500_000)}stream\r\n${HI}\nendstream`;
+  const real = RegExp.prototype.exec;
+  let asked = 0;
+  RegExp.prototype.exec = function exec(text) {
+    asked += 1;
+    return real.call(this, text);
+  };
+  try {
+    assert.deepEqual(extract(pdf({ 4: object })).parts[0].rows, ['hi']);
+    // The same objects where nothing follows the comments but the end of the file.
+    const path = save('tail.pdf', latin1(`%PDF-1.4\n${inside}${'%\n'.repeat(500_000)}`));
+    assert.throws(() => extract(path), /yielded no page at all/);
+  } finally {
+    RegExp.prototype.exec = real;
+  }
+  assert.ok(asked < 10_000, `${asked}`);
+});
+
 test('content that runs again has a limit, and the pages before it stay', () => {
   const objects = { 2: `<</Type/Pages/Kids[${page().repeat(60)}]>>`, 4: flate(HI + ' '.repeat(100_000)) };
   const { parts } = extract(pdf(objects));

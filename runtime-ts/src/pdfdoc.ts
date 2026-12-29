@@ -36,11 +36,13 @@ import { pyRepr } from './pysem.js';
 const OBJECT = /(?<![0-9])([0-9]{1,10})[\x00\t\r\n\x0c ]+[0-9]{1,5}[\x00\t\r\n\x0c ]+obj\b/g;
 const TRAILER = /trailer[\x00\t\r\n\x0c ]*(?=<<)/g;
 const HEADER = /%PDF-([0-9]+\.[0-9]+)/;
-/** `stream` and its line end. */
-const STREAM = /stream(?:\r\n|\n|\r)?/y;
 const NOT_SPACE = /[^\x00\t\n\x0c\r ]/g;
 const LINE_END = /[\r\n]/g;
-const AFTER_DICT = 16;
+/**
+ * White space and whole comments, some at a time: V8 gives up on a pattern that repeats a group a few
+ * million times (`RangeError`). A long line of a comment is no match, and is searched for its end.
+ */
+const COMMENTS = /(?:[\x00\t\n\x0c\r ]{1,1000}|%[^\r\n]{0,1000}[\r\n]){1,4096}/y;
 /** `endstream` where `/Length` says the data stops. */
 const AT_END = /^[\x00\t\r\n\x0c ]*endstream/;
 const SPACES = /[\t\n\x0b\x0c\r ]+/g;
@@ -53,24 +55,6 @@ export const DEEPEST_PAGE = 64;
 /** Pages that are read; the others are counted. */
 export const MOST_PAGES = 20000;
 const INHERITED = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
-
-/**
- * Where `text` goes on after white space and whole comments; its length when it ends in them or in a
- * comment. A loop: V8 gives up on a pattern that repeats a group a few million times (`RangeError`).
- */
-function afterComments(text: string): number {
-  let at = 0;
-  for (;;) {
-    NOT_SPACE.lastIndex = at;
-    const next = NOT_SPACE.exec(text);
-    if (next === null) return text.length;
-    if (next[0] !== '%') return next.index;
-    LINE_END.lastIndex = next.index;
-    const end = LINE_END.exec(text);
-    if (end === null) return text.length;
-    at = end.index + 1;
-  }
-}
 
 /** Python's `not value`. */
 function empty(value: PdfValue | undefined): boolean {
@@ -157,6 +141,11 @@ export class PdfDocument {
   private readonly undecoded = new Map<number, Error>();
   private readonly lexer: PdfLexer;
   private known: PdfDict[] | null = null;
+  /** The line of a comment looked at last, and the run of white space and whole comments. */
+  private lineFrom = 0;
+  private lineEnd = 0;
+  private runFrom = 0;
+  private runEnd = -1;
 
   constructor(private readonly raw: Uint8Array) {
     this.lexer = new PdfLexer(raw, null, this.budget);
@@ -198,22 +187,46 @@ export class PdfDocument {
   private dataStart(end: number): number {
     const text = this.lexer.text;
     if (text.startsWith('\nendobj', end)) return -1;
-    let size = AFTER_DICT;
-    let near = text.slice(end, end + size);
-    let at = afterComments(near);
-    // The piece may end before it says whether `stream` follows.
-    while (near.length === size && size - at < 6 && 'stream'.startsWith(near.slice(at))) {
-      this.budget.read(size);
-      size *= 16;
-      near = text.slice(end, end + size);
-      at = afterComments(near);
+    const at = this.afterComments(end);
+    if (!text.startsWith('stream', at)) return -1;
+    const start = at + 6;
+    if (text.startsWith('\r\n', start)) return start + 2;
+    return text.startsWith('\n', start) || text.startsWith('\r', start) ? start + 1 : start;
+  }
+
+  /**
+   * Where the text goes on after the white space and the comments at `from`; its length when it ends in
+   * them. Objects can stand inside a comment, all of one line or in lines that one long run of comments
+   * follows. So a line and a run are walked once, and whoever comes into them later goes to their end.
+   */
+  private afterComments(from: number): number {
+    const text = this.lexer.text;
+    NOT_SPACE.lastIndex = from;
+    const next = NOT_SPACE.exec(text);
+    if (next === null) return text.length;
+    if (next[0] !== '%') return next.index;
+    if (next.index < this.lineFrom || next.index >= this.lineEnd) {
+      this.lineFrom = next.index;
+      this.lineEnd = this.lineEndAfter(next.index);
     }
-    STREAM.lastIndex = at;
-    const found = STREAM.exec(near);
-    if (found === null) return -1;
-    const start = end + at + found[0].length;
-    // The piece may end between the two bytes of a line end.
-    return text.startsWith('\r\n', start - 1) ? start + 1 : start;
+    let at = this.lineEnd;
+    if (at >= this.runFrom && at <= this.runEnd) return this.runEnd;
+    this.runFrom = at;
+    for (;;) {
+      COMMENTS.lastIndex = at;
+      if (COMMENTS.test(text)) at = COMMENTS.lastIndex;
+      else if (text.startsWith('%', at)) at = this.lineEndAfter(at);
+      else break;
+    }
+    this.runEnd = at;
+    return at;
+  }
+
+  /** Just past the end of the line that `at` is in. */
+  private lineEndAfter(at: number): number {
+    LINE_END.lastIndex = at;
+    const end = LINE_END.exec(this.lexer.text);
+    return end === null ? this.lexer.text.length : end.index + 1;
   }
 
   /**
