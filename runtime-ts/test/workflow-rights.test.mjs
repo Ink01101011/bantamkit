@@ -527,6 +527,28 @@ test('`paths` without a record: jobs that signed on do not make a folder of some
   assert.ok(existsSync(`${mine}/Taxes/1`));
 });
 
+test('an older folder that is moved to a path while the others are cleaned stays', here, (t) => {
+  const w = world(t);
+  put(`${w.top}/usb/1`);
+  const state = open(w, [unit('A', { temp: `${w.ws}/a`, build: `${w.ws}/z` }), unit('B', {}, { depends_on: ['A'] })]);
+  next(state);
+  put(`${w.ws}/a/f`);
+  const cleaner = {
+    ...real,
+    cleanUp: (plan, job) =>
+      cleanUp(plan, {
+        ...job,
+        others: () => {
+          if (existsSync(`${w.top}/usb`)) renameSync(`${w.top}/usb`, `${w.ws}/z`);
+          return job.others();
+        },
+      }),
+  };
+  const out = workflowComplete({ state, unit: 'A', verdict: 'done', handoff: { notes: 'n' }, usage: { model: 'm', basis: 'unknown' } }, measure, cleaner);
+  assert.deepEqual([out.removed.map((r) => r.path), reasons(out)], [[`${w.ws}/a`], [OLDER]]);
+  assert.ok(existsSync(`${w.ws}/z/1`));
+});
+
 test('the note in the job file leaves out what was made after the start', here, (t) => {
   const w = world(t);
   const state = open(w, [unit('A'), unit('B', {}, { depends_on: ['A'] })]);

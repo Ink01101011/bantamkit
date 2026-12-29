@@ -132,7 +132,7 @@ export interface CleanupJob {
   /** Tells the job from the others of the workspace, in the trash. */
   owner?: string;
   keep: Keep[];
-  /** Why the job has no right to delete the path, or `''`: `rights.ts`, never the job file. */
+  /** Why the job has no right to delete the path, or `''`: `rights.ts`, never the job file. Asked first, and right before the removal. */
   refusal(path: string, kind: string): string;
   /** Asked for each path: before the slow checks, right before its removal, and right after its move. */
   others?: () => Others;
@@ -578,6 +578,11 @@ export function cleanUp(plan: PlannedPath[], job: CleanupJob, host: CleanupHost 
       // the checks took their time
       last = job.others();
       verdict = checkOthers(host, ground as Ground, entry, verdict.real, last) ?? verdict;
+    }
+    if (verdict.go) {
+      // something else may have come there since the first time
+      const now = job.refusal(path, entry.kind);
+      if (now !== '') verdict = kept(now);
     }
     if (!verdict.go) {
       if (verdict.outcome === 'gone') {
