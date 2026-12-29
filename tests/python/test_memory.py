@@ -3769,3 +3769,46 @@ def test_a_recall_in_a_batch_does_not_repair_the_pin_over_the_save(tmp_path):
 def test_layered_for_eval_refuses_an_unknown_engine(tmp_path):
     with pytest.raises(ValueError, match=r"^unknown engine: 'v9'$"):
         Memory.layered_for_eval(tmp_path / "p", tmp_path / "q", engine="v9")
+
+
+def test_restore_names_the_live_file_that_holds_the_name_already(tmp_path):
+    store = MemoryStore(tmp_path / "mem", today=lambda: "2026-08-21")
+    store.save("project", "alpha", "the first", "body")
+    store.archive("alpha")
+    twin = store.root / "facts" / "q.md"
+    twin.write_text(
+        "---\nname: alpha\ndescription: by hand\ntype: project\n---\n\nthe other\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MemoryValidationError, match=r"already live in facts/q\.md; refusing"):
+        store.restore("alpha")
+    assert [p.name for p in (store.root / "facts").iterdir()] == ["q.md"]
+    twin.unlink()
+    store.restore("alpha")
+    assert [p.name for p in (store.root / "facts").iterdir()] == ["alpha.md"]
+
+
+def test_a_store_is_read_while_another_process_archives_its_facts(tmp_path):
+    """The other process moves them one by one; what has gone since the listing is no error."""
+    root = tmp_path / "mem"
+    store = MemoryStore(root, index_budget=1_000_000, today=lambda: "2026-08-21")
+    for at in range(600):
+        (root / "facts" / f"f-{at}.md").write_text(
+            f"---\nname: f-{at}\ndescription: d{at}\ntype: project\n"
+            "created: '2026-01-01'\n---\n\nb\n",
+            encoding="utf-8",
+        )
+    code = (
+        "import os, sys\n"
+        "facts, away = sys.argv[1:]\n"
+        "print('go', flush=True)\n"
+        "for at in range(599, -1, -1):\n"
+        "    os.rename(f'{facts}/f-{at}.md', f'{away}/f-{at}.md')\n"
+    )
+    args = [sys.executable, "-c", code, str(root / "facts"), str(root / "archive")]
+    with subprocess.Popen(args, stdout=subprocess.PIPE) as other:
+        other.stdout.readline()
+        while other.poll() is None:
+            store.lint()
+    assert other.returncode == 0
+    store.lint()
