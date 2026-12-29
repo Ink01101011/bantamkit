@@ -942,6 +942,6 @@ print((peak() - was) // 1_000_000)
 def test_a_save_to_a_part_with_very_many_links_takes_little_memory(tmp_path):
     pytest.importorskip("resource")
     argv = [sys.executable, "-c", _MANY_LINKS, str(tmp_path / "s"), str(tmp_path / "home")]
-    run = subprocess.run(argv, capture_output=True, text=True, check=False)
+    run = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", check=False)
     assert run.returncode == 0, run.stderr
     assert int(run.stdout) < 160  # MB, for 7 MB of facts
