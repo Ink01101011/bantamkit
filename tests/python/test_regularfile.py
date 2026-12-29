@@ -268,7 +268,7 @@ def test_a_file_larger_than_its_reader_takes_is_refused_unread(tmp_path):
             with pytest.raises(OSError, match="File too large") as caught:
                 getattr(adapters, name)(str(path))
             assert caught.value.errno == errno.EFBIG
-    path.write_text("a\r\nb", encoding="utf-8")
+    path.write_bytes(b"a\r\nb")
     assert adapters.read_regular_text(str(path), 4) == "a\nb"
     assert adapters.read_small(str(path)) == b"a\r\nb" == adapters.read_transcript(str(path))
     with pytest.raises(OSError, match="File too large"):
