@@ -59,6 +59,7 @@ import {
   pyTruthy,
   splitFactText,
   tooLongFact,
+  tooLongFile,
   todayLocal,
   VALID_OUTCOMES,
 } from './factfile.js';
@@ -473,6 +474,19 @@ export function refusedByStore(message: string): MemoryValidationError {
   return new MemoryValidationError(oneLine(message));
 }
 
+/** Which file `path` opens, for comparing two names; the path itself when it opens none, or the disk has no number for it. */
+function fileId(path: string): string {
+  try {
+    const st = statSync(path, { bigint: true });
+    return st.ino === 0n ? path : `${st.dev}:${st.ino}`;
+  } catch {
+    return path;
+  }
+}
+
+const alreadyArchived = (name: string): MemoryValidationError =>
+  refusedByStore(`fact '${name}' is already archived; refusing to overwrite it`);
+
 export class MemoryBudgetExceeded extends BantamError {}
 
 export interface MergeResult {
@@ -540,6 +554,10 @@ export interface StoreInternals {
   afterWrite(): void;
   locked<T>(body: () => T): T;
   archiveFirst(names: readonly string[]): number;
+  /** Whether the last write ran without the store's lock: another held it for the whole wait. */
+  unlocked(): boolean;
+  /** The archived files that hold a fact of this name under another file name. */
+  alsoArchived(name: string): string[];
 }
 
 export interface MemoryStoreOptions {
@@ -1390,6 +1408,7 @@ export class MemoryStore {
   private indexSeen: number | null = null;
   /** What the running save has read of `facts/`; null outside a save. */
   private saveReads: SaveReads | null = null;
+  private wroteUnlocked = false;
 
   constructor(root: string, options: MemoryStoreOptions = {}) {
     this.root = pyJoin(root);
@@ -1664,7 +1683,8 @@ export class MemoryStore {
     // never skips is the one it would WRITE: a file this runtime cannot read is never
     // overwritten by a save (refused below). See the reference.
     const skipped: SkippedFact[] = [];
-    for (const fact of this.facts(undefined, skipped)) {
+    const facts = this.facts(undefined, skipped);
+    for (const fact of facts) {
       if (fact.name === name) {
         existing = fact; // same name = update, not duplicate
         continue;
@@ -1674,14 +1694,15 @@ export class MemoryStore {
         return { status: 'duplicate', name, similar: fact.name, ...(skipped.length > 0 ? { skipped } : {}) };
       }
     }
-    const target = `${name}.md`;
-    for (const s of skipped) {
-      if (s.file === target) {
-        throw refusedByStore(
-          `${s.reason}; saving '${name}' would overwrite that file, so nothing was saved ` +
-            '-- repair it or move it out of facts/ first',
-        );
-      }
+    const path = this.factPath(name);
+    const exists = pyExists(path);
+    // A file that holds ANOTHER fact is refused like one that cannot be read: it is the only copy.
+    const inTheWay = this.occupant(name, exists, facts, skipped);
+    if (inTheWay !== null) {
+      throw refusedByStore(
+        `${inTheWay}; saving '${name}' would overwrite that file, so nothing was saved ` +
+          '-- repair it or move it out of facts/ first',
+      );
     }
 
     const fact: Fact = {
@@ -1702,8 +1723,7 @@ export class MemoryStore {
       outcome,
       status: status === 'active' ? null : status,
     };
-    const path = this.factPath(name);
-    const existed = pyExists(path) ? pyReadText(path) : null;
+    const existed = exists ? pyReadText(path) : null;
     // #141, the 555 shape: every directory was already there, so the fact write is the first
     // syscall the mode refuses. Only the "exists, not writable" codes become the sentence.
     try {
@@ -1725,6 +1745,34 @@ export class MemoryStore {
     }
     if (!instead()) this.rebuildIndex(true);
     return { status: 'saved', name, similar: null, ...(skipped.length > 0 ? { skipped } : {}) };
+  }
+
+  /**
+   * Why the file a save of `name` would write is not that fact's, or `null`. When no listed file has
+   * exactly that name and the path opens all the same (`exists`), the disk is asked which file it opened:
+   * which letters are one letter in a file name is for the disk to say. A disk whose file numbers are 0 or
+   * change at each look cannot say it; there the names are compared in lower case.
+   */
+  private occupant(name: string, exists: boolean, facts: readonly Fact[], skipped: readonly SkippedFact[]): string | null {
+    const target = `${name}.md`;
+    const other = (fact: Fact, file: string): string | null =>
+      pyText(fact.name) === name ? null : `fact '${pyText(fact.name)}' in ${file}: the file name does not match the fact name`;
+    for (const s of skipped) if (s.file === target) return s.reason;
+    for (const fact of facts) {
+      if (fact.source !== undefined && basename(fact.source) === target) return other(fact, target);
+    }
+    if (!exists) return null;
+    const opened = fileId(this.factPath(name));
+    for (const s of skipped) if (fileId(pyJoin(this.root, 'facts', s.file)) === opened) return s.reason;
+    for (const fact of facts) {
+      if (fact.source !== undefined && fileId(fact.source) === opened) return other(fact, basename(fact.source));
+    }
+    for (const s of skipped) if (s.file.toLowerCase() === target) return s.reason;
+    for (const fact of facts) {
+      const file = fact.source === undefined ? '' : basename(fact.source);
+      if (file.toLowerCase() === target) return other(fact, file);
+    }
+    return `${target} opens a file that is not listed as a fact`;
   }
 
   /**
@@ -2079,6 +2127,11 @@ export class MemoryStore {
     }
     linkedFrom.sort(cmpCodepoint);
     if (apply) {
+      // What `archive` would refuse is refused before the save, so a merge is never left half done.
+      for (const n of distinct) {
+        const [, kept] = this.leaving(n);
+        if (this.reachable(kept, pyJoin(this.root, 'archive'), ARCHIVE_DESTINATION_UNREACHABLE)) throw alreadyArchived(n);
+      }
       let done = 0;
       const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct, () => {
         done = this.archiveHead(distinct);
@@ -2564,6 +2617,62 @@ export class MemoryStore {
   }
 
   /**
+   * The archived file `restore` takes for `name`: that of its name, unless it holds another fact; then, and
+   * when there is none, the latest copy among the files that hold `name` (`compact` keeps a file's name).
+   */
+  private archivedFile(name: string, archive: string): string {
+    const path = this.archivedPath(name, archive);
+    let held = '';
+    if (this.reachable(path, archive, ARCHIVE_UNREACHABLE)) {
+      const inside = this.nameIn(path);
+      if (inside === null || inside === name) return path;
+      held = `; ${basename(path)} holds '${inside}'`;
+    }
+    let found: string | null = null;
+    let latest = 0;
+    for (const file of this.holding(name, archive)) {
+      const copy = Number(/\.([0-9]+)\.md$/.exec(file)?.[1] ?? '1');
+      if (copy > latest) {
+        found = file;
+        latest = copy;
+      }
+    }
+    if (found === null) throw refusedByStore(`no archived fact '${name}' under ${archive}${held}`);
+    return pyJoin(archive, found);
+  }
+
+  /** The files of `archive/` that hold a fact named `name`. */
+  private holding(name: string, archive: string): string[] {
+    let files: string[] = [];
+    try {
+      files = this.listing(archive, ARCHIVE_UNREADABLE);
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    }
+    return files.filter((file) => file.endsWith('.md') && this.nameIn(pyJoin(archive, file)) === name);
+  }
+
+  /** The archived files that hold `name` too and are not its own earlier copies (`<name>.md`, `<name>.2.md`). */
+  private alsoArchived(name: string): string[] {
+    const others = this.holding(name, pyJoin(this.root, 'archive'));
+    return others.filter((file) => file.slice(0, file.length - '.md'.length).replace(LATER_COPY, '') !== name);
+  }
+
+  /**
+   * The name of the fact in the file `path`, `null` when it cannot be read as one or its name is no valid
+   * one (`My Fact`, written by hand): the file name stands for it then.
+   */
+  private nameIn(path: string): string | null {
+    try {
+      const name = pyText(this.readFact(path).name);
+      return NAME_RE.test(name) ? name : null;
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      return null;
+    }
+  }
+
+  /**
    * Move an archived fact back into `facts/`; refuse if it would blow the budget.
    *
    * THE PROMISE IS THAT A FAILED RESTORE LEAVES THE STORE EXACTLY AS IT FOUND IT, and it
@@ -2618,22 +2727,10 @@ export class MemoryStore {
    * say, a directory at `archive/<name>.md`, which the guard above stats and refuses first.
    */
   archive(name: string): void {
-    if (!NAME_RE.test(name || '')) {
-      throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
-    }
-    const facts = pyJoin(this.root, 'facts');
-    const source = this.factPath(name);
-    if (!this.reachable(source, facts, FACT_UNREACHABLE)) {
-      throw refusedByStore(`no fact '${name}' under ${facts}`);
-    }
+    const [source, destination] = this.leaving(name);
     const archive = pyJoin(this.root, 'archive');
-    const destination = pyJoin(archive, `${name}.md`);
     this.locked(() => {
-      if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) {
-        throw refusedByStore(
-          `fact '${name}' is already archived; refusing to overwrite it`,
-        );
-      }
+      if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) throw alreadyArchived(name);
       pyMkdirParents(archive);
       pyReplace(source, destination);
       try {
@@ -2644,6 +2741,45 @@ export class MemoryStore {
         throw error;
       }
     });
+  }
+
+  /** The file of the fact `name` and its place in `archive/`; throws for a name with no file, or an invalid one. */
+  private leaving(name: string): [string, string] {
+    if (!NAME_RE.test(name || '')) {
+      throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
+    }
+    const facts = pyJoin(this.root, 'facts');
+    const source = this.factFile(name);
+    if (source === null || !this.reachable(source, facts, FACT_UNREACHABLE)) {
+      throw refusedByStore(`no fact '${name}' under ${facts}`);
+    }
+    return [source, pyJoin(this.root, 'archive', `${name}.md`)];
+  }
+
+  /**
+   * The file of the fact `name`: `facts/<name>.md` unless it holds another fact and `name` is in another
+   * file; `null` when it holds another and no file holds `name`. A file that cannot be read, or whose fact
+   * has no valid name, stands for its file name, so that it can be archived.
+   */
+  private factFile(name: string): string | null {
+    const path = this.factPath(name);
+    let found: string | null = path;
+    try {
+      if (pyExists(path)) {
+        const inside = this.nameIn(path);
+        if (inside === name) return path;
+        if (inside !== null) found = null;
+      }
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    }
+    try {
+      const holder = this.facts(undefined, []).find((fact) => pyText(fact.name) === name);
+      if (holder?.source !== undefined) found = holder.source;
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    }
+    return found;
   }
 
   /** `archiveHead` under a lock of its own; one name is `archive`'s. */
@@ -2684,19 +2820,20 @@ export class MemoryStore {
   private archiveHead(names: readonly string[]): number {
     const facts = pyJoin(this.root, 'facts');
     const archive = pyJoin(this.root, 'archive');
-    const places = (name: string): [string, string] => [this.factPath(name), pyJoin(archive, `${name}.md`)];
+    const place = (name: string): string => pyJoin(archive, `${name}.md`);
+    const head = new Map<string, string>(); // by name, the file it is moved from
     const moved: string[] = [];
     try {
-      const head = new Set<string>();
       for (const name of names) {
-        const [live, kept] = places(name);
-        if (!NAME_RE.test(name) || head.has(name) || !this.reachable(live, facts, FACT_UNREACHABLE) || pyLexists(kept)) break;
-        head.add(name);
+        if (!NAME_RE.test(name) || head.has(name)) break;
+        const live = this.factFile(name);
+        if (live === null || !this.reachable(live, facts, FACT_UNREACHABLE) || pyLexists(place(name))) break;
+        head.set(name, live);
       }
       if (head.size === 0) return 0;
       pyMkdirParents(archive);
-      for (const name of head) {
-        const [live, kept] = places(name);
+      for (const [name, live] of head) {
+        const kept = place(name);
         if (pyLexists(kept)) break;
         pyReplace(live, kept);
         moved.push(name);
@@ -2706,9 +2843,9 @@ export class MemoryStore {
     } catch (e) {
       let fault: unknown = e instanceof BantamError || e instanceof PyOSError ? null : e;
       for (const name of moved) {
-        const [live, kept] = places(name);
+        const live = head.get(name)!;
         try {
-          if (!pyLexists(live)) pyReplace(kept, live);
+          if (!pyLexists(live)) pyReplace(place(name), live);
         } catch (x) {
           if (fault === null) fault = x;
         }
@@ -2771,10 +2908,7 @@ export class MemoryStore {
       throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
     }
     const archive = pyJoin(this.root, 'archive');
-    const source = this.archivedPath(name, archive);
-    if (!this.reachable(source, archive, ARCHIVE_UNREACHABLE)) {
-      throw refusedByStore(`no archived fact '${name}' under ${archive}`);
-    }
+    const source = this.archivedFile(name, archive);
     const destination = this.factPath(name);
     const facts = pyJoin(this.root, 'facts');
     this.locked(() => {
@@ -2866,6 +3000,8 @@ export class MemoryStore {
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
       archiveFirst: (names) => this.archiveFirst(names),
+      unlocked: () => this.wroteUnlocked,
+      alsoArchived: (name) => this.alsoArchived(name),
     };
   }
 
@@ -2885,7 +3021,10 @@ export class MemoryStore {
   /** `locked` for a caller whose `ensureDirs` has just checked the store's place. */
   private lockedInPlace<T>(body: () => T): T {
     try {
-      return exclusive(pyJoin(this.root, 'store'), () => body());
+      return exclusive(pyJoin(this.root, 'store'), (held) => {
+        this.wroteUnlocked = !held;
+        return body();
+      });
     } finally {
       this.indexSeen = null;
     }
@@ -3120,7 +3259,8 @@ export class MemoryStore {
   }
 
   /**
-   * Why `path` is not opened as a fact, or `null`: a pipe or a device would block or never end, and a
+   * Why `path` is not opened as a fact, or `null`: a file far too long is not read into memory only to be
+   * refused, a pipe or a device would block or never end, and a
    * link shows a file of somewhere else, so it is followed only in the user's own store
    * (`isUsersOwn`). A path that cannot be looked at is left to the read, which names the error.
    */
@@ -3131,7 +3271,8 @@ export class MemoryStore {
         if (!this.isUsersOwn()) return 'it is a link, and a link is not read as a fact';
         st = statSync(path);
       }
-      return st.isFile() || st.isDirectory() ? null : 'it is not a regular file';
+      if (st.isDirectory()) return null;
+      return st.isFile() ? tooLongFile(st.size) : 'it is not a regular file';
     } catch {
       return null;
     }
@@ -3149,16 +3290,16 @@ export class MemoryStore {
   readFact(path: string, findings?: string[]): Fact {
     const reads = this.saveReads;
     const stamp = reads === null || findings !== undefined ? null : lstatStamp(path);
-    if (reads === null || stamp === null) return this.parseFact(path, findings, false);
+    if (reads === null || stamp === null) return this.parseFact(path, findings, null);
     const kept = reads.get(path);
     if (kept !== undefined && kept[0] === stamp) return copyFact(kept[1]);
-    const fact = this.parseFact(path, undefined, true);
+    const fact = this.parseFact(path, undefined, Number(stamp.split(':')[2]));
     reads.set(path, [stamp, copyFact(fact)]);
     return fact;
   }
 
-  /** `readFact` from the disk; `regular` when `path` was just seen to be a regular file. */
-  private parseFact(path: string, findings: string[] | undefined, regular: boolean): Fact {
+  /** `readFact` from the disk; `size` when `path` was just seen to be a regular file of that many bytes. */
+  private parseFact(path: string, findings: string[] | undefined, size: number | null): Fact {
     const timestampText = (value: FactValue | FactValue[] | undefined): FactValue | FactValue[] | undefined =>
       value instanceof PyScalar && (value.ord.kind === 'date' || value.ord.kind === 'datetime')
         ? value.text
@@ -3167,7 +3308,7 @@ export class MemoryStore {
       const file = basename(path);
       const malformed = (reason: string): MemoryValidationError =>
         refusedByStore(`malformed fact file ${file}: ${reason}`);
-      const other = regular ? null : this.notAFile(path);
+      const other = size === null ? this.notAFile(path) : tooLongFile(size);
       if (other !== null) throw malformed(other);
       let text: string;
       try {

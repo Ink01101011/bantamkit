@@ -183,7 +183,10 @@ without being loaded on the hook path:
   kinds (`.workflow/archive/` and the older `.shiftwork/archive/`), and answers
   `matches: [{job, file, line}]`: every line (1-based) of an archived file that holds every word of
   the query, at most 50. A job file is one line, so `line` is 1 there. A finished job that is not
-  archived yet is not searched. The index is `~/.bantamkit/cold/shiftwork-<repo id>/`.
+  archived yet is not searched. One call indexes about 64 MB of archives that are new to it, and at
+  most 200,000 different words of each; `notSearched` then names the archives that were not searched
+  whole, at most 50 of them. Call again for the rest; beside an archive that no further call can
+  search whole (damaged, over 64 MB unpacked, or with more words than that) it says so. The index is `~/.bantamkit/cold/shiftwork-<repo id>/`.
 
 A cold index is immutable segments plus a manifest plus 16 term-hash shards. It is read only
 when one of those two calls asks, never by the hook.
@@ -275,7 +278,8 @@ and lists the job under `refused` in `retention.json`:
    have written one since), and the checkpoint is still closed.
 
 An open job, a checkpoint that does not parse (a BOM, a `NaN`, broken JSON), an empty plan, and
-an existing archive of the same name with different content are never touched.
+an existing archive of the same name with different content are never touched. A job whose files are
+larger than 16 MB together stays too, under `refused`.
 
 ### What it will do to a repository
 

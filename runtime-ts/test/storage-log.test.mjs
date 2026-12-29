@@ -370,7 +370,7 @@ test('a read-only directory fails fast (208 item 7)', { skip: process.platform =
 
 // #316 G2 (J88-2): the crash-safe write's order, which `test_storage_log.py`'s
 // `test_write_over_and_rotate_write_temp_then_rename` pins for the generated Python: the body is
-// written to a fresh `<target>.<pid>.<hex>.tmp` opened `wx` with mode 0o666, closed, then renamed
+// written to a fresh `<target>.<pid>.<hex>.tmp` opened `wx` with the mode of the target (0600 for a new one), closed, then renamed
 // over the target; a refused rename removes the temp and nothing else changes. Neither side fsyncs.
 test('write_over and rotate write a temp then rename it (J88-2, #316 G2)', async () => {
   const { writeOver } = await import('../dist/storage/index.js');
@@ -426,15 +426,17 @@ test('write_over and rotate write a temp then rename it (J88-2, #316 G2)', async
     const wrote = trace.splice(0);
     mkdirSync(join(d, 'adir'));
     writeFileSync(join(d, 'adir', 'f'), 'y');
+    chmodSync(join(d, 'adir'), 0o755); // whatever the umask is
     assert.throws(() => writeOver(join(d, 'adir'), Buffer.from('x')));
     const refused = trace.splice(0);
     writeFileSync(p, '{"ts":"a"}\n'.repeat(4));
+    chmodSync(p, 0o644);
     assert.equal(new LogSegment(p).rotate(1), true);
     const rotated = trace.filter((t) => t.includes('tmp') || t.startsWith('fsync') || t.startsWith('fdatasync'));
-    assert.deepEqual(wrote, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp w.bin']);
-    assert.deepEqual(refused, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp adir', 'rm tmp']);
+    assert.deepEqual(wrote, ['open tmp wx 384', 'write tmp', 'close tmp', 'rename tmp w.bin']);
+    assert.deepEqual(refused, ['open tmp wx 493', 'write tmp', 'close tmp', 'rename tmp adir', 'rm tmp']);
     // J88-RF F1: the emptied live file is no bytes, so no write(2), as Python's buffered write
-    assert.deepEqual(rotated, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp x.jsonl.1.gz', 'open tmp wx 438', 'close tmp', 'rename tmp x.jsonl']);
+    assert.deepEqual(rotated, ['open tmp wx 420', 'write tmp', 'close tmp', 'rename tmp x.jsonl.1.gz', 'open tmp wx 420', 'close tmp', 'rename tmp x.jsonl']);
   } finally {
     Object.assign(fs, real);
     syncBuiltinESMExports();

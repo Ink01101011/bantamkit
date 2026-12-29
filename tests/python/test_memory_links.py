@@ -391,7 +391,7 @@ def test_an_index_that_leads_out_of_the_store_makes_it_read_only(tmp_path, at, t
     assert {p.name: p.read_bytes() for p in (mem / "facts").iterdir()} == before
     assert _names(mem) == ["facts", "index.md"]
     (mem / "archive").mkdir()
-    (mem / "archive" / "old.md").write_bytes(before["one.md"])
+    (mem / "archive" / "old.md").write_bytes(before["one.md"].replace(b"name: one", b"name: old"))
     refused(lambda: store.restore("old"))
     assert {p.name: p.read_bytes() for p in (mem / "facts").iterdir()} == before
     assert notes.exists() is there

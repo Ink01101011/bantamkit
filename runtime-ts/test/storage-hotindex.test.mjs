@@ -559,7 +559,7 @@ test('a run that names a row past the last or a free one is no run: the index is
   }
 });
 
-test('a full_at that is no stamp makes fast behave as full; one to come is waited for', () => {
+test('a full_at that is no stamp makes fast behave as full; one to come too: the clock was set back', () => {
   const seen = (stamp) => {
     const t = tmp();
     fact(path.join(t, 's'), 'a', 'old words');
@@ -576,7 +576,7 @@ test('a full_at that is no stamp makes fast behave as full; one to come is waite
   for (const stamp of ['junk', '', 'z', '2999-01-01t00:00:00z', '2999-02-30T00:00:00Z', '2999-01-01T24:00:00Z', '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00Z\n']) {
     assert.equal(seen(stamp), true, JSON.stringify(stamp));
   }
-  assert.equal(seen('2999-01-01T00:00:00Z'), false, 'as 1.0.0');
+  assert.equal(seen('2999-01-01T00:00:00Z'), true);
 });
 
 test('a run that names a free row is met by a patch that leaves that row free', () => {

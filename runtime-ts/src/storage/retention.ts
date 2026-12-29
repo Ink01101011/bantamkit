@@ -42,6 +42,7 @@ import { exclusive, removeStaleTemps } from './lock.js';
 import { LogSegment, type Row } from './logsegment.js';
 import { retentionFs } from './retentionfs.js';
 import { spawnRetentionChild } from './retentionspawn.js';
+import { lstatStamp } from './statstamp.js';
 import { replaceFile } from './tempfile.js';
 import { touchReducer } from '../touch/log.js';
 import { ARCHIVE_MAX_BYTES, JOB_MAX_BYTES, JOBS_DIR, jobFileId, jobView, WORKFLOW_DIR } from '../workflowread.js';
@@ -55,6 +56,19 @@ export const LOG_DAYS = 30;
 export const JOB_DAYS = 7;
 export const STATE_NAME = 'retention.json';
 export const SEARCH_MAX = 50;
+/** The files of one job are bundled in memory: together at most this many bytes. */
+export const JOB_FILES_MAX_BYTES = 16_000_000;
+/** One archive is indexed by at most this many different words. */
+export const DOC_WORDS_MAX = 200_000;
+/** One call indexes archives until it has unpacked `SYNC_BYTES` or met `SYNC_WORDS` different words. */
+const SYNC_BYTES = ARCHIVE_MAX_BYTES;
+const SYNC_WORDS = 2 * DOC_WORDS_MAX;
+/** An archive that gives no job costs `SYNC_BYTES` by its packed size, up to this. */
+const FAILED_BYTES = 4_000_000;
+/** The type of the doc that stands for such an archive, so that it is not tried again until it changes. */
+const UNREADABLE = 'unreadable';
+const NO_HELP = 'calling again does not help';
+const PIECE = 1_000_000;
 
 const OFF = new Set(['off', '0', 'false', 'no']);
 const NOW = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{3}))?Z$/;
@@ -368,11 +382,19 @@ function entry(data: Buffer): unknown {
   }
 }
 
-/** What the archive holds, `null` when it cannot be read or holds more than `most` bytes. */
+/**
+ * What the archive holds, `null` when it cannot be read or holds more than `most` bytes. Its last four
+ * bytes say how much that is: more is not unpacked to find out, nor is more than it says.
+ */
 function gunzip(p: string, most: number = ARCHIVE_MAX_BYTES): Buffer | null {
   try {
     if (fs.statSync(p).size > 2 * Math.max(most, ARCHIVE_MAX_BYTES)) return null;
-    return zlib.gunzipSync(readRegular(p), { maxOutputLength: Math.max(most, 1) });
+    const data = readRegular(p);
+    if (data.length < 18) return null; // no gzip file is shorter
+    let size = 0;
+    for (let i = 1; i <= 4; i += 1) size = size * 256 + data[data.length - i]!;
+    if (size > most) return null;
+    return zlib.gunzipSync(data, { maxOutputLength: Math.max(size, 1) });
   } catch {
     return null;
   }
@@ -398,7 +420,24 @@ function removeEmptyDirs(d: string): void {
   }
 }
 
-/** The cold-index doc of one archived job: every token of every text file, as keywords. */
+/**
+ * The words of `text` into `words`, until those are `most`; a piece at a time, cut at a space: the words
+ * of a whole archive in one list take over a gigabyte.
+ */
+function addWords(text: string, words: Set<string>, most: number): void {
+  let at = 0;
+  while (at < text.length && words.size < most) {
+    let end = at + PIECE;
+    if (end < text.length) {
+      const space = text.slice(end, end + PIECE).indexOf(' ');
+      end += space < 0 ? PIECE : space;
+    }
+    for (const t of tokenizeV2(text.slice(at, end))) if (words.size < most) words.add(t);
+    at = end;
+  }
+}
+
+/** The cold-index doc of one archived job: the tokens of every text file, as keywords (`DOC_WORDS_MAX`). */
 export function jobDoc(job: string, relArchive: string, data: Uint8Array, bundle: Map<string, unknown>): IndexDoc {
   const terms = new Set<string>();
   let goal = '';
@@ -406,7 +445,7 @@ export function jobDoc(job: string, relArchive: string, data: Uint8Array, bundle
   for (const r of keys) {
     for (const t of tokenizeV2(r)) terms.add(t);
     const value = bundle.get(r);
-    if (typeof value === 'string') for (const t of tokenizeV2(value)) terms.add(t);
+    if (typeof value === 'string') addWords(value, terms, DOC_WORDS_MAX);
   }
   for (const r of keys) {
     const value = bundle.get(r);
@@ -440,6 +479,8 @@ export function jobDoc(job: string, relArchive: string, data: Uint8Array, bundle
   };
 }
 
+const TOO_LARGE = 'too large to archive';
+
 /** Whether jobs may go into `dir`: a link is not the project's own folder, and is refused. */
 function ownArchive(dir: string, report: RetentionReport): boolean {
   try {
@@ -451,9 +492,10 @@ function ownArchive(dir: string, report: RetentionReport): boolean {
   return false;
 }
 
-function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<string, IndexDoc> {
+/** How many jobs went into the archive. */
+function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): number {
   const sw = path.join(root, '.shiftwork');
-  const added = new Map<string, IndexDoc>();
+  let added = 0;
   try {
     if (!fs.lstatSync(sw).isDirectory()) return added;
   } catch {
@@ -466,7 +508,13 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<
   const cutoff = nowNs - BigInt(JOB_DAYS) * DAY_NS;
   for (const name of listdir(sw)) {
     const job = checkpointJob(name);
-    if (job === null || regular(path.join(sw, name)) === null) continue;
+    if (job === null) continue;
+    const own = regular(path.join(sw, name));
+    if (own === null) continue;
+    if (own.size > BigInt(JOB_FILES_MAX_BYTES)) {
+      report.refused.push({ path: path.join(sw, name), reason: TOO_LARGE });
+      continue;
+    }
     let data: unknown;
     try {
       data = loadJson(fs.readFileSync(path.join(sw, name)));
@@ -479,9 +527,14 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<
     if (stats.some((s) => s === null)) continue;
     const newest = stats.reduce((mx, s) => (s!.mtimeNs > mx ? s!.mtimeNs : mx), -1n);
     if (newest >= cutoff) continue;
+    if (stats.reduce((sum, s) => sum + s!.size, 0n) > BigInt(JOB_FILES_MAX_BYTES)) {
+      report.refused.push({ path: path.join(sw, name), reason: TOO_LARGE });
+      continue;
+    }
     const archive = path.join(sw, 'archive', `${job}.json.gz`);
     const got = archiveFiles(root, path.join(sw, name), files, archive, false, report);
     if (got === null) continue;
+    added += 1;
     if (job !== 'checkpoint') {
       for (const d of [path.join(sw, `briefs-${job}`), path.join(sw, `notes-${job}`)]) {
         try {
@@ -491,8 +544,7 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): Map<
         }
       }
     }
-    if (got.deleted) report.archived.push(archive);
-    added.set(job, jobDoc(job, rel(root, archive), got.data, got.bundle));
+    if (got) report.archived.push(archive);
   }
   return added;
 }
@@ -505,16 +557,9 @@ function finished(data: Uint8Array, workflow: boolean): boolean {
   return view !== null && view.finished;
 }
 
-interface Archived {
-  data: Buffer;
-  bundle: Map<string, unknown>;
-  /** False when an original could not be deleted. */
-  deleted: boolean;
-}
-
 /**
  * Bundle `files` into `archive`, verify it, then delete them. `main` is the job's own file among
- * them. Null when nothing was deleted, with the reason in the report.
+ * them. False when an original could not be deleted, null when nothing was: the reason is in the report.
  */
 function archiveFiles(
   root: string,
@@ -523,7 +568,7 @@ function archiveFiles(
   archive: string,
   workflow: boolean,
   report: RetentionReport,
-): Archived | null {
+): boolean | null {
   const raw = new Map<string, Buffer>();
   try {
     for (const p of files) raw.set(rel(root, p), fs.readFileSync(p));
@@ -533,6 +578,10 @@ function archiveFiles(
   }
   const bundle = new Map<string, unknown>([...raw].map(([r, b]) => [r, entry(b)]));
   const dataOut = bundleBytes(bundle);
+  if (dataOut.length > ARCHIVE_MAX_BYTES) {
+    report.refused.push({ path: main, reason: TOO_LARGE }); // no search would unpack it
+    return null;
+  }
   let exists = false;
   try {
     fs.lstatSync(archive);
@@ -585,7 +634,7 @@ function archiveFiles(
       report.refused.push({ path: p, reason: 'delete failed' });
     }
   }
-  return { data: dataOut, bundle, deleted };
+  return deleted;
 }
 
 /** A directory that is one, not a link to one. */
@@ -601,10 +650,10 @@ function plainDir(d: string): boolean {
  * The finished workflow jobs older than `JOB_DAYS`, into `.workflow/archive/`. A job that is open,
  * damaged, or over `JOB_MAX_BYTES` stays where it is.
  */
-function archiveWorkflowJobs(root: string, nowNs: bigint, report: RetentionReport): Map<string, IndexDoc> {
+function archiveWorkflowJobs(root: string, nowNs: bigint, report: RetentionReport): number {
   const wf = path.join(root, WORKFLOW_DIR);
   const jobs = path.join(wf, JOBS_DIR);
-  const added = new Map<string, IndexDoc>();
+  let added = 0;
   if (!plainDir(wf) || !plainDir(jobs)) return added;
   const archDir = path.join(wf, 'archive');
   if (!ownArchive(archDir, report)) return added;
@@ -624,9 +673,8 @@ function archiveWorkflowJobs(root: string, nowNs: bigint, report: RetentionRepor
     const archive = path.join(archDir, `${id}.json.gz`);
     const got = archiveFiles(root, file, [file], archive, true, report);
     if (got === null) continue;
-    if (got.deleted) report.archived.push(archive);
-    const key = `${WORKFLOW_KEY}${id}`;
-    added.set(key, jobDoc(key, rel(root, archive), got.data, got.bundle));
+    if (got) report.archived.push(archive);
+    added += 1;
   }
   return added;
 }
@@ -635,42 +683,90 @@ export function shiftworkCold(home: string, root: string): ColdIndex {
   return new ColdIndex(`shiftwork-${storeId(root)}`, home, coldBase(home));
 }
 
-/** The archives of `dir` that the index does not hold yet, under `prefix` + the file's job name. */
-function unindexed(root: string, dir: string, prefix: string, held: Set<string>, adds: Map<string, IndexDoc>): void {
-  const arch = path.join(root, dir, 'archive');
-  for (const name of listdir(arch)) {
-    if (!name.endsWith('.json.gz') || regular(path.join(arch, name)) === null) continue;
-    const r = rel(root, path.join(arch, name));
-    if (held.has(r)) continue;
-    const data = gunzip(path.join(arch, name));
-    if (data === null) continue;
-    let bundle: unknown;
-    try {
-      bundle = loadJson(data);
-    } catch {
-      continue;
-    }
-    if (!isObj(bundle)) continue;
-    const job = `${prefix}${name.slice(0, -'.json.gz'.length)}`;
-    adds.set(job, jobDoc(job, r, data, new Map(Object.entries(bundle))));
+/** What one call has indexed so far, and the archives it leaves to the next. */
+interface Sync {
+  bytes: number;
+  words: Set<string>;
+  left: string[];
+}
+
+const stampOf = (p: string): string => lstatStamp(p) ?? '';
+
+const damaged = (file: string): string => `${file} (damaged, or over ${ARCHIVE_MAX_BYTES} bytes; ${NO_HELP})`;
+
+function unreadableDoc(job: string, file: string, stamp: string): IndexDoc {
+  return { file, name: job, description: '', type: UNREADABLE, keywords: [], links: [], tags: [], refs: [], mtime_ns: stamp, size: 0 };
+}
+
+/** The object in the archive `p`, with its size; `null` when there is none to read. */
+function unpacked(p: string): [Buffer, Record<string, unknown>] | null {
+  const data = gunzip(p);
+  if (data === null) return null;
+  try {
+    const bundle: unknown = loadJson(data);
+    return isObj(bundle) ? [data, bundle] : null;
+  } catch {
+    return null;
   }
 }
 
-/** The root's job cold index, with every archive of both kinds not yet in it added. */
-export function syncJobs(home: string, root: string): ColdIndex {
+/** The archives of `dir` that the index does not hold yet, under `prefix` + the file's job name. */
+function unindexed(root: string, dir: string, prefix: string, held: Map<string, IndexDoc>, adds: Map<string, IndexDoc>, sync: Sync): void {
+  const arch = path.join(root, dir, 'archive');
+  for (const name of listdir(arch)) {
+    const st = name.endsWith('.json.gz') ? regular(path.join(arch, name)) : null;
+    if (st === null) continue;
+    const r = rel(root, path.join(arch, name));
+    // Before the read: an archive that is written whole while it is read has another stamp at the next call.
+    const stamp = stampOf(path.join(arch, name));
+    const known = held.get(r);
+    if (known !== undefined && (known.type !== UNREADABLE || known.mtime_ns === stamp)) continue;
+    if (sync.bytes >= SYNC_BYTES || sync.words.size >= SYNC_WORDS) {
+      sync.left.push(r);
+      continue;
+    }
+    const job = `${prefix}${name.slice(0, -'.json.gz'.length)}`;
+    const got = unpacked(path.join(arch, name));
+    if (got === null) {
+      sync.bytes += Math.min(64 * Number(st.size), FAILED_BYTES);
+      adds.set(job, unreadableDoc(job, r, stamp));
+      continue;
+    }
+    sync.bytes += got[0].length;
+    const doc = jobDoc(job, r, got[0], new Map(Object.entries(got[1])));
+    for (const t of doc.keywords) sync.words.add(t);
+    adds.set(job, doc);
+  }
+}
+
+/**
+ * The root's job cold index, with the archives of both kinds not yet in it added, as many as one call
+ * takes. `left` gets the archives that are not in it whole: first those the next call takes.
+ */
+export function syncJobs(home: string, root: string, left: string[] = []): ColdIndex {
   const cold = shiftworkCold(home, root);
-  let held: Set<string>;
+  let docs: Map<string, IndexDoc>;
   try {
-    held = new Set(cold.allDocs().map((d) => d.file));
+    docs = cold.docs();
   } catch (e) {
     if (!(e instanceof ColdIndexError)) throw e;
     cold.reset();
-    held = new Set();
+    docs = new Map();
   }
+  const held = new Map<string, IndexDoc>();
+  for (const d of docs.values()) held.set(d.file, d);
+  const sync: Sync = { bytes: 0, words: new Set<string>(), left: [] };
   const adds = new Map<string, IndexDoc>();
-  unindexed(root, '.shiftwork', '', held, adds);
-  unindexed(root, WORKFLOW_DIR, WORKFLOW_KEY, held, adds);
+  unindexed(root, '.shiftwork', '', held, adds, sync);
+  unindexed(root, WORKFLOW_DIR, WORKFLOW_KEY, held, adds, sync);
   if (adds.size > 0) cold.addDocs(adds);
+  for (const r of sync.left) left.push(r);
+  for (const [job, d] of adds) docs.set(job, d);
+  for (const d of docs.values()) {
+    if (d.type === UNREADABLE) {
+      if (isFile(path.join(root, d.file))) left.push(damaged(d.file));
+    } else if (d.keywords.length >= DOC_WORDS_MAX) left.push(`${d.file} (only ${DOC_WORDS_MAX} different words; ${NO_HELP})`);
+  }
   return cold;
 }
 
@@ -740,7 +836,7 @@ export function runRetention(home: string, roots: string[], now: string): Retent
   for (const root of rootPaths) {
     const added = archiveJobs(root, nowNs, report);
     const jobs = archiveWorkflowJobs(root, nowNs, report);
-    if (added.size > 0 || jobs.size > 0) {
+    if (added + jobs > 0) {
       try {
         syncJobs(home, root);
       } catch {
@@ -883,12 +979,15 @@ function rootOf(file: string): string {
 }
 
 /** `searchJobs` for the repository of `checkpoint`, which may be a workflow job's file too. */
-export function searchArchived(checkpoint: string, search: string, home: string): SearchHit[] {
-  return searchJobs(rootOf(checkpoint), search, home);
+export function searchArchived(checkpoint: string, search: string, home: string, left: string[] = []): SearchHit[] {
+  return searchJobs(rootOf(checkpoint), search, home, left);
 }
 
-/** `{job, file, line}` for every line of an archived job of `root`, of either kind, that holds every query term. */
-export function searchJobs(root: string, search: string, home: string): SearchHit[] {
+/**
+ * `{job, file, line}` for every line of an archived job of `root`, of either kind, that holds every query
+ * term. `left` gets the archives that were not searched whole.
+ */
+export function searchJobs(root: string, search: string, home: string, left: string[] = []): SearchHit[] {
   const terms = tokenizeV2(search);
   if (terms.length === 0) return [];
   const want = new Set(terms);
@@ -896,12 +995,13 @@ export function searchJobs(root: string, search: string, home: string): SearchHi
   let rows: Array<[string, string, number]>;
   try {
     try {
-      cold = syncJobs(home, root);
+      cold = syncJobs(home, root, left);
       rows = cold.query(terms);
     } catch (e) {
       if (!(e instanceof ColdIndexError)) throw e;
       shiftworkCold(home, root).reset();
-      cold = syncJobs(home, root);
+      left.splice(0);
+      cold = syncJobs(home, root, left);
       rows = cold.query(terms);
     }
   } catch (e) {
@@ -912,21 +1012,20 @@ export function searchJobs(root: string, search: string, home: string): SearchHi
   for (const [job] of rows) {
     const doc = cold.doc(job);
     if (doc === null) continue;
-    const data = gunzip(path.join(root, doc.file));
-    if (data === null) continue;
-    let bundle: unknown;
-    try {
-      bundle = loadJson(data);
-    } catch {
+    const got = unpacked(path.join(root, doc.file));
+    if (got === null) {
+      if (isFile(path.join(root, doc.file))) left.push(damaged(doc.file)); // indexed when it was whole
       continue;
     }
-    if (!isObj(bundle)) continue;
+    const bundle = got[1];
     for (const r of Object.keys(bundle).sort(cmpCodepoint)) {
       const value = bundle[r];
       if (typeof value !== 'string') continue;
       const lines = value.split('\n');
       for (let i = 0; i < lines.length; i += 1) {
-        const toks = new Set(tokenizeV2(lines[i]!));
+        const line = lines[i]!;
+        const toks = new Set<string>(line.length > PIECE ? [] : tokenizeV2(line));
+        if (line.length > PIECE) addWords(line, toks, Infinity);
         if ([...want].every((t) => toks.has(t))) {
           const id = job.startsWith(WORKFLOW_KEY) ? job.slice(WORKFLOW_KEY.length) : job;
           hits.push({ job: id, file: r, line: i + 1 });

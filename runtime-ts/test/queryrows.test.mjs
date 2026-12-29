@@ -174,12 +174,19 @@ test('at most eight stores are held, and a ninth is answered', () => {
   assert.ok(again.includes(false));
 });
 
-/** Run `body` with `fs.readFileSync` calling `seen(path)` after each read. */
+/** Run `body` with `seen(path)` called after each whole read of a file, by its path or its descriptor. */
 function watched(seen, body) {
   const real = fs.readFileSync;
+  const open = fs.openSync;
+  const paths = new Map();
+  fs.openSync = (p, ...rest) => {
+    const fd = open(p, ...rest);
+    paths.set(fd, String(p));
+    return fd;
+  };
   fs.readFileSync = (p, ...rest) => {
     const out = real(p, ...rest);
-    seen(String(p));
+    seen(typeof p === 'number' ? paths.get(p) : String(p));
     return out;
   };
   syncBuiltinESMExports();
@@ -187,6 +194,7 @@ function watched(seen, body) {
     return body();
   } finally {
     fs.readFileSync = real;
+    fs.openSync = open;
     syncBuiltinESMExports();
   }
 }

@@ -40,7 +40,8 @@ export function replaceFile(file: string, data: string | Uint8Array, mode: numbe
   }
 }
 
-function modeFor(file: string): number {
+/** The mode of `file`, `PRIVATE` when it is not there. */
+export function modeFor(file: string): number {
   try {
     return modeOf(file) & 0o777;
   } catch {

@@ -14,7 +14,7 @@ import { frame } from '../replynative.js';
 import { tokenizeLabel } from '../skilllabel.js';
 import { SKILL_FILE, skillsRoot } from '../skillpaths.js';
 import { DUPLICATE } from '../storage/hotindex.js';
-import type { Fact } from './factfile.js';
+import { MAX_FACT_BYTES, type Fact } from './factfile.js';
 import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent, pyRealpath } from './pyfs.js';
 import { poolOf, type Pool, type SkippedFact } from './store.js';
 import { oneLine } from '../textutil.js';
@@ -182,6 +182,17 @@ export class SkillStore {
   /** One `SKILL.md` as a `Fact`; throws `BantamError` with the `malformed skill` sentence. */
   private read(p: string): Fact {
     let raw: Buffer;
+    let size = 0;
+    try {
+      size = fs.statSync(p).size;
+    } catch {
+      /* the read below says so */
+    }
+    if (size > MAX_FACT_BYTES) {
+      throw new BantamError(
+        oneLine(`malformed skill ${p}: SKILL.md has ${size} bytes, and at most ${MAX_FACT_BYTES} are read: move text into other files beside it`),
+      );
+    }
     try {
       raw = fs.readFileSync(p);
     } catch {

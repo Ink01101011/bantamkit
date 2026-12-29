@@ -359,7 +359,7 @@ for (const at of [join('p', '.bantamkit', 'memory'), 'named']) {
       assert.deepEqual(facts(), before);
       assert.deepEqual(readdirSync(mem).sort(), ['facts', 'index.md']);
       mkdirSync(join(mem, 'archive'));
-      writeFileSync(join(mem, 'archive', 'old.md'), before[0][1]);
+      writeFileSync(join(mem, 'archive', 'old.md'), before[0][1].replace('name: one', 'name: old'));
       refused(() => s.restore('old'));
       assert.deepEqual(facts(), before);
       assert.equal(existsSync(notes) && readFileSync(notes, 'utf8'), there && 'theirs');

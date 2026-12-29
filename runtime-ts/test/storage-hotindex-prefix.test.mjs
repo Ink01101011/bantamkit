@@ -32,9 +32,10 @@ function withFs(over, fn) {
   }
 }
 
+const NOW = Date.now(); // the index is as old as the run: a stamp to come would be refreshed
 function frozen(fn) {
   const now = Date.now;
-  Date.now = () => 1_800_000_000_000;
+  Date.now = () => NOW;
   try {
     return fn();
   } finally {

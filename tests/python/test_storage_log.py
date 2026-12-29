@@ -374,8 +374,8 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     # #316 G2 (J88-2): the crash-safe write's order, which `storage-log.test.mjs`'s `write_over
     # and rotate write a temp then rename it` pins for Node: the body goes to a fresh
     # `<target>.<pid>.<hex>.tmp` opened `wx` (O_CREAT | O_EXCL | O_WRONLY | O_TRUNC) with mode
-    # 0o666, is closed, then renamed over the target; a refused rename removes the temp. Neither
-    # side fsyncs, before #316 or now.
+    # 0600, or the mode of a target that is there, is closed, then renamed over the target; a
+    # refused rename removes the temp. Neither side fsyncs, before #316 or now.
     from bantamkit.storage import write_over
 
     d = str(tmp_path)
@@ -428,21 +428,23 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     trace.clear()
     (tmp_path / "adir").mkdir()
     (tmp_path / "adir" / "f").write_bytes(b"y")
+    (tmp_path / "adir").chmod(0o755)  # whatever the umask is
     with pytest.raises(OSError):
         write_over(tmp_path / "adir", b"x")
     refused = trace[:]
     trace.clear()
     p = tmp_path / "x.jsonl"
     p.write_bytes(b'{"ts":"a"}\n' * 4)
+    p.chmod(0o644)
     assert LogSegment(p).rotate(1) is True
     rotated = [t for t in trace if "tmp" in t or t == "fsync"]
     monkeypatch.undo()
-    assert wrote == ["open tmp wx 438", "write tmp", "close tmp", "rename tmp w.bin"]
-    assert refused == ["open tmp wx 438", "write tmp", "close tmp", "rename tmp adir", "rm tmp"]
+    assert wrote == ["open tmp wx 384", "write tmp", "close tmp", "rename tmp w.bin"]
+    assert refused == ["open tmp wx 493", "write tmp", "close tmp", "rename tmp adir", "rm tmp"]
     assert rotated == [
-        "open tmp wx 438", "write tmp", "close tmp", "rename tmp x.jsonl.1.gz",
+        "open tmp wx 420", "write tmp", "close tmp", "rename tmp x.jsonl.1.gz",
         # J88-RF F1: the emptied live file is no bytes, so no write(2), as main's buffered write
-        "open tmp wx 438", "close tmp", "rename tmp x.jsonl",
+        "open tmp wx 420", "close tmp", "rename tmp x.jsonl",
     ]
     assert sorted(os.listdir(tmp_path)) == ["adir", "w.bin", "x.jsonl", "x.jsonl.1.gz"]
 
