@@ -214,6 +214,8 @@ fn g3_modules_compile_together() {
         // `replaceFile`.
         "runtime-ts/src/textutil.ts",
         "runtime-ts/src/storage/tempfile.ts",
+        // `rowpatch` calls a `parse` through a structural type; the class with a longer one decides how.
+        "runtime-ts/src/pdflex.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

@@ -834,6 +834,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/storage/tiers.ts",
         "runtime-ts/src/skilllabel.ts",
         "runtime-ts/src/skillfile.ts",
+        // The name and the folder of a skill file, apart from its parser.
+        "runtime-ts/src/skillpaths.ts",
         "runtime-ts/src/memory/skills.ts",
         "runtime-ts/src/touch/log.ts",
         "runtime-ts/src/touch/context.ts",
@@ -896,10 +898,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "the via functions are not imported from the compiled module:\n{component}"
     );
     assert!(
-        component.contains(
-            "from .recallfile import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links"
-        ),
-        "the recall-file half is not imported from the compiled module:\n{component}"
+        component.contains("from .refs import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE"),
+        "the words of a recall by file are not imported from the compiled module:\n{component}"
     );
     let skills = &modules
         .iter()
