@@ -2046,3 +2046,15 @@ test('the queries line counts the facts that carry queries, LAST before any prob
     [process.env.HOME, process.env.USERPROFILE] = was;
   }
 });
+
+test('the calls of one client on one store are carried out in the order they came', async () => {
+  const cwd = join(scratch, 'in-order');
+  const save = (id, body) => call(id, 'memory_save', { type: 'project', name: 'one', description: 'the only fact', body });
+  const requests = [];
+  for (let at = 0; at < 20; at += 1) {
+    requests.push(save(`s${at}`, `text ${at}.`), call(`r${at}`, 'memory_recall', { query: 'the only fact' }));
+  }
+  const { lines } = await session([INIT, INITIALIZED, ...requests], { cwd });
+  for (let at = 0; at < 20; at += 1) assert.match(byId(lines, `r${at}`).result.content[0].text, new RegExp(`text ${at}\\.`));
+  assert.match(readFileSync(join(cwd, '.bantamkit', 'memory', 'facts', 'one.md'), 'utf8'), /text 19\./);
+});

@@ -1,4 +1,4 @@
-"""The calls of one client on one store are carried out in the order they came (`_mcp_runner.Turns`).
+"""The calls of one client on one store are carried out in order (`_mcp_runner.Turns`).
 
 The real server gets all requests in one write. `runtime-ts/test/server.test.mjs` asks the port.
 """
@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("mcp")
 
 import anyio
+
 from bantamkit._mcp_runner import _USES, MCP_TOOLS, Turns
 
 INIT = {
