@@ -35,7 +35,8 @@ import { openRegular, readRegular } from '../regularfile.js';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
-import { openInPlace } from './appendseams.js';
+import { modeOf } from '../hostfileseams.js';
+import { openAppend, openInPlace } from './appendseams.js';
 import { LOCK_POLL_MS, LOCK_STALE_MS, exclusive, type ExclusiveOptions } from './lock.js';
 
 export const ROTATE_BYTES = 1_000_000;
@@ -94,9 +95,9 @@ function writeAll(fd: number, data: Buffer): void {
 }
 
 /** `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`; a short write renames nothing. */
-export function writeOver(target: string, data: Buffer): void {
+export function writeOver(target: string, data: Buffer, mode: number = 0o666): void {
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const fd = fs.openSync(tmp, 'wx');
+  const fd = fs.openSync(tmp, 'wx', mode);
   try {
     try {
       writeAll(fd, data);
@@ -198,7 +199,7 @@ export function rewriteHeld(
     const data = fs.readFileSync(keep);
     const body = build(data);
     if (body === null) return false;
-    writeOver(p, body);
+    writeOver(p, body, modeOf(keep) & 0o777);
     drain(p, keep, data.length, staleMs, pollMs);
     return true;
   } finally {
@@ -207,6 +208,36 @@ export function rewriteHeld(
     } catch {
       /* a link left behind is removed by the next rewrite once stale */
     }
+  }
+}
+
+const notRegular = (p: string): Error => Object.assign(new Error(`${p} is not a regular file`), { code: 'EINVAL' });
+
+/** How often `appendLine` writes again after a rewrite came between. */
+const APPEND_TRIES = 20;
+
+/**
+ * `line` to the end of `p` without the lock; the size of the file after it. A `rewriteHeld` may put
+ * another file at `p` between the open and the write. The name then no longer leads to the file that
+ * was written: once the rewriter is done, a line it did not take over is written again.
+ */
+export function appendLine(p: string, line: string): number {
+  const data = Buffer.from(`${line}\n`, 'utf8');
+  for (let left = APPEND_TRIES; ; left -= 1) {
+    const fd = openAppend(p);
+    let at = 0;
+    let now: fs.Stats;
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) throw notRegular(p);
+      at = st.ino;
+      writeAll(fd, data);
+      now = fs.statSync(p); // while `fd` is open no other file gets this number
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (now.ino === at || left === 0) return now.size;
+    if (exclusive(p, () => fs.readFileSync(p).includes(data))) return now.size;
   }
 }
 
@@ -374,15 +405,16 @@ export class LogSegment {
   // ------------------------------------------------------------------------- writing
 
   /**
-   * Write one line under the lock. `false` when it could not be written; with `inPlace` that is also
-   * when the file or its folder is a link at the moment of the write.
+   * Write one line under the lock. `false` when it could not be written, also when the file is a link
+   * at the moment of the write; with `inPlace` when its folder is one too. `null` is for a path the
+   * operator named: it is opened as it is, through a link as well.
    */
-  append(obj: Row, inPlace: boolean = false): boolean {
+  append(obj: Row, inPlace: boolean | null = false): boolean {
     return this.appendAll([obj], inPlace);
   }
 
   /** `append` for several lines, in one write under one lock: all of them, or `false`. */
-  appendAll(rows: readonly Row[], inPlace: boolean = false): boolean {
+  appendAll(rows: readonly Row[], inPlace: boolean | null = false): boolean {
     let data: Buffer;
     try {
       data = rows.length === 1 ? dumpsLine(rows[0]!) : Buffer.concat(rows.map(dumpsLine));
@@ -396,9 +428,12 @@ export class LogSegment {
         (held) => {
           const m = held ? null : mark(this.path);
           try {
-            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+');
+            const named = inPlace === null;
+            const fd = named ? fs.openSync(this.path, 'a+') : inPlace ? openInPlace(this.path) : openAppend(this.path);
             try {
-              const size = fs.fstatSync(fd).size;
+              const st = fs.fstatSync(fd);
+              if (!named && !st.isFile()) throw notRegular(this.path);
+              const size = st.size;
               if (size > 0) {
                 const last = Buffer.alloc(1);
                 fs.readSync(fd, last, 0, 1, size - 1);

@@ -895,6 +895,13 @@ why = "As `readRegular`: the descriptor itself, an int, for a caller that reads 
 
 [[adapter]]
 module = "runtime-ts/src/storage/appendseams.ts"
+name = "openAppend"
+py_name = "open_append"
+kind = "function"
+why = "The platform's own flags: `os.open` with `O_NOFOLLOW` where there is one. The caller looks at the descriptor. `runtime-ts/test/storage-log.test.mjs`, `tests/python/test_storage_log.py`."
+
+[[adapter]]
+module = "runtime-ts/src/storage/appendseams.ts"
 name = "openInPlace"
 py_name = "open_in_place"
 kind = "function"

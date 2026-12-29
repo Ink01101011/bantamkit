@@ -476,9 +476,11 @@ def _regular_opener(path, flags):
     raise OSError(_errno.EINVAL, "Not a regular file", path)
 
 
-def read_regular(path, *_):
-    """`readRegular` (regularfile.ts): every byte of a regular file."""
+def read_regular(path, most=None, *_):
+    """`readRegular` (regularfile.ts): every byte of a regular file, of `most` bytes at most."""
     with open(_node_path(path, "fs.openSync"), "rb", opener=_regular_opener) as handle:
+        if isinstance(most, (int, float)) and _os.fstat(handle.fileno()).st_size > most:
+            raise OSError(_errno.EFBIG, "File too large", path)
         return handle.read()
 
 
@@ -1338,6 +1340,12 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
             f"crabpot: fs.openSync with flags {flags!r} or that mode is outside the subset"
         )
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
+
+
+def open_append(file, *_):
+    """`openAppend(file)` (storage/appendseams.ts): `a+`, but not through a link."""
+    flags = _OPEN_FLAGS["a+"] | _BINARY | getattr(_os, "O_NOFOLLOW", 0)
+    return _os.open(_node_path(file, "fs.openSync"), flags, 0o666)
 
 
 def open_in_place(file, *_):

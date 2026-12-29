@@ -434,6 +434,7 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     trace.clear()
     p = tmp_path / "x.jsonl"
     p.write_bytes(b'{"ts":"a"}\n' * 4)
+    mode = p.stat().st_mode & 0o777  # the emptied log keeps the mode it had
     assert LogSegment(p).rotate(1) is True
     rotated = [t for t in trace if "tmp" in t or t == "fsync"]
     monkeypatch.undo()
@@ -442,7 +443,7 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     assert rotated == [
         "open tmp wx 438", "write tmp", "close tmp", "rename tmp x.jsonl.1.gz",
         # J88-RF F1: the emptied live file is no bytes, so no write(2), as main's buffered write
-        "open tmp wx 438", "close tmp", "rename tmp x.jsonl",
+        f"open tmp wx {mode}", "close tmp", "rename tmp x.jsonl",
     ]
     assert sorted(os.listdir(tmp_path)) == ["adir", "w.bin", "x.jsonl", "x.jsonl.1.gz"]
 

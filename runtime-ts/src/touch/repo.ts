@@ -78,14 +78,25 @@ export function repoId(top: string): string {
   return createHash('sha256').update(driveUpper(top), 'utf8').digest('hex').slice(0, 16);
 }
 
+/** Longer than any path a system takes (Windows: 32,767): a text above it names no file. */
+const PATH_CHARS = 32_768;
+/** The longest path of Linux, in bytes; macOS takes 1,024. */
+const PATH_MAX = 4096;
+
 function realpath(p: string): string {
   const abs = path.resolve(p);
-  try {
-    return fs.realpathSync.native(abs);
-  } catch {
-    const parent = path.dirname(abs);
-    if (parent === abs) return abs;
-    return path.join(realpath(parent), path.basename(abs));
+  if (abs.length > PATH_CHARS) throw new Error('the path is too long');
+  // no system takes the whole of a longer one: asking for each folder above it costs the square of its length
+  let at = IS_WIN || abs.length <= PATH_MAX ? abs : abs.slice(0, Math.max(1, abs.lastIndexOf('/', PATH_MAX)));
+  // the longest part that exists, resolved, with the rest as it is; a loop, since Python stops at 1,000 calls
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(at), abs.slice(at.length));
+    } catch {
+      const parent = path.dirname(at);
+      if (parent === at) return abs;
+      at = parent;
+    }
   }
 }
 
@@ -224,7 +235,8 @@ export function findRepo(cwd: string): Repo | null {
       const k = kind(dot);
       if (k === 'dir') return { top: here, gitdir: dot, id: repoId(here) };
       if (k === 'file') {
-        const first = (fs.readFileSync(dot).toString('utf8').split('\n')[0] ?? '').trim();
+        // git itself refuses a `.git` file above 1 MB
+        const first = (readRegular(dot, 1 << 20).toString('utf8').split('\n')[0] ?? '').trim();
         if (first.startsWith('gitdir:')) {
           const raw = first.slice('gitdir:'.length).trim();
           const gd = path.isAbsolute(raw) ? raw : path.join(here, raw);

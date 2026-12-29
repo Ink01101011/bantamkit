@@ -77,7 +77,7 @@ import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.
 import { dropGitAnswers, keepGitAnswers } from './gitsafe.js';
 import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
-import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
+import { appendLine, LogSegment, rewriteHeld, ROTATE_BYTES } from './storage/logsegment.js';
 import { replaceFile } from './storage/tempfile.js';
 import { changed, loadTurn, saveTurn, snapshot, snapshotOf } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
@@ -87,7 +87,7 @@ import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus, type Repo } fro
 import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
-import { readRegular } from './regularfile.js';
+import { openRegular, readRegular } from './regularfile.js';
 import { loadGraph, maybeSpawn, olderHooks, updateSignal } from './lazymodules.js';
 import type { UpdateSignal } from './updatesignal.js';
 import { oneLine, shownText } from './textutil.js';
@@ -816,7 +816,7 @@ export function previousPrompt(transcript: string, current: string): string {
     if (!transcript) return '';
     let raw: Buffer;
     let start: number;
-    const fd = fs.openSync(transcript, 'r');
+    const fd = openRegular(transcript);
     try {
       const size = fs.fstatSync(fd).size;
       start = Math.max(0, size - TAIL_BYTES);
@@ -1046,7 +1046,11 @@ function unseen(heads: string[], seen: Record<string, string>, queryTokens: Set<
   return { fresh, suppressed, ctx, injected };
 }
 
-function recallContext(run: HookRun, input: HookInput, prompt: string): string | null {
+/** What recall reads of a prompt, in characters: a longer one is a pasted file. */
+const PROMPT_READ_CHARS = 1024 * 1024;
+
+function recallContext(run: HookRun, input: HookInput, asked: string): string | null {
+  const prompt = asked.length > PROMPT_READ_CHARS ? pyCut(asked, PROMPT_READ_CHARS) : asked;
   if (prompt.length < PROMPT_MIN_CHARS || prompt.startsWith('/')) {
     log(run, { event: 'UserPromptSubmit', action: 'skip', reason: 'short-or-command' });
     return null;
@@ -1401,8 +1405,8 @@ function appendUsageEvent(run: HookRun, input: HookInput): void {
   const file = path.join(dir, 'events.jsonl');
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(record)}\n`);
-    pruneUsageEvents(run, file);
+    const size = appendLine(file, JSON.stringify(record));
+    if (size > EVENTS_MAX_BYTES) pruneUsageEvents(run, file, size);
   } catch {
     /* the log is a convenience; never fail a tool call over it */
   }
@@ -1422,15 +1426,7 @@ function appendUsageEvent(run: HookRun, input: HookInput): void {
 // DIRECTORY ENTRIES, never file contents.
 const EVENTS_MAX_BYTES = 4_000_000;
 
-function pruneUsageEvents(run: HookRun, file: string): void {
-  let size = 0;
-  try {
-    size = fs.statSync(file).size;
-  } catch {
-    return;
-  }
-  if (size <= EVENTS_MAX_BYTES) return;
-
+function pruneUsageEvents(run: HookRun, file: string, size: number): void {
   const projects = path.join(run.home, '.claude', 'projects');
   const onDisk = new Set<string>();
   const walk = (dir: string): void => {
@@ -1457,8 +1453,24 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     return;
   }
 
+  // Another hook that prunes now does this one's work too: the lock is not waited for. A line that comes
+  // meanwhile is taken over by `rewriteHeld`, or written again by its own `appendLine`.
+  let kept = 0;
+  const body = (data: Buffer): Buffer | null => {
+    if (data.length <= EVENTS_MAX_BYTES) return null;
+    const lines = eventsToKeep(data.toString('utf8'), onDisk);
+    kept = lines.length;
+    return Buffer.from(lines.length ? `${lines.join('\n')}\n` : '', 'utf8');
+  };
+  if (exclusive(file, (held) => held && rewriteHeld(file, body), { waitMs: 1 })) {
+    log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept });
+  }
+}
+
+/** The lines of the log whose session has no transcript in `onDisk`, and those nobody can judge. */
+function eventsToKeep(text: string, onDisk: ReadonlySet<string>): string[] {
   const kept: string[] = [];
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let record: { session?: unknown } | null;
     try {
@@ -1469,8 +1481,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     }
     if (!record?.session || !onDisk.has(String(record.session))) kept.push(line);
   }
-  replaceFile(file, kept.length ? `${kept.join('\n')}\n` : '');
-  log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept: kept.length });
+  return kept;
 }
 
 // ---------------------------------------------- the server's actual --index-budget
@@ -1532,9 +1543,9 @@ function pruneUsageEvents(run: HookRun, file: string): void {
 // them, because the pending state (in neither list) is not resolvable from the file and the
 // disabled state has not been reproduced end to end from a live host. Registered in
 // `docs/roadmap-toolbox.md` rather than half-implemented.
-function readJsonSafe(file: string): Record<string, unknown> {
+function readJsonSafe(file: string, most: number = Infinity): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(readRegular(file).toString('utf8')) as unknown;
+    const parsed = JSON.parse(readRegular(file, most).toString('utf8')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
@@ -1547,7 +1558,7 @@ function readJsonSafe(file: string): Record<string, unknown> {
 function writeJsonSafe(file: string, value: unknown): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(value));
+    replaceFile(file, JSON.stringify(value));
   } catch {
     /* the gate degrades to "always fires", which is safe and merely not free */
   }
@@ -1558,6 +1569,9 @@ function writeJsonSafe(file: string, value: unknown): void {
  * Below it a compaction would leave next to nothing in the index.
  */
 const PROJECT_BUDGET_LEAST = 1000;
+
+/** The most of a project's `.mcp.json` that is read; one of a few KB is long. */
+const PROJECT_FILE_BYTES = 1024 * 1024;
 
 /** Whether `store` is really in the folder of the session, which a project's `.mcp.json` speaks for. */
 function inProject(store: string, cwd: string): boolean {
@@ -1621,7 +1635,7 @@ function configuredIndexBudget(
 function winningRegistration(run: HookRun, cwd: string): Registration {
   const repo = path.resolve(cwd);
   const claudeJson = readJsonSafe(path.join(run.home, '.claude.json'));
-  const mcpJson = readJsonSafe(path.join(repo, '.mcp.json'));
+  const mcpJson = readJsonSafe(path.join(repo, '.mcp.json'), PROJECT_FILE_BYTES);
   const dig = (root: Record<string, unknown>, keys: readonly string[]): unknown => {
     let node: unknown = root;
     for (const key of keys) {
@@ -2562,13 +2576,16 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
 // The experience collector. Once per session, when the session did real work and nothing
 // durable was written, hand the turn back with one instruction. The host's `type:prompt`
 // hook could judge this with a model call; a grep over the transcript is free.
+/** The longest text Node holds: a longer transcript was never judged there. */
+const TRANSCRIPT_MAX_BYTES = 512 * 1024 * 1024;
+
 function stop(run: HookRun, input: HookInput): void {
   if (input.stop_hook_active) return;
   const ledger = readLedger(run, input.session_id);
   if (ledger.stopNudged) return;
   let text = '';
   try {
-    text = fs.readFileSync(String(input.transcript_path ?? ''), 'utf8');
+    text = readRegular(String(input.transcript_path ?? ''), TRANSCRIPT_MAX_BYTES).toString('utf8');
   } catch {
     return;
   }

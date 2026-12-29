@@ -36,9 +36,10 @@
  * and `v` are never read. No parsed record has a field that could hold borrowed text, so
  * no code path CAN print one.
  */
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, readSync } from 'node:fs';
 
 import { resolveEventLogPath } from './mcpreport.js';
+import { openRegular } from './regularfile.js';
 
 /**
  * How many of the log's most recent records the line describes.
@@ -188,7 +189,7 @@ const unknown = (reason: string): Reading => ({
  * Throws the underlying filesystem error; the caller turns it into a rendered state.
  */
 export function readTail(path: string): Buffer {
-  const fd = openSync(path, 'r');
+  const fd = openRegular(path);
   let data: Buffer;
   try {
     const size = fstatSync(fd).size;

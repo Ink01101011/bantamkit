@@ -429,12 +429,13 @@ test('write_over and rotate write a temp then rename it (J88-2, #316 G2)', async
     assert.throws(() => writeOver(join(d, 'adir'), Buffer.from('x')));
     const refused = trace.splice(0);
     writeFileSync(p, '{"ts":"a"}\n'.repeat(4));
+    const mode = statSync(p).mode & 0o777; // the emptied log keeps the mode it had
     assert.equal(new LogSegment(p).rotate(1), true);
     const rotated = trace.filter((t) => t.includes('tmp') || t.startsWith('fsync') || t.startsWith('fdatasync'));
     assert.deepEqual(wrote, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp w.bin']);
     assert.deepEqual(refused, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp adir', 'rm tmp']);
     // J88-RF F1: the emptied live file is no bytes, so no write(2), as Python's buffered write
-    assert.deepEqual(rotated, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp x.jsonl.1.gz', 'open tmp wx 438', 'close tmp', 'rename tmp x.jsonl']);
+    assert.deepEqual(rotated, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp x.jsonl.1.gz', `open tmp wx ${mode}`, 'close tmp', 'rename tmp x.jsonl']);
   } finally {
     Object.assign(fs, real);
     syncBuiltinESMExports();
