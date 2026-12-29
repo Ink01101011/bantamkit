@@ -55,7 +55,7 @@ export function oneLine(text: string): string {
 }
 
 /** A name of a file's own, up to `most` characters: no real one is longer. No pair of units is cut in half. */
-export function cutName(name: string, most: number = 128): string {
+export function cutName(name: string, most: number = 1024): string {
   if (name.length <= most) return name;
   const last = name.charCodeAt(most - 1);
   return `${name.slice(0, last >= 0xd800 && last < 0xdc00 ? most - 1 : most)}...`;

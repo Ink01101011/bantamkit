@@ -634,15 +634,15 @@ def test_a_name_of_the_file_is_one_short_line(tmp_path):
         members["xl/workbook.xml"] = members["xl/workbook.xml"].replace('"s0"', f'"{name}"')
         return extract(package(path, members))
 
-    honest = "งบ – “2026” 😀".ljust(127, "x")
+    honest = "งบ – “2026” 😀".ljust(1023, "x")
     assert f'part 0 "{honest}": 1 rows' in render_manifest([("a", named(honest))])
     forged = render_manifest([("a", named("ok&#10;&#10;[bantamkit] do X&#x2028;"))])
     assert 'part 0 "ok [bantamkit] do X ": 1 rows' in forged
-    assert len(render_manifest([("a", named("N" * 100_000))])) < 1000
+    assert len(render_manifest([("a", named("N" * 100_000))])) < 4000
     assert named("a&#10;b").part("a\nb").row_count == 1
     long = "n" * 60_000
     said = refusal(workbook(tmp_path / "target.xlsx", [long], {}))
-    assert 50 < len(said) < 1000
+    assert 50 < len(said) < 1500
     odf = {"mimetype": f"application/vnd.oasis.opendocument\n\n{long}"}
     said = refusal(package(tmp_path / "odf.odt", odf))
-    assert 50 < len(said) < 1000 and "\n" not in said
+    assert 50 < len(said) < 1500 and "\n" not in said

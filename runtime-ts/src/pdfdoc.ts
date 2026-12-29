@@ -36,16 +36,16 @@ import { pyRepr } from './pysem.js';
 const OBJECT = /(?<![0-9])([0-9]{1,10})[\x00\t\r\n\x0c ]+[0-9]{1,5}[\x00\t\r\n\x0c ]+obj\b/g;
 const TRAILER = /trailer[\x00\t\r\n\x0c ]*(?=<<)/g;
 const HEADER = /%PDF-([0-9]+\.[0-9]+)/;
-/** `stream` after a dictionary, white space and comments before it, and its line end. */
-const STREAM = /^(?:[\x00\t\n\x0c\r ]|%[^\r\n]*[\r\n])*stream(?:\r\n|\n|\r)?/;
-/** A piece of text that ends before it says whether `STREAM` matches. */
-const UNDECIDED =
-  /^(?:[\x00\t\n\x0c\r ]|%[^\r\n]*[\r\n])*(?:%[^\r\n]*|s|st|str|stre|strea)?$/;
+/** `stream` and its line end. */
+const STREAM = /stream(?:\r\n|\n|\r)?/y;
+const NOT_SPACE = /[^\x00\t\n\x0c\r ]/g;
+const LINE_END = /[\r\n]/g;
 const AFTER_DICT = 16;
 /** `endstream` where `/Length` says the data stops. */
 const AT_END = /^[\x00\t\r\n\x0c ]*endstream/;
 const SPACES = /[\t\n\x0b\x0c\r ]+/g;
-const INT = /^[\t\n\x0b\x0c\r ]*[+-]?[0-9]+(?:_[0-9]+)*[\t\n\x0b\x0c\r ]*$/;
+/** Of a text without `__`. */
+const INT = /^[\t\n\x0b\x0c\r ]*[+-]?[0-9](?:[0-9_]*[0-9])?[\t\n\x0b\x0c\r ]*$/;
 
 const DEEPEST_REF = 32;
 /** Levels of the page tree that are read; what hangs below them is counted. */
@@ -53,6 +53,24 @@ export const DEEPEST_PAGE = 64;
 /** Pages that are read; the others are counted. */
 export const MOST_PAGES = 20000;
 const INHERITED = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
+
+/**
+ * Where `text` goes on after white space and whole comments; its length when it ends in them or in a
+ * comment. A loop: V8 gives up on a pattern that repeats a group a few million times (`RangeError`).
+ */
+function afterComments(text: string): number {
+  let at = 0;
+  for (;;) {
+    NOT_SPACE.lastIndex = at;
+    const next = NOT_SPACE.exec(text);
+    if (next === null) return text.length;
+    if (next[0] !== '%') return next.index;
+    LINE_END.lastIndex = next.index;
+    const end = LINE_END.exec(text);
+    if (end === null) return text.length;
+    at = end.index + 1;
+  }
+}
 
 /** Python's `not value`. */
 function empty(value: PdfValue | undefined): boolean {
@@ -73,7 +91,7 @@ function integer(value: PdfValue): number | null {
 
 /** `int(text)`; `null` where the reference has a `ValueError`. */
 function readInteger(text: string): number | null {
-  if (!INT.test(text)) return null;
+  if (text.includes('__') || !INT.test(text)) return null;
   return Number(text.includes('_') ? text.replaceAll('_', '') : text);
 }
 
@@ -182,14 +200,18 @@ export class PdfDocument {
     if (text.startsWith('\nendobj', end)) return -1;
     let size = AFTER_DICT;
     let near = text.slice(end, end + size);
-    while (near.length === size && UNDECIDED.test(near)) {
+    let at = afterComments(near);
+    // The piece may end before it says whether `stream` follows.
+    while (near.length === size && size - at < 6 && 'stream'.startsWith(near.slice(at))) {
       this.budget.read(size);
       size *= 16;
       near = text.slice(end, end + size);
+      at = afterComments(near);
     }
+    STREAM.lastIndex = at;
     const found = STREAM.exec(near);
     if (found === null) return -1;
-    const start = end + found[0].length;
+    const start = end + at + found[0].length;
     // The piece may end between the two bytes of a line end.
     return text.startsWith('\r\n', start - 1) ? start + 1 : start;
   }

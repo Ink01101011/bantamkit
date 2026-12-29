@@ -64,9 +64,11 @@ documents.
   minute in Python or gigabytes of memory on Node.
 - An XML part with very many namespace declarations no longer takes time that grows with their square on
   Node.
-- Names and format codes that a file brings are printed on one line and cut after 128 characters in
-  refusals, manifests and pages, so they can no longer pass for lines of bantamkit. A mark that turns the
-  direction of text is printed as a space.
+- PDF: very many comments, escapes or parentheses in a row no longer make Node refuse a file that Python
+  reads.
+- Names and format codes that a file brings are printed on one line and cut after 1,024 characters (128
+  for the names in a PDF) in refusals, manifests and pages, so they can no longer pass for lines of
+  bantamkit. A mark that turns the direction of text is printed as a space.
 - A UTF-16 part of a `.docx` or `.xlsx` that declares another encoding is read in Python as on Node; an
   error of a Python library came out before.
 - The parts of one `.docx` or `.xlsx` are unpacked up to 268,435,456 bytes together; the sheets past that

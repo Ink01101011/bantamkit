@@ -725,6 +725,9 @@ function unsupportedRemedy(): string {
  */
 export const ZIP_MEMBER_MAX_BYTES = 16 * 1024 * 1024;
 
+/** A detail that quotes a name or two of the file: room for the escapes, too. */
+const LONGEST_DETAIL = 4200;
+
 /**
  * G8 DZ3, ruled "neither" by the owner on 2026-12-10 (landed in J98-2): a member name the
  * central directory flags UTF-8 (bit 11) and that is not UTF-8. `zipfile` raised
@@ -733,7 +736,7 @@ export const ZIP_MEMBER_MAX_BYTES = 16 * 1024 * 1024;
  */
 function nameNotUtf8(path: string, err: ZipNameNotUtf8): DocumentReadError {
   return new DocumentReadError(
-    `${pyPathName(path)} is a zip but the name of one of its members (${cutName(bytesRepr(err.raw), 512)}) ` +
+    `${pyPathName(path)} is a zip but the name of one of its members (${cutName(bytesRepr(err.raw), LONGEST_DETAIL)}) ` +
       'is flagged UTF-8 and is not UTF-8, so this reader cannot read it',
   );
 }
@@ -832,7 +835,7 @@ function readMember(zf: ZipReader, name: string, path: string): Buffer {
     }
     if (isDamagedMember(err)) {
       throw new DocumentReadError(
-        `${pyPathName(path)} is a zip but its ${shownName(name)} is damaged (${cutName(errorMessage(err), 512)}), so this reader cannot read it`,
+        `${pyPathName(path)} is a zip but its ${shownName(name)} is damaged (${cutName(errorMessage(err), LONGEST_DETAIL)}), so this reader cannot read it`,
       );
     }
     throw err;

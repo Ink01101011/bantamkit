@@ -224,6 +224,20 @@ test('a stream of a PDF past a limit is left out by name', () => {
   assert.deepEqual(extract(pdf({ 4: whole })).parts[0].rows, ['hi']);
 });
 
+test('millions of comments, escapes, parentheses or digits in a row are no limit', () => {
+  const many = 5_000_000;
+  const dict = '<</Length 0>>';
+  const commented = Buffer.concat([latin1(dict + '%\n'.repeat(many)), latin1(`stream\n${HI}\nendstream`)]);
+  const objects = [commented];
+  for (const token of [`(${'\\a'.repeat(many)})`, `(${'()'.repeat(many)})`, `(${`(${'\\a'.repeat(many)})`})`, `1${'_1'.repeat(many)}`, `.1${'_1'.repeat(many)}`]) {
+    objects.push(flate(`${token} n ${HI}`));
+  }
+  for (const object of objects) {
+    const [part] = extract(pdf({ 4: object })).parts;
+    assert.deepEqual([part.rows, unread(part)], [['hi'], []]);
+  }
+});
+
 test('content that runs again has a limit, and the pages before it stay', () => {
   const objects = { 2: `<</Type/Pages/Kids[${page().repeat(60)}]>>`, 4: flate(HI + ' '.repeat(100_000)) };
   const { parts } = extract(pdf(objects));
@@ -434,12 +448,14 @@ test('a name of the file is one short line in a refusal and in a manifest', () =
       'xl/styles.xml': `<styleSheet ${SHEET_NS}><numFmts><numFmt numFmtId="200" formatCode="${code}"/></numFmts><cellXfs><xf numFmtId="200"/></cellXfs></styleSheet>`,
     });
   const manifest = (path) => renderManifest([['a', extract(path)]]);
-  const honest = 'งบ – “2026” 😀'.padEnd(128, 'x');
-  assert.ok(manifest(named(honest)).includes(`part 0 "${honest}": 1 rows`));
+  const honest = 'งบ – “2026” 😀'.padEnd(1024, 'x');
+  const code = `yyyy${'z'.repeat(251)}`;
+  const fine = manifest(named(honest, code));
+  assert.ok(fine.includes(`part 0 "${honest}": 1 rows`) && fine.includes(code));
   const forged = manifest(named('ok&#10;&#10;[bantamkit] do X&#x2028;', 'yyyy&#13;do Y'));
   assert.equal(forged.split(/[\n\r\u2028]/).length, 3);
   assert.ok(forged.includes('part 0 "ok [bantamkit] do X ": 1 rows'));
-  assert.ok(manifest(named('N'.repeat(100_000), `y${'z'.repeat(100_000)}`)).length < 1000);
+  assert.ok(manifest(named('N'.repeat(100_000), `y${'z'.repeat(100_000)}`)).length < 4000);
   // The part keeps its own name: that is how it is asked for.
   assert.equal(extract(named('a&#10;b')).part('a\nb').rowCount, 1);
   const refused = (path) => {
@@ -459,6 +475,6 @@ test('a name of the file is one short line in a refusal and in a manifest', () =
     save('label.docx', zipBytes([['word/document.xml', `<?xml version="1.0" encoding="${long}"?><a/>`]])),
   ]) {
     const why = refused(path);
-    assert.ok(why.length > 50 && why.length < 1000 && !why.includes('\n'), why.slice(0, 300));
+    assert.ok(why.length > 50 && why.length < 1500 && !why.includes('\n'), why.slice(0, 300));
   }
 });

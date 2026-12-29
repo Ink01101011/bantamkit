@@ -219,7 +219,7 @@ export interface ManifestDocument {
   readonly omissions?: readonly OmissionRecord[];
 }
 
-/** A text of the file in a line of ours: on one line, a name of at most 128 characters. Another value is as it is. */
+/** A text of the file in a line of ours: on one line, a name of at most 1,024 characters. Another value is as it is. */
 function shown(value: unknown, name: boolean = true): unknown {
   if (typeof value !== 'string') return value;
   return name ? shownName(value) : oneLine(value);
