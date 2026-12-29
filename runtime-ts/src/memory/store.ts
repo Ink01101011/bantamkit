@@ -75,6 +75,8 @@ import {
   type Scorer,
   stale,
   tokenizeV2,
+  usedWeight,
+  weightBase,
   weightOf,
 } from './retrieval.js';
 import { inParts, type Part, sparseRanking } from './sparserank.js';
@@ -787,10 +789,11 @@ export function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context
   for (const i of p.stale) out[i] = weightOf(p.typeNames[p.types[i]!]!, true, 0.0);
   if (usage.size > 0) {
     const staleIds = new Set(p.stale);
+    const [fresh, demoted] = [false, true].map((old) => p.typeNames.map((t) => weightBase(t, old))) as [number[], number[]];
     for (const [name, u] of usage) {
       if (!(u > 0.0)) continue; // no usage weighs as none (`weightOf`)
       const [lo, hi] = rowsNamed(p, name);
-      for (let i = lo; i < hi; i += 1) out[i] = weightOf(p.typeNames[p.types[i]!]!, staleIds.has(i), u);
+      for (let i = lo; i < hi; i += 1) out[i] = usedWeight((staleIds.has(i) ? demoted : fresh)[p.types[i]!]!, u);
     }
   }
   if (context !== null && context.size > 0) {
@@ -1887,6 +1890,7 @@ export class MemoryStore {
     const df = new Map<string, number>(q.map((t) => [t, 0]));
     let code = 0;
     let w = 0;
+    const weighed = new Map<number, number>(); // by run code: a store holds few of them
     for (const [t, run] of got.runs) {
       const out: number[] = [];
       let d = 0;
@@ -1896,8 +1900,12 @@ export class MemoryStore {
         // Most runs of a term have the code of the run before.
         if (c !== code) {
           code = c;
-          const low = c % CODE_KEYWORDS;
-          w = bn * Math.floor(low / CODE_NAME) + bd * (low % CODE_NAME) + bk * Math.floor(c / CODE_KEYWORDS);
+          w = weighed.get(c) ?? 0;
+          if (w === 0) {
+            const low = c % CODE_KEYWORDS;
+            w = bn * Math.floor(low / CODE_NAME) + bd * (low % CODE_NAME) + bk * Math.floor(c / CODE_KEYWORDS);
+            weighed.set(c, w);
+          }
         }
         out.push(run[j]!, count, w);
         d += count;
