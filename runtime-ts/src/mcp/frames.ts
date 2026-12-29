@@ -26,7 +26,12 @@ export const POLL_MS = 10;
  * the first answer, which a small limit would lock up, gets them all.
  */
 export const OWED_MAX_BYTES = 64_000_000;
-/** What a request or an answer in hand counts for in that sum, over the text of the answer. */
+/**
+ * What is read ahead meanwhile, and not carried out before the client reads: only so is the end of
+ * its input seen. An end that stands behind more than this is not seen until the client reads.
+ */
+export const AHEAD_MAX_BYTES = 1_000_000;
+/** What a request in hand, or an answer that is not written, counts for in that sum; an answer's own length comes on top. */
 export const OWED_EACH_BYTES = 2_000;
 
 export type FrameKind = 'request' | 'notification' | 'response' | 'error';

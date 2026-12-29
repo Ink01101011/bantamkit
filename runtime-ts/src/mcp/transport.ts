@@ -52,8 +52,9 @@
  *    stdin, once the client is owed nothing. A last line without its line end counts as a line. The
  *    rules and both limits are `mcpstdio.py`'s (`_Taken`) too.
  *
- * 7. A CLIENT THAT READS NO ANSWERS IS NOT READ EITHER. Above `OWED_MAX_BYTES` stdin is paused until
- *    some answers are written; the rest of the piece that was read is still taken.
+ * 7. A CLIENT THAT READS NO ANSWERS IS NOT READ EITHER. Above `OWED_MAX_BYTES` nothing that
+ *    stdin gives is carried out until some answers are written; `AHEAD_MAX_BYTES` of it are read
+ *    ahead, so that the end of stdin is seen, and then stdin is paused.
  *
  * NOTHING IN THIS FILE WRITES TO STDOUT EXCEPT `send`. That is the invariant the whole
  * package is under, and it is checked by `test/server.test.mjs`, which asserts that every
@@ -63,7 +64,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { decideFrame, END_WAIT_MS, LAST_LINES_MS, OWED_EACH_BYTES, OWED_MAX_BYTES, type PassedFrame, POLL_MS } from './frames.js';
+import { AHEAD_MAX_BYTES, decideFrame, END_WAIT_MS, LAST_LINES_MS, OWED_EACH_BYTES, OWED_MAX_BYTES, type PassedFrame, POLL_MS } from './frames.js';
 import { takesTask } from './lineage.js';
 import { MCP_TOOLS } from './server.js';
 
@@ -119,15 +120,18 @@ export class RawStdioTransport implements Transport {
   private waiting: (() => void)[] = [];
   /** How many entries of `inFlight` are cancelled: nobody waits for them. */
   private cancelled = 0;
-  private paused = false;
+  /** What was read while the client was owed too much, in order. */
+  private ahead: Buffer[] = [];
+  private aheadBytes = 0;
+  private catchingUp = false;
+  private ended = false;
   private lastRead = 0;
   private readonly ondata = (chunk: Buffer): void => {
     this.lastRead = performance.now();
-    this.consume(chunk);
-    if (!this.closed && this.crowded()) {
-      this.paused = true;
-      this.input.pause();
-    }
+    this.ahead.push(chunk);
+    this.aheadBytes += chunk.length;
+    this.goOn();
+    if (!this.closed && this.aheadBytes > AHEAD_MAX_BYTES) this.input.pause();
   };
   private readonly onstreamerror = (error: Error): void => this.onerror?.(error);
   private readonly onoutputerror = (error: NodeJS.ErrnoException): void => {
@@ -176,6 +180,8 @@ export class RawStdioTransport implements Transport {
     this.input.off('error', this.onstreamerror);
     if (this.input.listenerCount('data') === 0) this.input.pause();
     this.held = [];
+    this.ahead = [];
+    this.aheadBytes = 0;
     this.closed = true;
     this.inFlight.clear();
     this.cancelled = 0;
@@ -191,11 +197,8 @@ export class RawStdioTransport implements Transport {
    */
   async finish(): Promise<void> {
     if (this.closed) return;
-    if (this.held.length > 0) {
-      const last = Buffer.concat(this.held).toString('utf8');
-      this.held = [];
-      this.take(last);
-    }
+    this.ended = true;
+    this.takeLast();
     let owed = this.owed();
     let since = performance.now();
     while (owed !== '' && performance.now() - since <= this.endWaitMs) {
@@ -209,12 +212,20 @@ export class RawStdioTransport implements Transport {
     if (owed !== '') this.onunfinished?.();
   }
 
+  /** A last line without its line end, once stdin has ended and everything before it is carried out. */
+  private takeLast(): void {
+    if (!this.ended || this.closed || this.ahead.length > 0 || this.held.length === 0) return;
+    const last = Buffer.concat(this.held).toString('utf8');
+    this.held = [];
+    this.take(last);
+  }
+
   /** What the client is still owed, as a text that changes when some of it is finished; '' is nothing. */
   private owed(): string {
     let requests = -this.asked.size;
     for (const entry of this.inFlight.values()) if (entry.cancelled !== true) requests += 1;
     const bytes = this.outputGone ? 0 : ((this.output as { writableLength?: number }).writableLength ?? 0);
-    return requests > 0 || bytes > 0 ? `${requests} ${bytes}` : '';
+    return requests > 0 || bytes > 0 || this.aheadBytes > 0 ? `${requests} ${bytes} ${this.aheadBytes}` : '';
   }
 
   /**
@@ -244,10 +255,19 @@ export class RawStdioTransport implements Transport {
     return bytes + (this.inFlight.size - this.cancelled + this.waiting.length) * OWED_EACH_BYTES > OWED_MAX_BYTES;
   }
 
+  /** Carry out what was read, piece by piece, as long as the client is not owed too much. */
   private goOn(): void {
-    if (!this.paused || this.closed || this.crowded()) return;
-    this.paused = false;
-    this.input.resume();
+    if (this.catchingUp || this.ahead.length === 0) return;
+    this.catchingUp = true;
+    const full = this.aheadBytes > AHEAD_MAX_BYTES;
+    while (this.ahead.length > 0 && !this.crowded()) {
+      const chunk = this.ahead.shift()!;
+      this.aheadBytes -= chunk.length;
+      this.consume(chunk);
+    }
+    this.catchingUp = false;
+    this.takeLast();
+    if (full && !this.closed && this.aheadBytes <= AHEAD_MAX_BYTES) this.input.resume();
   }
 
   /** After `close` nothing is written: the client's ids are gone, and a frame would carry a token. */
