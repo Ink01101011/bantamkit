@@ -67,7 +67,7 @@ export async function runHook(): Promise<void> {
 // What a git that is out of time still gets: until here its output had no reader.
 const GIT_READ_MS = 500;
 
-/** `gitRun`, started; what is returned waits for its answer, with the same limits. */
+/** `git` of `touch/repo.ts`, started; what is returned waits for its answer, with the same limits. */
 export function startGit({ program, argv, cwd, env }: GitCall): () => Promise<string | null> {
   const end = performance.now() + GIT_TIMEOUT_MS;
   let child: ChildProcess | undefined;

@@ -278,10 +278,7 @@ export function gitCall(repo: Repo, args: string[]): GitCall | null {
 
 export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
   const call = gitCall(repo, args);
-  return call === null ? null : gitRun(call, timeoutMs);
-}
-
-export function gitRun(call: GitCall, timeoutMs: number = GIT_TIMEOUT_MS): string | null {
+  if (call === null) return null;
   try {
     const r = spawnSync(call.program, call.argv, {
       cwd: call.cwd,

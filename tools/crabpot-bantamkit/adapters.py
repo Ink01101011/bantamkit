@@ -4993,11 +4993,18 @@ def _spawn_capped(argv, cwd, env, timeout, cap):
     answers `{status: null, signal, error: ETIMEDOUT}`, a spawn that fails `{status: null, error}`;
     otherwise `{status, signal, stdout}` with stdout the bytes read (a Buffer). The child is always
     reaped before the answer."""
+    child = spawn_piped(argv, cwd, env)
+    if isinstance(child, OSError):
+        return {"status": None, "signal": None, "error": child, "stdout": None}
+    return finish_capped(child, timeout, cap)
+
+
+def spawn_piped(argv, cwd, env):
+    """The first half of `_spawn_capped`: the child, started, or the OSError."""
     import subprocess as _subprocess
-    import threading as _threading
 
     try:
-        child = _subprocess.Popen(  # argv list, no shell
+        return _subprocess.Popen(  # argv list, no shell
             argv,
             cwd=cwd,
             env=env,
@@ -5007,7 +5014,14 @@ def _spawn_capped(argv, cwd, env, timeout, cap):
             **_no_window(),
         )
     except OSError as error:
-        return {"status": None, "signal": None, "error": error, "stdout": None}
+        return error
+
+
+def finish_capped(child, timeout, cap):
+    """The second half: `child` read and waited for, `timeout` ms from now."""
+    import subprocess as _subprocess
+    import threading as _threading
+
     over = _threading.Event()
     held = [bytearray(), bytearray()]
 

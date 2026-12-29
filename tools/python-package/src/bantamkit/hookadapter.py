@@ -40,11 +40,13 @@ import secrets
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from typing import Any
 
 from crabpot_runtime import _JS_UNDEFINED
 
+from ._generated import _crabpot_adapters as _adapters
 from ._generated import gitsafe as _gitsafe
 from ._generated import hookadapter as _generated
 from ._generated import hookledger as _hookledger
@@ -437,22 +439,25 @@ def _no_answer() -> str | None:
     return None
 
 
+#: What a git that is out of time still gets, in ms: until its answer is asked for nobody read it.
+_GIT_READ_MS = 500
+
+
 def _start_git(call: Any) -> Any:
-    """`startGit` of `hookshell.ts`: `git` of `touch/repo.ts` on a thread, with its limits; what is
-    returned waits for its answer."""
-    import threading
-
-    found: list[str | None] = [None]
-
-    def ask() -> None:
-        found[0] = _repo.git_run(call)
-
-    asked = threading.Thread(target=ask, daemon=True)
-    asked.start()
+    """`startGit` of `hookshell.ts`: `git` of `touch/repo.ts`, started; what is returned waits for
+    its answer, with the same limits. No thread: it would wait for the hook's own work."""
+    end = time.monotonic() * 1000 + _repo.GIT_TIMEOUT_MS
+    try:
+        child = _adapters.spawn_piped([call["program"], *call["argv"]], call["cwd"], call["env"])
+    except ValueError:  # a name no system call takes
+        return _no_answer
+    if isinstance(child, OSError):
+        return _no_answer
 
     def answer() -> str | None:
-        asked.join()
-        return found[0]
+        left = max(end - time.monotonic() * 1000, _GIT_READ_MS)
+        done = _adapters.finish_capped(child, left, _repo.GIT_MAX_BUFFER)
+        return done["stdout"].decode("utf-8", "replace") if done["status"] == 0 else None
 
     return answer
 
