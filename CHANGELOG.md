@@ -60,7 +60,7 @@ All notable changes to bantamkit are recorded here. The format follows
 - A recall with thousands of different words, and an update of the index after facts with very many
   words changed, take time by the size of the store and no longer by the words times that size.
 - On Node, what counts as a letter in a recall no longer depends on the Unicode version of the engine,
-  so Node and Python find the same facts in the index they share.
+  so Node and Python agree on it in the index they share.
 - On Node, an archive with more than about 120,000 facts that share a word, and a document checked
   against a schema with as many faults or keys, get their answer and not a `RangeError`.
 
