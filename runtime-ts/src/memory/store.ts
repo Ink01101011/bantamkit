@@ -474,11 +474,11 @@ export function refusedByStore(message: string): MemoryValidationError {
   return new MemoryValidationError(oneLine(message));
 }
 
-/** Which file `path` opens, for comparing two names; the path itself when it opens none. */
+/** Which file `path` opens, for comparing two names; the path itself when it opens none, or the disk has no number for it. */
 function fileId(path: string): string {
   try {
     const st = statSync(path, { bigint: true });
-    return `${st.dev}:${st.ino}`;
+    return st.ino === 0n ? path : `${st.dev}:${st.ino}`;
   } catch {
     return path;
   }
@@ -556,6 +556,8 @@ export interface StoreInternals {
   archiveFirst(names: readonly string[]): number;
   /** Whether the last write ran without the store's lock: another held it for the whole wait. */
   unlocked(): boolean;
+  /** The archived files that hold a fact of this name under another file name. */
+  alsoArchived(name: string): string[];
 }
 
 export interface MemoryStoreOptions {
@@ -1748,7 +1750,8 @@ export class MemoryStore {
   /**
    * Why the file a save of `name` would write is not that fact's, or `null`. When no listed file has
    * exactly that name and the path opens all the same (`exists`), the disk is asked which file it opened:
-   * which letters are one letter in a file name is for the disk to say.
+   * which letters are one letter in a file name is for the disk to say. A disk whose file numbers are 0 or
+   * change at each look cannot say it; there the names are compared in lower case.
    */
   private occupant(name: string, exists: boolean, facts: readonly Fact[], skipped: readonly SkippedFact[]): string | null {
     const target = `${name}.md`;
@@ -1763,6 +1766,11 @@ export class MemoryStore {
     for (const s of skipped) if (fileId(pyJoin(this.root, 'facts', s.file)) === opened) return s.reason;
     for (const fact of facts) {
       if (fact.source !== undefined && fileId(fact.source) === opened) return other(fact, basename(fact.source));
+    }
+    for (const s of skipped) if (s.file.toLowerCase() === target) return s.reason;
+    for (const fact of facts) {
+      const file = fact.source === undefined ? '' : basename(fact.source);
+      if (file.toLowerCase() === target) return other(fact, file);
     }
     return `${target} opens a file that is not listed as a fact`;
   }
@@ -2620,16 +2628,9 @@ export class MemoryStore {
       if (inside === null || inside === name) return path;
       held = `; ${basename(path)} holds '${inside}'`;
     }
-    let files: string[] = [];
-    try {
-      files = this.listing(archive, ARCHIVE_UNREADABLE);
-    } catch (e) {
-      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
-    }
     let found: string | null = null;
     let latest = 0;
-    for (const file of files) {
-      if (!file.endsWith('.md') || this.nameIn(pyJoin(archive, file)) !== name) continue;
+    for (const file of this.holding(name, archive)) {
       const copy = Number(/\.([0-9]+)\.md$/.exec(file)?.[1] ?? '1');
       if (copy > latest) {
         found = file;
@@ -2640,10 +2641,31 @@ export class MemoryStore {
     return pyJoin(archive, found);
   }
 
-  /** The name of the fact in the file `path`, `null` when it cannot be read as one. */
+  /** The files of `archive/` that hold a fact named `name`. */
+  private holding(name: string, archive: string): string[] {
+    let files: string[] = [];
+    try {
+      files = this.listing(archive, ARCHIVE_UNREADABLE);
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    }
+    return files.filter((file) => file.endsWith('.md') && this.nameIn(pyJoin(archive, file)) === name);
+  }
+
+  /** The archived files that hold `name` too and are not its own earlier copies (`<name>.md`, `<name>.2.md`). */
+  private alsoArchived(name: string): string[] {
+    const others = this.holding(name, pyJoin(this.root, 'archive'));
+    return others.filter((file) => file.slice(0, file.length - '.md'.length).replace(LATER_COPY, '') !== name);
+  }
+
+  /**
+   * The name of the fact in the file `path`, `null` when it cannot be read as one or its name is no valid
+   * one (`My Fact`, written by hand): the file name stands for it then.
+   */
   private nameIn(path: string): string | null {
     try {
-      return pyText(this.readFact(path).name);
+      const name = pyText(this.readFact(path).name);
+      return NAME_RE.test(name) ? name : null;
     } catch (e) {
       if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
       return null;
@@ -2736,16 +2758,17 @@ export class MemoryStore {
 
   /**
    * The file of the fact `name`: `facts/<name>.md` unless it holds another fact and `name` is in another
-   * file; `null` when it holds another and no file holds `name`. A file that cannot be read stands for its
-   * own name, so that it can be archived.
+   * file; `null` when it holds another and no file holds `name`. A file that cannot be read, or whose fact
+   * has no valid name, stands for its file name, so that it can be archived.
    */
   private factFile(name: string): string | null {
     const path = this.factPath(name);
     let found: string | null = path;
     try {
       if (pyExists(path)) {
-        if (pyText(this.readFact(path).name) === name) return path;
-        found = null;
+        const inside = this.nameIn(path);
+        if (inside === name) return path;
+        if (inside !== null) found = null;
       }
     } catch (e) {
       if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
@@ -2978,6 +3001,7 @@ export class MemoryStore {
       locked: (body) => this.locked(body),
       archiveFirst: (names) => this.archiveFirst(names),
       unlocked: () => this.wroteUnlocked,
+      alsoArchived: (name) => this.alsoArchived(name),
     };
   }
 

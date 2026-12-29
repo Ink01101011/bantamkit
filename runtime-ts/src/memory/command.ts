@@ -625,6 +625,9 @@ function cmdRestore(store: MemoryStore, args: Args, host: CommandHost): number {
     throw error;
   }
   out(host, `restored '${args.name}' — index now ${size(store)}/${store.indexBudget} bytes`);
+  const { alsoArchived } = store.internals();
+  const others = alsoArchived(args.name);
+  if (others.length > 0) out(host, `'${args.name}' is also the name in archive/: ${others.join(', ')}`);
   return 0;
 }
 

@@ -293,7 +293,7 @@ A link that stays inside the project is followed.
   the file it leads to is the one replaced.
 - **An archived fact replaces nothing.** When `archive/<name>.md` is there, a compaction writes
   `<name>.2.md`, then `<name>.3.md`; `archived` lists the name once and `restore <name>` brings back
-  the latest.
+  the latest. When files of other names hold a fact of that name too, `restore` names them.
 - **Learned skills** follow the same rule: nothing is written through a `.bantamkit/skills` or
   `.claude/skills` that leads out of its project, except in your home folder.
 
