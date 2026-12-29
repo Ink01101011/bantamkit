@@ -34,30 +34,73 @@ const hook = (b, name, more = {}) =>
 const logged = (b) => fs.readFileSync(join(b.home, '.bantamkit/hooks/hook-log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const SKILL = { tool_name: 'Skill', tool_input: { skill: 'k' }, tool_response: {} };
 
-test('no state file of the hooks is written through a link', posix, () => {
+test('state is never written through a link, and a log that is a link gets its lines and stays one', posix, () => {
   const b = bed();
   const edited = join(b.cwd, 'a.txt');
   fs.writeFileSync(edited, 'a');
   const all = () => {
     hook(b, 'SessionStart', { source: 'startup' });
+    hook(b, 'PreToolUse', { tool_name: 'Read', tool_input: { file_path: edited } });
     hook(b, 'PostToolUse', { tool_name: 'Edit', tool_input: { file_path: edited }, tool_response: {} });
     hook(b, 'PostToolUse', SKILL);
     hook(b, 'Stop');
   };
   all();
-  const files = ['.bantamkit/hooks', '.bantamkit/touch', '.claude/tool-metrics']
+  const linked = ['.bantamkit/hooks', '.bantamkit/touch', '.claude/tool-metrics']
     .flatMap((d) => fs.readdirSync(join(b.home, d)).map((f) => join(b.home, d, f)))
-    .filter((f) => fs.statSync(f).isFile());
-  for (const name of ['hook-log.jsonl', 'dream-state.json', 'events.jsonl']) assert.ok(files.some((f) => f.endsWith(name)), name);
-  const outside = files.map((f, i) => {
-    const target = join(root, `outside${n}-${i}`);
-    fs.writeFileSync(target, 'mine\n');
-    fs.rmSync(f);
-    fs.symlinkSync(target, f);
-    return target;
-  });
+    .filter((f) => fs.statSync(f).isFile())
+    .map((file, i) => {
+      const target = join(root, `outside${n}-${i}`);
+      const log = file.endsWith('.jsonl');
+      fs.writeFileSync(target, log ? '{}\n' : 'mine\n');
+      fs.rmSync(file);
+      fs.symlinkSync(target, file);
+      return { file, target, log };
+    });
+  assert.ok(linked.some((l) => l.file.endsWith('dream-state.json')));
+  assert.equal(linked.filter((l) => l.log).length, 3); // the hook log, the touch log, the events
   all();
-  assert.deepEqual(outside.map((t) => fs.readFileSync(t, 'utf8')), outside.map(() => 'mine\n'));
+  for (const { file, target, log } of linked) {
+    const text = fs.readFileSync(target, 'utf8');
+    if (log) assert.ok(text.startsWith('{}\n{"') && fs.lstatSync(file).isSymbolicLink(), file);
+    else assert.equal(text, 'mine\n', file);
+  }
+});
+
+test('shortening an events log that is a link leaves the link', posix, () => {
+  const b = bed();
+  const target = join(root, `events${n}`);
+  const file = join(b.home, '.claude/tool-metrics/events.jsonl');
+  fs.mkdirSync(join(b.home, '.claude/projects/p'), { recursive: true });
+  fs.writeFileSync(join(b.home, '.claude/projects/p/known.jsonl'), '{}\n');
+  fs.writeFileSync(target, `${JSON.stringify({ session: 'known', x: 'y'.repeat(300) })}\n`.repeat(14_000));
+  fs.symlinkSync(target, file);
+  hook(b, 'PostToolUse', SKILL);
+  assert.ok(fs.lstatSync(file).isSymbolicLink());
+  assert.equal(fs.readFileSync(target, 'utf8').trim().split('\n').length, 1);
+});
+
+test('a line written to a log that was replaced meanwhile is written again', async () => {
+  const { appendLine } = await import('../dist/storage/logsegment.js');
+  const file = join(root, 'replaced.jsonl');
+  fs.writeFileSync(file, 'old\n');
+  const real = fs.writeSync;
+  let writes = 0;
+  fs.writeSync = (...args) => {
+    if ((writes += 1) === 1) {
+      fs.writeFileSync(`${file}.new`, 'kept\n');
+      fs.renameSync(`${file}.new`, file);
+    }
+    return real(...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    appendLine(file, 'mine');
+  } finally {
+    fs.writeSync = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), 'kept\nmine\n');
 });
 
 test('no line of the events log is lost while other hooks shorten it', async () => {
@@ -204,6 +247,29 @@ test('what the host writes while its file is changed stays, and the hooks are in
     h.installHooks({ ...quiet, ask: () => (fs.writeFileSync(path, '{"a": 2, "theirs": true}'), true) });
     const now = JSON.parse(fs.readFileSync(path, 'utf8'));
     assert.deepEqual([now.a, now.theirs, Object.keys(now.hooks).length], [2, true, 7]);
+  });
+});
+
+test('what the host writes just before the rename stays', async () => {
+  await installer('{"a": 1}', (h, path) => {
+    const real = fs.openSync;
+    let once = false;
+    fs.openSync = (p, ...more) => {
+      if (String(p).endsWith('.bantamkit-tmp') && !once) {
+        once = true;
+        fs.writeFileSync(path, '{"a": 2}');
+      }
+      return real(p, ...more);
+    };
+    syncBuiltinESMExports();
+    try {
+      h.installHooks({ ...quiet, ask: () => true });
+    } finally {
+      fs.openSync = real;
+      syncBuiltinESMExports();
+    }
+    const now = JSON.parse(fs.readFileSync(path, 'utf8'));
+    assert.deepEqual([once, now.a, Object.keys(now.hooks).length], [true, 2, 7]);
   });
 });
 

@@ -59,9 +59,9 @@ All notable changes to bantamkit are recorded here. The format follows
 
 - `--install-hooks` and `--remove-hooks` take an entry without our mark for ours only if it runs our
   program. Before, a hook of yours with `bantamkit` in its path and `--hook` at its end was removed.
-- The installer keeps what the host writes into its file meanwhile, and no longer reports success when
-  the hooks are not in the file: it tries three times, then says so.
-- The hooks no longer write their logs or `dream-state.json` through a symbolic link.
+- The installer keeps what the host writes into its file meanwhile. It looks at the file just before and
+  just after its own write, tries three times, then says that the file was changed by another program.
+- The hooks no longer write `dream-state.json` through a symbolic link.
 - A very long file path in a tool call no longer makes a hook run out of memory or time.
 - A NUL in the memory folder that a project's `.mcp.json` names no longer stops every Python hook.
 - A project folder whose name starts with `-` is never read as an option of Node.

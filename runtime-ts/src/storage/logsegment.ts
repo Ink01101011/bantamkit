@@ -36,7 +36,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { modeOf } from '../hostfileseams.js';
-import { openAppend, openInPlace } from './appendseams.js';
+import { openInPlace } from './appendseams.js';
 import { LOCK_POLL_MS, LOCK_STALE_MS, exclusive, type ExclusiveOptions } from './lock.js';
 
 export const ROTATE_BYTES = 1_000_000;
@@ -211,26 +211,23 @@ export function rewriteHeld(
   }
 }
 
-const notRegular = (p: string): Error => Object.assign(new Error(`${p} is not a regular file`), { code: 'EINVAL' });
-
 /** How often `appendLine` writes again after a rewrite came between. */
 const APPEND_TRIES = 20;
 
 /**
  * `line` to the end of `p` without the lock; the size of the file after it. A `rewriteHeld` may put
  * another file at `p` between the open and the write. The name then no longer leads to the file that
- * was written: once the rewriter is done, a line it did not take over is written again.
+ * was written: once the rewriter is done, a line it did not take over is written again. `p` may be a
+ * link, as every log in the home may: somebody keeps it on another disk.
  */
 export function appendLine(p: string, line: string): number {
   const data = Buffer.from(`${line}\n`, 'utf8');
   for (let left = APPEND_TRIES; ; left -= 1) {
-    const fd = openAppend(p);
+    const fd = fs.openSync(p, 'a+');
     let at = 0;
     let now: fs.Stats;
     try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile()) throw notRegular(p);
-      at = st.ino;
+      at = fs.fstatSync(fd).ino;
       writeAll(fd, data);
       now = fs.statSync(p); // while `fd` is open no other file gets this number
     } finally {
@@ -405,16 +402,15 @@ export class LogSegment {
   // ------------------------------------------------------------------------- writing
 
   /**
-   * Write one line under the lock. `false` when it could not be written, also when the file is a link
-   * at the moment of the write; with `inPlace` when its folder is one too. `null` is for a path the
-   * operator named: it is opened as it is, through a link as well.
+   * Write one line under the lock. `false` when it could not be written; with `inPlace` that is also
+   * when the file or its folder is a link at the moment of the write.
    */
-  append(obj: Row, inPlace: boolean | null = false): boolean {
+  append(obj: Row, inPlace: boolean = false): boolean {
     return this.appendAll([obj], inPlace);
   }
 
   /** `append` for several lines, in one write under one lock: all of them, or `false`. */
-  appendAll(rows: readonly Row[], inPlace: boolean | null = false): boolean {
+  appendAll(rows: readonly Row[], inPlace: boolean = false): boolean {
     let data: Buffer;
     try {
       data = rows.length === 1 ? dumpsLine(rows[0]!) : Buffer.concat(rows.map(dumpsLine));
@@ -428,12 +424,9 @@ export class LogSegment {
         (held) => {
           const m = held ? null : mark(this.path);
           try {
-            const named = inPlace === null;
-            const fd = named ? fs.openSync(this.path, 'a+') : inPlace ? openInPlace(this.path) : openAppend(this.path);
+            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+');
             try {
-              const st = fs.fstatSync(fd);
-              if (!named && !st.isFile()) throw notRegular(this.path);
-              const size = st.size;
+              const size = fs.fstatSync(fd).size;
               if (size > 0) {
                 const last = Buffer.alloc(1);
                 fs.readSync(fd, last, 0, 1, size - 1);

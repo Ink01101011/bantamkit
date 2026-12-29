@@ -1342,12 +1342,6 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
-def open_append(file, *_):
-    """`openAppend(file)` (storage/appendseams.ts): `a+`, but not through a link."""
-    flags = _OPEN_FLAGS["a+"] | _BINARY | getattr(_os, "O_NOFOLLOW", 0)
-    return _os.open(_node_path(file, "fs.openSync"), flags, 0o666)
-
-
 def open_in_place(file, *_):
     """`openInPlace(file)` (storage/appendseams.ts): `a+`, but not through a link, nor to a file
     that has a second name, nor to what is no regular file."""

@@ -1476,7 +1476,8 @@ function pruneUsageEvents(run: HookRun, file: string, size: number): void {
     kept = lines.length;
     return Buffer.from(lines.length ? `${lines.join('\n')}\n` : '', 'utf8');
   };
-  if (exclusive(file, (held) => held && rewriteHeld(file, body), { waitMs: 1 })) {
+  const target = nativeRealpath(file); // a log that is a link stays one
+  if (exclusive(file, (held) => held && rewriteHeld(target, body), { waitMs: 1 })) {
     log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept });
   }
 }

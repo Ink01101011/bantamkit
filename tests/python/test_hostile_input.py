@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from bantamkit import hostinstall
+from bantamkit._generated import logsegment
 from bantamkit._generated import repo as touch_repo
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="links and pipes of POSIX")
@@ -36,7 +37,7 @@ class Bed:
     def run(self, flag, body, **env):
         return subprocess.run(
             [sys.executable, "-m", "bantamkit.mcpserver", flag],
-            input=json.dumps(body).encode(),
+            input=(body if isinstance(body, str) else json.dumps(body)).encode(),
             capture_output=True,
             cwd=self.cwd,
             env={**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home), **env},
@@ -54,29 +55,68 @@ def bed(tmp_path):
 
 
 @posix
-def test_no_state_file_of_the_hooks_is_written_through_a_link(bed, tmp_path):
+def test_state_is_never_written_through_a_link_and_a_log_that_is_a_link_stays_one(bed, tmp_path):
     edited = bed.cwd / "a.txt"
     edited.write_text("a")
 
     def every_arm():
+        path = {"file_path": str(edited)}
         bed.hook("SessionStart", source="startup")
-        edit = {"file_path": str(edited)}
-        bed.hook("PostToolUse", tool_name="Edit", tool_input=edit, tool_response={})
+        bed.hook("PreToolUse", tool_name="Read", tool_input=path)
+        bed.hook("PostToolUse", tool_name="Edit", tool_input=path, tool_response={})
         bed.hook("PostToolUse", **SKILL)
         bed.hook("Stop")
 
     every_arm()
     files = [f for folder in STATE for f in (bed.home / folder).iterdir() if f.is_file()]
-    assert {"hook-log.jsonl", "dream-state.json", "events.jsonl"} <= {f.name for f in files}
-    outside = []
+    logs = [f for f in files if f.suffix == ".jsonl"]
+    assert "dream-state.json" in {f.name for f in files}
+    assert len(logs) == 3  # the hook log, the touch log, the events
     for i, file in enumerate(files):
         target = tmp_path / f"outside{i}"
-        target.write_text("mine\n")
+        target.write_text("{}\n" if file in logs else "mine\n")
         file.unlink()
         file.symlink_to(target)
-        outside.append(target)
     every_arm()
-    assert [t.read_text() for t in outside] == ["mine\n"] * len(outside)
+    for i, file in enumerate(files):
+        text = (tmp_path / f"outside{i}").read_text()
+        if file in logs:
+            assert text.startswith('{}\n{"') and file.is_symlink(), file
+        else:
+            assert text == "mine\n", file
+
+
+@posix
+def test_shortening_an_events_log_that_is_a_link_leaves_the_link(bed, tmp_path):
+    target, file = tmp_path / "events", bed.home / ".claude/tool-metrics/events.jsonl"
+    projects = bed.home / ".claude/projects/p"
+    projects.mkdir(parents=True)
+    (projects / "known.jsonl").write_text("{}\n")
+    target.write_text((json.dumps({"session": "known", "x": "y" * 300}) + "\n") * 14_000)
+    file.symlink_to(target)
+    bed.hook("PostToolUse", **SKILL)
+    assert file.is_symlink()
+    assert len(target.read_text().splitlines()) == 1
+
+
+def test_a_line_written_to_a_log_that_was_replaced_meanwhile_is_written_again(
+    tmp_path, monkeypatch
+):
+    file, new = tmp_path / "x.jsonl", tmp_path / "x.new"
+    file.write_text("old\n")
+    real, writes = os.write, []
+
+    def write(fd, data):
+        writes.append(fd)
+        if len(writes) == 1:
+            new.write_text("kept\n")
+            new.replace(file)
+        return real(fd, data)
+
+    monkeypatch.setattr(os, "write", write)
+    logsegment.append_line(str(file), "mine")
+    monkeypatch.undo()
+    assert file.read_text() == "kept\nmine\n"
 
 
 def test_no_line_of_the_events_log_is_lost_while_other_hooks_shorten_it(bed):
@@ -204,6 +244,22 @@ def test_what_the_host_writes_meanwhile_stays_and_the_hooks_are_in_it(settings):
     hostinstall.install_hooks(tell=lambda _: None, ask=ask)
     now = json.loads(settings.read_text())
     assert (now["a"], now["theirs"], len(now["hooks"])) == (2, True, 7)
+
+
+def test_what_the_host_writes_just_before_the_rename_stays(settings, monkeypatch):
+    settings.write_text('{"a": 1}')
+    real, once = os.open, []
+
+    def open_(path, *args, **more):
+        if os.fspath(path).endswith(".bantamkit-tmp") and not once:
+            once.append(path)
+            settings.write_text('{"a": 2}')
+        return real(path, *args, **more)
+
+    monkeypatch.setattr(os, "open", open_)
+    hostinstall.install_hooks(tell=lambda _: None, ask=lambda: True)
+    now = json.loads(settings.read_text())
+    assert (len(once), now["a"], len(now["hooks"])) == (1, 2, 7)
 
 
 def test_success_is_never_reported_for_a_file_without_the_hooks(settings, monkeypatch):

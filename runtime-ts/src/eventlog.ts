@@ -382,7 +382,7 @@ export class EventLog {
       renameSync(path, `${path}.1`);
     }
     // The checks above are of a moment ago: the write itself takes no link either.
-    if (!new LogSegment(path).append(obj, this.requiresDir !== null ? true : null)) {
+    if (!new LogSegment(path).append(obj, this.requiresDir !== null)) {
       // A system error by shape (a string `code`), so `record` counts it as a lost record.
       throw Object.assign(new Error('the record could not be appended'), { code: 'EIO' });
     }
