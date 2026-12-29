@@ -171,7 +171,7 @@ def test_a_prompt_hook_killed_while_git_runs_stop_names_what_bash_edits_after_it
     (r / "edited.txt").write_text("by Bash\n", encoding="utf-8")
     _hook(r, _hook_env(tmp_path / "home"), name="Stop")
     logs = (tmp_path / "home" / ".bantamkit" / "touch").glob("*.jsonl")
-    rows = [json.loads(line) for log in logs for line in log.read_text("utf-8").splitlines()]
+    rows = [json.loads(line) for log in logs for line in log.read_text(encoding="utf-8").splitlines()]
     assert [(row["path"], row["via"]) for row in rows] == [("edited.txt", "bash-turn")]
 
 

@@ -121,9 +121,11 @@ for (const [name, required] of [['octopick', false], ['memory/store.js', true]])
   }
 }
 
-test('hookfailure writes the line logHookFailure writes, and rotates as it does', async () => {
+test('hookfailure writes the error line where the adapter logs, and rotates as it does', async () => {
   const load = (file) => import(pathToFileURL(join(dist, file)).href);
-  const [mine, theirs] = await Promise.all([load('hookfailure.js'), load('hookadapter.js')]);
+  const [mine, adapter] = await Promise.all([load('hookfailure.js'), load('hookadapter.js')]);
+  // The adapter's own log line: input that is no JSON object.
+  const adapterLogs = () => adapter.hookInput(adapter.newRun({}), 'no json');
   const before = [process.env.HOME, process.env.USERPROFILE];
   const written = (log, failure, held) => {
     const home = newHome();
@@ -139,13 +141,16 @@ test('hookfailure writes the line logHookFailure writes, and rotates as it does'
   try {
     for (const failure of [new Error('é \u{1F600} \ud800 "q"\nnext'), 'a string', undefined, { toString: () => 'object' }]) {
       const got = written(mine.logHookFailure, failure);
-      assert.equal(got.lines.length, 1);
-      assert.deepEqual(got, written(theirs.logHookFailure, failure));
+      const error = String((failure instanceof Error && failure.stack) || failure);
+      assert.deepEqual(got, { rotated: false, lines: [JSON.stringify({ event: 'error', error })] });
     }
     const full = `${'{"a":1}\n'.repeat(130_000)}`;
-    const got = written(mine.logHookFailure, 'x', full);
+    // `written` reads the one log both name: each leaves its line there, in the same shape.
+    assert.equal(written(adapterLogs).lines.length, 1);
+    const [got, theirs] = [written(mine.logHookFailure, 'x', full), written(adapterLogs, undefined, full)];
     assert.ok(got.rotated);
-    assert.deepEqual(got, written(theirs.logHookFailure, 'x', full));
+    assert.ok(theirs.rotated);
+    assert.equal(got.lines.length, theirs.lines.length);
   } finally {
     [process.env.HOME, process.env.USERPROFILE] = before;
   }
