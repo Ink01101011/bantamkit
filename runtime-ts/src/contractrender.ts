@@ -225,6 +225,14 @@ function shown(value: unknown, name: boolean = true): unknown {
   return name ? shownName(value) : oneLine(value);
 }
 
+/**
+ * The characters one manifest gives to the lines about what is left out, and to those that show a row.
+ * Twenty thousand scanned pages take half of the first, and the rows of one document that are not one
+ * row again half of the second.
+ */
+const OMISSION_LINES_MAX = 16 * 1024 * 1024;
+const ROW_LINES_MAX = 64 * 1024 * 1024;
+
 /** `x or fallback`, CPython's: `x` when `bool(x)`, else the fallback. */
 function orElse(value: unknown, fallback: unknown): unknown {
   return pyBool(value) ? value : fallback;
@@ -314,7 +322,8 @@ function packageLine(contract: Record<string, string>, entry: unknown, document:
  * the numbering, the header, the first and the last data row, and every omission the rendering
  * made. A document's own omissions print before its first part; one whose omissions matched no
  * part is still said, after every part (`pop` makes that reachable, and dropping the line would put
- * the silence back one level up).
+ * the silence back one level up). Sheets that name one part show its rows and omissions each:
+ * past `ROW_LINES_MAX` and `OMISSION_LINES_MAX` such lines are counted, in one last line.
  */
 export function documentManifest(parts: unknown, documents: unknown = null): string {
   const contract = loadContract();
@@ -351,6 +360,28 @@ export function documentManifest(parts: unknown, documents: unknown = null): str
     }
   }
   const lines: string[] = [];
+  let room = OMISSION_LINES_MAX;
+  let rowRoom = ROW_LINES_MAX;
+  let untold = 0;
+  const tell = (omissions: unknown, line: (omission: unknown) => string): void => {
+    const list = pyIter(omissions);
+    if (room < 0) {
+      untold += list.length;
+      return;
+    }
+    for (const omission of list) {
+      const told = room < 0 ? '' : line(omission);
+      room -= told.length;
+      if (room < 0) untold += 1;
+      else lines.push(told);
+    }
+  };
+  const show = (key: string, fields: Record<string, unknown>): void => {
+    const line = rowRoom < 0 ? '' : fillTemplate(sentence(contract, key), key, fields);
+    rowRoom -= line.length;
+    if (rowRoom < 0) untold += 1;
+    else lines.push(line);
+  };
   for (const entry of pyIter(parts)) {
     const rows = pyItem(entry, 'rows');
     const last = pySub(pyItem(entry, 'row_count'), 1);
@@ -365,7 +396,7 @@ export function documentManifest(parts: unknown, documents: unknown = null): str
       alive[at] = false;
       used -= 1;
     }
-    for (const omission of pyIter(pending)) lines.push(packageLine(contract, entry, pyItem(entry, 'document'), omission));
+    tell(pending, (omission) => packageLine(contract, entry, document, omission));
     const t = sentence(contract, 'document_manifest_part');
     lines.push(
       fillTemplate(t, 'document_manifest_part', {
@@ -377,25 +408,24 @@ export function documentManifest(parts: unknown, documents: unknown = null): str
         last,
       }),
     );
-    if (pyBool(rows)) {
-      const header = sentence(contract, 'document_manifest_header_row');
-      lines.push(fillTemplate(header, 'document_manifest_header_row', { row: pyItem(rows, 0) }));
-    }
-    if (pyLen(rows) > 1) {
-      const first = sentence(contract, 'document_manifest_first_row');
-      lines.push(fillTemplate(first, 'document_manifest_first_row', { row: pyItem(rows, 1) }));
-    }
-    if (pyLen(rows) > 2) {
-      const lastRow = sentence(contract, 'document_manifest_last_row');
-      lines.push(fillTemplate(lastRow, 'document_manifest_last_row', { index: last, row: pyItem(rows, -1) }));
-    }
-    for (const omission of pyIter(orElse(pyGet(entry, 'omissions', null), []))) {
-      lines.push(omissionLine(contract, entry, omission));
-    }
+    if (pyBool(rows)) show('document_manifest_header_row', { row: pyItem(rows, 0) });
+    if (pyLen(rows) > 1) show('document_manifest_first_row', { row: pyItem(rows, 1) });
+    if (pyLen(rows) > 2) show('document_manifest_last_row', { index: last, row: pyItem(rows, -1) });
+    tell(orElse(pyGet(entry, 'omissions', null), []), (omission) => omissionLine(contract, entry, omission));
   }
   for (let i = 0; i < keys.length; i += 1) {
     if (!alive[i]) continue;
-    for (const omission of pyIter(values[i])) lines.push(packageLine(contract, { row_count: 0 }, keys[i], omission));
+    tell(values[i], (omission) => packageLine(contract, { row_count: 0 }, keys[i], omission));
+  }
+  if (untold > 0) {
+    const t = sentence(contract, 'document_manifest_omitted_other');
+    lines.push(
+      fillTemplate(t, 'document_manifest_omitted_other', {
+        count: untold,
+        subject: 'more lines of this manifest',
+        what: `it gives ${ROW_LINES_MAX} characters to the rows it shows and ${OMISSION_LINES_MAX} to what is left out`,
+      }),
+    );
   }
   return lines.join('\n');
 }

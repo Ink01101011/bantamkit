@@ -45,6 +45,16 @@ export interface ManifestDocument {
  * legitimately differs between the two; everything else is a fact about the bytes.
  */
 export function manifestEntries(document: string, doc: Pick<ManifestDocument, 'kind' | 'parts'>): Record<string, unknown>[] {
+  // Sheets that name one part share its omissions, which can be thousands: each list is made once.
+  const made = new Map<readonly ManifestOmission[], unknown[]>();
+  const primitive = (omissions: readonly ManifestOmission[]): unknown[] => {
+    let list = made.get(omissions);
+    if (list === undefined) {
+      list = omissions.map((omission) => omission.asDict());
+      made.set(omissions, list);
+    }
+    return list;
+  };
   return doc.parts.map((part) => ({
     document,
     kind: doc.kind,
@@ -52,7 +62,7 @@ export function manifestEntries(document: string, doc: Pick<ManifestDocument, 'k
     part: part.name,
     row_count: part.rowCount,
     rows: part.rows,
-    omissions: part.omissions.map((omission) => omission.asDict()),
+    omissions: primitive(part.omissions),
   }));
 }
 

@@ -653,6 +653,29 @@ def test_relations_are_not_opened_past_what_one_package_may_unpack_to(tmp_path, 
     assert len(opened) == 2 + 17
 
 
+def test_sheets_that_name_one_part_share_the_lines_of_a_manifest(tmp_path):
+    from bantamkit.docmanifest import manifest_entries, render_manifest
+
+    codes = [f"yyyy{i}{'m' * 200}" for i in range(500)]
+    formats = "".join(f'<numFmt numFmtId="{200 + i}" formatCode="{c}"/>' for i, c in enumerate(codes))
+    used = "".join(f'<xf numFmtId="{200 + i}"/>' for i in range(500))
+    inner = f"<numFmts>{formats}</numFmts><cellXfs>{used}</cellXfs>"
+    styles = f"<styleSheet {SHEET_NS}>{inner}</styleSheet>"
+    body = row(*(f'<c s="{i}"><v>1</v></c>' for i in range(500)))
+    path = workbook(
+        tmp_path / "dated.xlsx", ["a.xml"] * 1000, {"a.xml": body}, xl__styles=styles
+    )
+    doc = extract(path)
+    assert doc.parts[0].omissions is doc.parts[999].omissions
+    first, *_, last = manifest_entries("a", doc)
+    assert len(first["omissions"]) == 500 and first["omissions"] is last["omissions"]
+    lines = render_manifest([("a", doc)]).split("\n")
+    limits = "it gives 67108864 characters to the rows it shows and 16777216 to what is left out"
+    untold = 500_000 - (len(lines) - 1 - 2000)
+    assert 440_000 < untold < 500_000
+    assert lines[-1] == f"  NOT in those rows: {untold} more lines of this manifest ({limits})"
+
+
 @pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])
 @pytest.mark.parametrize(
     "label",

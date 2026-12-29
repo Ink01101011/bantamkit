@@ -496,6 +496,27 @@ test('the relations of parts are not opened past what one package may unpack to'
   assert.equal(opened, 2 + 17);
 });
 
+test('sheets that name one part share one budget for the lines of a manifest', () => {
+  const codes = Array.from({ length: 500 }, (_, i) => `yyyy${i}${'m'.repeat(200)}`);
+  const styles =
+    `<styleSheet ${SHEET_NS}><numFmts>${codes.map((code, i) => `<numFmt numFmtId="${200 + i}" formatCode="${code}"/>`).join('')}</numFmts>` +
+    `<cellXfs>${codes.map((_, i) => `<xf numFmtId="${200 + i}"/>`).join('')}</cellXfs></styleSheet>`;
+  const dated = { 'a.xml': row(codes.map((_, i) => `<c s="${i}"><v>1</v></c>`)) };
+  const manifest = (count) => renderManifest([['a', extract(workbook('dated.xlsx', Array(count).fill('a.xml'), dated, { 'xl/styles.xml': styles }))]]);
+  const one = manifest(1).split('\n');
+  assert.equal(one.length, 502);
+  const many = manifest(1000).split('\n');
+  const each = one.slice(2).reduce((sum, line) => sum + line.length, 0);
+  const told = many.length - 1 - 2000;
+  assert.ok(told > 500 * Math.floor(2 ** 24 / each) && told < 500 * Math.ceil(2 ** 24 / each), `${told}`);
+  const limits = 'it gives 67108864 characters to the rows it shows and 16777216 to what is left out';
+  assert.equal(many.at(-1), `  NOT in those rows: ${500_000 - told} more lines of this manifest (${limits})`);
+  const long = workbook('long.xlsx', Array(1000).fill('a.xml'), { 'a.xml': row([`<c t="inlineStr"><is><t>${'x'.repeat(1_000_000)}</t></is></c>`]) });
+  const rows = renderManifest([['a', extract(long)]]).split('\n');
+  assert.equal(rows.length, 1000 + 67 + 1);
+  assert.equal(rows.at(-1), `  NOT in those rows: 933 more lines of this manifest (${limits})`);
+});
+
 test('a name of the file is one short line in a refusal and in a manifest', () => {
   const named = (name, code = 'yyyy', cell = '<c s="0"><v>1</v></c>') =>
     zip('names.xlsx', {
