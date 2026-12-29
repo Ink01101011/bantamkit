@@ -8,6 +8,8 @@ import random
 import subprocess
 import time
 
+from bantamkit.touch.graph import build_strong
+from bantamkit.touch.recallfile import ambiguous
 from bantamkit.touch.refs import (
     URL_RE,
     FileSet,
@@ -181,3 +183,16 @@ def test_the_time_to_read_a_text_grows_with_its_length():
     assert len(extract_refs(f"a/b{'.' * n}c")) == 1
     assert resolve_ref(f"a{'/' * n}b", FileSet(FILES), {}, "/r") is None
     assert time.monotonic() - start < 10
+
+
+def test_many_files_of_one_name_cost_by_their_number_not_by_its_square():
+    files = [f"d{i}/m/index.ts" for i in range(20_000)]
+    fs = FileSet(files)
+    start = time.monotonic()
+    said = ambiguous("index.ts", fs.matches("index.ts"), fs)
+    assert "matches 20000 tracked files: d0/m/index.ts, d1/m/index.ts, " in said
+    assert all(resolve_ref(f"x/{f}", fs, {}, "/r") == (f, None) for f in files)
+    refs = [f"d1/m/index.ts#s{i}" for i in range(20_000)]
+    strong = build_strong([{"a": [*refs, *refs]}, {"a": refs, "b": files[1:2]}], fs, {}, "/r")
+    assert len(strong["d1/m/index.ts"]) == 20_001
+    assert time.monotonic() - start < 15

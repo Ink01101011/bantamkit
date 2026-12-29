@@ -80,25 +80,82 @@ export function factRefs(description: string, keywords: readonly string[], body:
   return out;
 }
 
+/** The files whose last components are the same, and, once asked for, the same files by one component more. */
+class Under {
+  readonly files: string[] = [];
+  private longer: Map<string, Under> | null = null;
+  private readonly length: number; // of the common suffix, its leading `/` not counted; -1 for none
+
+  constructor(length: number) {
+    this.length = length;
+  }
+
+  /** The files whose next component is `part`. */
+  next(part: string): Under | undefined {
+    if (this.longer === null) {
+      const by = new Map<string, Under>();
+      for (const f of this.files) {
+        const end = f.length - this.length - 1; // where the next component ends
+        if (end < 0) continue; // the suffix is all of `f`
+        const start = end === 0 ? 0 : f.lastIndexOf('/', end - 1) + 1;
+        const key = f.slice(start, end);
+        let u = by.get(key);
+        if (u === undefined) {
+          u = new Under(f.length - start);
+          by.set(key, u);
+        }
+        u.files.push(f);
+      }
+      this.longer = by;
+    }
+    return this.longer.get(part);
+  }
+}
+
 /** The tracked files of a repo, repo-relative with `/` separators. */
 export class FileSet {
   readonly files: Set<string>;
-  private readonly sorted: string[];
+  private readonly all = new Under(-1);
 
   constructor(files: readonly string[]) {
     this.files = new Set(files);
-    this.sorted = [...this.files].sort(cmpCodepoint);
+    for (const f of [...this.files].sort(cmpCodepoint)) this.all.files.push(f);
   }
 
   /** `[p]` when tracked; else the longest tracked `f` that `p` ends with as `.../f`; else the
    * tracked files ending with `/p`, sorted. */
   matches(p: string): string[] {
     if (this.files.has(p)) return [p];
-    const deeper = this.sorted
-      .filter((f) => p.endsWith(`/${f}`))
-      .sort((a, b) => cpLen(b) - cpLen(a) || cmpCodepoint(a, b));
-    if (deeper.length > 0) return deeper.slice(0, 1);
-    return this.sorted.filter((f) => f.endsWith(`/${p}`));
+    // From the last component on, as far as a tracked file ends with what was read.
+    let deeper: string | null = null;
+    let u: Under | undefined = this.all;
+    let end = p.length;
+    while (end >= 0) {
+      const start = end === 0 ? 0 : p.lastIndexOf('/', end - 1) + 1;
+      u = u.next(p.slice(start, end));
+      if (u === undefined) break;
+      const suffix = p.slice(start);
+      if (start > 0 && this.files.has(suffix)) deeper = suffix;
+      end = start - 1;
+    }
+    if (deeper !== null) return [deeper];
+    return u === undefined ? [] : [...u.files];
+  }
+
+  /** The fewest trailing components of `p` that `matches` answers with `[p]`; else `p`. */
+  shortest(p: string): string {
+    let u: Under | undefined = this.all;
+    let end = p.length;
+    while (end >= 0) {
+      const start = end === 0 ? 0 : p.lastIndexOf('/', end - 1) + 1;
+      u = u.next(p.slice(start, end));
+      const suffix = p.slice(start);
+      // A tracked suffix is what every longer one is answered with.
+      if (start === 0 || u === undefined || this.files.has(suffix)) return p;
+      if (u.files.length === 1 && u.files[0] === p) return suffix;
+      end = start - 1;
+    }
+    return p;
   }
 }
 
@@ -129,11 +186,5 @@ export function resolveRef(
 
 /** The fewest trailing components `s` with `fs.matches(s) == [path]`; else the full path. */
 export function shortestSuffix(p: string, fs: FileSet): string {
-  const parts = p.split('/');
-  for (let k = 1; k < parts.length; k += 1) {
-    const s = parts.slice(-k).join('/');
-    const m = fs.matches(s);
-    if (m.length === 1 && m[0] === p) return s;
-  }
-  return p;
+  return fs.shortest(p);
 }
