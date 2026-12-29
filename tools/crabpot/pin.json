@@ -8,9 +8,9 @@
   "packages": {
     "ex-workflow": {
       "url": "https://github.com/Ink01101011/ex-workflow",
-      "rev": "7c1bafdf5e35878d585a58bbe3ddf6d600705205",
-      "sha256": "ff7d7aef4481ff12e7f5d6c72277e51a745ebdf5dca01620e45740da8d36b256",
-      "npm_integrity": "sha512-1KT+Axt7OiN/LUFMoIlnqpCEk51FxusJMOOhVR2zkQdzI0L5dNap42PJjkkKeigzi24+GcZtyO1uM4XfrSf3PQ=="
+      "rev": "8411458f87234dd3f6b1ed7bc78a9b91c9d81a68",
+      "sha256": "5b0c68bbca2a387da7e29daeb2ae1dd8335b044849d7fa923fb4015a96d4391c",
+      "npm_integrity": "sha512-o6Z4wFgNFuaLZ8A1aKgqS2tzbEIKFUUFt9lxcpvBlAbHXhx078AQZnwOtXlMCbuIi391xJlfd0U6Pno8pWuMYw=="
     },
     "ex-flow": {
       "url": "https://github.com/Ink01101011/ex-flow",
