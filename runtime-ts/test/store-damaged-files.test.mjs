@@ -9,8 +9,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import { Memory } from '../dist/memory/component.js';
@@ -93,6 +95,51 @@ test('archive of a name nobody has says so, though a file has that name', (t) =>
   const root = bed(t, { 'y.md': text('zeta') });
   assert.throws(() => new MemoryStore(root).archive('y'), /no fact 'y' under/);
   assert.equal(read(root, 'facts', 'y.md'), text('zeta'));
+});
+
+test('a fact whose name is no valid name is archived and restored by its file name', (t) => {
+  const root = bed(t, { 'my-fact.md': text('My Fact'), 'notes.md': text('Notes') });
+  const store = new MemoryStore(root);
+  for (const [name, inside] of [['my-fact', 'My Fact'], ['notes', 'Notes']]) {
+    store.archive(name);
+    assert.equal(read(root, 'archive', `${name}.md`), text(inside));
+    store.restore(name);
+    assert.equal(read(root, 'facts', `${name}.md`), text(inside));
+  }
+});
+
+test('restore names the other archived files that hold the name, not its own earlier copies', (t) => {
+  const root = bed(t, {});
+  fs.mkdirSync(join(root, 'archive'));
+  for (const file of ['q.md', 'r.md', 'y.md', 'y.2.md']) fs.writeFileSync(join(root, 'archive', file), text('y'));
+  for (const file of ['z.md', 'z.2.md']) fs.writeFileSync(join(root, 'archive', file), text('z'));
+  const cli = fileURLToPath(new URL('../dist/memory/cli.js', import.meta.url));
+  const restore = (name) => spawnSync(process.execPath, [cli, 'restore', name, '--store', root], { encoding: 'utf8' }).stdout;
+  assert.match(restore('y'), /^restored 'y' .*\n'y' is also the name in archive\/: q\.md, r\.md\n$/);
+  assert.match(restore('z'), /^restored 'z' .*\n$/);
+});
+
+test('a disk with file numbers that change or are 0 still updates a fact under other letters', (t) => {
+  for (const zero of [true, false]) {
+    const root = bed(t, { 'Alpha.md': text('alpha', 'walnut kettle'), 'Deploy.md': text('deploy'), 'Other.md': text('zeta', 'copper bridge') });
+    if (!fs.existsSync(join(root, 'facts', 'deploy.md'))) return; // a disk that keeps letters apart
+    const real = fs.statSync;
+    let n = 1n;
+    fs.statSync = (p, o) => {
+      const st = real(p, o);
+      if (o?.bigint && String(p).includes('facts')) st.ino = zero ? 0n : n++;
+      return st;
+    };
+    syncBuiltinESMExports();
+    try {
+      const store = new MemoryStore(root);
+      assert.equal(store.save('project', 'deploy', 'the deploy words', 'new').status, 'saved');
+      assert.throws(() => store.save('project', 'other', 'something else entirely', 'new'), /fact 'zeta' in Other\.md: .*would overwrite that file/);
+    } finally {
+      fs.statSync = real;
+      syncBuiltinESMExports();
+    }
+  }
 });
 
 test('an update, a number for a name and a new fact are saved as before', (t) => {
@@ -275,6 +322,38 @@ test('damaged and oversized archives are named and never hide the good ones', (t
   assert.match(left[0], /\(damaged, or over 64000000 bytes; calling again does not help\)/);
   pack(sw, 'a0', 'needle mended');
   assert.equal(retention.searchJobs(root, 'mended', home).length, 1);
+});
+
+test('an archive that becomes whole while it is read is found by the next call', (t) => {
+  const { home, root, sw } = jobs(t);
+  const at = join(sw, 'archive', 'x.json.gz');
+  const half = zlib.gzipSync(JSON.stringify({ f: 'needle here' }));
+  half[12] ^= 0xff;
+  fs.writeFileSync(at, half);
+  const real = zlib.gunzipSync;
+  zlib.gunzipSync = (...args) => {
+    pack(sw, 'x', 'needle here');
+    return real(...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(retention.searchJobs(root, 'needle', home), []);
+  } finally {
+    zlib.gunzipSync = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(retention.searchJobs(root, 'needle', home).length, 1);
+});
+
+test('an archive damaged after it was indexed is named, a deleted one is not', (t) => {
+  const { home, root, sw } = jobs(t);
+  for (const name of ['a', 'b', 'c']) pack(sw, name, 'needle here');
+  assert.equal(retention.searchJobs(root, 'needle', home).length, 3);
+  fs.writeFileSync(join(sw, 'archive', 'a.json.gz'), 'broken now, but long enough');
+  fs.rmSync(join(sw, 'archive', 'b.json.gz'));
+  const left = [];
+  assert.deepEqual(retention.searchJobs(root, 'needle', home, left).map((h) => h.job), ['c']);
+  assert.deepEqual(left, ['.shiftwork/archive/a.json.gz (damaged, or over 64000000 bytes; calling again does not help)']);
 });
 
 test('many large archives that only seem to match do not hide the one that does', (t) => {

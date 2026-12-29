@@ -6,6 +6,7 @@ half is `runtime-ts/test/store-damaged-files.test.mjs`."""
 from __future__ import annotations
 
 import gzip
+import itertools
 import json
 import os
 import subprocess
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from bantamkit._generated import retention as generated
+from bantamkit._generated import store as generated_store
 from bantamkit.memory import MemoryStore
 from bantamkit.memory.component import Memory
 from bantamkit.memory.dream import dream
@@ -85,6 +87,56 @@ def test_restore_and_archive_go_by_the_fact_not_by_the_file(tmp_path):
     assert names_in(root / "facts") == ["k.md", "y.md"]
     with pytest.raises(MemoryValidationError, match="no fact 'k' under"):
         store.archive("k")
+
+
+def test_a_fact_whose_name_is_no_valid_name_goes_by_its_file_name(tmp_path):
+    files = {"my-fact.md": text("My Fact"), "notes.md": text("Notes")}
+    root = bed(tmp_path / "s", files)
+    store = MemoryStore(root)
+    for file, body in files.items():
+        store.archive(file[:-3])
+        assert (root / "archive" / file).read_text(encoding="utf-8") == body
+        store.restore(file[:-3])
+        assert (root / "facts" / file).read_text(encoding="utf-8") == body
+
+
+def test_restore_names_the_other_archived_files_that_hold_the_name(tmp_path):
+    root = bed(tmp_path / "s", {})
+    (root / "archive").mkdir()
+    for file in ("q.md", "r.md", "y.md", "y.2.md"):
+        (root / "archive" / file).write_text(text("y"), encoding="utf-8")
+    for file in ("z.md", "z.2.md"):
+        (root / "archive" / file).write_text(text("z"), encoding="utf-8")
+    said = {}
+    for name in "yz":
+        cmd = [sys.executable, "-m", "bantamkit.memory", "restore", name, "--store", str(root)]
+        got = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=True)
+        said[name] = got.stdout.splitlines()
+    assert said["y"][1:] == ["'y' is also the name in archive/: q.md, r.md"]
+    assert len(said["z"]) == 1
+
+
+@pytest.mark.parametrize("zero", [True, False])
+def test_a_disk_without_steady_file_numbers_still_updates(tmp_path, monkeypatch, zero):
+    other = {"Alpha.md": text("alpha", "walnut kettle"), "Other.md": text("zeta", "copper bridge")}
+    files = {**other, "Deploy.md": text("deploy")}
+    root = bed(tmp_path / "s", files)
+    if not (root / "facts" / "deploy.md").exists():
+        pytest.skip("this disk keeps letters apart")
+    ids = itertools.count(1)
+    real = generated_store.stat_sync
+
+    def stat_sync(path, *rest):
+        st = real(path, *rest)
+        if rest:
+            st.__dict__["ino"] = type(st.ino)(0 if zero else next(ids))
+        return st
+
+    monkeypatch.setattr(generated_store, "stat_sync", stat_sync)
+    store = MemoryStore(root)
+    assert store.save("project", "deploy", "the deploy words", "new").status == "saved"
+    with pytest.raises(MemoryValidationError, match="fact 'zeta' in Other.md: .*would overwrite"):
+        store.save("project", "other", "something else entirely", "new")
 
 
 def test_an_update_a_number_for_a_name_and_a_new_fact_are_saved_as_before(tmp_path):
@@ -256,6 +308,34 @@ def test_damaged_archives_are_named_and_never_hide_the_good_ones(repo):
     assert "calling again does not help" in left[0]
     pack(repo[1], "a0", "needle mended")
     assert len(generated.search_jobs(root, "mended", home)) == 1
+
+
+def test_an_archive_that_becomes_whole_while_it_is_read_is_found_next(repo, monkeypatch):
+    home, root = map(str, repo)
+    broken = repo[1] / ".shiftwork" / "archive" / "x.json.gz"
+    broken.write_bytes(b"not a gzip file, but long enough")
+
+    def mended(*_):
+        pack(repo[1], "x", "needle here")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(generated, "_unpacked", mended)
+        assert generated.search_jobs(root, "needle", home) == []
+    assert len(generated.search_jobs(root, "needle", home)) == 1
+
+
+def test_an_archive_damaged_after_it_was_indexed_is_named(repo):
+    home, root = map(str, repo)
+    archive = repo[1] / ".shiftwork" / "archive"
+    for name in "abc":
+        pack(repo[1], name, "needle here")
+    assert len(generated.search_jobs(root, "needle", home)) == 3
+    (archive / "a.json.gz").write_bytes(b"broken now, but long enough")
+    (archive / "b.json.gz").unlink()
+    left: list[str] = []
+    assert [h["job"] for h in generated.search_jobs(root, "needle", home, left)] == ["c"]
+    assert len(left) == 1
+    assert left[0].startswith(".shiftwork/archive/a.json.gz (damaged")
 
 
 def test_ordinary_archives_are_all_found_by_the_first_call(repo):
