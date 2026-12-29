@@ -55,13 +55,13 @@ export function blockText(rows: ReadonlyArray<DocRow | null>): string {
   return printed(`${JSON.stringify(stats)}\n${rows.map((d) => `${JSON.stringify(d)}\n`).join('')}`);
 }
 
-/** `json`, of documents part `i` of `h`, as the list it is, `each` values for a row. */
-function listIn(h: IndexHead, i: number, json: string, each: number): unknown[] {
+/** `json`, of documents part `i` of `h`, as the list it is, `each` values for a row; `rows` are its rows' lines. */
+function listIn(h: IndexHead, i: number, json: string, each: number, rows: readonly string[] = []): unknown[] {
   try {
     const out = JSON.parse(json) as unknown;
-    if (Array.isArray(out) && out.length === each * Math.min(BLOCK, h.cols.name.length - i * BLOCK)) return out;
+    if (rows.every((l) => DOC_ROW.test(l)) && Array.isArray(out) && out.length === each * Math.min(BLOCK, h.cols.name.length - i * BLOCK)) return out;
   } catch {
-    // Not JSON: no list.
+    // Not JSON: no list. Or a row longer than any document's, too long for the pattern.
   }
   throw new DamagedPart('documents');
 }
@@ -71,8 +71,8 @@ export function rowsIn(h: IndexHead, i: number, text: string): Array<DocRow | nu
   const names = h.cols.name.slice(i * BLOCK);
   const files = h.cols.file.slice(i * BLOCK);
   const lines = text.slice(0, -1).split('\n').slice(2);
-  const rows = listIn(h, i, `[${lines.join(',')}]`, 1) as Array<DocRow | null>;
-  if (!lines.every((l) => DOC_ROW.test(l)) || !rows.every((d, k) => {
+  const rows = listIn(h, i, `[${lines.join(',')}]`, 1, lines) as Array<DocRow | null>;
+  if (!rows.every((d, k) => {
     const name = names[k]!;
     return d === null ? name === '' : name !== '' && d[1] === name && d[0] === (files[k] || `${name}.md`);
   })) throw new DamagedPart('documents');

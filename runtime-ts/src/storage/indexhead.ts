@@ -127,7 +127,8 @@ export function headOf(text: string, kind: string, source: string): IndexHead | 
     if (apart !== null) files.push(apart[0]);
     const right = file.length === n && length.length === n && type.length === n && total.length === 3
       && posts.length === SHARDS && blocks.length === Math.ceil(n / BLOCK)
-      && /^\[[0-9,]*\]$/.test(lines[4]!)
+      // No length has 16 digits: no document is that long.
+      && /^\[[0-9,]*\]$/.test(lines[4]!) && !/,[0-9]{16}/.test(`,${lines[4]!.slice(1)}`)
       // Mostly each type is one digit.
       && (types.length < 11 && lines[5]!.length === 2 * n + 1
         ? new RegExp(`^\\[[0-${types.length - 1},]*\\]$`).test(lines[5]!) : type.every((t) => isCount(t) && t < types.length))
