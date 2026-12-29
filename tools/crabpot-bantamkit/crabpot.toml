@@ -1085,7 +1085,7 @@ module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyWriteExclusiveSynced"
 py_name = "py_write_exclusive_synced"
 kind = "function"
-why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is `pyWriteTextExclusive` (`newlines` true) or `pyWriteBytesExclusive` followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
+why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is an O_EXCL create and a write of the text (`newlines` true) or of its bytes, followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

@@ -82,18 +82,21 @@ for (const [event, more] of [
   });
 }
 
-test('the parser of a skill file is not loaded where no skill is', () => {
+// An older Node cannot `require` an ES module: `lazymodules.ts` loads them all there.
+const LAZY = { skip: process.features.require_module ? false : 'this Node loads every module at the start' };
+
+test('the parser of a skill file is not loaded where no skill is', LAZY, () => {
   none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, ['skillfile.js']);
 });
 
-test('only the start of a session loads retention and the update signal', () => {
+test('only the start of a session loads retention and the update signal', LAZY, () => {
   const start = ['retention.js', 'updatesignal.js', 'updatecheck.js'];
   none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, [...start, 'npminstall.js']);
   const { names } = hook('SessionStart', newHome(), { source: 'startup' });
   assert.deepEqual(start.filter((name) => !names.has(name)), []);
 });
 
-test('no hook loads the dream pass: it runs in a child', () => {
+test('no hook loads the dream pass: it runs in a child', LAZY, () => {
   for (const event of ['UserPromptSubmit', 'SessionStart', 'Stop']) none(hook(event, newHome(), { prompt: 'a word' }).names, ['dream.js', 'dreamre.js']);
 });
 
