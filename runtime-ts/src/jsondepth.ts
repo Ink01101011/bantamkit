@@ -93,7 +93,7 @@ export function holdsLongNumber(text: string): boolean {
   // Such a run covers one of these places.
   for (let i = INT_DIGITS; i < text.length; i += INT_DIGITS) {
     const c = text.charCodeAt(i);
-    if (c >= 0x30 && c <= 0x39) return LONG_RUN.test(text.replace(JSON_STRING, ''));
+    if (c >= 0x30 && c <= 0x39) return LONG_RUN.test(text) && LONG_RUN.test(text.replace(JSON_STRING, ''));
   }
   return false;
 }
