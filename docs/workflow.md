@@ -216,7 +216,8 @@ and `kept` says why:
 Look at them, then delete them yourself, or pass the ones that may go in `paths` of `op: cleanup`.
 That is for a path a person agreed to; the call cannot tell who agreed. Such a path still goes through
 the checks below, and `paths` works only when the `workspace_root` is one that a new job could have, as
-the next paragraph says; what the units name does not count there.
+the next paragraph says. There every file in it counts: what is neither named by a job that signed on in it
+nor by this one, if a job of its id did, makes the folder somebody else's.
 
 `workspace_root` is the repository, a folder in it such as `<repo>/.claude/worktrees`, or one folder
 of its own. A folder of its own is new, empty, or holds only what the units name, worktrees of the
@@ -229,11 +230,17 @@ Under the job's lock each path is checked, and it stays if:
 - it is outside the workspace, another spelling of its real name, a link or a mount;
 - it is, or holds, the repository, a `.git`, a state folder, a brief, another unit's path or a
   handed-off file;
+- it is, holds or lies in a `.bantamkit` folder, where facts are kept. A worktree may hold one that git
+  holds as well;
 - this machine has no record of it, or it was there before the job named it (temp and build paths; a
-  worktree may be there already). A path that a unit names after its first start goes when it was made
-  after that start. It stays when the disk does not say so for certain: no birth time, one in whole
-  seconds, a folder moved in from elsewhere, or a job that 1.0.0 started. What git ignores in the unit's
-  worktree goes with that worktree;
+  worktree may be there already);
+- nothing shows that it was made after its unit first started. So let units make their folders and
+  worktrees, or make them after `workflow_next`: one that was made between the draft and the start stays,
+  and so does the path of a unit that never started. It stays too when the disk gives no birth time or one
+  in whole seconds, and when an older folder was moved there, also by the unit itself. The computer's clock
+  is believed: if it was behind when the unit started, what was made in between counts as the unit's;
+- git ignores it in a worktree that was there before the job named it: it stays until that worktree goes,
+  and goes with it. In a worktree that came later, what git ignores goes, whatever its age;
 - it is a temp or build path that holds a file git tracks;
 - another job uses it. Jobs that share a `workspace_root` see each other through
   `<workspace_root>/.workflow-jobs/`; do not delete that folder while a job is open. A path stays
@@ -243,8 +250,8 @@ Under the job's lock each path is checked, and it stays if:
 - a process uses it;
 - it holds changes that no commit holds, or a repository with commits that no remote has;
 - it is a worktree that is not clean (a changed file marked `assume-unchanged` or `skip-worktree` counts)
-  or not merged into `HEAD` or `job.branch`. A squash or rebase
-  merge counts when merging again would change nothing on a branch (needs git 2.41);
+  or not merged into `HEAD` or `job.branch`; the branch that the worktree itself has checked out does not
+  count. A squash or rebase merge counts when merging again would change nothing on a branch (needs git 2.41);
 - a check cannot be made (no `lsof`, no git, no permission).
 
 A path in use, or with unsaved or unmerged work, **waits** and is looked at again, and the job cannot

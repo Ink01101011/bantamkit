@@ -57,18 +57,21 @@ All notable changes to bantamkit are recorded here. The format follows
 
 The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-deleted-and-when)):
 
-- A path that a unit names after its start is deleted only when it was made after that start. An older
-  one stays, and `kept` says so.
+- A path is deleted only when it was made after its unit first started. An older one stays, and `kept` says
+  so: make folders and worktrees for a unit after `workflow_next`, not before.
+- What git ignores in a folder counts as the unit's own only in a worktree that came after the job named it.
+- No path that is, holds or lies in a `.bantamkit` folder is deleted, but for a worktree whose facts git holds.
 - `paths` of `op: cleanup` works without a record of this machine only when the job's `workspace_root` is
-  one that a new job could have.
+  one that a new job could have, also where other jobs signed on.
 - `update` no longer drops or renames the kind of `evidence` of a unit that has run.
 - A second job file with the id of another job no longer uses that job's rights to delete.
 - A worktree stays when a changed file in it is marked `assume-unchanged` or `skip-worktree`, and a
-  `check` does not take such a tree as committed. `branch` takes the name of a branch only.
+  `check` does not take such a tree as committed. `branch` takes the name of a branch only, and the branch
+  that the worktree has checked out does not count as the place where it was merged.
 - What lies under the name of a job's lock is read up to 512 bytes, and only when it is a file. Anything
   else is named in the answer at once.
-- `workflow_draft {"from"}` does not read a file over 64 MB, and a job file with half a surrogate pair is
-  refused before a unit starts.
+- `workflow_draft {"from"}` does not read a file over 64 MB. A checkpoint or a job file with half a
+  surrogate pair is refused before anything is written.
 
 ### Removed
 
