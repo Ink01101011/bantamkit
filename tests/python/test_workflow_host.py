@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 import types
 from pathlib import Path
@@ -795,6 +796,53 @@ def test_the_tree_and_the_changes(both, top):
     assert both("gitPlace", f"{top}/broken") is None
 
 
+def test_changes_that_git_was_told_not_to_see(both, top):
+    repo = repository(top)
+    names = ["assumed.txt", "skipped.txt", "both.txt", "same.txt", "งาน x.txt", "gone.txt", "l"]
+    for name in names[:-1]:
+        put(f"{repo}/{name}", f"{name}\n")
+    put(f"{repo}/sparse.txt")
+    os.symlink("kept.txt", f"{repo}/l")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "two")
+    see = lambda: (both("treeOf", repo)["clean"], both("changedFiles", repo, False))  # noqa: E731
+    git(repo, "update-index", "--assume-unchanged", *names[:1], *names[2:-1])
+    git(repo, "update-index", "--skip-worktree", "skipped.txt", "both.txt", "sparse.txt")
+    # a file that is as the index has it is no change, nor is one that a sparse checkout left out
+    os.remove(f"{repo}/sparse.txt")
+    assert see() == (True, [])
+    for name in ("assumed.txt", "skipped.txt", "both.txt", "งาน x.txt"):
+        put(f"{repo}/{name}", "work of a person")
+        assert see() == (False, [name])
+        assert both("changedFiles", f"{repo}/{name}", False) == [name]
+        assert both("changedFiles", f"{repo}/same.txt", False) == []
+        put(f"{repo}/{name}", f"{name}\n")
+    assert see() == (True, [])
+    os.remove(f"{repo}/gone.txt")
+    assert both("treeOf", repo)["clean"] is False
+    assert "gone.txt" in both("changedFiles", repo, False)
+    # git shows none of it
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_what_was_made_after_a_time(both, top):
+    before = int(time.time() * 1000) - 1
+    time.sleep(0.02)
+    put(f"{top}/new/f")
+    after = int(time.time() * 1000) + 1
+    # not every disk of Linux keeps the time
+    assert both("bornAfter", f"{top}/new", before) is True or not MAC
+    assert both("bornAfter", f"{top}/new", after) is False
+    assert both("bornAfter", f"{top}/none", 0) is False
+    assert both("bornAfter", f"{top}/n\0", 0) is False
+    if MAC:
+        # a time that was set, in whole seconds
+        os.utime(f"{top}/new", (before // 1000 - 5, before // 1000 - 5))
+        assert both("bornAfter", f"{top}/new", before - 60_000) is False
+        os.symlink("new", f"{top}/link")
+        assert both("bornAfter", f"{top}/link", before) is True
+
+
 def test_places_and_commits(both, top):
     repo = repository(top)
     git(top, "clone", "-q", repo, f"{top}/clone")
@@ -886,6 +934,8 @@ def test_what_is_merged(both, top):
     assert both("isMerged", repo, open_, "refs/heads/side") is True
     assert both("isMerged", repo, clash, "HEAD") is False
     assert both("isMerged", repo, open_, "refs/heads/none") is None
+    for other in ("open@{0}", "open~0", "open^{commit}", "x-g" + git(open_, "rev-parse", "HEAD")):
+        assert both("isMerged", repo, open_, f"refs/heads/{other}") is None
     assert both("isMerged", repo, top, "HEAD") is None
     # a merge driver that always takes "ours" has no say, wherever it is named
     git(repo, "config", "merge.mine.driver", "true")
@@ -914,6 +964,10 @@ def test_what_is_merged(both, top):
     put(f"{repo}/.git/info/attributes", "* merge=mine\n")
     assert both("isMerged", repo, clash, "HEAD") is False
     assert both("isMerged", repo, squashed, "HEAD") is False
+    # one that is too large to be anybody's names no merge that can be ruled out
+    with open(f"{repo}/.git/info/attributes", "wb") as file:
+        file.truncate(1_000_001)
+    assert both("isMerged", repo, squashed, "HEAD") is None
     os.remove(f"{repo}/.git/info/attributes")
     # without a branch nothing would keep the commits
     git(squashed, "checkout", "-q", "--detach")

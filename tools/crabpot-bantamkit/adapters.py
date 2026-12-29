@@ -6187,7 +6187,11 @@ def _wf_read(p):
 
 
 def _wf_read_regular(p):
-    return read_regular(p).decode("utf-8", "replace")
+    """`readFile` (host.ts): a regular file up to 1 MB."""
+    with open(p, "rb", opener=_regular_opener) as file:
+        if _os.fstat(file.fileno()).st_size > 1_000_000:
+            raise OSError(_errno.EFBIG, "Too large", p)
+        return file.read().decode("utf-8", "replace")
 
 
 def _wf_run(argv, env, timeout):
@@ -6425,6 +6429,35 @@ def wf_file_id(p, *_):
     return f"{st.st_dev}:{st.st_ino}"
 
 
+def _wf_statx_born(p):
+    """The birth time in ns as statx(2) gives it; 0 when the disk has none."""
+    import ctypes as _ctypes
+    import struct as _struct
+
+    room = _ctypes.create_string_buffer(256)
+    # AT_FDCWD, AT_SYMLINK_NOFOLLOW, STATX_BTIME; no such function: AttributeError
+    if _ctypes.CDLL(None).statx(-100, _os.fsencode(p), 0x100, 0x800, room) != 0:
+        return 0
+    seconds, more = _struct.unpack_from("=qI", room.raw, 80)
+    return seconds * 10**9 + more if _struct.unpack_from("=I", room.raw)[0] & 0x800 else 0
+
+
+def wf_born_after(p, at, *_):
+    """`bornAfter` (host.ts)."""
+    try:
+        p = _wf_path(p)
+        if _sys.platform.startswith("linux"):
+            born = _wf_statx_born(p)
+        else:
+            st = _os.lstat(p)
+            # macOS gives a float, exact to less than a microsecond
+            born = getattr(st, "st_birthtime_ns", None)
+            born = _math.floor(st.st_birthtime * 1e6) * 1000 if born is None else born
+    except (OSError, ValueError, AttributeError, ImportError, _JsTypeError):
+        return False
+    return born % 10**9 != 0 and at < born // 10**6 <= _time.time() * 1000
+
+
 def wf_device_of(p, *_):
     """`deviceOf` (host.ts)."""
     try:
@@ -6613,18 +6646,44 @@ def _wf_without_state(folder, out):
     return [r for r in records if not r.startswith(state)]
 
 
-def _wf_changed_submodules(folder, options, spec, untracked):
-    """`changedSubmodules` (host.ts): the names of those whose own files differ from their commit."""
-    files = _wf_git(folder, [*options, "ls-files", "-s", "-z", "--full-name", "--", spec])
+def _wf_rewritten(top, rows):
+    """`rewritten` (host.ts): the files whose content is not that of the index."""
+    out = []
+    for at in range(0, len(rows), 500):
+        part = [(row.partition("\t")[2], row.split(" ", 2)[1]) for row in rows[at : at + 500]]
+        ran = _wf_git(top, ["hash-object", "--", *(name for name, _ in part)])
+        if ran is None:
+            return None
+        now = ran[1].split("\n")
+        for i, (name, known) in enumerate(part):
+            if ran[0] != 0 or i >= len(now) or known != now[i]:
+                out.append(name)
+    return out
+
+
+def _wf_changed_unseen(folder, options, spec, untracked):
+    """`changedUnseen` (host.ts): changed files that git was told not to look at, then submodules."""
+    asked = ["ls-files", "-v", "-s", "-z", "--full-name", "--", spec]
+    files = _wf_git(folder, [*options, *asked])
     if files is None or files[0] != 0:
         return None
-    links = [r for r in files[1].split("\0") if r.startswith("160000 ")]
-    if not links:
+    rows = files[1].split("\0")
+    links = [r for r in rows if r.startswith("160000 ", 2)]
+    unseen = [r for r in rows if _re.match(r"[a-zS] (?!160000)", r)]
+    if not links and not unseen:
         return []
     place = wf_git_place(folder)
     if place is None or place["top"] == "":
         return None
-    changed = []
+    there = [
+        r[2:]
+        for r in unseen
+        if r[0] not in "sS"
+        or wf_path_kind(f"{place['top']}/{r.partition(chr(9))[2]}") != "missing"
+    ]
+    changed = _wf_rewritten(place["top"], there)
+    if changed is None:
+        return None
     for name in dict.fromkeys(r.partition("\t")[2] for r in links):
         below = f"{place['top']}/{name}"
         if wf_path_kind(f"{below}/.git") == "missing":
@@ -6634,7 +6693,7 @@ def _wf_changed_submodules(folder, options, spec, untracked):
             continue
         asked = ["--porcelain", "-z", untracked, "--ignore-submodules=dirty"]
         s = _wf_git(below, ["status", *asked])
-        deeper = _wf_changed_submodules(below, [], ":/", untracked)
+        deeper = _wf_changed_unseen(below, [], ":/", untracked)
         if s is None or s[0] != 0 or deeper is None:
             return None
         if s[1] != "" or deeper:
@@ -6653,7 +6712,7 @@ def wf_tree_of(folder, *_):
     if s is None or s[0] != 0:
         return None
     changes = _wf_without_state(folder, s[1])
-    below = _wf_changed_submodules(folder, [], ":/", untracked)
+    below = _wf_changed_unseen(folder, [], ":/", untracked)
     if changes is None or below is None:
         return None
     return {"tree": head[1].strip(), "clean": not changes and not below}
@@ -6675,7 +6734,7 @@ def wf_changed_files(p, untracked, *_):
     if ran[0] != 0:
         return None
     found = [r[3:] for r in ran[1].split("\0") if r != ""]
-    below = _wf_changed_submodules(folder, options, spec, mode)
+    below = _wf_changed_unseen(folder, options, spec, mode)
     return None if below is None else [*found, *(n for n in below if n not in found)]
 
 
@@ -6730,6 +6789,10 @@ def wf_is_merged(repo, worktree, into, *_):
     head = _wf_git(worktree, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
     if head is None or head[0] != 0:
         return None
+    if into != "HEAD":
+        named = _wf_git(repo, ["show-ref", "--verify", "--quiet", into])
+        if named is None or named[0] != 0:
+            return None
     commit = head[1].strip()
     ran = _wf_git(repo, ["merge-base", "--is-ancestor", commit, into])
     if ran is None or ran[0] > 1:
