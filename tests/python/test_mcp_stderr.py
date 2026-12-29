@@ -41,7 +41,7 @@ def test_no_argument_text_on_stderr(tmp_path):
         [sys.executable, "-m", "bantamkit.mcpserver"],
         input="".join(json.dumps({"jsonrpc": "2.0", **frame}) + "\n" for frame in frames),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         cwd=tmp_path,
         env={**os.environ, "HOME": str(tmp_path)},
         timeout=60,

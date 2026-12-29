@@ -210,7 +210,7 @@ def test_a_new_log_is_its_owners_alone_and_one_that_is_there_keeps_its_mode(tmp_
     LogSegment(new).append({"ts": "a"})
     assert mode(new) == 0o600
     old.write_text('{"ts":"a"}\n', encoding="utf-8")
-    old.chmod(0o644)
+    old.chmod(0o644)  # platform-checked: `@posix` above is a `skipif` on Windows
     LogSegment(old).append({"ts": "b"})
     LogSegment(old).fold("b", lambda _rows: [{"ts": "a"}])
     assert mode(old) == 0o644
@@ -234,7 +234,7 @@ def test_a_pipe_under_the_name_of_a_side_file_is_waited_for_by_nobody(tmp_path):
     argv = [sys.executable, "-c", code, str(tmp_path), str(root), str(side)]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
     got = subprocess.run(
-        argv, check=False, capture_output=True, text=True, timeout=30, env=env
+        argv, check=False, capture_output=True, encoding="utf-8", timeout=30, env=env
     )
     assert got.stdout == "done\n", got.stderr
 

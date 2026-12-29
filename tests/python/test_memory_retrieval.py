@@ -335,5 +335,5 @@ if sys.argv[1] < "15":
 def test_words_do_not_move_with_the_unicode_of_the_interpreter(version):
     """An interpreter with another table: its words and their folding are those of Unicode 15.0."""
     asked = [sys.executable, "-c", ANOTHER_UNICODE, version]
-    done = subprocess.run(asked, capture_output=True, text=True)
+    done = subprocess.run(asked, capture_output=True, encoding="utf-8")
     assert done.returncode == 0, done.stderr

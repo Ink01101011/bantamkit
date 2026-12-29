@@ -827,9 +827,9 @@ def test_load_grants_refuses_a_config_too_large_to_read(tmp_path):
     store = tmp_path / ".bantamkit" / "memory"
     store.mkdir(parents=True)
     config = tmp_path / ".bantamkit" / "config.yaml"
-    config.write_text("other: x\n#" + "x" * (65_536 - 10))
+    config.write_text("other: x\n#" + "x" * (65_536 - 10), encoding="utf-8")
     assert load_grants(store) == []
-    config.write_text("other: x\n#" + "x" * (65_536 - 9))
+    config.write_text("other: x\n#" + "x" * (65_536 - 9), encoding="utf-8")
     with pytest.raises(MemoryValidationError) as refused:
         load_grants(store)
     said = f"invalid memory config {config}: the file has 65537 bytes, and at most 65536 are read"

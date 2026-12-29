@@ -61,7 +61,7 @@ def listener():
 def test_no_reference_opens_an_address_or_a_file(draft, listener, tmp_path):
     url, asked = listener
     file = tmp_path / "x.json"
-    file.write_text('{"type": "integer"}')
+    file.write_text('{"type": "integer"}', encoding="utf-8")
     for address in (url, file.as_uri()):
         for keyword in ("$ref", "$dynamicRef"):
             hidden = {"$schema": draft, "custom": {"k": {keyword: address}}, "$ref": "#/custom/k"}
