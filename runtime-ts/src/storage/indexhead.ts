@@ -96,9 +96,20 @@ function stampOf(s: string): string {
 const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 
-const TEXT = '"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"';
-// A row of a documents part. For one row at a time: over a whole part of long rows Node's stack is not enough.
-export const DOC_ROW = new RegExp(`^(?:\\[(?:${TEXT},){4}(?:\\[(?:${TEXT},?)*\\],){4}${TEXT}(?:,[0-9]+){4}\\]|null)$`);
+// Whether each of `rows` is a `DocRow`. By column, as that is quicker; and no pattern over their text: for a row of very
+// many links it needs a stack that Node does not have, and much memory in Python.
+export function areDocRows(rows: readonly DocRow[]): boolean {
+  if (!rows.every((d) => Array.isArray(d) && d.length === 13)) return false;
+  const texts: unknown[] = [];
+  const lists: unknown[][] = [];
+  const counts: unknown[] = [];
+  for (const d of rows) {
+    texts.push(d[0], d[1], d[2], d[3], d[8]);
+    lists.push(d[4], d[5], d[6], d[7]);
+    counts.push(d[9], d[10], d[11], d[12]);
+  }
+  return isTexts(texts) && lists.every((v) => Array.isArray(v)) && isTexts(lists.flat()) && /^\[[0-9,]*\]$/.test(JSON.stringify(counts));
+}
 
 /** The head `text` is, for this kind of source and this source; `null` when it is none. */
 export function headOf(text: string, kind: string, source: string): IndexHead | null {
@@ -117,7 +128,7 @@ export function headOf(text: string, kind: string, source: string): IndexHead | 
     if (
       ![name, named, types, loose, posts, blocks, [m.dir_mtime_ns ?? '', m.full_at]].every((v) => isTexts(v)) ||
       ![length, type, stale, total].every((v) => Array.isArray(v)) || typeof m.skipped !== 'object' ||
-      !(apart === null || (DOC_ROW.test(JSON.stringify(apart)) && apart[1] === ''))
+      !(apart === null || (areDocRows([apart]) && apart[1] === ''))
     ) return null;
     const n = name.length;
     const skipped = new Map(Object.entries(m.skipped));
