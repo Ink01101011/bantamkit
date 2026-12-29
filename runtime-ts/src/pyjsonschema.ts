@@ -338,10 +338,14 @@ function visit(run: Run, schema: Map<string, PyValue>): void {
 
 const spendOnError = (run: Run, message: string): void => spend(run, ERROR + ERROR_CHARACTER * cpLength(message));
 
+/** `out.push(...more)` for a `more` of any length: a call takes only so many arguments. */
+function append<T>(out: T[], more: Iterable<T>): void {
+  for (const each of more) out.push(each);
+}
+
 /** Add `errors` to `out`; whether that is all that is asked for. */
 function add(out: PyValidationError[], errors: readonly PyValidationError[], ctx: Ctx): boolean {
-  // One by one: more errors than a call takes arguments are no stack overflow.
-  for (const error of errors) out.push(error);
+  append(out, errors);
   return ctx.first && out.length > 0;
 }
 
@@ -1371,7 +1375,7 @@ function evaluatedKeys2020(instance: Map<string, PyValue>, schema: PyValue | boo
   const sub = (child: PyValue | boolean): string[] => evaluatedKeys2020(instance, child, ctx);
   for (const k of ['$ref', '$dynamicRef']) {
     const ref = get(schema, k);
-    if (ref !== undefined && ref.t !== 'null') add(keys, sub(resolveRef(refValue(k, ref), ctx)));
+    if (ref !== undefined && ref.t !== 'null') append(keys, sub(resolveRef(refValue(k, ref), ctx)));
   }
   const properties = get(schema, 'properties');
   if (properties !== undefined && properties.t === 'dict') {
@@ -1388,14 +1392,14 @@ function evaluatedKeys2020(instance: Map<string, PyValue>, schema: PyValue | boo
   }
   const ds = get(schema, 'dependentSchemas');
   if (ds !== undefined && ds.t === 'dict') {
-    for (const [name, child] of ds.v) if (instance.has(name)) add(keys, sub(child));
+    for (const [name, child] of ds.v) if (instance.has(name)) append(keys, sub(child));
   }
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const list = get(schema, k);
     if (list === undefined || list.t !== 'list') continue;
-    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) add(keys, sub(child));
+    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) append(keys, sub(child));
   }
-  add(keys, evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
+  append(keys, evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
   return keys;
 }
 
@@ -1428,12 +1432,12 @@ function evaluatedKeys2019(instance: Map<string, PyValue>, schema: PyValue | boo
   const keys: string[] = [];
   const sub = (child: PyValue | boolean): string[] => evaluatedKeys2019(instance, child, ctx);
   const ref = get(schema, '$ref');
-  if (ref !== undefined && ref.t !== 'null') add(keys, sub(resolveRef(refValue('$ref', ref), ctx)));
-  if (get(schema, '$recursiveRef') !== undefined) add(keys, sub(ctx.root));
+  if (ref !== undefined && ref.t !== 'null') append(keys, sub(resolveRef(refValue('$ref', ref), ctx)));
+  if (get(schema, '$recursiveRef') !== undefined) append(keys, sub(ctx.root));
   for (const k of ['properties', 'additionalProperties', 'unevaluatedProperties']) {
     const value = get(schema, k);
     if (value === undefined) continue;
-    if (value.t === 'bool' && value.v) add(keys, instance.keys());
+    if (value.t === 'bool' && value.v) append(keys, instance.keys());
     else if (value.t === 'dict') for (const name of value.v.keys()) if (instance.has(name)) keys.push(name);
   }
   const pp = get(schema, 'patternProperties');
@@ -1442,14 +1446,14 @@ function evaluatedKeys2019(instance: Map<string, PyValue>, schema: PyValue | boo
   }
   const ds = get(schema, 'dependentSchemas');
   if (ds !== undefined && ds.t === 'dict') {
-    for (const [name, child] of ds.v) if (instance.has(name)) add(keys, sub(child));
+    for (const [name, child] of ds.v) if (instance.has(name)) append(keys, sub(child));
   }
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const list = get(schema, k);
     if (list === undefined || list.t !== 'list') continue;
-    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) add(keys, sub(child));
+    for (const child of list.v) if (isValid({ t: 'dict', v: instance }, child, ctx)) append(keys, sub(child));
   }
-  add(keys, evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
+  append(keys, evaluatedByIf(schema, { t: 'dict', v: instance }, ctx, sub));
   return keys;
 }
 
@@ -1464,12 +1468,12 @@ function evaluatedIndexes2020(instance: PyValue[], schema: PyValue | boolean, ct
   const sub = (child: PyValue | boolean): number[] => evaluatedIndexes2020(instance, child, ctx);
   for (const k of ['$ref', '$dynamicRef']) {
     const ref = get(schema, k);
-    if (ref !== undefined && ref.t !== 'null') add(idx, sub(resolveRef(refValue(k, ref), ctx)));
+    if (ref !== undefined && ref.t !== 'null') append(idx, sub(resolveRef(refValue(k, ref), ctx)));
   }
   const prefix = get(schema, 'prefixItems');
-  if (prefix !== undefined) add(idx, range(pyLen(prefix)));
+  if (prefix !== undefined) append(idx, range(pyLen(prefix)));
   const list: PyValue = { t: 'list', v: instance };
-  add(idx, evaluatedByIf(schema, list, ctx, sub));
+  append(idx, evaluatedByIf(schema, list, ctx, sub));
   for (const k of ['contains', 'unevaluatedItems']) {
     const child = get(schema, k);
     if (child === undefined) continue;
@@ -1480,7 +1484,7 @@ function evaluatedIndexes2020(instance: PyValue[], schema: PyValue | boolean, ct
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const children = get(schema, k);
     if (children === undefined || children.t !== 'list') continue;
-    for (const child of children.v) if (isValid(list, child, ctx)) add(idx, sub(child));
+    for (const child of children.v) if (isValid(list, child, ctx)) append(idx, sub(child));
   }
   return idx;
 }
@@ -1492,16 +1496,16 @@ function evaluatedIndexes2019(instance: PyValue[], schema: PyValue | boolean, ct
   const idx: number[] = [];
   const sub = (child: PyValue | boolean): number[] => evaluatedIndexes2019(instance, child, ctx);
   const ref = get(schema, '$ref');
-  if (ref !== undefined && ref.t !== 'null') add(idx, sub(resolveRef(refValue('$ref', ref), ctx)));
-  if (get(schema, '$recursiveRef') !== undefined) add(idx, sub(ctx.root));
+  if (ref !== undefined && ref.t !== 'null') append(idx, sub(resolveRef(refValue('$ref', ref), ctx)));
+  if (get(schema, '$recursiveRef') !== undefined) append(idx, sub(ctx.root));
   const items = get(schema, 'items');
   if (items !== undefined) {
     if (get(schema, 'additionalItems') !== undefined) return range(instance.length);
     if (items.t === 'dict') return range(instance.length);
-    add(idx, range(pyLen(items)));
+    append(idx, range(pyLen(items)));
   }
   const list: PyValue = { t: 'list', v: instance };
-  add(idx, evaluatedByIf(schema, list, ctx, sub));
+  append(idx, evaluatedByIf(schema, list, ctx, sub));
   for (const k of ['contains', 'unevaluatedItems']) {
     const child = get(schema, k);
     if (child === undefined) continue;
@@ -1512,7 +1516,7 @@ function evaluatedIndexes2019(instance: PyValue[], schema: PyValue | boolean, ct
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
     const children = get(schema, k);
     if (children === undefined || children.t !== 'list') continue;
-    for (const child of children.v) if (isValid(list, child, ctx)) add(idx, sub(child));
+    for (const child of children.v) if (isValid(list, child, ctx)) append(idx, sub(child));
   }
   return idx;
 }

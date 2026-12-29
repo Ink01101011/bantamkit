@@ -167,7 +167,7 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
   first 1,048,576 characters of a prompt.
 
-### Security
+#### MCP server
 
 - Python: checking an answer against a schema no longer opens an address or a file that the schema names. Only
   references into the schema itself are followed, as on Node.
