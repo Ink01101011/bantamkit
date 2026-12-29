@@ -519,7 +519,7 @@ const strAt = (dict: PyDict, key: string): string | undefined => {
  *      there whatever the checkout is called — this arm is path-independent and stays exact.
  *   2. This module, before the marker, wrote `<program> <arguments> --hook`: `<node> <...>/dist/cli.js`
  *      of the npm package or of a checkout, `<python> [-E] [-P] -m bantamkit.mcpserver`, or
- *      `<...>/bantamkit-mcp`. The PROGRAM is what is asked for, never a word that stands somewhere: a
+ *      `<...>/bantamkit-mcp`; `docs/hooks.md` tells a person to write `npx bantamkit-mcp --hook`. The PROGRAM is what is asked for, never a word that stands somewhere: a
  *      user's own `python3 ~/bantamkit-tools/audit.py --hook` is theirs. A `dist/cli.js` in a folder
  *      of another name says nothing about who wrote it, and NO entry-local test can claim it. `--install-hooks` never shipped (it is new in 0.35.4), so
  *      that population is bounded to this repository's own development checkouts; `docs/hooks.md`
@@ -533,23 +533,31 @@ function isLegacyOurs(hook: PyDict): boolean {
   if (strAt(hook, 'type') !== 'command') return false;
   const command = strAt(hook, 'command');
   if (command === undefined) return false;
-  const words = (command.match(SHELL_WORD) ?? []).map((word) => word.replace(/['"]/g, ''));
-  const first = words[0] ?? '';
-  if (OLD_SCRIPT.test(command)) return true;
-  if (words[words.length - 1] !== '--hook') return false;
-  if (words.length === 2) return OLD_COMMAND.test(first);
-  if (words.length === 3 && NODE.test(first)) return OLD_CLI.test(words[1]!);
-  return OLD_MODULE.test(words.slice(1, -1).join(' '));
+  // more than one command, or an output that goes somewhere: a line somebody wrote around ours
+  if (/[;&|<>`\n]/.test(command.replace(/'[^']*'|"[^"]*"/g, ''))) return false;
+  // one blank between two words, and none in a word
+  const line = (command.match(SHELL_WORD) ?? []).map((word) => word.replace(/['"]/g, '').replace(/\s/g, '_')).join(' ');
+  return OUR_LINES.some((form) => form.test(line)) || OLD_SCRIPT.test(command);
 }
 
 /** A word as a shell splits a line; its quotes are still on it. */
 const SHELL_WORD = /(?:'[^']*'|"[^"]*"|[^\s'"])+/g;
-const NODE = /(?:^|[\\/])node[^\\/]*$/i;
-/** `node <path>`, the path as it is: with a space it is more than one word, but no second path starts in it. */
-const OLD_SCRIPT = /^(?:\S*[\\/])?node[^\s\\/]* ['"]?(?:[A-Za-z]:)?[\\/](?!.*\s[\\/-]).*[\\/]tools[\\/]hooks[\\/]bantamkit-hook\.mjs['"]?$/;
-const OLD_COMMAND = /(?:^|[\\/])bantamkit-mcp(?:\.exe|\.cmd)?$/;
-const OLD_CLI = /[\\/](?:runtime-ts|bantamkit-mcp|bantamkit)[\\/]dist[\\/]cli\.js$/;
-const OLD_MODULE = /^(?:-[EPB] )*-m bantamkit\.mcpserver$/;
+/**
+ * What our installers wrote, and what our documents tell a person to write: the command by itself or
+ * through `env`, `npx` or `uvx`, `cli.js` by node, the module by python, and the script of a checkout by node.
+ */
+const OUR_LINES = [
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?bantamkit-mcp(?:\.exe|\.cmd)? --hook$/,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:npx|uvx)(?:\.cmd|\.exe)?(?: (?:--from|--package|-p) \S+| -\S+)* bantamkit-mcp(?:@\S+)? --hook$/,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? \S*[\\/](?:runtime-ts|bantamkit-mcp|bantamkit)[\\/]dist[\\/]cli\.js --hook$/i,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?(?:python|pypy|py)[tw\d.]*(?:\.exe)?(?: -[A-Za-z]+)* -m bantamkit\.mcpserver --hook$/i,
+  /^(?:(?:\S*[\\/])?env )?(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? (?:\S*[\\/])?tools[\\/]hooks[\\/]bantamkit-hook\.mjs$/i,
+];
+/**
+ * `tools/hooks/install.mjs` wrote the path without quotes, so one with a blank is several words. No
+ * second path, option or script starts in it: `node /me/run.mjs /x/tools/…` runs something else.
+ */
+const OLD_SCRIPT = /^(?:\S*[\\/])?node(?:js)?[-v\d.]*(?:\.exe)? (?:[A-Za-z]:)?[\\/](?!.*\s(?:[\\/~$]|-\S))(?!.*\.[cm]?js\s).*[\\/]tools[\\/]hooks[\\/]bantamkit-hook\.mjs$/;
 
 /**
  * A marker-less entry whose command is, to the byte, the one THIS install writes (0.40.1).

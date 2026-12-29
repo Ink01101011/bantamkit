@@ -358,8 +358,8 @@ false}` against the reference's `{0, true, 7, true}`.
 `tools/hooks/install.mjs` — the shape in real settings files today — names
 `bantamkit-hook.mjs` in its **filename**, so it is recognised whatever the checkout is called,
 and `--remove-hooks` still takes it out. The same goes for a pre-marker `… --hook` command whose
-**program** is ours: `<path>/bantamkit-mcp`, `<python> [-E] [-P] -m bantamkit.mcpserver`, or
-`<node> <path>/dist/cli.js` where `dist` stands in `bantamkit-mcp`, `bantamkit` or `runtime-ts`. A
+**program** is ours: `<path>/bantamkit-mcp`, `npx bantamkit-mcp` and `uvx bantamkit-mcp` with their
+options, `<python> [-E] [-P] -m bantamkit.mcpserver`, or `<node> <path>/dist/cli.js` where `dist` stands in `bantamkit-mcp`, `bantamkit` or `runtime-ts`. A
 command of yours that only has the word in it, such as `python3 ~/bantamkit-tools/audit.py --hook`,
 stays. The one population nothing can rescue is an entry written by a **pre-0.35.4
 build from a path that never said `bantamkit`**: no entry-local test can claim it because

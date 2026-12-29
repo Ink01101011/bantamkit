@@ -152,6 +152,12 @@ THEIRS = [
     "cat /me/notes/bantamkit-hook.md",
     "/me/bantamkit-mcp-wrapper --hook",
     "node /me/log.js /x/tools/hooks/bantamkit-hook.mjs",
+    "npx other bantamkit-mcp --hook",
+    "/me/node-wrap /x/bantamkit/dist/cli.js --hook",
+    "/me/count.sh -m bantamkit.mcpserver --hook",
+    "bantamkit-mcp --hook | tee /me/log",
+    "cd /me; node /x/tools/hooks/bantamkit-hook.mjs",
+    "timeout 5 bantamkit-mcp --hook",
 ]
 OLD = [
     "bantamkit-mcp --hook",
@@ -166,6 +172,17 @@ OLD = [
     "/v/bin/python3 -E -P -m bantamkit.mcpserver --hook",
     "node /x/tools/hooks/bantamkit-hook.mjs",
     "node /a b/tools/hooks/bantamkit-hook.mjs",
+    "npx bantamkit-mcp --hook",
+    "/v/node22.exe /x/bantamkit/dist/cli.js --hook",
+    "/v/bin/python3.13t -P -m bantamkit.mcpserver --hook",
+    "npx -y bantamkit-mcp@latest --hook",
+    "uvx --from bantamkit[mcp] bantamkit-mcp --hook",
+    "/usr/bin/env bantamkit-mcp --hook",
+    "python -I -m bantamkit.mcpserver --hook",
+    'node "$HOME/x/tools/hooks/bantamkit-hook.mjs"',
+    "node ~/x/tools/hooks/bantamkit-hook.mjs",
+    '"/a b/node" /x/tools/hooks/bantamkit-hook.mjs',
+    "node /a/Work - b/tools/hooks/bantamkit-hook.mjs",
 ]
 
 
