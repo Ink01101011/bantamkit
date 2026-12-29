@@ -57,7 +57,7 @@ def bed(tmp_path):
 @posix
 def test_state_is_never_written_through_a_link_and_a_log_that_is_a_link_stays_one(bed, tmp_path):
     edited = bed.cwd / "a.txt"
-    edited.write_text("a")
+    edited.write_text("a", encoding="utf-8")
 
     def every_arm():
         path = {"file_path": str(edited)}
@@ -74,12 +74,12 @@ def test_state_is_never_written_through_a_link_and_a_log_that_is_a_link_stays_on
     assert len(logs) == 3  # the hook log, the touch log, the events
     for i, file in enumerate(files):
         target = tmp_path / f"outside{i}"
-        target.write_text("{}\n" if file in logs else "mine\n")
+        target.write_text("{}\n" if file in logs else "mine\n", encoding="utf-8")
         file.unlink()
         file.symlink_to(target)
     every_arm()
     for i, file in enumerate(files):
-        text = (tmp_path / f"outside{i}").read_text()
+        text = (tmp_path / f"outside{i}").read_text(encoding="utf-8")
         if file in logs:
             assert text.startswith('{}\n{"') and file.is_symlink(), file
         else:
@@ -91,48 +91,55 @@ def test_shortening_an_events_log_that_is_a_link_leaves_the_link(bed, tmp_path):
     target, file = tmp_path / "events", bed.home / ".claude/tool-metrics/events.jsonl"
     projects = bed.home / ".claude/projects/p"
     projects.mkdir(parents=True)
-    (projects / "known.jsonl").write_text("{}\n")
-    target.write_text((json.dumps({"session": "known", "x": "y" * 300}) + "\n") * 14_000)
+    (projects / "known.jsonl").write_text("{}\n", encoding="utf-8")
+    target.write_text(
+        (json.dumps({"session": "known", "x": "y" * 300}) + "\n") * 14_000, encoding="utf-8"
+    )
     file.symlink_to(target)
     bed.hook("PostToolUse", **SKILL)
     assert file.is_symlink()
-    assert len(target.read_text().splitlines()) == 1
+    assert len(target.read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_a_line_written_to_a_log_that_was_replaced_meanwhile_is_written_again(
     tmp_path, monkeypatch
 ):
     file, new = tmp_path / "x.jsonl", tmp_path / "x.new"
-    file.write_text("old\n")
+    file.write_text("old\n", encoding="utf-8")
     real, writes = os.write, []
 
     def write(fd, data):
         writes.append(fd)
         if len(writes) == 1:
-            new.write_text("kept\n")
+            new.write_text("kept\n", encoding="utf-8")
             new.replace(file)
         return real(fd, data)
 
     monkeypatch.setattr(os, "write", write)
     logsegment.append_line(str(file), "mine")
     monkeypatch.undo()
-    assert file.read_text() == "kept\nmine\n"
+    assert file.read_text(encoding="utf-8") == "kept\nmine\n"
 
 
 def test_no_line_of_the_events_log_is_lost_while_other_hooks_shorten_it(bed):
     file = bed.home / ".claude/tool-metrics/events.jsonl"
     projects = bed.home / ".claude/projects/p"
     projects.mkdir(parents=True)
-    (projects / "known.jsonl").write_text("{}\n")
+    (projects / "known.jsonl").write_text("{}\n", encoding="utf-8")
     lost = []
     for turn in range(6):
-        file.write_text((json.dumps({"session": "gone", "x": "y" * 300}) + "\n") * 14_000)
+        file.write_text(
+            (json.dumps({"session": "gone", "x": "y" * 300}) + "\n") * 14_000, encoding="utf-8"
+        )
         names = [f"r{turn}-{i}" for i in range(8)]
         with ThreadPoolExecutor(8) as pool:
-            list(pool.map(
-                lambda s: bed.hook("PostToolUse", **{**SKILL, "tool_input": {"skill": s}}), names
-            ))
-        text = file.read_text()
+            list(
+                pool.map(
+                    lambda s: bed.hook("PostToolUse", **{**SKILL, "tool_input": {"skill": s}}),
+                    names,
+                )
+            )
+        text = file.read_text(encoding="utf-8")
         lost += [name for name in names if f'"{name}"' not in text]
     assert lost == []
 
@@ -140,10 +147,12 @@ def test_no_line_of_the_events_log_is_lost_while_other_hooks_shorten_it(bed):
 def test_a_nul_in_the_store_a_project_names_does_not_stop_the_hook(bed):
     env = {"BANTAMKIT_MEMORY_DIR": "a\0b"}
     mcp = {"mcpServers": {"bantamkit": {"command": "x", "env": env}}}
-    (bed.cwd / ".mcp.json").write_text(json.dumps(mcp))
+    (bed.cwd / ".mcp.json").write_text(json.dumps(mcp), encoding="utf-8")
     done = bed.hook("SessionStart", source="startup")
     assert (done.returncode, done.stderr) == (0, b"")
-    assert '"SessionStart"' in (bed.home / ".bantamkit/hooks/hook-log.jsonl").read_text()
+    assert '"SessionStart"' in (bed.home / ".bantamkit/hooks/hook-log.jsonl").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_a_path_no_system_takes_is_no_file_of_the_project(tmp_path, monkeypatch):
@@ -228,49 +237,49 @@ OLD = [
 
 def test_only_the_commands_our_installers_wrote_are_ours(settings):
     entries = [{"hooks": [{"type": "command", "command": c}]} for c in THEIRS + OLD]
-    settings.write_text(json.dumps({"hooks": {"Stop": entries}}))
+    settings.write_text(json.dumps({"hooks": {"Stop": entries}}), encoding="utf-8")
     hostinstall.remove_hooks(tell=lambda _: None, yes=True, ask=None)
-    left = json.loads(settings.read_text())["hooks"]["Stop"]
+    left = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["Stop"]
     assert [entry["hooks"][0]["command"] for entry in left] == THEIRS
 
 
 def test_what_the_host_writes_meanwhile_stays_and_the_hooks_are_in_it(settings):
-    settings.write_text('{"a": 1}')
+    settings.write_text('{"a": 1}', encoding="utf-8")
 
     def ask():
-        settings.write_text('{"a": 2, "theirs": true}')
+        settings.write_text('{"a": 2, "theirs": true}', encoding="utf-8")
         return True
 
     hostinstall.install_hooks(tell=lambda _: None, ask=ask)
-    now = json.loads(settings.read_text())
+    now = json.loads(settings.read_text(encoding="utf-8"))
     assert (now["a"], now["theirs"], len(now["hooks"])) == (2, True, 7)
 
 
 def test_what_the_host_writes_just_before_the_rename_stays(settings, monkeypatch):
-    settings.write_text('{"a": 1}')
+    settings.write_text('{"a": 1}', encoding="utf-8")
     real, once = os.open, []
 
     def open_(path, *args, **more):
         if os.fspath(path).endswith(".bantamkit-tmp") and not once:
             once.append(path)
-            settings.write_text('{"a": 2}')
+            settings.write_text('{"a": 2}', encoding="utf-8")
         return real(path, *args, **more)
 
     monkeypatch.setattr(os, "open", open_)
     hostinstall.install_hooks(tell=lambda _: None, ask=lambda: True)
-    now = json.loads(settings.read_text())
+    now = json.loads(settings.read_text(encoding="utf-8"))
     assert (len(once), now["a"], len(now["hooks"])) == (1, 2, 7)
 
 
 def test_success_is_never_reported_for_a_file_without_the_hooks(settings, monkeypatch):
-    settings.write_text('{"a": 1}')
+    settings.write_text('{"a": 1}', encoding="utf-8")
     real, writes = os.replace, []
 
     def replace(source, target, **more):
         real(source, target, **more)
         if os.fspath(target) == str(settings):
             writes.append(target)
-            settings.write_text(json.dumps({"a": len(writes)}))
+            settings.write_text(json.dumps({"a": len(writes)}), encoding="utf-8")
 
     monkeypatch.setattr(os, "replace", replace)
     with pytest.raises(hostinstall.InstallError, match="was changed by another program"):
@@ -280,10 +289,10 @@ def test_success_is_never_reported_for_a_file_without_the_hooks(settings, monkey
 
 def test_a_host_file_above_16_mb_is_refused_and_left_as_it_is(settings):
     big = '{"a": "' + "x" * (17 * 1024 * 1024) + '"}'
-    settings.write_text(big)
+    settings.write_text(big, encoding="utf-8")
     with pytest.raises(hostinstall.InstallError, match="File too large"):
         hostinstall.install_hooks(tell=lambda _: None, ask=lambda: True)
-    assert settings.read_text() == big
+    assert settings.read_text(encoding="utf-8") == big
 
 
 def test_of_a_prompt_above_1_mb_recall_reads_the_start_and_the_log_names_the_whole(bed):
@@ -291,7 +300,8 @@ def test_of_a_prompt_above_1_mb_recall_reads_the_start_and_the_log_names_the_who
     facts.mkdir(parents=True)
     (facts / "zebra.md").write_text(
         "---\nname: zebra\ndescription: parser release\ntype: project\n"
-        "created: 2026-01-01\n---\n\nbody\n"
+        "created: 2026-01-01\n---\n\nbody\n",
+        encoding="utf-8",
     )
     prompt = "the parser release " + "x" * (1024 * 1024 - 20) + "😀" * (1024 * 1024)
     bed.hook("UserPromptSubmit", prompt=prompt)
@@ -305,7 +315,8 @@ def test_a_list_2000_deep_where_a_text_belongs_ends_no_hook(bed):
     deep = "[" * 2000 + "]" * 2000
     (bed.cwd / ".shiftwork").mkdir()
     (bed.cwd / ".shiftwork/checkpoint.json").write_text(
-        '{"plan":{"cursor":"U1","units":[{"id":"U1","status":"todo","title":' + deep + "}]}}"
+        '{"plan":{"cursor":"U1","units":[{"id":"U1","status":"todo","title":' + deep + "}]}}",
+        encoding="utf-8",
     )
     done = bed.hook("PreCompact", trigger="auto")
     assert done.returncode == 0
@@ -314,5 +325,5 @@ def test_a_list_2000_deep_where_a_text_belongs_ends_no_hook(bed):
     for name, field in [("UserPromptSubmit", '"prompt":' + deep), ("PostToolUse", skill)]:
         head = f'"hook_event_name":"{name}","session_id":"s1","cwd":{json.dumps(str(bed.cwd))}'
         assert bed.run("--hook", "{" + head + "," + field + "}").returncode == 0, name
-    log = (bed.home / ".bantamkit/hooks/hook-log.jsonl").read_text()
+    log = (bed.home / ".bantamkit/hooks/hook-log.jsonl").read_text(encoding="utf-8")
     assert log.count("RecursionError") == 2
