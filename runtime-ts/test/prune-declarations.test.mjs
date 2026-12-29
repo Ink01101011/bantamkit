@@ -3,7 +3,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { stripPrivateComments } from '../scripts/prune-declarations.mjs';
+import { stripComments, stripPrivateComments } from '../scripts/prune-declarations.mjs';
 
 const inClass = (...lines) => ['export declare class A {', ...lines.map((l) => `    ${l}`), '}', ''].join('\n');
 
@@ -79,4 +79,36 @@ test('CRLF line ends stay', () => {
 test('a second pass finds nothing', () => {
   const once = stripPrivateComments(inClass('/** a */', 'private a;'));
   assert.equal(stripPrivateComments(once), once);
+});
+
+test('a file kept only for the types of another loses its comments and nothing else', () => {
+  const text = [
+    '/// <reference types="node" />',
+    '/** The module. */',
+    "import type { A } from './a.js';",
+    '/**',
+    ' * A shape.',
+    ' */',
+    'export interface B {',
+    '    /** One. */',
+    '    readonly one: A; // of A',
+    "    two: '/* no comment */' | `// none ${string}`;",
+    '}',
+    'export declare function f(a: /* why */ A, b?: string): void;',
+    '',
+  ].join('\n');
+  assert.equal(
+    stripComments(text),
+    [
+      '/// <reference types="node" />',
+      "import type { A } from './a.js';",
+      'export interface B {',
+      '    readonly one: A; ',
+      "    two: '/* no comment */' | `// none ${string}`;",
+      '}',
+      'export declare function f(a:  A, b?: string): void;',
+      '',
+    ].join('\n'),
+  );
+  assert.equal(stripComments('export {};\n'), 'export {};\n');
 });
