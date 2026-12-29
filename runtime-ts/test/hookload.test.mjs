@@ -88,7 +88,7 @@ test('the parser of a skill file is not loaded where no skill is', () => {
 
 test('only the start of a session loads retention and the update signal', () => {
   const start = ['retention.js', 'updatesignal.js', 'updatecheck.js'];
-  none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, start);
+  none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, [...start, 'npminstall.js']);
   const { names } = hook('SessionStart', newHome(), { source: 'startup' });
   assert.deepEqual(start.filter((name) => !names.has(name)), []);
 });
