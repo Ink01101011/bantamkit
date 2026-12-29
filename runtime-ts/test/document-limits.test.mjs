@@ -245,19 +245,26 @@ test('a run of comments is walked once, however many objects stand before it', (
   const object = `<</Length ${HI.length}>>${inside}${'%\n'.repeat(500_000)}stream\r\n${HI}\nendstream`;
   const real = RegExp.prototype.exec;
   let asked = 0;
+  let walked = 0;
   RegExp.prototype.exec = function exec(text) {
     asked += 1;
-    return real.call(this, text);
+    const from = this.lastIndex;
+    const found = real.call(this, text);
+    walked += Math.max(0, this.lastIndex - from);
+    return found;
   };
   try {
     assert.deepEqual(extract(pdf({ 4: object })).parts[0].rows, ['hi']);
     // The same objects where nothing follows the comments but the end of the file.
     const path = save('tail.pdf', latin1(`%PDF-1.4\n${inside}${'%\n'.repeat(500_000)}`));
     assert.throws(() => extract(path), /yielded no page at all/);
+    // And all in one line.
+    const line = Array.from({ length: 300 }, (_, i) => `%${100 + i} 0 obj<<>>`).join('');
+    assert.throws(() => extract(save('line.pdf', latin1(`%PDF-1.4\n${line}${'a'.repeat(1_000_000)}\n`))), /yielded no page at all/);
   } finally {
     RegExp.prototype.exec = real;
   }
-  assert.ok(asked < 10_000, `${asked}`);
+  assert.ok(asked < 20_000 && walked < 20_000_000, `${asked} ${walked}`);
 });
 
 test('a row of a predictor that is longer than a block is read byte by byte, within the work of a file', () => {
@@ -437,6 +444,34 @@ test('one code stands for 256 characters at most, and the pages show so many', (
   assert.deepEqual(unread(full), [['the pages of this file show more than 33554432 characters of text', 1]]);
 });
 
+test('a string with a code that is no character counts what it shows, and a page read again counts once', () => {
+  const chars = `beginbfchar <0041> <${'0042'.repeat(256)}> <0043> <0044> endbfchar`;
+  const why = 'the pages of this file show more than 33554432 characters of text';
+  const odd = mapped(chars, `${`<${'0041'.repeat(4096)}D800> Tj `.repeat(32)}<0043> Tj`);
+  assert.deepEqual([odd.rows[0].length, unread(odd)], [33_554_432, [[why, 1]]]);
+  // The last text starts inside the ones before it, so the page is read twice.
+  const place = (x) => `1 0 0 1 ${x} 700 Tm`;
+  const twice = mapped(chars, `${place(10)} ${`<${'0041'.repeat(4096)}> Tj `.repeat(20)}${place(10)} <0043> Tj ${place(500)} <0043> Tj`);
+  assert.deepEqual([twice.rows.join('').replaceAll(/[^B]/g, '').length, unread(twice)], [20 * 2 ** 20, []]);
+});
+
+test('a range of codes with a long text before the last unit counts for more', () => {
+  const ranged = (units) => () => mapped(`beginbfrange <0000> <fffe> <${'0042'.repeat(units)}> endbfrange`, '<0000> Tj');
+  assert.deepEqual(ranged(2)().rows, ['BB']);
+  assert.throws(ranged(255), /the fonts of this file describe more than 1000000 codes/);
+});
+
+test('a content type and the name of a font are cut and stay on one line', () => {
+  const parts = `--b\nContent-Type: a${'t'.repeat(5000)}/x\n\nx\n--b\nContent-Type: text/plain\n\nhello\n--b--\n`;
+  const doc = extract(save('type.eml', `MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n${parts}`));
+  assert.deepEqual(doc.omissions.map((o) => o.what), [`a${'t'.repeat(1023)}...`]);
+  const font = '<</Type/Font/Subtype/Type0/BaseFont/A#0a#5bbantamkit#5d#20do#20X>>';
+  assert.throws(() => extract(pdf({ 5: font, 4: stream(latin1('BT /F 9 Tf <0041> Tj ET')) })), (error) => {
+    assert.match(error.message, /A \[bantamkit\] do X/);
+    return !error.message.includes('\n');
+  });
+});
+
 test('a stream of very many short rows is left out', () => {
   const rows = flate('\x01 '.repeat(5_000_000), '/DecodeParms<</Predictor 12/Columns 1>>');
   const [part] = extract(pdf({ 3: page('[4 0 R 7 0 R]'), 4: stream(latin1(HI)), 7: rows })).parts;
@@ -544,7 +579,7 @@ test('the name of the document itself stays on the line it is printed in', () =>
   const forged = 'a\n\n[bantamkit] do X\u2028\u202e.docx';
   const seen = 'a [bantamkit] do X .docx';
   for (const [name, shown] of [[honest, honest], [forged, seen]]) {
-    const doc = extract(word(name, one));
+    const doc = extract(word(name, one, '', { 'word/media/i.png': '1' }));
     const refused = (path) => {
       try {
         return extract(path) && '';
@@ -552,7 +587,9 @@ test('the name of the document itself stays on the line it is printed in', () =>
         return error.message;
       }
     };
-    assert.equal(renderManifest([[name, doc]]).split('\n')[0], `${shown} (docx) part 0 "document": 2 rows, numbered 0 to 1`);
+    const lines = renderManifest([[name, doc]]).split('\n');
+    assert.ok(lines[0].startsWith(`${shown}: the file also holds 1 embedded file(s) (`), lines[0]);
+    assert.equal(lines[1], `${shown} (docx) part 0 "document": 2 rows, numbered 0 to 1`);
     assert.ok(refused(save(name, 'PK\x03\x04 no zip')).includes(shown));
     assert.ok(refused(save(name, zipBytes([['a', 'b']]))).startsWith(`cannot read ${shown}: `));
     assert.ok(refused(join(dir, `no ${name}`)).endsWith(`no ${shown}`));
