@@ -2208,8 +2208,7 @@ module = "runtime-ts/src/workflow/host.ts"
 name = "bornAfter"
 py_name = "wf_born_after"
 kind = "function"
-contract = "bool"
-why = "Node builtin (#375): lstat(2)'s `birthtimeNs`: `st_birthtime` on macOS and Windows, statx(2) through ctypes on Linux, where CPython's `lstat` has none. False when there is none."
+why = "Node builtin (#375): lstat(2)'s `birthtimeNs`: `st_birthtime` on macOS and Windows, statx(2) through ctypes on Linux, where CPython's `lstat` has none. null when a disk of Linux gives none."
 
 [[adapter]]
 module = "runtime-ts/src/workflow/host.ts"

@@ -239,7 +239,9 @@ Under the job's lock each path is checked, and it stays if:
   there after that moment goes, before the unit starts or later: worktrees may be added up front. A path that
   was there already when a unit named it late goes only when it was made after that unit first started, and so
   does every path that 1.0.0 wrote down. What is older stays, such as a folder that was moved there, also by
-  the unit itself, and so does a path to which the disk gives no birth time, or one in whole seconds. What a
+  the unit itself, and so does a path whose birth time is in whole seconds. Some disks of Linux give no birth
+  time (some mounts, tmpfs, NFS): there what was missing when the job named it goes, and a path named late
+  stays. On other systems a path without a birth time stays. This is asked again right before the removal. What a
   unit moves into a folder of its own goes with that folder, whatever its age. The computer's clock is
   believed: if it was behind at the naming or the start, what was made in between counts as the job's;
 - git ignores it in a worktree that was there before the job named it: it stays until that worktree goes,

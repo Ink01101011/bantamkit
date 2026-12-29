@@ -6447,7 +6447,10 @@ def wf_born_after(p, at, *_):
     try:
         p = _wf_path(p)
         if _sys.platform.startswith("linux"):
+            _os.lstat(p)
             born = _wf_statx_born(p)
+            if born == 0:
+                return None
         else:
             st = _os.lstat(p)
             # macOS gives a float, exact to less than a microsecond

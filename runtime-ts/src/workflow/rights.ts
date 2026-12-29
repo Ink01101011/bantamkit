@@ -319,31 +319,44 @@ const keptNote = (why: string): string => `what the units leave behind will be k
  */
 function wasOf(state: DriveWorkflow, now: JobRecord, repo: string, id: string, path: string, as: string): string {
   if (as === 'worktree') return inodeOf(path);
-  if (Object.hasOwn(now.starts, id) && bornAfter(path, now.starts[id]!)) return '';
-  return inOwnWorktree(state, now.paths, repo, id, path) ? '' : now.ran.includes(id) ? '?' : inodeOf(path);
+  if (Object.hasOwn(now.starts, id) && bornAfter(path, now.starts[id]!) === true) return '';
+  return inOwnWorktree(state, now, repo, id, path) ? '' : now.ran.includes(id) ? '?' : inodeOf(path);
 }
 
 /**
- * May what stands at `path` go as the work of the job? It was made after the moment when nothing stood
- * there and the job named it; without such a moment, after the unit that declares it first started. Or git
- * ignores it in a worktree that came after the job named that. Whatever else came there, such as an older
- * folder that was moved, stays.
+ * May what stands at `path` go as the work of the job? It came later (`cameLater`), or git ignores it in a
+ * worktree that did. Whatever else came there, such as an older folder that was moved, stays.
  */
 function isMade(state: DriveWorkflow, now: JobRecord, repo: string, path: string, as: string): boolean {
   for (const [id, { workspace = [] }] of Object.entries(driveOf(state).units)) {
     if (!workspace.some((e) => e.path === path)) continue;
-    // a record of 1.0.0 says that it started the unit, and only the job file says when
-    const start = Object.hasOwn(now.starts, id) ? now.starts[id]! : now.ran.includes(id) ? Date.parse(firstStart(state, id)) : NaN;
-    const mark = now.paths[path]!.at ?? start;
-    return (mark > 0 && bornAfter(path, mark)) || (as === 'folder' && inOwnWorktree(state, now.paths, repo, id, path));
+    return cameLater(state, now, id, path) || (as === 'folder' && inOwnWorktree(state, now, repo, id, path));
   }
   return false;
 }
 
-/** Does git ignore the path in a worktree of the unit where nothing stood when the job named that? */
-const inOwnWorktree = (state: DriveWorkflow, paths: Record<string, Declared>, repo: string, id: string, path: string): boolean =>
+/**
+ * Was what stands at `path`, whose record says `''`, made after the moment when nothing stood there and the job
+ * named it? Without such a moment in the record: after the unit `id` first started. A disk that gives no birth
+ * time cannot show it, and shows nothing against it either: there the record alone counts.
+ */
+function cameLater(state: DriveWorkflow, now: JobRecord, id: string, path: string): boolean {
+  // a record of 1.0.0 says that it started the unit, and only the job file says when
+  const start = Object.hasOwn(now.starts, id) ? now.starts[id]! : now.ran.includes(id) ? Date.parse(firstStart(state, id)) : NaN;
+  const mark = now.paths[path]!.at ?? start;
+  const born = bornAfter(path, mark);
+  return born === null || (mark > 0 && born);
+}
+
+/** Does git ignore the path in a worktree of the unit that came after the job named that? */
+const inOwnWorktree = (state: DriveWorkflow, now: JobRecord, repo: string, id: string, path: string): boolean =>
   (driveOf(state).units[id]!.workspace ?? []).some(
-    (w) => w.kind === 'worktree' && Object.hasOwn(paths, w.path) && paths[w.path]!.was === '' && ignoredBelow(repo, w.path, path),
+    (w) =>
+      w.kind === 'worktree' &&
+      Object.hasOwn(now.paths, w.path) &&
+      now.paths[w.path]!.was === '' &&
+      cameLater(state, now, id, w.path) &&
+      ignoredBelow(repo, w.path, path),
   );
 
 /** Writes down that this machine starts the units. */

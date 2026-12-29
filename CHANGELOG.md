@@ -58,8 +58,9 @@ All notable changes to bantamkit are recorded here. The format follows
 The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-deleted-and-when)):
 
 - A path is deleted only when it was made after the job named it, or, if it was there already, after its unit
-  first started. An older one stays, and `kept` says so.
-- What git ignores in a folder counts as the unit's own only in a worktree that came after the job named it.
+  first started. An older one stays, and `kept` says so. On a Linux disk that gives no birth time, what was
+  missing when the job named it goes as before.
+- What git ignores in a folder counts as the unit's own only in a worktree that was made after the job named it.
 - No path that is, holds or lies in a `.bantamkit` folder is deleted, but for a worktree whose facts git holds.
 - `paths` of `op: cleanup` works without a record of this machine only when the job's `workspace_root` is
   one that a new job could have. Where other jobs signed on, only this machine's records of them count.

@@ -224,14 +224,15 @@ export function fileId(p: string): string | null {
 }
 
 /**
- * Is it certain that what stands there was made after `at`, in ms? Not when the disk gives no birth time,
- * nor for one of whole seconds: a coarse clock, or a time that somebody set.
+ * Is it certain that what stands there was made after `at`, in ms? Not for a birth time of whole seconds: a
+ * coarse clock, or a time that somebody set. `null`: this disk of Linux gives none. Elsewhere a missing one
+ * looks like a time that was set, so the answer is `false`.
  */
-export function bornAfter(p: string, at: number): boolean {
+export function bornAfter(p: string, at: number): boolean | null {
   try {
-    // where Node cannot ask for the birth it answers a later time, here too: `/proc` has none
-    if (LINUX && fs.statSync('/proc', { bigint: true }).birthtimeNs !== 0n) return false;
     const born = fs.lstatSync(p, { bigint: true }).birthtimeNs;
+    // where Node cannot ask for the birth it answers a later time, here too: `/proc` has none
+    if (LINUX && (born === 0n || fs.statSync('/proc', { bigint: true }).birthtimeNs !== 0n)) return null;
     const ms = Number(born / 1_000_000n);
     return born % 1_000_000_000n !== 0n && ms > at && ms <= Date.now();
   } catch {

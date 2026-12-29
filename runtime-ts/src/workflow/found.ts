@@ -51,7 +51,7 @@ export function noteFound(before: DriveWorkflow | null, after: DriveWorkflow, re
     const start = firstStart(after, id);
     for (const path of pathsOf(fields)) {
       if (known.has(path) || added.includes(path)) continue;
-      if (!pyLexists(path) || (start !== '' && bornAfter(path, Date.parse(start)))) continue;
+      if (!pyLexists(path) || (start !== '' && bornAfter(path, Date.parse(start)) === true)) continue;
       if (worktrees.some((w) => ignoredBelow(repo, w.path, path))) continue;
       added.push(path);
     }

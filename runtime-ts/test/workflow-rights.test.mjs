@@ -549,6 +549,22 @@ test('an older folder that is moved to a path while the others are cleaned stays
   assert.ok(existsSync(`${w.ws}/z/1`));
 });
 
+test('an older worktree that is moved to the named place keeps what git ignores in it', here, (t) => {
+  const w = world(t);
+  put(`${w.repo}/.gitignore`, '.workflow/\n*.ign\n');
+  git(w.repo, 'commit', '-qam', 'two');
+  git(w.repo, 'worktree', 'add', '-q', '-b', 'mine', `${w.top}/mine`);
+  put(`${w.top}/mine/data.ign`);
+  const wt = `${w.ws}/wt`;
+  const state = open(w, [unit('A', { worktree: wt, temp: `${wt}/data.ign` }), unit('B', {}, { depends_on: ['A'] })]);
+  next(state);
+  mkdirSync(w.ws, { recursive: true });
+  git(w.repo, 'worktree', 'move', `${w.top}/mine`, wt);
+  const out = finish(state);
+  assert.deepEqual([out.removed, reasons(out)], [[], [OLDER, OLDER]]);
+  assert.ok(existsSync(`${wt}/data.ign`));
+});
+
 test('the note in the job file leaves out what was made after the start', here, (t) => {
   const w = world(t);
   const state = open(w, [unit('A'), unit('B', {}, { depends_on: ['A'] })]);
