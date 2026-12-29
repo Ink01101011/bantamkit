@@ -1129,19 +1129,17 @@ function pyMax(values: readonly FactValue[]): FactValue {
   return best;
 }
 
-/**
- * The whole diff as prose: what merged, what was dated, what moved, what it cost.
- *
- * THE HONESTY SENTENCE AT THE END IS NOT DECORATION. Row 5 was planned as a token saving
- * and J45-1 measured that it is not one: the profile store has no `index.md` on disk, its
- * index is derived at read time, and nothing loads it into a prompt — so deduplicating it
- * frees approximately zero prompt bytes. The value is that one ruling now has one copy
- * instead of two that can disagree, and the reply says which of those two things the
- * operator just bought.
- *
- * `formatFixed3` and not `toFixed(3)` for the two similarity figures: see the header of
- * this file. CPython's `.3f` rounds ties to EVEN and they are reachable.
- */
+// The whole diff as prose: what merged, what was dated, what moved, what it cost.
+//
+// THE HONESTY SENTENCE AT THE END IS NOT DECORATION. Row 5 was planned as a token saving
+// and J45-1 measured that it is not one: the profile store has no `index.md` on disk, its
+// index is derived at read time, and nothing loads it into a prompt — so deduplicating it
+// frees approximately zero prompt bytes. The value is that one ruling now has one copy
+// instead of two that can disagree, and the reply says which of those two things the
+// operator just bought.
+//
+// `formatFixed3` and not `toFixed(3)` for the two similarity figures: see the header of
+// this file. CPython's `.3f` rounds ties to EVEN and they are reachable.
 export function dreamReply(status: string, result: DreamResult): string {
   const lines: string[] = [];
   if (status === 'nothing-to-consolidate' && result.refused.length > 0) {

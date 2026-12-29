@@ -960,63 +960,63 @@ kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` starts `python -P -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
 
 [[adapter]]
-module = "runtime-ts/src/memory/dreamlazy.ts"
-name = "dreamPass"
+module = "runtime-ts/src/lazymodules.ts"
+name = "dream"
 py_name = "dream_pass"
 kind = "function"
 why = "The generated `dream.dream`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
 
 [[adapter]]
-module = "runtime-ts/src/memory/dreamlazy.ts"
+module = "runtime-ts/src/lazymodules.ts"
 name = "dreamReply"
 py_name = "dream_reply"
 kind = "function"
 why = "The generated `dream.dream_reply`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
 
 [[adapter]]
-module = "runtime-ts/src/memory/skillfilelazy.ts"
+module = "runtime-ts/src/lazymodules.ts"
 name = "parseSkill"
 py_name = "skill_parse"
 kind = "function"
 why = "The generated `skillfile.parse_skill`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
 
 [[adapter]]
-module = "runtime-ts/src/memory/skillfilelazy.ts"
+module = "runtime-ts/src/lazymodules.ts"
 name = "readState"
 py_name = "skill_state"
 kind = "function"
 why = "The generated `skillfile.read_state`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
 
 [[adapter]]
-module = "runtime-ts/src/memory/skillfilelazy.ts"
+module = "runtime-ts/src/lazymodules.ts"
 name = "validate"
 py_name = "skill_validate"
 kind = "function"
 why = "The generated `skillfile.validate`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
 
 [[adapter]]
-module = "runtime-ts/src/memory/skillfilelazy.ts"
+module = "runtime-ts/src/lazymodules.ts"
 name = "isSkillFileError"
 py_name = "is_skill_file_error"
 kind = "function"
 why = "An `isinstance` of the generated `skillfile.SkillFileError`: only when its module is loaded differs (Node: with the first skill or skills state read)."
 
 [[adapter]]
-module = "runtime-ts/src/hookstart.ts"
-name = "startRetention"
+module = "runtime-ts/src/lazymodules.ts"
+name = "maybeSpawn"
 py_name = "start_retention"
 kind = "function"
 why = "The generated `retention.maybe_spawn`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
 
 [[adapter]]
-module = "runtime-ts/src/hookstart.ts"
+module = "runtime-ts/src/lazymodules.ts"
 name = "olderHooks"
 py_name = "start_older_hooks"
 kind = "function"
 why = "The generated `updatesignal.older_hooks`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
 
 [[adapter]]
-module = "runtime-ts/src/hookstart.ts"
+module = "runtime-ts/src/lazymodules.ts"
 name = "updateSignal"
 py_name = "start_update_signal"
 kind = "function"

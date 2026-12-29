@@ -9,13 +9,13 @@ import * as fs from '../osfs.js';
 
 import { BantamError } from '../errors.js';
 import { cmpCodepoint, pyStrip } from '../pysem.js';
+import { isSkillFileError, parseSkill, readState, validate } from '../lazymodules.js';
 import { frame } from '../replynative.js';
 import { tokenizeLabel } from '../skilllabel.js';
 import { SKILL_FILE, skillsRoot } from '../skillpaths.js';
 import { DUPLICATE } from '../storage/hotindex.js';
 import type { Fact } from './factfile.js';
 import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent, pyRealpath } from './pyfs.js';
-import { isSkillFileError, parseSkill, readState, validate } from './skillfilelazy.js';
 import { poolOf, type Pool, type SkippedFact } from './store.js';
 import { oneLine } from '../textutil.js';
 

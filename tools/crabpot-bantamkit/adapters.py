@@ -4533,21 +4533,19 @@ def cold_error_text(error, *_):
 
 
 def dream_pass(project, profile, dry_run, *_):
-    """`dreamPass` (runtime-ts/src/memory/dreamlazy.ts)."""
+    """`dream` (runtime-ts/src/lazymodules.ts), as the eight below."""
     from .dream import dream
 
     return dream(project, profile, dry_run)
 
 
 def dream_reply(status, result, *_):
-    """`dreamReply` (runtime-ts/src/memory/dreamlazy.ts)."""
     from . import dream
 
     return dream.dream_reply(status, result)
 
 
 def skill_parse(text, *_):
-    """`parseSkill` (runtime-ts/src/memory/skillfilelazy.ts), as the three below."""
     from . import skillfile
 
     return skillfile.parse_skill(text)
@@ -4572,7 +4570,6 @@ def is_skill_file_error(e, *_):
 
 
 def start_retention(home, cwd, *_):
-    """`startRetention` (runtime-ts/src/hookstart.ts), as the two below."""
     from . import retention
 
     return retention.maybe_spawn(home, cwd)

@@ -1,0 +1,48 @@
+/**
+ * The modules a hook seldom needs, loaded by the first call that does: loading is most of the time of a
+ * hook, and one runs on every prompt and tool call. Each function here is the one of its name in the module
+ * it comes from. NOT COMPILED: the Python halves are in `tools/crabpot-bantamkit/adapters.py`.
+ */
+import { createRequire } from 'node:module';
+
+import type { DreamResult } from './memory/dream.js';
+import type { MemoryStore } from './memory/store.js';
+import type { SkillDoc, SkillsState } from './skillfile.js';
+import type { UpdatePlatform, UpdateSignal } from './updatesignal.js';
+
+interface Modules {
+  './memory/dream.js': typeof import('./memory/dream.js');
+  './npminstall.js': typeof import('./npminstall.js');
+  './skillfile.js': typeof import('./skillfile.js');
+  './storage/retention.js': typeof import('./storage/retention.js');
+  './updatesignal.js': typeof import('./updatesignal.js');
+}
+
+const load = createRequire(import.meta.url);
+// `require` of an ES module is Node 20.19 / 22.12; an older Node loads them all here.
+const loaded: Record<string, unknown> = {};
+if (!(process.features as { require_module?: boolean }).require_module) {
+  for (const id of ['./memory/dream.js', './npminstall.js', './skillfile.js', './storage/retention.js', './updatesignal.js']) {
+    loaded[id] = await import(id);
+  }
+}
+const lazy = <K extends keyof Modules>(id: K): Modules[K] => (loaded[id] ??= load(id)) as Modules[K];
+
+export const dream = (project: MemoryStore, profile: MemoryStore, dryRun: boolean): DreamResult =>
+  lazy('./memory/dream.js').dream(project, profile, dryRun);
+export const dreamReply = (status: string, result: DreamResult): string => lazy('./memory/dream.js').dreamReply(status, result);
+
+export const parseSkill = (text: string): SkillDoc => lazy('./skillfile.js').parseSkill(text);
+export const readState = (home: string): SkillsState => lazy('./skillfile.js').readState(home);
+export const validate = (doc: SkillDoc, dirname: string): string[] => lazy('./skillfile.js').validate(doc, dirname);
+/** Whether `e` is a refusal of one of these three. */
+export const isSkillFileError = (e: unknown): e is Error => e instanceof lazy('./skillfile.js').SkillFileError;
+
+export const maybeSpawn = (home: string, cwd: string): string => lazy('./storage/retention.js').maybeSpawn(home, cwd);
+
+export const olderHooks = (home: string): string | null => lazy('./updatesignal.js').olderHooks(home);
+export const updateSignal = (platform: UpdatePlatform, home: string, warn: (text: string) => void): UpdateSignal =>
+  lazy('./updatesignal.js').updateSignal(platform, home, warn);
+
+/** Where the kept install is. */
+export const npmInstall = (): Modules['./npminstall.js'] => lazy('./npminstall.js');

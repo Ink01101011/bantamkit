@@ -6,22 +6,17 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { HookPlatform } from './hookchildren.js';
+import { npmInstall } from './lazymodules.js';
 import type { SeenInstall, UpdatePlatform } from './updatesignal.js';
 
 /** This module's own directory: `<package>/dist` in an install, `runtime-ts/dist` in a checkout. */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The built memory layer, beside this module. Was `<repo>/runtime-ts/dist/memory`. */
 const DIST = path.join(HERE, 'memory');
-
-// Where the kept install is, asked at the start of a session only. An older Node than 20.19 / 22.12 loads it here.
-let npmInstall: typeof import('./npminstall.js') | undefined;
-if (!(process.features as { require_module?: boolean }).require_module) npmInstall = await import('./npminstall.js');
-const load = createRequire(import.meta.url);
 
 /** The dream preview child's program. */
 const DREAM_SCRIPT = `(async () => {
@@ -47,7 +42,7 @@ const UPDATE_PROBE = path.resolve(HERE, '..', '..', 'tools', 'hooks', 'update-pr
  * PATH has no `node` either (job66/#171).
  */
 function keptInstall(home: string): SeenInstall | null {
-  const { keptCli, keptManifest, keptPrefix } = (npmInstall ??= load('./npminstall.js') as typeof import('./npminstall.js'));
+  const { keptCli, keptManifest, keptPrefix } = npmInstall();
   const prefix = keptPrefix(home);
   const manifest = keptManifest(prefix);
   try {

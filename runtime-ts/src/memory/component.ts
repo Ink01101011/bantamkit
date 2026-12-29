@@ -77,7 +77,7 @@ import {
   type SkippedFact,
 } from './store.js';
 import { UsageLedger } from './usage.js';
-import { dreamPass, dreamReply } from './dreamlazy.js';
+import { dream, dreamReply } from '../lazymodules.js';
 import type { DreamResult } from './dream.js';
 import { oneLine, quoted } from '../textutil.js';
 
@@ -1664,7 +1664,7 @@ export class Memory {
         result: null,
       };
     }
-    const result = dreamPass(this.store, profile as MemoryStore, dryRun);
+    const result = dream(this.store, profile as MemoryStore, dryRun);
     let status: string;
     if (result.overBudget) status = 'refused-budget';
     else if (result.changes === 0) status = 'nothing-to-consolidate';
