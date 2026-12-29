@@ -374,8 +374,8 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     # #316 G2 (J88-2): the crash-safe write's order, which `storage-log.test.mjs`'s `write_over
     # and rotate write a temp then rename it` pins for Node: the body goes to a fresh
     # `<target>.<pid>.<hex>.tmp` opened `wx` (O_CREAT | O_EXCL | O_WRONLY | O_TRUNC) with mode
-    # 0600, or the mode of a target that is there, is closed, then renamed over the target; a refused
-    # rename removes the temp. Neither side fsyncs, before #316 or now.
+    # 0600, or the mode of a target that is there, is closed, then renamed over the target; a
+    # refused rename removes the temp. Neither side fsyncs, before #316 or now.
     from bantamkit.storage import write_over
 
     d = str(tmp_path)
