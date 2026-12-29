@@ -5198,12 +5198,12 @@ The six rows removed are G3's for the skill layer (`SKILL_LAYER`, `SkillStore` a
 `skillRoots`, `triggersEnabled`, `isSkillStore`, `fireOn`): since J94-6 the component imports
 `./skills.js` inside the call.
 
-**One Unicode row drifts with the interpreter's tables.** `pyMark` asks CPython's `unicodedata`
-(Unicode 15.0.0 on 3.12.13) in Python and Node's `\p{…}` patterns (Unicode 17.0 on v26.13.0) on Node:
-93 marks differ, each unassigned in CPython's tables. The words a recall is matched on (`WORDCHAR`,
-`pyNfkcLower`) drift the same way, for characters newer than Unicode 15.0 only: both are kept because
-stored search words depend on them. What `repr()` prints and what a `pattern` group name takes on npm
-is Unicode 15.0 on every Node.
+**One Unicode step drifts with the engine's tables.** `pyMark` and the characters of a word (`pyWordchar`)
+are read on Node from the package's own table (`pyunicode.ts`, Unicode 15.0), so they do not move with Node;
+Python asks CPython's `unicodedata`, which is 15.0.0 on 3.12. The normal form of the words a recall is matched
+on (`pyNfkcLower`) is the engine's on both sides and differs for characters newer than Unicode 15.0 only: it is
+kept because stored search words depend on it. What `repr()` prints and what a `pattern` group name takes on
+npm is Unicode 15.0 on every Node.
 
 **The `rmSync` correction (J94-8).** J94-4's port of Node's `binding.rmSync` stopped at the first
 failed entry. Node calls libc++'s `std::filesystem::remove_all`, and libc++ clears the error code
