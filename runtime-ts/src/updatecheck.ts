@@ -158,7 +158,7 @@ const VERSION = /^[0-9]+(?:\.[0-9A-Za-z_+-]+)*$/;
 /** A longer text is no version; a line that shows one holds a command after it. */
 const VERSION_MAX = 64;
 /** A larger record is not read: it holds two short entries. */
-const RECORD_MAX = 1024 * 1024;
+export const RECORD_MAX = 1024 * 1024;
 
 /** Whether `text` is a version, for the record's reader and for `--update`, which hands it to an installer. */
 export function isVersion(text: string): boolean {

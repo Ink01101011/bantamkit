@@ -322,7 +322,8 @@ function heldRecord(updatecheck, file) {
   let text;
   try {
     if (!fs.statSync(file).isFile()) return null;   // a pipe would be waited for
-    text = fs.readFileSync(file, 'utf8');
+    text = fs.readFileSync(file);
+    if (text.length > updatecheck.RECORD_MAX) return {};   // kept, it would stay too large
   } catch {
     return null;
   }

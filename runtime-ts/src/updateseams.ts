@@ -30,6 +30,7 @@
 import { closeSync, fstatSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { holdsLongNumber } from './jsondepth.js';
 import { openRegular } from './regularfile.js';
 import { quoteWords } from './shellwords.js';
 
@@ -87,12 +88,13 @@ export function readRecordText(path: string, most: number): [boolean, string | n
 }
 
 /**
- * `[true, value]` for text that is JSON, `[false, null]` for text that is not. The depth is the
+ * `[true, value]` for text that is JSON, `[false, null]` for text that is not, or that holds an int
+ * CPython does not read. The depth is the
  * generated `loadRecord`'s (`PARSE_JSON_DEPTH`, #316 J103-A3), checked before this is called.
  */
 export function parseRecordText(text: string): [boolean, unknown] {
   try {
-    return [true, JSON.parse(text)];
+    return holdsLongNumber(text) ? [false, null] : [true, JSON.parse(text)];
   } catch {
     return [false, null];
   }

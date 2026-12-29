@@ -247,10 +247,10 @@ map_pep440_to_semver() {   # 0.37.0b1 -> 0.37.0-beta.1 ; 0.37.0rc2 -> 0.37.0-rc.
 sha1_of() { # file -> its sha1, npm's `dist.shasum`
   node -e 'process.stdout.write(require("crypto").createHash("sha1").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$1"
 }
-folder_packs_to() { # package folder, checked tarball, scratch folder -> 0 when a pack made now has its bytes
+folder_packs_to() { # package folder, checked tarball, scratch folder -> 0: a pack made now has its bytes, 1: it has not, 2: no pack
   rm -f "$3/$(basename "$2")"
   mkdir -p "$3"
-  ( cd "$1" && npm pack --pack-destination "$3" >/dev/null 2>&1 ) || return 1
+  ( cd "$1" && npm pack --pack-destination "$3" >/dev/null 2>&1 ) || return 2
   [ -f "$3/$(basename "$2")" ] && [ "$(sha1_of "$3/$(basename "$2")")" = "$(sha1_of "$2")" ]
 }
 npm_holds() { # npm version, checked tarball, attempts -> 0: these bytes, 1: others, 2: no answer
@@ -1018,8 +1018,10 @@ if [ "$NPM_ALREADY" = "yes" ]; then
   note "not a convenience, and it is what lets a half-done release be finished by rerunning."
   HELD=0
   npm_holds "$NPM_VERSION" "$TGZ" 6 || HELD=$?
+  [ "$HELD" -ne 2 ] || die "the registry gave no shasum for bantamkit-mcp@$NPM_VERSION, so its bytes could
+         not be checked. Nothing was uploaded to PyPI; run this again."
   [ "$HELD" -eq 0 ] || die "the registry's bantamkit-mcp@$NPM_VERSION is not the tarball this run built and checked
-         (shasum ${REMOTE_SHA1:-unknown}, here $(sha1_of "$TGZ")). Nothing was uploaded to PyPI."
+         (shasum $REMOTE_SHA1, here $(sha1_of "$TGZ")). Nothing was uploaded to PyPI."
 else
   say "  npm publish ${NPM_PUBLISH_ARGS[*]}, with NO --otp."
   say '  npm answers with a CALLBACK URL to open in a browser. Its output is streamed'
@@ -1027,8 +1029,11 @@ else
   say ''
   # No pipe, no capture, no wrapper: stdout and stderr are this script's own, unbuffered by
   # anything we control, so the callback URL reaches the person running this.
-  folder_packs_to "$REPO/runtime-ts" "$TGZ" "$OUT_DIR/npm-again" || die "a pack of runtime-ts made now is not the
-         tarball that was checked ($TGZ): a file changed since phase 2. Nothing was published."
+  SAME=0
+  folder_packs_to "$REPO/runtime-ts" "$TGZ" "$OUT_DIR/npm-again" || SAME=$?
+  [ "$SAME" -ne 2 ] || die "npm pack failed in runtime-ts; run it there to see why. Nothing was published."
+  [ "$SAME" -eq 0 ] || die "a pack of runtime-ts made now is not the tarball that was checked
+         ($TGZ): a file changed since phase 2. Nothing was published."
   PUBLISHED=0
   ( cd "$REPO/runtime-ts" && npm publish "${NPM_PUBLISH_ARGS[@]}" ) || PUBLISHED=$?
   # A NON-ZERO npm publish IS NOT PROOF THAT NOTHING WAS PUBLISHED (0.35.6, 2026-09-26).
@@ -1115,7 +1120,10 @@ done
 if [ "$NPM_LANDED" != "yes" ]; then
   die "bantamkit-mcp@$NPM_VERSION is still not on registry.npmjs.org."
 fi
-ok "registry.npmjs.org carries bantamkit-mcp@$NPM_VERSION"
+# Phase 4 goes on when the registry is slow to show the version, so the bytes are compared here too.
+npm_holds "$NPM_VERSION" "$TGZ" 6 || die "registry.npmjs.org does not answer with the tarball that was checked
+         for bantamkit-mcp@$NPM_VERSION (shasum ${REMOTE_SHA1:-unknown}, here $(sha1_of "$TGZ"))."
+ok "registry.npmjs.org carries bantamkit-mcp@$NPM_VERSION, the checked tarball"
 
 say "  --- installing the PUBLISHED tarball and driving it over stdio"
 # npm's own metadata cache can answer ETARGET for minutes after a successful publish.

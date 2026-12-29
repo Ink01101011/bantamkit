@@ -59,8 +59,10 @@ def test_the_words_of_another_program_are_shown_without_control_characters_and_c
     reason = _refused(fetch=fetch)
     assert reason.startswith("the package index could not be reached: no ]0;x  answer yyy")
     assert len(reason) < 2300
-    words = _refused(installer=lambda _: (1, "a\x1b[2Jb\n" + "z" * 200_000), installed="1.0.0")
-    assert "the command printed:\na [2Jb\nzzz" in words
+    words = _refused(installer=lambda _: (1, "a\x1b[2Jb"), installed="1.0.0")
+    assert words.endswith("the command printed:\na [2Jb")
+    words = _refused(installer=lambda _: (1, "z" * 200_000 + "\nERROR: last"), installed="1.0.0")
+    assert "the command printed:\n[truncated]\nzzz" in words and words.endswith("z\nERROR: last")
     assert len(words) < 66_000
 
 
@@ -78,7 +80,7 @@ def test_an_installer_stopped_half_way_is_not_nothing_was_changed():
 
 
 @POSIX
-def test_a_record_that_is_a_pipe_or_too_large_is_unreadable_and_nobody_waits(tmp_path):
+def test_a_record_that_is_a_pipe_or_too_large_is_unreadable_and_nobody_waits(tmp_path, monkeypatch):
     (tmp_path / ".bantamkit").mkdir()
     record = tmp_path / ".bantamkit" / "update-check.json"
     os.mkfifo(record)
@@ -91,11 +93,16 @@ def test_a_record_that_is_a_pipe_or_too_large_is_unreadable_and_nobody_waits(tmp
         capture_output=True, text=True, timeout=30, check=False,
     )
     assert (done.returncode, done.stdout) == (0, "unreadable False\n"), done.stderr
-    large = tmp_path / "r.json"
+    record.unlink()
+    large = record
+    monkeypatch.setattr(updatecheck, "_home", lambda: tmp_path)
     entry = {"pypi": {"latest": "9.9.9", "checked_at": "2026-12-01"}}
     for pad, source in ((1024 * 1024, "unreadable"), (1000, "record")):
         large.write_text(json.dumps(entry | {"pad": "x" * pad}), encoding="utf-8")
         assert updatecheck.load_record(large)[0] == source
+    large.write_text(json.dumps(entry | {"pad": "x" * 1024 * 1024}), encoding="utf-8")
+    assert selfupdate.record_update("1.1.0"), "a check replaces it"
+    assert list(json.loads(large.read_text(encoding="utf-8"))) == ["pypi"]
 
 
 @POSIX
@@ -174,4 +181,4 @@ def test_an_answer_with_a_number_of_more_than_4300_digits_is_refused_by_name():
     assert str(caught.value) == (
         "chat response holds a number of more than 4300 digits, so this refuses to read it"
     )
-    assert len(chat(body("3" * 5000, "7")).message.content) == 5000
+    assert len(chat(body("3" * 15_000_000, "7")).message.content) == 15_000_000

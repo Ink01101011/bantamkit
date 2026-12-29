@@ -86,11 +86,9 @@ const notesDir = (home: string): string => path.join(home, '.bantamkit', 'skill-
  * note while it runs. Best effort: with no note, a kill leaves its folders to the user.
  *
  * `target` may come from the state file, and `body` may remove it whole: what is not
- * `<.bantamkit or .claude>/skills/<name>` is refused. */
-export function noted<T>(home: string, name: string, target: string, body: () => T): T {
-  const skills = path.dirname(target);
-  const above = path.basename(path.dirname(skills));
-  if (path.basename(target) !== name || path.basename(skills) !== 'skills' || (above !== '.bantamkit' && above !== '.claude')) {
+ * `<top>/skills/<name>` is refused, `top` being `.claude` for a promoted copy alone. */
+export function noted<T>(home: string, name: string, target: string, body: () => T, top = '.bantamkit'): T {
+  if (path.relative(path.dirname(path.dirname(path.dirname(target))), target) !== path.join(top, 'skills', name)) {
     throw new SkillFileError(oneLine(`${target} is not the folder of the skill ${name}, so it was left as it is`));
   }
   const dir = notesDir(home);

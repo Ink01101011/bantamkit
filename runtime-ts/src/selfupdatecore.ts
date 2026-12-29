@@ -23,7 +23,7 @@ import { parseIndexText } from './selfupdateseams.js';
 import { shlexJoin } from './shellwords.js';
 import { exclusive } from './storage/lock.js';
 import { oneLine, shownText, truncate } from './textutil.js';
-import { isVersion, KEY, loadRecord, SOURCE_ABSENT } from './updatecheck.js';
+import { isVersion, KEY, loadRecord, RECORD_MAX, SOURCE_ABSENT } from './updatecheck.js';
 import { parseRecordText } from './updateseams.js';
 import { compareVersions } from './versioncmp.js';
 import { fill, trimText } from './versionseams.js';
@@ -119,13 +119,13 @@ const CUT_OFF =
   '{printed}\n' +
   '{output}';
 
-/** The most bytes shown of an installer's words, and of the reason an index gave no answer. */
+/** The most shown of an installer's words, their end (npm says there what failed), and of an index's reason. */
 const WORDS_MAX = 65536;
 const REASON_MAX = 2000;
 
-/** Another program's words, shown as data: no control characters, and no more than `most` bytes. */
-function said(text: string, most: number): string {
-  return truncate(shownText(text.replaceAll('\r\n', '\n')), most);
+/** Another program's words, shown as data: no control characters. */
+function said(text: string): string {
+  return shownText(text.replaceAll('\r\n', '\n'));
 }
 
 /**
@@ -312,7 +312,7 @@ export async function updateWalk(
     const failed = host.failure(e);
     if (failed === null) throw e;
     if (failed.timedOut) throw new UpdateRefused(fill(TIMED_OUT, { timeout: seconds(timeout) }));
-    throw new UpdateRefused(fill(UNREACHABLE, { reason: said(failed.reason, REASON_MAX) }));
+    throw new UpdateRefused(fill(UNREACHABLE, { reason: truncate(said(failed.reason), REASON_MAX) }));
   }
   const latest = latestAt(body, host.versionPath);
 
@@ -343,7 +343,8 @@ export async function updateWalk(
   const command = host.upgradeCommand(latest);
   const rendered = shlexJoin(command);
   const [code, output] = host.installer(command);
-  const words = said(trimText(output), WORDS_MAX);
+  const whole = trimText(output);
+  const words = said(whole.length > WORDS_MAX ? `[truncated]\n${whole.slice(-WORDS_MAX)}` : whole);
   const printed = words === '' ? NO_OUTPUT : words;
   const found = host.installedVersion();
   const reported = found === null ? NO_INSTALLED_VERSION : truncate(oneLine(found), REASON_MAX);
@@ -456,7 +457,9 @@ function heldRecord(path: string): Record<string, unknown> | null {
   if (source === SOURCE_ABSENT) return {};
   let text: string;
   try {
-    text = readRegular(path).toString('utf8');
+    const raw = readRegular(path);
+    if (raw.length > RECORD_MAX) return {}; // kept, it would stay too large for its reader
+    text = raw.toString('utf8');
   } catch {
     return null;
   }

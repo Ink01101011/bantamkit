@@ -80,7 +80,8 @@ export function tooManyValues(what: string): string {
 
 /** CPython reads no int of more digits. */
 const INT_DIGITS = 4300;
-const LONG_RUN = /(?<![0-9.])[0-9]{4301,}(?![0-9.eE])/;
+/** No open-ended count: the engine keeps a step of it for each digit, and gives up at millions. */
+const LONG_RUN = /(?<![0-9.eE+])[0-9]{4301}/;
 
 /** The refusal for a document `holdsLongNumber` finds, `what` naming what was being read. */
 export function longNumber(what: string): string {
@@ -92,7 +93,7 @@ export function holdsLongNumber(text: string): boolean {
   // Such a run covers one of these places.
   for (let i = INT_DIGITS; i < text.length; i += INT_DIGITS) {
     const c = text.charCodeAt(i);
-    if (c >= 0x30 && c <= 0x39) return LONG_RUN.test(text) && LONG_RUN.test(text.replace(JSON_STRING, '""'));
+    if (c >= 0x30 && c <= 0x39) return LONG_RUN.test(text.replace(JSON_STRING, ''));
   }
   return false;
 }

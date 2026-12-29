@@ -783,7 +783,7 @@ test('the source writes nothing and reaches no network', () => {
   const depth = code(readFileSync(join(dirname(SRC), 'jsondepth.ts'), 'utf8'));
   assert.deepEqual([...depth.matchAll(/from '([^']+)'/g)].map((m) => m[1]), []);
   const seams = code(readFileSync(join(dirname(SRC), 'updateseams.ts'), 'utf8'));
-  assert.deepEqual([...seams.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['./regularfile.js', './shellwords.js', 'node:fs', 'node:url']);
+  assert.deepEqual([...seams.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['./jsondepth.js', './regularfile.js', './shellwords.js', 'node:fs', 'node:url']);
   const versions = ['versioncmp.ts', 'versionseams.ts'].map((name) => code(readFileSync(join(dirname(SRC), name), 'utf8')));
   assert.deepEqual([...versions.join('\n').matchAll(/from '([^']+)'/g)].map((m) => m[1]), ['./versionseams.js']);
 

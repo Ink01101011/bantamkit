@@ -555,6 +555,9 @@ test('the probe leaves a record it cannot read as it is, and replaces one that i
     await probe(home, served());
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).npm.latest, SERVED, text);
   }
+  writeRecord(home, { ...record('0.30.0', 0), pad: 'x'.repeat(2 ** 20) });
+  await probe(home, served());
+  assert.ok(statSync(file).size < 1000, 'a record too large to be read stays too large');
 });
 
 test('the probe leaves the previous record byte-identical when both registries fail', async () => {

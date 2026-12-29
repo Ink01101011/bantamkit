@@ -351,7 +351,8 @@ def test_undo_removes_no_folder_but_the_one_of_its_skill(tmp_path):
     _installed(tmp_path)
     file = tmp_path / ".bantamkit" / "skills-state.json"
     victim = tmp_path / "victim"
-    for place in (victim, victim / ".bantamkit/skills/other", tmp_path / "fixing-a"):
+    others = (victim / ".bantamkit/skills/other", tmp_path / ".claude/skills/fixing-a")
+    for place in (victim, *others, tmp_path / "fixing-a"):
         place.mkdir(parents=True, exist_ok=True)
         (place / "keep").write_text("k", encoding="utf-8")
         state = json.loads(file.read_text(encoding="utf-8"))

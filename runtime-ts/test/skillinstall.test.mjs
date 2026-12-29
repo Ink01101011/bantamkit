@@ -324,7 +324,7 @@ test('undo removes no folder but the one of its skill, whatever the state file s
   const h = home();
   installed(h);
   const file = join(h, '.bantamkit', 'skills-state.json');
-  const wrong = [join(h, 'victim'), join(h, 'victim', '.bantamkit', 'skills', 'other'), join(h, 'fixing-a')];
+  const wrong = [join(h, 'victim'), join(h, 'victim', '.bantamkit', 'skills', 'other'), join(h, 'fixing-a'), join(h, '.claude', 'skills', 'fixing-a')];
   for (const place of wrong) {
     mkdirSync(place, { recursive: true });
     writeFileSync(join(place, 'keep'), 'k');
