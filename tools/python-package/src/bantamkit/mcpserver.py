@@ -12,6 +12,7 @@ from typing import Any
 from bantamkit import _mcp_command
 from bantamkit._generated import statuscore as _status_core
 from bantamkit._generated import statusread as _status_read
+from bantamkit._generated._crabpot_adapters import load_late
 from bantamkit._generated.layers import grants_condition
 from bantamkit.eventlog import EventLog
 from bantamkit.memory import Memory
@@ -368,6 +369,7 @@ def _serve(options: dict[str, Any]) -> None:
     import asyncio
     import gc
 
+    load_late()  # before a client can speak: an update may replace this package while it is open
     server = build_server(_mcp_command.build_memory(options))
     # RETENTION (#204, J69-6), for a host with no hooks: the same detached daily child the
     # SessionStart hook starts, standing down when a hook wrote its log within the TTL.

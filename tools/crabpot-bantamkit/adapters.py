@@ -8,6 +8,7 @@ import fnmatch as _fnmatch
 import functools as _functools
 import gzip as _gzip
 import hashlib as _hashlib
+import importlib as _importlib
 import io as _io
 import json as _json
 import math as _math
@@ -4532,83 +4533,73 @@ def cold_error_text(error, *_):
     return str(error)
 
 
+# The modules `runtime-ts/src/lazymodules.ts` loads late, by their names here.
+LATE = ("dream", "grantconfig", "graph", "recallfile", "retention", "skillfile", "updatesignal")
+
+
+def _late(name):
+    if name not in LATE:
+        raise KeyError(name)
+    return _importlib.import_module("." + name, __package__)
+
+
+def load_late():
+    """`loadLate`: all of them now, for a server, whose files an update may replace while it is open."""
+    for name in LATE:
+        _late(name)
+
+
 def dream_pass(project, profile, dry_run, *_):
     """`dream` (runtime-ts/src/lazymodules.ts), as the rest down to `start_update_signal`."""
-    from .dream import dream
-
-    return dream(project, profile, dry_run)
+    return _late("dream").dream(project, profile, dry_run)
 
 
 def dream_reply(status, result, *_):
-    from . import dream
-
-    return dream.dream_reply(status, result)
+    return _late("dream").dream_reply(status, result)
 
 
 def skill_parse(text, *_):
-    from . import skillfile
-
-    return skillfile.parse_skill(text)
+    return _late("skillfile").parse_skill(text)
 
 
 def skill_state(home, *_):
-    from . import skillfile
-
-    return skillfile.read_state(home)
+    return _late("skillfile").read_state(home)
 
 
 def skill_validate(doc, dirname, *_):
-    from . import skillfile
-
-    return skillfile.validate(doc, dirname)
+    return _late("skillfile").validate(doc, dirname)
 
 
 def is_skill_file_error(e, *_):
-    from . import skillfile
-
-    return isinstance(e, skillfile.SkillFileError)
+    return isinstance(e, _late("skillfile").SkillFileError)
 
 
 def config_first_tab(text, *_):
-    from . import grantconfig
-
-    return grantconfig.first_token_tab(text)
+    return _late("grantconfig").first_token_tab(text)
 
 
 def config_document(text, *_):
-    from . import grantconfig
-
-    return grantconfig.parse_config_document(text)
+    return _late("grantconfig").parse_config_document(text)
 
 
 def touch_file_links(file, layers, *_):
-    from . import recallfile
-
-    return recallfile.file_links(file, layers)
+    return _late("recallfile").file_links(file, layers)
 
 
 def touch_load_graph(home, repo, layers, *_):
-    from . import graph
-
-    return graph.TouchGraph(home, repo).load(layers)
+    return _late("graph").TouchGraph(home, repo).load(layers)
 
 
 def start_retention(home, cwd, *_):
-    from . import retention
-
-    return retention.maybe_spawn(home, cwd)
+    return _late("retention").maybe_spawn(home, cwd)
 
 
 def start_older_hooks(home, *_):
-    from . import updatesignal
-
-    return updatesignal.older_hooks(home)
+    return _late("updatesignal").older_hooks(home)
 
 
 def start_update_signal(platform, home, warn, *_):
-    from . import updatesignal
-
-    return updatesignal.update_signal(platform, home, warn)
+    return _late("updatesignal").update_signal(platform, home, warn)
 
 
 def spawn_retention_child(cwd, home, *_):

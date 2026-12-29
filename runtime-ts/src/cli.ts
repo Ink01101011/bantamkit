@@ -122,11 +122,13 @@ async function serve(options: Options): Promise<void> {
     const { nativeMemoryDir } = await import('./hooknative.js');
     memory = Memory.layered(options.start, { ...shared, native: nativeMemoryDir(homedir()) });
   }
-  const [{ buildServer }, { RawStdioTransport }, { maybeSpawn }] = await Promise.all([
+  const [{ buildServer }, { RawStdioTransport }, { maybeSpawn }, { loadLate }] = await Promise.all([
     import('./mcp/server.js'),
     import('./mcp/transport.js'),
     import('./storage/retention.js'),
+    import('./lazymodules.js'),
   ]);
+  await loadLate();
   const wire = new RawStdioTransport();
   const server = buildServer(memory, wire, await version());
   // RETENTION (#204, J69-6), for a host with no hooks: the same detached daily child the

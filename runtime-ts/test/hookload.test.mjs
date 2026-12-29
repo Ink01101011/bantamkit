@@ -5,7 +5,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -136,6 +136,15 @@ test('a server lists its tools without the workflow engine, and loads it for a w
   none(listed.names, ['workflowtools.js', 'ex-workflow']);
   const called = serve(frame(2, 'tools/call', { name: 'workflow_status', arguments: {} }));
   assert.ok(called.names.has('ex-workflow'));
+});
+
+test('a server that starts has every module a hook loads late: an update may replace the files under it', () => {
+  const text = readFileSync(new URL('../src/lazymodules.ts', import.meta.url), 'utf8');
+  const late = new Set([...text.matchAll(/typeof import\('([^']+)'\)|lazy\('([^']+)'\)/g)].map((m) => (m[1] ?? m[2]).split('/').pop()));
+  assert.ok(late.size >= 8, [...late].join());
+  const home = newHome();
+  const { names } = loadedBy([], `${HELLO.join('\n')}\n`, home);
+  assert.deepEqual([...late].filter((name) => !names.has(name)), []);
 });
 
 test('calls written behind the first workflow call are answered after it, in order', () => {

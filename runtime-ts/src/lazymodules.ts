@@ -25,18 +25,23 @@ interface Modules {
   './updatesignal.js': typeof import('./updatesignal.js');
 }
 
+const LATE = [
+  './memory/dream.js', './memory/grantconfig.js', './npminstall.js', './skillfile.js', './storage/retention.js',
+  './touch/graph.js', './touch/recallfile.js', './updatesignal.js',
+] as const;
 const load = createRequire(import.meta.url);
-// `require` of an ES module is Node 20.19 / 22.12; an older Node loads them all here.
 const loaded: Record<string, unknown> = {};
-if (!(process.features as { require_module?: boolean }).require_module) {
-  for (const id of [
-    './memory/dream.js', './memory/grantconfig.js', './npminstall.js', './skillfile.js', './storage/retention.js',
-    './touch/graph.js', './touch/recallfile.js', './updatesignal.js',
-  ]) {
-    loaded[id] = await import(id);
-  }
+
+/**
+ * Load them all now. For a server: an update may replace the files under it while it is open, and a module
+ * loaded after that would be one of the new version among those of the old.
+ */
+export async function loadLate(): Promise<void> {
+  for (const id of LATE) loaded[id] ??= await import(id);
 }
-const lazy = <K extends keyof Modules>(id: K): Modules[K] => (loaded[id] ??= load(id)) as Modules[K];
+// `require` of an ES module is Node 20.19 / 22.12; an older Node loads them all here.
+if (!(process.features as { require_module?: boolean }).require_module) await loadLate();
+const lazy = <K extends (typeof LATE)[number]>(id: K): Modules[K] => (loaded[id] ??= load(id)) as Modules[K];
 
 export const dream = (project: MemoryStore, profile: MemoryStore, dryRun: boolean): DreamResult =>
   lazy('./memory/dream.js').dream(project, profile, dryRun);
