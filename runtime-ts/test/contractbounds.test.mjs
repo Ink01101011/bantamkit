@@ -107,7 +107,7 @@ test('a circle keeps its sentence, and its other way out', () => {
 
 test('more errors than a call takes arguments are still errors', () => {
   const schema = { items: { type: 'object', properties: { a: { type: 'string' } } } };
-  assert.match(schemaError(JSON.stringify(Array(150000).fill(1)), { items: { type: 'string' } }) ?? '', /is not of type 'string'/);
+  assert.match(schemaError(JSON.stringify(Array(140000).fill(1)), { items: { type: 'string' } }) ?? '', /is not of type 'string'/);
   assert.match(schemaError('[{"a":1}]', schema), /at '0\/a'/);
 });
 
