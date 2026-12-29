@@ -65,6 +65,9 @@ The search index has a new format, with new file names in `~/.bantamkit/index/` 
 1.1.0 does not read, change or delete the index files of 1.0.0. They stay beside the new ones, and
 a 1.0.0 that still runs on the same computer keeps using them.
 
+The new files are smaller, so the `index facts` line of `bantamkit_status` shows fewer bytes than in
+1.0.0 for the same facts. Nothing is missing.
+
 **To delete the old files by hand**, when nothing runs 1.0.0 any more:
 
 ```bash

@@ -25,6 +25,8 @@ All notable changes to bantamkit are recorded here. The format follows
   changed. The first recall after the update builds it once. The index files of 1.0.0 are not read,
   changed or removed, so a 1.0.0 on the same home keeps working; the fact files stay the only
   truth. (#400) NUMBERS-TBD
+- The `index facts` line of `bantamkit_status` gives the size of the new index files, so its number of
+  bytes is smaller than in 1.0.0 for the same facts. (#400)
 - The hooks rewrite less of the ledger of a long session: above 128 reads it is kept in 16 files, and
   a read rewrites one of them. In a session of 10,000 reads the update takes 1.1 ms instead of 9.5 on
   Node and 3.7 ms instead of 47.8 in Python. (#389)
