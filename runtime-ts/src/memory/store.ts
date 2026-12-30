@@ -483,10 +483,15 @@ class LockLost extends Error {
 
 /** A save's fact file: the text it wrote and the text that was there, `null` for no file. */
 interface Written {
+  name: string;
+  refusal: MemoryBudgetExceeded;
   path: string;
   mine: string;
   was: string | null;
 }
+
+/** `occupant`: the path opens a file, and no listed one. */
+const UNLISTED = '';
 
 /** Whether the file `path` reads as `was`; `null` is no file. */
 function textIs(path: string, was: string | null): boolean {
@@ -1439,6 +1444,8 @@ export class MemoryStore {
   private saveReads: SaveReads | null = null;
   /** The turn that runs, or ran last. */
   private turn: Turn = { held: true, still: () => true, waited: false, last: false };
+  /** What the running write has done for good while `index.md` is still to be written. */
+  private stands = '';
   /** `internals().unindexed`, of the last save. */
   private noIndex: { saved: SaveResult; why: string } | null = null;
   /** `exclusive`'s look while the store's lock is held. */
@@ -1694,6 +1701,7 @@ export class MemoryStore {
         this.takeBack();
         this.landed ??= this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt);
         const saved = this.landed;
+        if (saved.status === 'saved') this.stands = `fact '${name}' is saved`;
         if (saved.status === 'saved' && !instead()) {
           try {
             this.rebuildIndex(true);
@@ -1712,12 +1720,30 @@ export class MemoryStore {
   /** Undo a save that the budget refused, unless its file holds another writer's text by now. */
   private takeBack(): void {
     if (this.undo === null) return;
-    const { path, mine, was } = this.undo;
+    const { name, refusal, path, mine, was } = this.undo;
     const unchanged = (): boolean => this.still() && textIs(path, mine);
-    if (was !== null) pyWriteTextAtomic(path, was, undefined, unchanged); // a temp and a rename, as the write it undoes (J89-1F)
-    else if (unchanged()) pyUnlink(path);
-    this.look(); // the lock was lost: once more under the next one
+    let why = 'another process deleted each new file';
+    for (let left = 5; left > 0; left -= 1) {
+      try {
+        if (was !== null) pyWriteTextAtomic(path, was, undefined, unchanged); // a temp and a rename, as the write it undoes (J89-1F)
+        else if (unchanged()) pyUnlink(path);
+      } catch (e) {
+        if (!(e instanceof PyOSError)) throw e;
+        why = pyOSErrorStrerror(e);
+      }
+      this.look(); // the lock was lost: once more under the next one
+      if (!textIs(path, mine)) {
+        this.undo = null;
+        return;
+      }
+    }
     this.undo = null;
+    try {
+      this.rebuildIndex(true);
+    } catch (e) {
+      if (!(e instanceof PyOSError || e instanceof LockLost)) throw e;
+    }
+    throw refusedByStore(`${refusal.message}. Fact '${name}' was written all the same and could not be taken back: ${why}`);
   }
 
   /** `saveExempt` past its argument checks, with the store's lock held; `index.md` is its caller's. */
@@ -1731,6 +1757,7 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
+    again = false,
   ): SaveResult {
     const newTokens = tokens(`${name} ${description}`);
     let existing: Fact | null = null;
@@ -1757,9 +1784,13 @@ export class MemoryStore {
     const exists = pyExists(path);
     // A file that holds ANOTHER fact is refused like one that cannot be read: it is the only copy.
     const inTheWay = this.occupant(name, exists, facts, skipped);
+    if (inTheWay === UNLISTED && !again) {
+      // Another writer may have made it since the listing.
+      return this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt, true);
+    }
     if (inTheWay !== null) {
       throw refusedByStore(
-        `${inTheWay}; saving '${name}' would overwrite that file, so nothing was saved ` +
+        `${inTheWay === UNLISTED ? `${name}.md opens a file that is not listed as a fact` : inTheWay}; saving '${name}' would overwrite that file, so nothing was saved ` +
           '-- repair it or move it out of facts/ first',
       );
     }
@@ -1798,7 +1829,7 @@ export class MemoryStore {
       this.checkIndexBudget(true);
     } catch (e) {
       if (!(e instanceof MemoryBudgetExceeded)) throw e;
-      this.undo = { path, mine: formatFact(fact), was: existed };
+      this.undo = { name, refusal: e, path, mine: formatFact(fact), was: existed };
       this.takeBack();
       this.rebuildIndex(true);
       throw e;
@@ -1831,7 +1862,7 @@ export class MemoryStore {
       const file = fact.source === undefined ? '' : basename(fact.source);
       if (file.toLowerCase() === target) return other(fact, file);
     }
-    return `${target} opens a file that is not listed as a fact`;
+    return UNLISTED;
   }
 
   /**
@@ -2612,6 +2643,7 @@ export class MemoryStore {
         // carries. `lint` names the mismatch.
         const path = fact.source ?? this.factPath(fact.name);
         this.look();
+        this.stands = 'facts are archived';
         moved.add(fact); // its line is taken off `size` once, whoever moved it
         const bytes = sizes.get(fact)!;
         size -= bytes;
@@ -2809,12 +2841,14 @@ export class MemoryStore {
         pyReplace(source, destination);
         moved = true;
       }
+      this.stands = `fact '${name}' is archived`;
       try {
         this.rebuildIndex();
       } catch (error) {
         this.look();
         pyReplace(destination, source);
         moved = false;
+        this.stands = '';
         this.rebuildIndex();
         throw error;
       }
@@ -3015,6 +3049,7 @@ export class MemoryStore {
         pyReplace(source, destination);
         moved = true;
       }
+      this.stands = `fact '${name}' is restored`;
       // THE FINAL `rebuildIndex()` IS INSIDE THIS TRY, and job44's reconciliation is why: it
       // used to sit AFTER this block, uncovered, so a failure there — measured by driving the
       // real fault (`index.md` a directory) rather than reading the code shape — left the fact
@@ -3030,6 +3065,7 @@ export class MemoryStore {
         this.look();
         pyReplace(destination, source);
         moved = false;
+        this.stands = '';
         this.rebuildIndex();
         throw error;
       }
@@ -3088,7 +3124,10 @@ export class MemoryStore {
       factPath: (name) => this.factPath(name),
       indexLine: (fact) => this.indexLine(fact),
       writeFact: (fact) => this.writeFact(fact),
-      look: () => this.look(),
+      look: () => {
+        this.look();
+        if (this.stands === '') this.stands = 'a part of the changes is made';
+      },
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
@@ -3130,13 +3169,28 @@ export class MemoryStore {
     };
     try {
       if (inTurns(pyJoin(this.root, 'store'), once, { guarded })) return done[0]!;
-      throw refusedByStore(`${new LockLost(this.root).message} again and again, so the write was given up; try it once more`);
+      throw this.givenUp();
     } finally {
       this.indexSeen = null;
       this.still = () => true;
       this.undo = null;
       this.landed = null;
+      this.stands = '';
     }
+  }
+
+  /** The error of a write whose last turn was disturbed too. It says what is on disk all the same. */
+  private givenUp(): BantamError {
+    const why = this.turn.waited ? 'other processes wrote at the same time' : new LockLost(this.root).message;
+    if (this.undo !== null) {
+      const { refusal } = this.undo;
+      this.still = () => true;
+      this.takeBack();
+      return refusal;
+    }
+    if (this.stands === '') return refusedByStore(`${why} again and again, so the write was given up; try it once more`);
+    if (this.landed !== null) this.noIndex = { saved: this.landed, why };
+    return refusedByStore(`${this.stands}, but index.md is not written: ${why} again and again; the next save writes it`);
   }
 
   /** Throw when the lock this write runs under is another's by now (`docs/storage.md`, *Who holds a lock*). */
