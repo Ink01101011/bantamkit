@@ -314,14 +314,21 @@ def test_damaged_archives_are_named_and_never_hide_the_good_ones(repo):
 def test_an_archive_that_becomes_whole_while_it_is_read_is_found_next(repo, monkeypatch):
     home, root = map(str, repo)
     broken = repo[1] / ".shiftwork" / "archive" / "x.json.gz"
-    broken.write_bytes(b"not a gzip file, but long enough")
+    broken.write_bytes(b"not a gzip file, but it says a size\x10\0\0\0")
 
-    def mended(*_):
-        pack(repo[1], "x", "needle here")
+    # In the library that unpacks it, not in a function of the module: a compiled one calls its own.
+    unpack, seen = gzip.GzipFile, []
+
+    def mended(*args, **options):
+        if not seen:
+            seen.append(args)
+            pack(repo[1], "x", "needle here")
+        return unpack(*args, **options)
 
     with monkeypatch.context() as patch:
-        patch.setattr(generated, "_unpacked", mended)
+        patch.setattr(gzip, "GzipFile", mended)
         assert generated.search_jobs(root, "needle", home) == []
+    assert seen
     assert len(generated.search_jobs(root, "needle", home)) == 1
 
 
