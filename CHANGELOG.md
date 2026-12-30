@@ -204,7 +204,7 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - Node: a schema keyword such as `toString` or `constructor` is an unknown keyword, and no longer an error.
 - Python: a slow pattern in one call no longer costs another call its answer, and the process that searches
   patterns ends with its server.
-- A `config.yaml` beside a memory store is read up to 65,536 bytes. A larger one is refused with its size.
+- A `config.yaml` beside a memory store is read up to 1,048,576 bytes. A larger one is refused with its size.
 - Python: the server's log on stderr no longer holds text from a call's arguments.
 
 ### Removed

@@ -43,7 +43,7 @@ import { MemoryValidationError, refusedByStore } from './store.js';
 export const PROJECT_STORE: readonly string[] = ['.bantamkit', 'memory'];
 export const CONFIG_NAME = 'config.yaml';
 /** The most bytes of a `config.yaml` that are read: some thousand grants. */
-const MAX_CONFIG = 65_536;
+const MAX_CONFIG = 1_048_576;
 
 /**
  * The operator's one lever over binding, and the only one they actually hold: an MCP
