@@ -6,7 +6,7 @@ All notable changes to bantamkit are recorded here. The format follows
 [GitHub release notes](https://github.com/Ink01101011/bantamkit/releases); this file starts with
 1.0.0.
 
-## [1.1.0]
+## [1.1.0] - 2026-12-30
 
 ### Added
 
@@ -23,11 +23,14 @@ All notable changes to bantamkit are recorded here. The format follows
 - `crabpot-runtime`, which the Python package needs, is pinned at 1.1.0 (was 1.0.0). It loads less at
   start and takes calls from several threads at once in the compiled build.
 - Recall scores only the facts that can match the query, so it costs less on a large store. The
-  replies, their order and their scores are those of a walk over every fact. (#396) NUMBERS-TBD
+  replies, their order and their scores are those of a walk over every fact. A recall over 1,000 facts
+  takes 33% less time on Node and 12% less in Python, one with a rare word 70% and 82% less. A word that
+  no fact holds takes longer: 1.6 ms became 2.5 over 10,000 facts on Node. (#396)
 - The index that recall reads has a new format, and a save writes only the parts of it that
   changed. The first recall after the update builds it once. The index files of 1.0.0 are not read,
   changed or removed, so a 1.0.0 on the same home keeps working; the fact files stay the only
-  truth. (#400) NUMBERS-TBD
+  truth. Saving a fact takes 58% less time with 97 facts and 67% less with 1,000 or 10,000, on Node; in
+  Python 60%, 69% and 67% less. A recall in a new process reads 90% fewer bytes of the index. (#400, #390, #392)
 - The `index facts` line of `bantamkit_status` gives the size of the new index files, so its number of
   bytes is smaller than in 1.0.0 for the same facts. (#400)
 - The hooks rewrite less of the ledger of a long session: above 128 reads it is kept in 16 files, and

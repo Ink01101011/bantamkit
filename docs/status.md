@@ -65,7 +65,7 @@ record**: it is one of five sentences, and which one you see depends on what the
 
 ```
 bantamkit Active 🟢
-version 1.1.0, build sha256:4a178a49dc68631030fcb2196cbc4ec3b0e66995f66f487cf8d32b3dfd28af25
+version 1.1.0, build sha256:ec63f5341a6e5a9c10488b6d736bd631c1afc210915cff758b9b65a347bcbf25
 serving 17 tools, 3 prompts, 2 resource templates
 memory: 2 facts in the project store, index 123 of 24000 bytes; bound to <project>/.bantamkit/memory
 event log: off
@@ -94,7 +94,7 @@ When something is wrong, line 1 changes and a block is appended:
 
 ```
 bantamkit Degraded 🟠
-version 1.1.0, build sha256:4a178a49dc68631030fcb2196cbc4ec3b0e66995f66f487cf8d32b3dfd28af25
+version 1.1.0, build sha256:ec63f5341a6e5a9c10488b6d736bd631c1afc210915cff758b9b65a347bcbf25
 serving 17 tools, 3 prompts, 2 resource templates
 memory: 2 facts in the project store, index 123 of 70 bytes; bound to <project>/.bantamkit/memory
 event log: off

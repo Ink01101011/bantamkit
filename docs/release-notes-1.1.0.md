@@ -44,9 +44,25 @@ An old checkpoint can still be converted: `workflow_draft {"from": "<file>", "wr
 ## Faster
 
 - **Recall** looks only at the facts that can match your words, not at every fact.
-  NUMBERS-TBD
 - **Save** writes only the parts of the search index that changed.
-  NUMBERS-TBD
+
+| Median, in ms | Facts | Node 1.0.0 | Node 1.1.0 | Python 1.0.0 | Python 1.1.0 |
+|---|---|---|---|---|---|
+| Save a new fact | 97 | 13.6 | 5.6 | 24.7 | 9.9 |
+| | 1,000 | 109 | 36 | 220 | 69 |
+| | 10,000 | 1,228 | 411 | 4,032 | 1,317 |
+| Recall | 97 | 1.14 | 0.85 | 3.9 | 3.0 |
+| | 1,000 | 2.4 | 1.6 | 11.2 | 9.8 |
+| Recall by a rare word | 1,000 | 1.36 | 0.41 | 7.7 | 1.4 |
+| Prompt hook, whole process | 97 | 71 | 63 | 126 | 100 |
+| | 1,000 | 83 | 71 | 161 | 120 |
+
+Measured on one Mac (Node 24, Python 3.12). What got slower:
+
+- The first recall after the update, once, while it builds the new index: 0.1 s with 1,000 facts and 0.7 s with
+  10,000 on Node, 0.3 s and 2.7 s in Python.
+- A word that no fact holds, by up to 0.9 ms over 10,000 facts.
+- A Node program that starts for one recall and ends: about 4 ms on 42. The same in Python takes 13 ms less.
 
 The larger the store, the more this matters. Replies, their order and their scores are the same as
 before.
