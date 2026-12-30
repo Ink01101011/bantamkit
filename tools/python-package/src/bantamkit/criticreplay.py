@@ -1,71 +1,50 @@
 """Perturbation bar: score one critic over a family of meaning-preserving prompt edits.
 
-RB-P14. A one-cell bar cannot tell a mechanism from a perturbation — deleting a single
-semantically null byte from a rubric reproduced an entire pass signature. This module
-replays the critic alone, at a pinned seed, over a small declared family of
-meaning-preserving edits *to the rubric template*, and reports the pass rate with its
-spread, so a rubric edit has to beat the noise band it lives in.
+A one-cell bar cannot tell a mechanism from a perturbation: deleting one semantically null
+byte from a rubric can move the result. This module replays the critic alone, at a pinned
+seed, over a small declared family of meaning-preserving edits to the rubric template, and
+reports the pass rate with its spread, so that a rubric edit has to beat the noise band it
+lives in. It validates one change's attribution on a named cell or a small task set; it does
+not sweep the whole suite.
 
-Layer: Measurement. It reads Contract assets (rubrics) and the frozen suite read-only,
-calls Transport (`client.py`) and Core (`structured()`), and adds nothing to either.
+Layer: Measurement. It reads Contract assets (rubrics) and the frozen suite read-only, calls
+Transport (`client.py`) and Core (`structured()`), and adds nothing to either.
 
-Two constraints that are not optional (spec §6.1):
+Two constraints are not optional (spec §6.1):
 
-- **`CritiqueGate` is bypassed.** Its verdict memo keys on exact prompt bytes, so N
-  replays of one point would collapse into one model call and one repeated verdict —
-  silently destroying the spread this instrument exists to measure.
-- **Requests go through `structured()`.** A hand-built `response_format` request on the
-  as-filed rubric scored 9 where the committed replay record has 5. Request
-  construction is load-bearing, which is why the reproduction gate comes first.
+- **`CritiqueGate` is bypassed.** Its verdict memo keys on exact prompt bytes, so N replays
+  of one point would collapse into one model call and destroy the spread being measured.
+- **Requests go through `structured()`.** Request construction is load-bearing: a hand-built
+  `response_format` request scores the same rubric differently.
 
-Not a whole-suite sweeper: its job is validating one change's attribution on a named
-cell or a small task set.
+**Guard 2 has two readings and both are reported.** §3.3's shared-token guard forbids a word
+"the point adds or removes" from appearing in the cell, and the spec's two sentences about
+that do not agree. Neither is declared wrong: `moved_words` defines both, and `guard_union`
+is what the run acts on when they differ.
 
-**Guard 2 has two readings and this module reports both.** §3.3's shared-token guard
-forbids a word "the point adds or removes" from appearing in the cell, and the spec says
-that in two sentences which do not agree about what "the point adds or removes" means.
-An independent re-derivation from the spec's Test sentence produced one table; this
-module's original implementation produced another; the user's ruling (2026-08-12) is
-that both are computed, both are named in the artifacts, and neither is declared wrong.
-`moved_words` defines them; `guard_union` is what the run acts on when they differ.
-
-**Where the guards live on the public API.** Guards 1, 3 and 4 are properties of a
-point, so they run inside `apply_point` — the one public route from a `Point` to a
-template — and a consumer who never calls `run()` still gets them. `check=False` is the
-documented deliberate bypass. Guard 2 is a property of a (point, CELL) pair, so it
-cannot ride along there.
+**Where the guards live.** Guards 1, 3 and 4 are properties of a point, so they run inside
+`apply_point`, the one public route from a `Point` to a template (`check=False` is the
+deliberate bypass). Guard 2 is a property of a (point, CELL) pair and cannot ride there.
 
 **Start at `guarded_family`.** It is the one call from (variants, points, cells) to
-`GuardedReplay` units, each carrying the exact `Rubric` to replay, the cell, the replay
-count the bar uses, and guard 2's verdict on that pair under both readings. `unit.replay
-(client)` issues it and stamps that verdict onto every `Verdict` it returns, so it puts
-the taint on the object the consumer serializes, rather than in a second table they must
-join. `run()` is those two calls and nothing else — there is no second derivation of the
-family ON THE RUN PATH. (`materialize_manifest` derives it again for the `--manifest`
-audit artifact; `_check_materialization` is what keeps the two from drifting.)
-`apply_point`, `guard_table` and `replay_verdicts` are the primitives they are built
-from, and they stay public because an offline audit needs them; but the guarded route is
-now the SHORT one — two public calls against three, from the same starting object, since
-`guarded_family` takes a bare `Rubric` as well as a `RubricVariant` — which is the whole
-of RB-P23's fix.
+`GuardedReplay` units, each carrying the `Rubric` to replay, the cell, the replay count, and
+guard 2's verdict on that pair; `unit.replay(client)` stamps that verdict onto every
+`Verdict` it returns. `run()` is those two calls and nothing else. (`materialize_manifest`
+derives the family again for the `--manifest` audit artifact; `_check_materialization` keeps
+the two from drifting.) `apply_point`, `guard_table` and `replay_verdicts` are the primitives,
+public for offline audits. Python has no private functions, so a consumer can still assemble
+a `Rubric` by hand and reach `replay_verdicts` with no guard 2; the guarded route is only the
+shorter one.
 
-RB-P23 is a defence-in-depth hole, not a soundness bug, and this does not make it
-impossible: Python has no private functions, so `apply_point` -> hand-assembled `Rubric`
--> `replay_verdicts` still reaches the wire with a tainted pair and nothing recording it.
-What changed is the length comparison. That residual is measured, not claimed, by
-`test_the_unguarded_route_still_reaches_the_wire_and_is_the_longer_one`, which EXECUTES
-both routes from one `Rubric` and counts the module calls each one makes.
+The parts are compiled from TypeScript by crabpot and documented in their sources under
+`runtime-ts/src`: `criticpoints.ts` (manifest, points, guard 2's text), `criticvariants.ts`
+(`--rubric`), `criticstats.ts` (decision rule), `criticverdict.ts` (cells and one replay),
+`criticrun.ts` (guarded family and run), `critictable.ts` (report and exit statuses),
+`criticcommand.ts` (parser and order of a run). This module is their Python surface and the
+host of the command line: files, streams, the client, and whether the reader of stdout is gone.
 
-#316 J105-PT66: compiled from TypeScript by crabpot; each part is documented in its source under
-`runtime-ts/src`: `criticpoints.ts` (the manifest, the points and guard 2's text),
-`criticvariants.ts` (`--rubric`), `criticstats.ts` (the decision rule), `criticverdict.ts` (cells
-and one replay), `criticrun.ts` (the guarded family and the run), `critictable.ts` (the report and
-the exit statuses) and `criticcommand.ts` (the parser and the order of a run).
-This module is their Python surface, and the host of the command line: files, streams, the client,
-and whether the reader of stdout is gone.
-
-A rubric, a manifest and a task file are read by the pack's YAML reader (`contractdoc.ts`), not by
-PyYAML: YAML outside its subset raises `ContractParseError`, a `BantamError` naming the line.
+A rubric, a manifest and a task file are read by the pack's YAML reader (`contractdoc.ts`), not
+by PyYAML: YAML outside its subset raises `ContractParseError`, a `BantamError` naming the line.
 """
 from __future__ import annotations
 
@@ -198,266 +177,59 @@ CLASSES = tuple(criticpoints.CLASSES)
 GUARD_MODES = tuple(criticrun.GUARD_MODES)
 
 
-# ---- the exit-status contract (§6.2, RB-P24) ----
+# ---- the exit-status contract (§6.2) ----
 #
-# Five outcomes a CI job has to tell apart. Four of them are meanings this tool
-# chooses, and TWO MEANINGS MAY NOT SHARE ONE NUMBER — which is exactly what was
-# wrong: a run where guard 2 fired on eight cells exited 0, indistinguishable from a
-# clean one, so `--guard error` (which refuses instead of measuring) was the only
-# machine-readable verdict there was.
+# Two meanings may not share one number, and a CI job branches on these.
 #
 #   0  measured, and guard 2 fired on nothing that ran
-#   1  DID NOT COMPLETE A MEASUREMENT THAT WAS ATTEMPTED — every `BantamError` path
-#      reached from inside `main`'s `try`, `--guard error` included, and every abort
-#      in the middle of one. The perturbation-bar spec §6/§11 rest on this family
-#      being non-zero. It does NOT promise that nothing was written: the JSONL sink
-#      flushes per row on purpose, so a run that dies mid-family (a refused
-#      connection on request 40 of 80) exits 1 with rows already on disk. 1 means the
-#      run owes you no conclusion, not that it left no trace. Read it as "fix the
-#      input or the environment and run it again", and treat any artifact from a 1 as
-#      partial. WHAT IS NO LONGER IN HERE (RB-P32): a command line that is malformed
-#      on its face. Those left for 2, because they can leave no artifact at all and
-#      "treat the artifacts as partial" is not advice a typo can act on.
-#   2  THE COMMAND LINE ITSELF IS WRONG, and no run was attempted. Two sources, one
-#      number. The number is argparse's and is recorded here as a MEASURED one
-#      (`--not-a-flag` exits 2), pinned from a shell by
-#      `test_argparses_usage_status_is_measured_not_assumed`, so that the statuses this
-#      module does choose cannot silently collide with it. WHICH of this module's own
-#      rules report it IS this module's choice, and since RB-P32 the answer is: all of
-#      the argument-SHAPE ones and only those, every one of them routed through
-#      `parser.error` above `main`'s `try` (`--replays 0`, `--identity-replays 0`,
-#      `--rubric` with no `LABEL=`, `--rubric a=git:HEAD`, `--rubric a=X --rubric a=Y`).
+#   1  did not complete a measurement that was attempted: every `BantamError` path inside
+#      `main`'s `try`, `--guard error` included, and every abort in the middle of one. The
+#      JSONL sink flushes per row, so artifacts of a 1 may be partial. Fix the input or the
+#      environment and run again.
+#   2  the command line itself is wrong, and no run was attempted. The number is argparse's
+#      (`--not-a-flag` exits 2). Of this module's own rules, only the argument-SHAPE ones
+#      report it, each through `parser.error` above `main`'s `try`.
 #      shape rules (exact set): --identity-replays --replays --rubric
-#      THAT LINE IS CHECKED AGAINST THE CODE, not against this paragraph (K4B/I7). The
-#      old check compared this block and the epilog for two substrings and joined them
-#      with `and`, so renaming `parser.error` here turned it green while the epilog kept
-#      a claim that was false. `test_the_usage_status_names_exactly_the_shape_rules_the_
-#      code_has` now DERIVES the set — every `parser.error` reachable above `main`'s
-#      `try`, and the `--flag` names its messages carry — and requires this roster and
-#      the epilog's to be exactly it, with
-#      `test_every_shape_rule_flag_is_the_usage_status_in_the_field` measuring each named
-#      flag to 2 and each unnamed module rule to 1 from a real shell. A rename changes
-#      nothing; adding a shape rule without a field case, or naming a flag here that has
-#      no shape rule, is red.
-#      WHERE THE LINE IS, AND WHY IT IS NOT "WHOSE RULE IS IT" (RB-P32). A 2 is an
-#      argv that is malformed ON ITS FACE: `rubric_arg_shape_problem` resolves no
-#      path, opens no file and runs no `git`, so the verdict is a function of the
-#      typed string alone. That is what licenses the strong claim a 2 makes — this
-#      command can never work on any machine, so nothing ran, nothing was written and
-#      re-running it unchanged is guaranteed to fail again. A 1 is an argv that is
-#      well formed and names something the world did not supply (`--rubric
-#      a=/tmp/gone.yaml`, an empty `--transcripts` directory): the same argv succeeds
-#      on the next run once the world changes, and there may be partial artifacts to
-#      handle. The line is drawn for the CI job that has to ACT on the number: on a 2
-#      a human edits the command line and there is nothing on disk to quarantine; on a
-#      1 the artifacts are partial and the input or the environment is what to fix.
-#      Three candidate lines were tested against the measured matrix and all three
-#      failed as descriptions of the code as it stood: "2 is argparse's, 1 is ours" is
-#      circular (`--replays 0` is this module's rule and was already 2); "2 before
-#      parsing finishes, 1 after" is false (the `parser.error` call is after
-#      `parse_args` returns); "1 needs the world, 2 does not" was false in one
-#      direction (`--rubric /tmp/x.yaml` consults nothing and was 1) — and it is that
-#      third one that RB-P32 made TRUE by moving the behaviour, rather than by
-#      re-describing it.
-#      WHAT MOVED, and it is a behaviour change a CI consumer sees. Four cases went
-#      from 1 to 2: `--rubric SPEC` with no `LABEL=`, `--rubric =SPEC`, `--rubric
-#      LABEL=`, and `--rubric a=git:HEAD` (which did not even reach the handler — it
-#      raised an uncaught `ValueError` and gave a raw traceback with the
-#      interpreter's 1). Every other case in the matrix kept its number. Measured in a
-#      real shell before and after in
-#      docs/eval-data/2026-08-13-rbp32-argument-validation-matrix.md and
-#      -matrix-after.md.
-#      A FIFTH CASE MOVED IN K4B, and the sentence above was FALSE without it (K4's C2):
-#      `--rubric a=X --rubric a=Y`. Two labels that collide are decidable from the typed
-#      strings alone — no path, no file, no `git` — yet the rule lived in
-#      `guarded_family` inside the `try` and reported 1 on an argv the world had
-#      supplied everything for. It now goes through `rubric_label_collision_problem` and
-#      `parser.error`; `guarded_family` keeps its own copy for in-process callers, whose
-#      labels come from a bare `Rubric`'s `name` and are world-dependent, so the two
-#      checks agree on the verdict and differ on what they are entitled to look at. It
-#      also stopped a measured waste: `--rubric a=git:R:P --rubric a=git:R:P` spent TWO
-#      `git show` subprocesses before noticing, and now spends none. Before and after in
-#      docs/eval-data/2026-08-13-k4b-c2-duplicate-rubric-label.md.
-#   3  measured, WITH violations. Every artifact is written — the JSONL, the summary,
-#      the printed table — and the status says the guard fired, never that the run
-#      failed. A violating cell (`nav-prod-port` is one) has to stay measurable.
-#   4  measured, but AN ARTIFACT COULD NOT BE WRITTEN — today, exactly: the
+#      A test derives that set from the code, so a new shape rule has to be named here and in
+#      the epilog. The line: a 2 is an argv malformed ON ITS FACE (no path resolved, no file
+#      opened, no `git` run), so the command can never work anywhere and nothing was
+#      written. A 1 is a well-formed argv naming something the world did not supply
+#      (`--rubric a=/tmp/gone.yaml`): it may succeed once the world changes.
+#   3  measured, WITH violations. Every artifact is written; the status says the guard fired,
+#      never that the run failed. A violating cell (`nav-prod-port`) has to stay measurable.
+#   4  measured, but an artifact could not be written: today the
 #      `--summary` file. The measurement completed and the table is still printed;
-#      what is missing is the file a later reader would diff. It is a separate
-#      number because it used to be an unhandled `OSError`, i.e. a 1, on a run that
-#      had already flushed every JSONL row — the refusal status on a run that
-#      measured (RB-P24 review, C1). It OUTRANKS 3: "every artifact is written" is
-#      the one thing 3 promises, and here it is false. `--violations-exit-zero`
-#      cannot suppress it — the hatch is an opt-out from 3 alone.
-#   5  measured, but THE REPORT COULD NOT BE RENDERED: the run path's own write to
-#      stdout failed for a reason that is NOT the reader going away. fd 1 on a
-#      read-only fd (EBADF), fd 1 closed before the process started (`1>&-`, where
-#      CPython leaves `sys.stdout` as None and `print` is a silent no-op), a full
-#      device (ENOSPC), or a stdout whose CODEC cannot represent the table
-#      (`PYTHONIOENCODING=latin-1` or `=ascii`: the GUARD section always carries U+2014
-#      and U+00A7, so the write raises `UnicodeEncodeError` — K4B/C1, and until it was
-#      fixed that case escaped this arm and reported 1 on a run that measured, which is
-#      the RB-P24 defect the PR's own headline claimed to have closed).
-#      RB-P31, and it is the SAME shape as 4 one step further out:
-#      the measurement completed and every file that could be written is on disk,
-#      but the table a reader would have read is not anywhere. It OUTRANKS 4 for
-#      4's own reason — each number here outranks the one below it because the
-#      lower one's promise is false about this run, and 4's promise, in its own
-#      sentence above, is "the table is still printed". `--violations-exit-zero`
-#      does not suppress it either.
-#      WHY NOT REUSE 4. Two meanings may not share one number (the rule this whole
-#      block exists to enforce), and these are two: on a 4 the answer IS in the
-#      log and the fix is a writable `--summary` path; on a 5 the answer is NOT in
-#      the log and the fix is the caller's stdout. Reusing 4 would have required
-#      deleting "the table is still printed" from a number CI jobs already read,
-#      which is a larger break of the contract than adding one.
-#      WHY NOT DOWNGRADE TO THE EARNED STATUS, the way EPIPE does. EPIPE means
-#      NOBODY WAS READING, so the table's absence costs no one anything and 0 is
-#      still true. Here the report was wanted and is gone; 0 would say "measured,
-#      clean" about a run whose report nobody got.
+#      what is missing is that file. Outranks 3, whose promise that every artifact is written is
+#      then false. `--violations-exit-zero` opts out of 3 alone.
+#   5  measured, but the report could not be rendered: writing it to stdout failed for a
+#      reason other than the reader going away (fd 1 read-only or closed, a full device, a
+#      codec that cannot encode the table's U+2014 and U+00A7). Outranks 4: 4's promise,
+#      in its own sentence above, is "the table is still printed", and that is then false.
+#      `--violations-exit-zero` does not suppress it. Unlike a gone reader, here the report was
+#      wanted and is lost.
 #
-# A CI job writes against these directly: 0 clean, 1 fix the input and re-run (any
-# artifacts are partial), 2 fix the command line, 3 the run happened and the GUARD
-# section and the `guard_dropped` blocks have to be read before anything is credited,
-# 4 the run happened but its summary is not on disk, 5 the run happened but its table
-# was never delivered — read the artifacts, not the log. Branch on 0-5; 130 is SIGINT
-# and 143 is SIGTERM.
+# 130 is SIGINT and 143 is SIGTERM.
 #
-# ---- RB-P27, and what replaced a sentence that was wrong (v0.19.0) ----
+# A reader of stdout that goes away (`_stdout_reader_is_gone`) leaves the run the status it
+# EARNED (0, 3 or 4): a lost stdout may downgrade to a number the run already had, and may
+# never invent one, nor the interpreter's 120. Around that write:
+#   - `format_table(summary)` is evaluated outside the `try`, so a failure to BUILD the
+#     table propagates with its traceback;
+#   - only `OSError` and `UnicodeEncodeError` are caught, the two things about stdout the
+#     caller owns (descriptor and codec); anything else is a bug here and propagates;
+#   - a closed fd 1 is read, not caught: `sys.stdout` is None and `print` to it is a silent
+#     no-op.
+# Python's text layer holds output until an 8192-unit chunk fires, above a `BufferedWriter`
+# of `st_blksize` bytes, so a failure can surface at the write or at the shutdown flush; the
+# same arm handles both.
 #
-# This comment used to end "a stdout that goes away mid-table is the interpreter's
-# number, not one of these — a CI job should branch on this range and treat everything
-# else as *did not run to completion*". The first half was true and the second was
-# false about the very case the first half named: that run HAD run to completion, every
-# JSONL row and the summary were on disk to prove it, and it reported 120 anyway.
-#
-# COVERED SINCE v0.19.0: the READER GOING AWAY at the run path's own write to
-# stdout — the table print, its flush, and the interpreter's shutdown flush behind them.
-# THE STATE, NOT ONE OS'S SPELLING OF IT (job 31). Until then this was written as EPIPE
-# and keyed on `BrokenPipeError`, which is what POSIX raises and what Windows does NOT:
-# there the same dead pipe arrives as a plain `OSError` with `errno == EINVAL` and no
-# `winerror`, so the arm was never entered and a clean run reported 5. The question is
-# now asked once, by `_stdout_reader_is_gone`, and that function carries the reading.
-# If the reader of stdout is gone there, the run reports the status it EARNED (0, 3 or 4)
-# and never the interpreter's number. A lost stdout may DOWNGRADE to a number the run
-# already had; it may not invent one. Read from a real shell's `$?` for all three earned
-# values by `test_closed_pipe_*` in test_criticreplay.py.
-#
-# ---- RB-P31, and the half of that sentence that was a defect ----
-#
-# The sentence above used to end "and this is the whole of what is covered". It was, and
-# the price was measured across a 45-cell matrix on 2026-08-13
-# (docs/eval-data/2026-08-13-rbp31-render-failure-matrix.md): a stdout write that failed
-# for ANY OTHER reason escaped `main` on a run that had MEASURED — JSONL rows and summary
-# on disk, byte-identical to the same argv with a live reader — and the shell read 120
-# below fd 1's `BufferedWriter` and REFUSAL_EXIT above it, and REFUSAL_EXIT at every size
-# when fd 1 was closed outright. A run that measured reporting that it refused is the
-# RB-P24 defect class, one line from where RB-P24 fixed it.
-#
-# COVERED NOW: the run path's own write to stdout failing for a reason other than a gone
-# reader reports 5 (above), not the interpreter's number and never REFUSAL_EXIT. Three
-# things make that arm narrow rather than a bare `except`:
-#   - `format_table(summary)` is evaluated OUTSIDE the try. A failure to BUILD the table
-#     is a bug in this module and propagates with its traceback; only the WRITE is inside
-#     the arm. Pinned by `test_a_non_pipe_failure_around_the_table_print_is_not_downgraded`,
-#     which raises from `format_table` and requires both raisers to reach the caller.
-#   - the arm catches `OSError` and `UnicodeEncodeError`, not `Exception`, and that pair
-#     is a LINE rather than a list: they are the two things about stdout THE CALLER
-#     OWNS — the descriptor, and the codec it was wrapped in. Neither is editable from
-#     inside this file and on both the measurement is complete. Anything else raised BY
-#     THE WRITE is a bug in this module and still propagates: pinned by
-#     `test_a_non_oserror_at_the_table_write_is_not_downgraded` (a `RuntimeError`) and by
-#     `test_a_non_unicode_valueerror_at_the_table_write_is_not_downgraded` (a bare
-#     `ValueError`, the sibling of the class that WAS added, so the widening is pinned
-#     exactly where it stops).
-#     K4B/C1 IS WHY THE SECOND CLASS IS THERE, and it is worth the sentence: the first
-#     version of this arm justified its narrowness on "a non-`OSError` at the write is a
-#     bug in THIS MODULE". That generalisation was argued against `RuntimeError` and
-#     never tested against the only realistic non-`OSError` a write can raise.
-#     `UnicodeEncodeError` at the write is a property of the caller's stdout in exactly
-#     the way `EBADF` is a property of the caller's fd, so it belongs on the same side of
-#     the line — and with the class missing, `PYTHONIOENCODING=latin-1` was enough to
-#     make a run that measured report REFUSAL_EXIT (field-measured at 3981efd: status 1,
-#     320 rows and a summary byte-identical to the same argv on a live stdout that
-#     earned 3, docs/eval-data/2026-08-13-k4b-c1-stdout-encoding-matrix.md).
-#   - the closed-fd 1 case is READ, not caught: `sys.stdout is None` is a state CPython
-#     puts the interpreter in before `main` runs, and there is no exception to catch —
-#     `print` to a None stdout is a silent no-op and the table is lost with no raise at
-#     all. That cell is why "give the print an `except OSError` arm", RB-P31's own filed
-#     attack direction, would not have closed it.
-#
-# The buffering is not the axis of the FIX, but it is why the defect looked like two
-# defects: whether the doomed bytes are still INSIDE THE PROCESS when the failure
-# surfaces decides whether the interpreter's finalization flush re-fails and overwrites
-# the status with 120. Both sides are handled by the same arm and both are pinned, at
-# both sizes.
-#
-# TWO LAYERS DECIDE THAT, AND THIS COMMENT USED TO NAME ONLY THE LOWER ONE. CPython does
-# give `sys.stdout` a `BufferedWriter` of `os.fstat(1).st_blksize` bytes — 4096 for a
-# regular file, 16384 for a pipe, 65536 for `/dev/null` — but a text `print` reaches it
-# through a `TextIOWrapper` that holds everything until its own 8192-unit chunk fires, so
-# the point at which bytes actually leave is `max(io.DEFAULT_BUFFER_SIZE, st_blksize + 1)`
-# and `st_blksize` alone decides nothing whenever it is below 8192. Measured 2026-08-22,
-# macOS/APFS, CPython 3.13: with `st_blksize == 4096`, an 8191-byte text write leaves 0
-# bytes on fd 1 before any flush and an 8192-byte one leaves 8192 — crossover 8192, not
-# 4097. Behind a pipe (`st_blksize == 16384`) 16384 leaves 0 and 16385 leaves 16385,
-# which is what shows `st_blksize` really is the `BufferedWriter` size and really is not
-# the crossover. Nothing in this module reads either number; the file that did was the
-# test file's own straddle guard, and it now measures the crossover instead.
-#
-# STILL OUTSIDE THE RANGE, measured 2026-08-13 rather than assumed, because "everything
-# outside 0-4 means the run did not complete" is STILL not a true reading. This list is
-# OPEN — it is what has been measured, not a proof that nothing else escapes:
-#   - `--help` with no reader on stdout leaves the range with a number THIS MODULE DOES
-#     NOT CHOOSE, and THE NUMBER IS NOT FIXED — do not branch on a particular one.
-#     argparse writes the epilog and exits before `main` reaches the handler, so the
-#     handler is not on that path at all; `argparse._print_message` then SWALLOWS the
-#     write error (`except (AttributeError, OSError): pass`, CPython 3.10+), so nothing
-#     propagates and what the shell reads is decided entirely by what the interpreter's
-#     shutdown flush finds in the `BufferedWriter` — the same buffer-size accident this
-#     comment names four paragraphs up, applied to this module's own help text. So the
-#     number turns on the SIZE OF THE HELP TEXT against a buffer this module does not
-#     set. This line used to say "exits 120", and it went false in CI with no behaviour
-#     of this module changed, because docstrings added by an unrelated fix grew the
-#     epilog past the boundary on one platform (RB-P35, 2026-08-14; both readings and
-#     their byte counts are in docs/eval.md, which is where a number that can go stale
-#     belongs). What is pinned here is the relation and not the number:
-#     `test_help_with_no_reader_on_stdout_is_still_the_interpreters_number` asserts this
-#     module reads what a bare interpreter doing exactly what argparse does reads.
-#   - a run that WRITES to stderr while stderr has no reader exits 120 — a refusal's
-#     `error: …`, the summary-write failure, the `--violations-exit-zero` note. The
-#     refusal's own 1 is erased exactly as the table's 3 used to be. A run that writes
-#     nothing to stderr is unaffected (nothing to flush; measured, still 3).
-# Those two are pinned by nodes that go red if a later change covers them, so they cannot
-# go stale silently: `test_help_with_no_reader_on_stdout_is_still_the_interpreters_
-# number` and `test_a_refusal_whose_stderr_has_no_reader_leaves_the_range`. NOTHING pins
-# the list's exhaustiveness, and it is NOT exhaustive. What RB-P31's fix does NOT reach,
-# stated so the next reader does not have to re-derive it:
-#   - anything written to stdout OUTSIDE the run path's own table print. `--help` is the
-#     measured instance; argparse writes and exits before `main` gets there.
-#   - stderr, on BOTH of its axes. Every arm here reports on stderr, so a run whose
-#     stderr is gone loses the explanation and the finalization flush of fd 2 takes the
-#     status with it — and a stderr whose CODEC cannot encode what is written to it is
-#     the same hole one class over. This module's own status messages are ASCII for that
-#     reason (K4B/C1), which makes the 4 and 5 reports survive `PYTHONIOENCODING=ascii`;
-#     a `BantamError` whose message is not ASCII, on such a stderr, still leaves by
-#     traceback. It reports the number the refusal would have reported anyway, so it is a
-#     DELIVERY defect and not a status one, and it is filed rather than fixed:
-#     docs/eval-data/2026-08-13-k4b-c1-stdout-encoding-matrix.md.
-#   - fd 1 pointing at a DIRECTORY. CPython dies in `init_sys_streams` with
-#     `IsADirectoryError` before `main` exists, prints `Fatal Python error`, and the
-#     shell reads 1 (measured 2026-08-13, K4B/M3). Nothing in this module runs, so
-#     nothing here can choose that number; it is recorded so the next reader does not
-#     re-file it as a defect of this arm. Pinned by
-#     `test_fd_one_on_a_directory_never_reaches_this_module`.
-#   - ENOSPC on a real full device was NOT constructed in the field (macOS has no
-#     `/dev/full`); it is in the arm by class, and only simulated in-process. On Linux
-#     the cell is `... > /dev/full` and it is worth one line there.
-#
-# So the advice is: branch on 0-5, and read anything else as "this process did not
-# choose its own status" — a signal, or a stream this handler does not cover — rather
-# than as "the measurement did not happen". The artifacts may still be on disk, and
-# under RB-P27's case (a) and RB-P31's whole matrix they demonstrably were.
+# Not covered, so read any other number as "this process did not choose its own status"
+# rather than "the measurement did not happen" (the list is what has been seen, not a proof):
+#   - `--help` with no reader on stdout: argparse writes, swallows the error and exits before
+#     `main` reaches the handler, and the number depends on the size of the help text;
+#   - a run that writes to stderr while stderr has no reader, or whose stderr codec cannot
+#     encode a `BantamError` message (this module's own status messages are ASCII);
+#   - fd 1 pointing at a directory: CPython dies before `main` exists.
 
 REFUSAL_EXIT = critictable.REFUSAL_EXIT
 USAGE_EXIT = critictable.USAGE_EXIT
@@ -502,9 +274,7 @@ def _words(text: str) -> set[str]:
 def _spans_a_sentence_boundary(text: str) -> bool:
     """True when `text` continues past a sentence terminator.
 
-    "One sentence per instance" admits a whole sentence — an instance that IS one
-    complete sentence is the easiest thing there is to check at a glance. What it
-    forbids is an instance that runs past a boundary into a second sentence.
+    An instance that is one complete sentence is admitted; one that runs into a second is not.
     """
     return criticpoints.spans_a_sentence_boundary(text)
 
@@ -551,11 +321,8 @@ Manifest = _public(criticpoints.Manifest, _Manifest)
 def default_manifest_path(rubric_name: str) -> Path:
     """`assets/evals/perturbations/<rubric-name>.yaml`.
 
-    Measurement *input*, not a Contract asset: no product code path loads it, and
-    `test_layers.py`'s golden byte-identity guard over contract strings does not extend
-    to it. It lives under `assets/evals/` because that is already where measurement
-    input lives (`tasks/`, `fixtures/`), and a test asserts this module is its only
-    reader.
+    Measurement input, not a Contract asset: no product code loads it, the golden guard of
+    `test_layers.py` does not cover it, and this module is its only reader.
     """
     return Path(criticpoints.default_manifest_path(rubric_name))
 
@@ -568,31 +335,17 @@ def load_manifest(path: Path | None = None, rubric_name: str | None = None) -> M
 def apply_point(point: Point, template: str, *, check: bool = True) -> str | None:
     """Apply one declared, text-anchored transformation to one template.
 
-    Returns the perturbed template, or `None` when the point's anchor is absent from
-    this variant (§4.1: `applicable: false`, which paired dropping then handles). Never
-    a silent no-op — a transformation that fires and changes nothing is an error, not a
-    point, and so is an anchor that matches in more places than it claims.
+    Returns the perturbed template, or `None` when the point's anchor is absent from this
+    variant (§4.1: `applicable: false`, handled by paired dropping). A transformation that
+    changes nothing is an error, and so is an anchor matching more places than it claims.
 
-    **Guards 1, 3 and 4 run here** (`check=True`, the default). They are properties of
-    the POINT, not of any cell, so they ride with the transformation itself rather than
-    living only inside `run()`. This is the public route from a `Point` to a template,
-    so a library consumer with a hand-rolled manifest gets them without knowing they
-    exist — the case `3420384` claimed to close for `--manifest` and left open here.
+    Guards 1, 3 and 4 run here (`check=True`, the default), so a consumer with a hand-rolled
+    manifest gets them. Guard 2 needs a cell, which this function never sees.
 
-    Guard 2 cannot ride along: it is a property of a (point, CELL) pair and this
-    function never sees a cell.
-
-    **A PRIMITIVE, not the route to a replay.** `guarded_family` is what a consumer
-    scoring a family should call — it is built from this function and returns templates
-    already paired with guard 2's verdict on each cell. Reaching a request from here
-    instead means assembling the `Rubric` by hand and getting no guard 2 at all, which is
-    RB-P23's residual: possible, and now the longer of the two routes — three public
-    calls (`apply_point`, `Rubric`, `replay_verdicts`) against the guarded route's two
-    (`guarded_family`, `unit.replay`), from the same starting `Rubric`.
-
-    `check=False` is the deliberate bypass, and it is deliberate on purpose: a guard
-    nobody can turn off is a guard people route around. `_variant_family` uses it so it
-    can raise a message naming the variant as well as the point.
+    A primitive: to replay, use `guarded_family`, which is built from this function and pairs
+    each template with guard 2's verdict. A `Rubric` assembled by hand from here gets no
+    guard 2 at all. `check=False` is the deliberate bypass; `_variant_family` uses it so that
+    it can raise a message naming the variant as well as the point.
     """
     return criticpoints.apply_point(point, template, check)
 
@@ -600,12 +353,8 @@ def apply_point(point: Point, template: str, *, check: bool = True) -> str | Non
 def whole_text_moved_words(base: str, perturbed: str) -> list[str]:
     """Reading 1 of "the words this point moves": base vs perturbed TEMPLATE word sets.
 
-    This is §3.3's operative Test sentence read literally — "the symmetric difference of
-    the base and perturbed word sets must be disjoint from the task prompt's word set" —
-    and it is what an independent reviewer, forbidden from reading this module, derived
-    from the spec alone. A word the edit drops from one clause but that still occurs
-    elsewhere in the template has not moved out of the critic's input, so this reading
-    does not count it.
+    §3.3's Test sentence read literally: the symmetric difference of the two word sets. A word
+    dropped from one clause that still occurs elsewhere has not moved.
     """
     return criticpoints.whole_text_moved_words(base, perturbed)
 
@@ -613,10 +362,8 @@ def whole_text_moved_words(base: str, perturbed: str) -> list[str]:
 def substitution_pair_moved_words(point: Point) -> list[str]:
     """Reading 2: the symmetric difference of the point's own `from`/`to` strings.
 
-    This is what §3.3 step 4 ("each P point is expressed as a literal `from` -> `to`
-    substitution pair") and the manifest's own P2 justification prose imply: the
-    instance is the pair, so the words the instance moves are the pair's. It is blind to
-    anything that is not a `replace` op, and to a substitution landing inside a word.
+    §3.3 step 4 expresses each point as a literal substitution pair, so the words the pair
+    moves are the instance's. Blind to any op but `replace`, and to an edit inside a word.
     """
     return criticpoints.substitution_pair_moved_words(point)
 
@@ -624,25 +371,18 @@ def substitution_pair_moved_words(point: Point) -> list[str]:
 def moved_words(point: Point, base: str, perturbed: str) -> dict[str, list[str]]:
     """Both readings of §3.3 guard 2's "added or removed word", by name.
 
-    The user's ruling (2026-08-12) after the two readings were found to disagree on
-    `P2-asks-requests`: **compute both, report both, declare neither wrong.** The spec
-    supports each in a different sentence and they answer different questions —
-    whole-text asks what changed in the bytes the critic reads, substitution-pair asks
-    what the author declared they were changing. Neither is a superset of the other in
-    general: substitution-pair sees a word the edit removes from one clause that
-    survives elsewhere; whole-text sees an edit that lands inside a word, and any point
-    whose op is not `replace`.
+    Both are computed and reported. Neither is a superset of the other: substitution-pair sees
+    a removed word that survives elsewhere; whole-text sees an edit inside a word, and any
+    point whose op is not `replace`.
     """
     return dict(criticpoints.moved_words(point, base, perturbed))
 
 
 def guard_union(readings: dict[str, list[str]]) -> list[str]:
-    """The decision rule when the readings disagree: taint if EITHER flags (§3.3 g2).
+    """The decision when the readings disagree: taint if EITHER flags (§3.3 guard 2).
 
-    Under-detection is the direction this guard exists to prevent — a tainted point that
-    reads clean is RB-P4's mechanism scoring itself — so the union is the conservative
-    choice, and the cost of a false taint is bounded: `pass_rate` still reports the full
-    family, only the *attribution* claim has to survive dropping the point.
+    A tainted point that reads clean is the direction to prevent. A false taint costs little:
+    `pass_rate` still reports the full family; only attribution must survive dropping it.
     """
     return criticpoints.guard_union(readings)
 
@@ -650,15 +390,11 @@ def guard_union(readings: dict[str, list[str]]) -> list[str]:
 def shared_token_violations(
     point: Point, text: str, base: str, perturbed: str | None = None
 ) -> dict[str, list[str]]:
-    """§3.3 step 3, guard 2, against one text — both readings, keyed by name.
+    """§3.3 step 3, guard 2, against one text: both readings, keyed by name.
 
-    RB-P4's measured mechanism was literal matching against a token copied from the task
-    prompt, so a paraphrase that changes the shared-token surface is changing the
-    mechanism under test.
-
-    The primitive. It takes one text so the offline tables over all 22 frozen task
-    prompts can be pinned against it directly; `cell_guard_violations` is what the run
-    path calls, because the guard the spec writes is about the whole cell.
+    A paraphrase that changes the tokens shared with the task prompt changes the mechanism
+    under test. The primitive, so offline tables over single prompts can be pinned to it; the
+    run path calls `cell_guard_violations`.
     """
     return dict(criticpoints.shared_token_violations(point, text, base, perturbed))
 
@@ -666,22 +402,10 @@ def shared_token_violations(
 def point_admissibility_violations(point: Point, base: str, perturbed: str) -> list[str]:
     """§3.3 step 3, guards 1, 3 and 4: what makes a point inadmissible on ANY cell.
 
-    Unlike guard 2 these need no cell, so they cannot be drop-and-report: a point that
-    moves a band digit is not meaning-preserving anywhere, and a run has nothing to
-    salvage from it. `_variant_family` raises on them, before any request.
-
-    Guard 3's keyword list has lived in this module since the bar shipped and was read
-    only by an offline test over the three committed variants — the same
-    defined-but-uncalled shape as guard 2. Guards 1 and 4 had no definition here at all.
-
-    Guards 3 and 4 were both written from the spec with no measured defect behind them,
-    and once they could abort a run they aborted it on legitimate input. Guard 4 was
-    INVERTED on the real template: it flagged `". "` and a trailing `.`, so an anchor
-    that is exactly one complete sentence raised, while an anchor spanning two sentences
-    joined by a newline — which is how the hard-wrapped template joins them — passed.
-    Guard 3 counted substrings, so `itself` -> `everything` "moved" the keyword `every`,
-    and reordering `ONLY` inside the instance moved nothing. See `_spans_a_sentence_
-    boundary` and `_keyword_positions`.
+    These need no cell and cannot be drop-and-report: a point that moves a band digit is not
+    meaning-preserving anywhere, so `_variant_family` raises before any request. Guard 3
+    matches keywords as words, not substrings; guard 4 admits an anchor that is one complete
+    sentence (`_keyword_positions`, `_spans_a_sentence_boundary`).
     """
     return criticpoints.point_admissibility_violations(point, base, perturbed)
 
@@ -689,13 +413,7 @@ def point_admissibility_violations(point: Point, base: str, perturbed: str) -> l
 def cell_guard_violations(
     point: Point, case: Case, base: str, perturbed: str | None = None
 ) -> dict[str, list[str]]:
-    """The same guard against a whole cell: §3.3's `{task}` **or** `{output}`.
-
-    Checking `{task}` alone is how this guard was under-implemented; the spec names both
-    surfaces, and a run holds both. Measured on the committed M1 transcripts the
-    `{output}` half adds nothing today (zero extra violations over 20 cells), which is
-    the point: a guard is not allowed to be right only by luck.
-    """
+    """The same guard against a whole cell: §3.3's `{task}` **or** `{output}`."""
     return dict(criticpoints.cell_guard_violations(point, case, base, perturbed))
 
 
@@ -729,19 +447,12 @@ RubricVariant = _public(criticvariants.RubricVariant, _RubricVariant)
 
 
 def rubric_arg_shape_problem(arg: str) -> str | None:
-    """What is malformed about one `--rubric` value ON ITS FACE, or `None` if nothing is.
+    """What is malformed about one `--rubric` value ON ITS FACE, or `None`.
 
-    THE WHOLE POINT IS WHAT THIS FUNCTION MAY NOT DO (RB-P32). It resolves no path,
-    opens no file and runs no `git`: its answer is a function of the string the user
-    typed and of nothing else. That is what makes it safe to run above `main`'s `try`
-    and report through `parser.error`, i.e. as a `USAGE_EXIT` — a verdict of "this argv
-    can never work on any machine", which is a claim only a check that consulted no
-    machine is entitled to make. A rule that needs the filesystem (is the rubric
-    there? is it a rubric?) belongs in `parse_rubric_arg` below and is a
-    `REFUSAL_EXIT`, because the same argv works on the next run once the world changes.
-
-    Split out of `parse_rubric_arg` rather than duplicated, so the CLI and an
-    in-process caller cannot drift on what "malformed" means.
+    It resolves no path, opens no file and runs no `git`: the answer is a function of the typed
+    string alone, which is what entitles the CLI to report it through `parser.error`
+    (`USAGE_EXIT`). A rule that needs the filesystem belongs in `parse_rubric_arg` and is a
+    `REFUSAL_EXIT`. Shared by both, so CLI and in-process callers cannot drift.
     """
     return criticvariants.rubric_arg_shape_problem(arg)
 
@@ -749,32 +460,10 @@ def rubric_arg_shape_problem(arg: str) -> str | None:
 def rubric_label_collision_problem(specs: list[str]) -> str | None:
     """What is malformed about a SET of `--rubric` values on its face, or `None`.
 
-    THE SAME RULE `guarded_family` ENFORCES, DECIDED ONE LAYER EARLIER AND FROM LESS
-    (K4's C2). Two `--rubric` values that share a LABEL collide on every machine: a
-    label is the text left of the first `=` in the string the user typed, so the
-    collision is a function of the argv and of nothing else — no path resolved, no file
-    opened, no `git` run. That makes it an argument-SHAPE rule under RB-P32's own
-    definition, and until K4B it was the one shape rule that did not behave like one:
-    it was refused by `guarded_family` INSIDE `main`'s `try` and reported
-    `REFUSAL_EXIT`, which falsified, verbatim, the `#   2` block's "all of the
-    argument-SHAPE ones and only those" and its "a `1` is an argv that names something
-    the world did not supply" — here the world supplied everything. Measured at 3981efd
-    from a real shell: status 1, 0 bytes on stdout
-    (docs/eval-data/2026-08-13-k4b-c2-duplicate-rubric-label.md).
-
-    WHY THE `guarded_family` CHECK STAYS WHERE IT IS, rather than moving here. It is not
-    this check on this input. An in-process caller may pass a bare `Rubric`, whose label
-    is its `name` and therefore comes from a file on disk — world-dependent, undecidable
-    from any argv, and a `PerturbationError` inside the run is the right answer for it.
-    This one is decidable from the typed strings, so the CLI answers it before it spends
-    anything, and the two checks agree on the verdict while disagreeing on what they are
-    allowed to look at.
-
-    IT ALSO STOPS THE MODULE PAYING TO LEARN IT. `--rubric a=git:R:P --rubric a=git:R:P`
-    spent TWO `git show` subprocesses in `parse_rubric_arg` before `guarded_family`
-    noticed the duplicate (measured, same artifact; zero after). That is exactly the
-    cost the `git:` shape check above exists to avoid, and it was being paid one flag
-    over.
+    Two values that share a LABEL (the text left of the first `=`) collide on every machine, so
+    the CLI reports it as a usage error before any `git` subprocess is spent. `guarded_family`
+    keeps its own check for in-process callers, whose label is a `Rubric`'s `name`, read from a
+    file and so not decidable from any argv.
     """
     return criticvariants.rubric_label_collision_problem(specs)
 
@@ -782,60 +471,25 @@ def rubric_label_collision_problem(specs: list[str]) -> str | None:
 def parse_rubric_arg(arg: str) -> RubricVariant:
     """`LABEL=SPEC`, where SPEC is a path, `git:<ref>:<path>`, or a `derive:` rule.
 
-    The git form exists because the acceptance test needs rubrics that live only in
-    history. `load_rubric` is name-only and has no path hook, so the parsed `Rubric` is
-    passed around as an instance.
+    The git form is for rubrics that live only in history. The recorded source is the WHOLE
+    spec, so that a reader of a row can hand it back to this function.
 
-    THE RECORDED REF IS THE WHOLE SPEC, NOT A PIECE OF IT (RB-P17, 2026-08-14). The git
-    branch used to record `source = ref`, so a row said `d2f78b7` — a commit and not a
-    file. Two rubrics in one commit were indistinguishable in the record, and
-    `rubric_sha256` could not be re-derived from the row without knowing which path to
-    ask `git show` for. `RubricVariant.spec` held the answer and never reached a row.
-    Every branch now records the string a second reader can hand back to this function.
-
-    THE `derive:` FORM: `derive:<manifest-path>:<rule-id>:git:<ref>:<path>`.
-
-    A perturbed variant is a rule applied to a committed ref, and until now it was not
-    expressible as one. `B-nonewline` — the null control the whole RB-P14 finding turns
-    on — is `A-asfiled`'s template minus its single trailing newline, which is exactly
-    the frozen manifest's `W1-trailing-newline` point; with no way to say that, it was
-    materialized to a scratch file and two committed summaries record an absolute
-    `/private/tmp` path as its provenance. Written in this form the null control is::
+    `derive:<manifest-path>:<rule-id>:git:<ref>:<path>` applies one manifest point to a
+    committed rubric, for example the null control that drops the trailing newline::
 
         --rubric B-nonewline=derive:assets/evals/perturbations/task-completion.yaml\
 :W1-trailing-newline:git:d2f78b7:assets/rubrics/task-completion.yaml
 
-    WHY THE MANIFEST IS IN THE STRING, and not left implicit. The filing proposed
-    `derive:<label>:<rule-id>` — `derive:A-asfiled:W1-trailing-newline`. That resolves
-    only from the argv that also defined `A-asfiled`, and it names the manifest nowhere,
-    so a row carrying it is a pointer into a process that has exited: the same failure as
-    a pointer into a directory that has been cleaned, one indirection along. Every
-    segment here is repo-relative or a git ref, so a reader who has ONLY this repository
-    and one row can recover the exact bytes the critic read — read the manifest at that
-    path, take the point with that id, `git show` that ref and path, apply. No argv, no
-    machine, no `/private/tmp`. `manifest_sha256` is already on every row, so the reader
-    can also tell whether the manifest they just read is the one the run used.
+    The manifest is named in the string so that the repository and one row are enough to
+    recover the exact bytes the critic read. The base comes last because it contains `:`; a
+    Windows drive letter in the manifest segment would shift the split, so
+    `rubric_arg_shape_problem` refuses that shape first, as an absolute path.
 
-    Ordering is manifest, then rule, then base, because the base is the only segment that
-    is SUPPOSED to contain a `:` — three splits and the remainder is the base spec, with
-    no escaping. CORRECTED (W5): "the only segment that contains a `:`" was a statement
-    about the grammar mistaken for one about the input. A Windows drive letter puts a
-    colon in the manifest segment, and the split then shifts every segment one along. The
-    form stays unrepresentable — refs are repo-relative by design and a drive letter is
-    not — but `rubric_arg_shape_problem` now judges that shape before the split, so it is
-    refused as the absolute path it is rather than as a malformed base.
+    A rule whose anchor is absent from the base raises instead of returning the base. The base
+    must be a `git:` spec, so there is no derive-of-a-derive and nothing can recurse.
 
-    NO SILENT NO-OP, AND NO CYCLE. A rule whose anchor is absent from the base raises
-    rather than returning the base unchanged: `W1-trailing-newline` on a template that
-    has no trailing newline (`B-nonewline` itself — it is the rule's fixed point) names
-    no variant, and a variant that is silently its own base is RB-P17's defect one level
-    in. The base must be a `git:` spec, which makes a derive-of-a-derive unrepresentable
-    on its face, so no load order can cycle and no resolution can recurse.
-
-    The CLI has already rejected a malformed `arg` through `parser.error` before this
-    runs (RB-P32); the same check is re-raised here as a `PerturbationError` for
-    in-process callers, so that every malformed `--rubric` raises ONE kind of error
-    rather than some of them escaping as `ValueError`.
+    The CLI rejects a malformed `arg` through `parser.error` before this runs; the same check
+    is raised here as `PerturbationError` for in-process callers.
     """
     with _python_errors():
         return criticvariants.parse_rubric_arg(arg)
@@ -865,12 +519,10 @@ Case = _public(criticverdict.Case, _Case)
 def load_cases(
     transcripts_dir: Path, tasks: list[str] | None = None, tasks_dir: Path | None = None
 ) -> list[Case]:
-    """One cell per (task, repeat), fed from P8 transcripts rather than hand-copied strings.
+    """One cell per (task, repeat), fed from transcripts rather than hand-copied strings.
 
-    That is what makes "byte-identical answer" true by construction instead of by
-    assertion. The task *prompt* is loaded read-only from the frozen suite; a
-    transcript that carries no answer is skipped, and two transcripts that disagree
-    about one cell are a hard error rather than a coin toss.
+    The task prompt is read from the frozen suite. A transcript with no answer is skipped, and
+    two that disagree about one cell are an error.
     """
     with _python_errors():
         return criticverdict.load_cases(
@@ -883,9 +535,7 @@ def load_cases(
 def render_prompt(template: str, case: Case) -> str:
     """The critic's literal input: the template, then `{task}`/`{output}` interpolated.
 
-    Perturbation runs on the template only and interpolation happens afterwards from
-    read-only sources, which is what makes the frozen-suite invariant mechanical: a
-    perturbation cannot reach `{task}` or `{output}`.
+    Perturbation runs on the template only, so it cannot reach the task or the output.
     """
     return criticverdict.render_prompt(template, case)
 
@@ -905,11 +555,9 @@ class _Verdict:
     # `Verdict` is also built by callers that never went through `_PayloadSpy`, whereas a
     # row a run writes must state the column or fail to construct.
     payload_canonical_sha256: str = ""
-    # §3.3 guard 2's verdict for the (point, cell) this replay came from. EMPTY when the
-    # replay was issued through `replay_verdicts` directly, which holds a `Rubric` and a
-    # `Case` and cannot re-derive which point produced the template — blank, not clean.
-    # `GuardedReplay.replay` fills them, so the taint is on the object the consumer
-    # serializes, rather than in a second table they must join.
+    # §3.3 guard 2's verdict for this replay's (point, cell). Empty when issued through
+    # `replay_verdicts`, which cannot know the point: blank, not clean.
+    # `GuardedReplay.replay` fills them.
     guard_violations: list[str] = field(default_factory=list)
     guard_readings: dict[str, list[str]] = field(default_factory=dict)
 
@@ -928,34 +576,10 @@ PAYLOAD_SHA_NOTE = criticstats.PAYLOAD_SHA_NOTE
 def payload_shas_recorded(value: str | list[str]) -> tuple[str, ...]:
     """The payload shas a record's `payload_sha256` field states, whatever SHAPE it is in.
 
-    ONE NAME, TWO ARITIES — MEASURED 2026-08-14 over the whole committed record, not
-    asserted. 1280 occurrences across 12 artifacts carry a `str`; 30 occurrences in
-    `2026-08-11-sa3-14b-nav-prod-port-critic-replay.json` carry a `list`. A reader diffing
-    the two families with `==` gets `False` from the TYPE before the hash is ever compared,
-    which is RB-P18's own defect one level below the recipe.
-
-    THE LIST IS NOT A TYPO, AND FLATTENING IT WOULD DESTROY EVIDENCE. The two writers
-    record different UNITS. A bar row is one replay, so its field is one sha. An SA3 entry
-    is one CELL, and its field is the SET of distinct shas observed across that cell's
-    processes — the cardinality is itself the claim, stated in that file's own
-    `how_to_reproduce`: "every cell here shows exactly one payload sha across its
-    processes, so any score spread is the server's, not the prompt's". Measured: all 30
-    lists have length 1, so all 30 cells make that claim and none of them fails it. A
-    reader who took `[0]` would silently discard a claim that a two-element list would
-    have falsified.
-
-    So this returns a TUPLE and preserves cardinality: comparison between records is
-    between sets of shas, never between a `str` and a `list`. What it does NOT do is
-    rewrite anything — the committed bytes keep their shapes; this is the reader supplying
-    a defined reading, exactly as `_rows_as_replay_rows` supplies an absent column.
-
-    IT IS IN `__all__`, AND THAT WAS A REPAIR (L5's M1, fixed 2026-08-14 by L7). It
-    shipped outside the export list while `docs/eval.md` presented it as RB-P18's remedy
-    for a reader who has the JSONL and not this tree — i.e. the whole audience of this
-    function is out-of-tree, and the published surface did not name it. `guard_table` has
-    carried `assert "guard_table" in criticreplay.__all__` since it shipped for the same
-    reason; this one had nothing, so nothing would have gone red if it were dropped.
-    Ledger `N14`.
+    One name, two shapes in the committed records: a bar row is one replay and holds a `str`;
+    an SA3 entry is one cell and holds the list of distinct shas seen across its processes,
+    where the length is itself a claim. So this returns a tuple and keeps the cardinality:
+    records are compared as sets of shas. It rewrites nothing.
     """
     return tuple(criticverdict.payload_shas_recorded(value))
 
@@ -965,45 +589,21 @@ def _payload_shas(
 ) -> tuple[str, str]:
     """The wire body's shas, assembled the way `OpenAICompatible.chat` assembles it.
 
-    Returns `(payload_sha256, payload_canonical_sha256)` — ONE dict, TWO serializations,
-    and the pair is the whole of RB-P18's fix.
+    Returns `(payload_sha256, payload_canonical_sha256)`: one dict, two serializations. The
+    prompt sha proves which text the critic read; these prove the whole request, seed and
+    `response_format` included.
 
-    Recorded beside `prompt_sha256` because they answer different questions: the prompt
-    sha proves which text the critic read, the payload shas prove the whole request —
-    seed and `response_format` included — was the one intended. `e57f1a6` changes the
-    rubric *schema*, so two variants can differ in what goes on the wire as
-    `response_format` and not only in prose.
-
-    WHY `sort_keys` AND NOT SOME OTHER CANONICALISATION. RB-P18 was filed saying two
-    recipes "serialize different dicts" under one field name. Re-measured on all six
-    committed (variant, seed) cells: they do not. They serialize the IDENTICAL dict, and
-    the entire cross-record incomparability is that the scratchpad writer passed
-    `sort_keys=True` and this one did not. `sort_keys` is therefore not a canonicalisation
-    chosen for taste — it is the one that (1) removes the measured difference, being the
-    only key-order-independent form of the same call, and (2) is ALREADY A COMMITTED VALUE:
-    the second column reproduces SA3's frozen `payload_sha256` bit for bit, so the fix
-    reaches BACKWARD into the frozen record rather than only forward. Any other order-
-    independent recipe (`ensure_ascii=True`, different `separators`) would be equally
-    order-free and would match nothing that is already written down, leaving SA3's 30 rows
-    exactly as uninterpretable as they are today.
-
-    WHY THE FIRST COLUMN IS UNTOUCHED, in name, recipe and value. 1280 committed
-    occurrences mean the insertion-order recipe, and a field that changes meaning under a
-    fixed name is RB-P18's own defect — the same argument that made
-    `rubric_template_sha256` a second column beside `rubric_sha256` rather than a
-    redefinition of it. This is also why the fix is NOT the one RB-P18 filed: "version the
-    field name so two recipes cannot share one" would make permanent, in the schema, a
-    difference that canonicalisation removes.
+    The first keeps the insertion-order recipe under which the committed rows were written; a
+    field must not change meaning under a fixed name. The second uses `sort_keys=True`, which
+    is independent of key order and reproduces the `payload_sha256` of the frozen SA3 record.
     """
     return tuple(criticverdict.payload_shas(model, seed, messages, response_format))
 
 
 def _payload_sha(model: str, seed: int | None, messages: list[Message], response_format) -> str:
-    """The recorded `payload_sha256`, unchanged in name, in recipe and in value.
+    """The recorded `payload_sha256`: same name, recipe and value as in the committed rows.
 
-    Kept as its own entry point because it is the recipe 1280 committed rows were written
-    under and because `docs/eval-data/2026-08-13-rbp16-rbp17-rbp18-survey.py`, which is
-    committed evidence and therefore never edited, imports it by this name.
+    A committed survey script under `docs/eval-data/` imports it by this name.
     """
     return _payload_shas(model, seed, messages, response_format)[0]
 
@@ -1013,16 +613,12 @@ def replay_verdicts(
 ) -> list[Verdict]:
     """Re-issue one pinned critic request `replays` times and keep every verdict.
 
-    `CritiqueGate` is deliberately not involved. Its memo keys on exact prompt bytes and
-    would return one bought verdict N times, which is the one thing this instrument must
-    never do. `structured()` is, because request construction is load-bearing.
+    No `CritiqueGate` (its memo would return one verdict N times); `structured()` yes, because
+    request construction is load-bearing.
 
-    **A PRIMITIVE, not the route to a family.** It holds a `Rubric` and a `Case` and
-    cannot re-derive which point produced the template, so guard 2 cannot live here and
-    threading a `Point` in would add a parameter this function does not use. The
-    `Verdict`s it returns therefore carry EMPTY `guard_violations` — blank, not clean.
-    Call `GuardedReplay.replay` from `guarded_family` instead: same request, same count,
-    and the pair's verdict stamped on every one of them.
+    A primitive: it cannot know which point produced the template, so the `Verdict`s carry
+    empty `guard_violations` (blank, not clean). To replay a family, use `GuardedReplay.replay`
+    on the units of `guarded_family`.
     """
     return criticverdict.replay_verdicts(client, rubric, case, replays)
 
@@ -1065,11 +661,8 @@ class _ReplayRow:
     tokens_in: int
     tokens_out: int
     calls: int  # wire calls behind this one row: 1, or more if `structured()` retried
-    # §3.3 guard 2's verdict for THIS (point, cell): the shared words, or empty. The row
-    # is the artifact a later reader has; a violation that lives only in prose is how
-    # this one got under-reported twice. `guard_violations` is the decision the run acts
-    # on — the union of the two readings — and `guard_readings` carries each reading
-    # under its own name, because the readings disagree and neither is wrong.
+    # §3.3 guard 2 for this (point, cell): the shared words, or empty. `guard_violations` is
+    # the union the run acts on; `guard_readings` carries each reading under its own name.
     guard_violations: list[str] = field(default_factory=list)
     guard_readings: dict[str, list[str]] = field(default_factory=dict)
 
@@ -1098,14 +691,9 @@ class RunResult:
 class _GuardedReplay:
     """One (variant, point, cell): the exact request to replay, and guard 2's verdict on it.
 
-    The unit `guarded_family` hands back. It carries the perturbed `Rubric` ready for
-    `replay_verdicts`, the cell, the replay count the bar uses for this point's class,
-    and the shared-token verdict for this pair — the union the decision rule acts on, and
-    each reading under its own name.
-
-    The verdict is on the object that carries the rubric ON PURPOSE. A shape that handed
-    back templates and a separate guard table would close nothing: the consumer can
-    ignore half of it and never know. Here the verdict is in hand before the rubric is.
+    The unit `guarded_family` hands back: the perturbed `Rubric`, the cell, the replay count,
+    and the verdict (the union, and each reading by name). The verdict is on the object that
+    carries the rubric so that a consumer cannot have one without the other.
     """
 
     variant: RubricVariant
@@ -1201,40 +789,21 @@ def guarded_family(
 ) -> GuardedFamily:
     """(variants, points, cells) -> templates already paired with their guard verdicts.
 
-    **RB-P23's fix, and it is a length claim, not an impossibility claim.** Before this
-    existed, the shortest route a consumer could assemble from the public API was
-    `apply_point` -> hand-built `Rubric` -> `replay_verdicts`, which touches guard 2
-    nowhere; getting the guard meant knowing that a SECOND call, `guard_table`, exists
-    and joining its table to the (point, cell) key by hand. The unguarded route was the
-    short one. Now the guarded route is: this call, then `unit.replay(client)`. The
-    unguarded route still works — a consumer can always hand-roll around any API in a
-    language without private functions — and that residual is measured by a test rather
-    than argued away.
+    The short route to a replay that has guard 2: this call, then `unit.replay(client)`.
 
-    **`variants` takes `RubricVariant` OR a bare `Rubric`** (`_as_variant` normalizes,
-    and documents what the derived `label`/`ref`/`sha256` mean). That is what makes the
-    length claim true for the consumer RB-P23 is about rather than only for the CLI: a
-    consumer holding a `Rubric` used to owe a `RubricVariant` construction the unguarded
-    route never charged, which made the two routes the same length from an equal start.
+    `variants` takes `RubricVariant` or a bare `Rubric` (`_as_variant` normalizes, and says
+    what `label`, `ref` and `sha256` then mean).
 
-    Everything a run decides before it spends anything happens here, in the order it
-    happened in `run()`: the mode and threshold preconditions, then guard 2 over every
-    (point, cell) — which in `error` mode refuses HERE, so no unit is ever handed out —
-    then per-variant family construction, which is where the `dropped` bookkeeping and
-    guards 1/3/4, the collision check and the materialization check live.
+    Everything a run decides before it spends anything happens here, in order: mode and
+    threshold preconditions, guard 2 over every (point, cell) (in `error` mode it refuses
+    here, so no unit is handed out), then per-variant family construction with the `dropped`
+    bookkeeping, guards 1/3/4, the collision check and the materialization check.
 
-    **The materialization cost of the per-(variant, point, cell) shape.** `units` is
-    cells x points x variants objects, where a templates-plus-table shape would be
-    points x variants. The `Rubric` each unit carries is shared by reference across
-    cells, so what is actually materialized per cell is one small dataclass holding
-    references — pinned by
-    `test_the_constructor_materializes_one_rubric_per_variant_point_not_per_cell`. That
-    is the trade the filing asked to be chosen explicitly, and it is chosen: a consumer
-    who has the rubric necessarily has the verdict.
+    `units` is cells x points x variants objects; each `Rubric` is shared by reference across
+    cells, so a cell costs one small dataclass.
 
-    `identity_only` (RB-P15's standing check) is a family SELECTION, not a special case:
-    the identity point moves no words, so its units come back with empty verdicts and
-    replay exactly as any other unit does. Nothing here refuses to score without a point.
+    `identity_only` selects a family: the identity point moves no words, so its units carry
+    empty verdicts and replay like any other.
     """
     options = {
         "replays": replays,
@@ -1271,12 +840,7 @@ def run(
 ) -> RunResult:
     """`guarded_family` plus `unit.replay` over what it returns. Nothing else.
 
-    ONE DERIVATION, NOT TWO THAT AGREE. The family, the guard tables and the replay
-    counts are whatever the constructor said they are; this function re-derives none of
-    them, so a consumer calling `guarded_family` gets the run's own answer rather than a
-    parallel implementation that happens to agree with it. RB-P19's transferable finding
-    is that a check inheriting the method of the thing it checks is not a check of it,
-    and the same logic makes a parallel path worthless as corroboration.
+    No second derivation: a consumer calling `guarded_family` gets the run's own answer.
     """
     family = guarded_family(
         variants,
@@ -1319,33 +883,17 @@ def guard_table(
 ) -> dict[tuple[str, int], dict[str, dict[str, list[str]]]]:
     """§3.3 guard 2 for every (point, cell), decided before a single request goes out.
 
-    **A PRIMITIVE of `guarded_family`, and the offline audit route.** It stays public
-    because a reader auditing which pairs are tainted wants the table alone, without
-    materializing a family; but a consumer who is going to REPLAY should call
-    `guarded_family`, which calls this and hands the verdicts back already attached to
-    the rubrics they belong to. Guard 2 is a property of a (point, cell) pair, so unlike
-    guards 1/3/4 it cannot ride inside `apply_point`, which never sees a cell.
+    A primitive of `guarded_family`, public for auditing which pairs are tainted; to replay,
+    call `guarded_family`, which attaches the verdicts to their rubrics.
 
-    `templates` maps variant label to that variant's BASE template. The whole-text
-    reading is a function of the template, so it is computed per variant and unioned:
-    a word that moves on one variant under comparison is a word that moves.
+    `templates` maps variant label to its BASE template. The whole-text reading is computed
+    per variant and unioned. Returns `{(task, repeat): {point id: {reading: shared words}}}`
+    with only the flagged pairs; `guard_union` collapses a value to the run's decision.
 
-    Returns `{(task, repeat): {point id: {reading: shared words}}}`, carrying only the
-    (cell, point) pairs at least one reading flags. `guard_union` collapses a value to
-    the decision the run acts on.
-
-    **`warn` is the default, and a hard error is the wrong default.** Eight of the
-    twenty M1-screened cells violate this guard, `nav-prod-port` — the canonical cell of
-    this whole line of work — among them, and two of the twelve committed anchor cells.
-    A run that aborts on a violation makes those cells unrunnable, which is a regression
-    dressed as a stricter guard: the status quo at least produced measurements.
-
-    What the status quo failed to do was make the violation impossible to miss, so that
-    is what is enforced instead. The violating point still runs; every row it produces
-    carries the shared words; the summary reports the family recomputed without it; and
-    attribution is credited only if the separation survives dropping it (`_compare`).
-    `error` is available for callers who want the strict reading, and it refuses here,
-    before any spend.
+    `warn` is the default: many real cells violate this guard, `nav-prod-port` among them, and
+    aborting would make them unrunnable. The violating point runs, its rows carry the shared
+    words, the summary reports the family without it, and attribution is credited only if the
+    separation survives (`_compare`). `error` refuses here, before any spend.
     """
     rows = [list(item) for item in templates.items()]
     table = _cell_dict(criticrun.guard_table(points, list(cases), rows, mode))
@@ -1365,10 +913,7 @@ def _passing_points(
 ) -> list[str]:
     """The family points this variant passed. A point passes only if every replay does.
 
-    THE ONE DEFINITION. `_family_stats` counts this list and `_effect` intersects two of
-    them, so the pass rate a cell reports and the point-level disagreement it reports
-    cannot drift apart. RB-P19's transferable finding is that a second derivation which
-    happens to agree corroborates nothing — so there is not a second one.
+    The one definition, used by `_family_stats` and `_effect`, so their numbers cannot drift.
     """
     return criticstats.passing_points(_map(point_rows.items()), family)
 
@@ -1391,12 +936,9 @@ def _compare(
 ) -> dict:
     """Paired dropping, then the separation rule. F is post-drop and reported explicitly.
 
-    Guard dropping is a second, cell-scoped drop on top of paired dropping, and it gates
-    attribution: a separation carried by a point that shares a token with the cell is
-    RB-P4's measured mechanism, not evidence about the edit. So `attributable` now
-    requires the separation to survive removing the tainted points. It never removes a
-    cell from the run — when everything is tainted, `guard_verdict` is `undefined` and
-    nothing is credited, which is the honest answer, not an abort.
+    Guard dropping is a second, cell-scoped drop that gates attribution: `attributable`
+    requires the separation to survive removing the tainted points. No cell leaves the run;
+    when everything is tainted `guard_verdict` is `undefined` and nothing is credited.
     """
     rows = _map((label, _map(points.items())) for label, points in per_variant.items())
     at = Case(cell[0], cell[1], 0, "", "")
@@ -1411,71 +953,29 @@ def _effect(
     rows_b: dict[str, list[ReplayRow]],
     family: list[str],
 ) -> dict:
-    """The effect size that travels with the verdict (RB-P16). It DECIDES NOTHING.
+    """The effect size that travels with the verdict. It DECIDES NOTHING.
 
-    ## Why this shape, argued against the measured band
+    Most comparisons read `inconclusive`, from a mild one to one a point short of full
+    separation; these fields tell them apart:
 
-    The band this has to render is not hypothetical. Every §7 comparison this project has
-    ever committed — 12, over 2 runs, surveyed 2026-08-13 in
-    `docs/eval-data/2026-08-13-rbp16-rbp17-rbp18-survey.md` and re-derived from the rows
-    again on 2026-08-14 — is:
+    - `delta_passed` / `delta_rate`, signed `a - b`; `format_table` also draws |`delta_rate`|
+      as a 10-cell bar.
+    - `points_from_separation` = `F - |Δn|`: distance to the only thing §7 rule 1 credits, so
+      no new threshold is invented.
+    - `disagreeing_points` with `a_only` / `b_only`, by name: at Δn = 0 the families can still
+      disagree.
 
-        |Δrate|  0.2727 0.2727 0.3333 0.3636 0.3636 0.4545 0.4545 0.6364 0.6364 0.6667 0.8333
-        |Δn|          3      3      4      4      4      5      5      7      7      8     10
-
-    plus one exact tie. Eleven of the twelve read `inconclusive`. The worst — `A-asfiled`
-    1/12 vs `C-attempted` 11/12, ten of twelve points flipped, **one point short of
-    `0/F` versus `F/F` on each side** — wears the same word as the mildest, 7/11 vs 10/11.
-    So the requirement is exact: 0.2727 and 0.8333 must be tellable **at a glance**.
-
-    Four fields, each earning its place against that band:
-
-    - **`delta_passed` / `delta_rate`, signed `a - b`.** The sign convention is the
-      committed survey's, so its signed columns and this block are directly comparable.
-      `delta_rate` is the at-a-glance number: no two DISTINCT values in the band above
-      collide at the 3 decimals `format_table` prints (0.273 / 0.333 / 0.364 / 0.455 /
-      0.636 / 0.667 / 0.833). `format_table` additionally renders |`delta_rate`| as a
-      10-cell bar, because the eye compares LENGTHS faster than it compares decimals and
-      the whole complaint is that a reader could not tell these apart while skimming.
-    - **`points_from_separation` = `F - |Δn|`.** Distance to the only thing §7 rule 1
-      credits. This is derived from the rule itself and invents no threshold —
-      deliberately: a banding vocabulary (`large`/`small`) would be a new grade with new
-      cut points, and an instrument that grades evidence may not quietly re-grade its
-      own. The worst committed cell reads 2; the mildest reads 8.
-    - **`disagreeing_points` with `a_only` / `b_only`.** This is what makes the tie word
-      honest and is the field `delta_*` cannot supply. At Δn = 0 the difference is 0 and
-      the two families can still disagree — measured on the one committed
-      `indistinguishable` cell, they disagree on 2 of 11 points. Reported by NAME so the
-      claim is checkable point by point rather than re-derived by the reader.
-
-    ## What this deliberately does not do
-
-    It does not touch `attributable`, and no field of it is read by any decision. §7's
-    rules 1-3 decide exactly what they decided before this function existed; moving
-    attribution would move a committed finding by moving the ruler and needs its own
-    argued case. Rule 1 has decided all 12 committed cells, so rules 2 and 3 have never
-    been reached — a reporting change is the only lever here that touches every cell.
+    No decision reads any field here, and `attributable` is untouched.
     """
     return criticstats.effect_of(a, b, _map(rows_a.items()), _map(rows_b.items()), family)
 
 
 def _directional(cells: list[dict]) -> list[dict]:
-    """The cross-cell statement §7 never made: does one pair point one way on every cell?
+    """Across cells: does one pair point the same way on every cell? REPORT ONLY.
 
-    **REPORT ONLY. Nothing here is read by `attributable` or by any verdict.** That is not
-    caution, it is the measurement: RB-P16's filing proposes requiring the sign to agree
-    across cells before an `inconclusive` may be called directional, and **no committed
-    cell exercises that rule.** Surveyed over the entire committed §7 record on
-    2026-08-13 and re-derived here: every `inconclusive` cell has sign −1, there is no run
-    in which two cells of one pair point in opposite directions, and the only non-negative
-    sign anywhere is the exact tie that already reads `indistinguishable`. Shipping it as
-    a gate would be shipping a rule with zero instances behind it, which would change
-    nothing on any cell while looking like it had been tested. So it is shipped as a
-    sentence a reader can check, and `conflicting` is the field that would go true first.
-
-    A tie ABSTAINS rather than breaking agreement: sign 0 is "this cell says nothing about
-    direction", which is exactly what an equal pass count means. `directional` therefore
-    requires agreement AND at least one cell that actually pointed.
+    Not read by `attributable` or any verdict, because no committed cell exercises such a rule;
+    `conflicting` is the field that would go true first. A tie (sign 0) abstains, so
+    `directional` needs agreement and at least one cell that pointed.
     """
     return criticstats.directional(cells)
 
@@ -1485,33 +985,14 @@ def format_table(summary: dict) -> str:
 
 
 def exit_status(result: RunResult) -> int:
-    """The status a run that MEASURED something leaves behind: 0, or `GUARD_VIOLATION_EXIT`.
+    """The status of a run that measured something: 0, or `GUARD_VIOLATION_EXIT`.
 
-    **What counts, and it is the rows.** Guard 2's union is non-empty on a (point, cell)
-    pair the run ACTUALLY REPLAYED. Every row carries that pair's verdict already
-    (`GuardedReplay.replay` stamps it), so this reads the run's own answer rather than
-    re-deriving one beside it — RB-P19's finding is that a second derivation which
-    happens to agree corroborates nothing.
+    What counts is the rows: guard 2's union non-empty on a (point, cell) pair actually
+    replayed, on any variant. So a point dropped from every family does not count, although
+    `result.guard` may flag it, and `--identity-only` is always 0.
 
-    Three consequences, each deliberate:
-
-    - **A point dropped from every variant's family does not count.** `guard_table` runs
-      over every selected point, before `_variant_family` drops the ones whose anchor is
-      absent, and the substitution-pair reading is a function of the point's own
-      `from`/`to` pair — so `result.guard` can flag a point that reached no request and
-      entered no statistic. Statusing on that table would be a verdict about a pair that
-      never ran. It is still in the summary, and the drop is still in `dropped_rules`.
-    - **`--identity-only` is always 0.** The identity point moves no words and cannot
-      violate; RB-P15's standing check keeps the status it has always had.
-    - **A violation on a variant whose rows were all dropped does not count for the
-      status, but a violation on any variant that DID replay the pair does.** The union
-      is across variants exactly as `guard_table` computes it.
-
-    This is a statement about the GUARD FIRING, not about whether the conclusion survived
-    dropping the point. Whether the separation holds on the guard-clean family is
-    `_compare`'s `guard_verdict`/`attributable`, it is already in the summary, and it is
-    not re-decided here: a run whose attribution survives its violations still fired the
-    guard, and a reader who is told otherwise by an exit code learns the wrong thing.
+    This says the guard fired, not whether the conclusion survived dropping the point; that is
+    `guard_verdict` / `attributable` in the summary.
     """
     return critictable.exit_status(_compiled_result(result))
 
@@ -1524,53 +1005,21 @@ _EXIT_CONTRACT = critictable.EXIT_CONTRACT
 _EINVAL_MEANS_LOST_READER = os.name == "nt"
 """Does `EINVAL` from a write to stdout mean the READER of stdout is gone?
 
-On Windows it does, and the reason is a MAPPING, not a state. The CRT's `_write()`
-calls `WriteFile`; when that fails it runs the Win32 error through `_dosmaperr`, whose
-table has no entry for `ERROR_BROKEN_PIPE` (109) or `ERROR_NO_DATA` (232) - the two
-errors a write to a pipe with no reader produces - so both reach Python as a plain
-`OSError` with `errno == EINVAL` and NO `winerror`, and the `except BrokenPipeError`
-clause this module used to key on was never entered.
-
-MEASURED, windows-latest 3.11 and 3.12, CI run 32555258828 (job 31): a clean run whose
-stdout was a pipe with no reader reported `5` instead of the `0` it earned, with
-`error: measured, but the report could not be rendered on stdout: [Errno 22] Invalid
-argument` on stderr. That the prefix is `[Errno 22]` and not `[WinError ...]` is itself
-the evidence that no `winerror` came with it: the SAME log renders a `winerror`-carrying
-`OSError` two nodes later as `[WinError 183] Cannot create a file when that file already
-exists`. A `winerror` that DOES survive needs no clause here - CPython maps both 109 and
-232 to `EPIPE` in `PC/errmap.h`, so such an `OSError` arrives already a
-`BrokenPipeError`.
-
-WHY A PLATFORM CONSTANT AND NOT A BARE `errno` TEST, which is the narrower thing to do
-and is done here anyway. `EINVAL` is Windows' CATCH-ALL for Win32 errors its table does
-not name, so it carries this meaning only on the platform whose CRT put it there. On
-POSIX a write's `EINVAL` says nothing about a reader, and reading it as one would let
-this module report a clean `0` for a report that a waiting reader never got - the exact
-invention the arm below is forbidden to make (`a lost stdout may DOWNGRADE to a number
-the run already had; it may never invent one`).
-
-So the platform FACT and the RULE are split, and the seam is here on purpose: the fact
-is this constant, which no non-Windows runner can exercise and which therefore measures
-nothing off Windows; the rule is `_stdout_reader_is_gone`, which
-`test_einval_is_a_lost_reader_only_where_the_c_runtime_says_so` exercises in BOTH
-directions on any platform. What is still NOT measured anywhere but a Windows runner is
-this line's own `os.name == "nt"`.
+On Windows it does: the CRT's error table has no entry for `ERROR_BROKEN_PIPE` or
+`ERROR_NO_DATA`, so a write to a pipe with no reader is a plain `OSError` with `errno ==
+EINVAL` and no `winerror`, never a `BrokenPipeError`. Elsewhere `EINVAL` says nothing about
+a reader, and reading it so would report a clean status for a report nobody got. The platform
+fact is this constant and the rule is `_stdout_reader_is_gone`, so that a test can exercise
+the rule on any platform.
 """
 
 
 def _stdout_reader_is_gone(e: BaseException) -> bool:
     """Was `e`, raised by the run path's write to stdout, THE READER GOING AWAY?
 
-    The state, not one OS's spelling of it. Two arms hang off this answer and they
-    report different numbers on purpose (see `_EXIT_CONTRACT`): a gone reader downgrades
-    to the status the run EARNED, because nothing was owed to anyone; anything else is
-    `RENDER_FAILURE_EXIT`, because the report was wanted and is lost.
-
-    It stays a PREDICATE over the errno rather than a wider `except`: `ENOSPC`, `EBADF`
-    and `UnicodeEncodeError` must keep falling through to `RENDER_FAILURE_EXIT`, and they
-    do - `test_an_enospc_failure_at_the_table_write_reports_the_render_failure_status`
-    and `test_a_lost_stdout_raises_on_the_next_write_instead_of_swallowing_it` go red if
-    this ever answers True for them.
+    A gone reader downgrades to the status the run earned; anything else (`ENOSPC`, `EBADF`,
+    an encode error) is `RENDER_FAILURE_EXIT` (see `_EXIT_CONTRACT`), so this stays a
+    predicate over the errno and not a wider `except`.
     """
     if isinstance(e, BrokenPipeError):
         return True  # POSIX EPIPE, and any Windows error CPython already mapped to it
@@ -1580,33 +1029,11 @@ def _stdout_reader_is_gone(e: BaseException) -> bool:
 class _LostStdout:
     """What `sys.stdout` becomes once the run path's write to it has failed.
 
-    ONE recovery for both arms, and it replaces the `os.dup2(devnull, 1)` that v0.19.0
-    used. The job is exactly one thing: make CPython's finalization flush succeed. That
-    flush runs AFTER `main` has returned and after `SystemExit` has chosen its number, it
-    calls `sys.stdout.flush()` on whatever `sys.stdout` is bound to at that moment, and
-    if it raises, the interpreter throws the chosen status away and exits 120. Below fd
-    1's `BufferedWriter` the doomed bytes are still in the buffer when we get here, so
-    that re-failure is not hypothetical - it is what the whole 120 half of RB-P31's
-    matrix is. Rebinding `sys.stdout` to this object gives the flush nothing to fail on.
-
-    Three properties the `dup2` recipe did not have, and each is a filed defect closed:
-
-    - **It needs no file descriptor.** `os.open(os.devnull)` inside the handler can
-      itself fail, and RB-P31 filed that as its second route: the recovery raising
-      `OSError` out of the arm lands the run on REFUSAL_EXIT, which is the very thing
-      the arm exists to prevent. There is no `os.open` here, so the route is gone rather
-      than caught. (K1 could not construct EMFILE from outside the process and said so;
-      the answer to a route that cannot be measured is to remove it, not to argue it is
-      rare.)
-    - **It does not touch fd 1.** RB-P33: the `dup2` pointed this process's fd 1 at the
-      null device permanently, so every later write - including a child process's, which
-      inherits fd 1 - silently succeeded into nothing. fd 1 is left exactly as found.
-    - **It raises rather than lies.** RB-P33's own words: silence is the one option not
-      available. A caller that writes to `sys.stdout` after `main` returns gets the
-      original failure re-raised, which is true: that stream really is broken.
-
-    `flush` and `close` are no-ops because the bytes are already lost and re-attempting
-    the write is what this exists to stop.
+    CPython flushes `sys.stdout` after `main` returns, and a failure there turns the status
+    into 120; this object gives that flush nothing to fail on. It needs no descriptor (opening
+    the null device could itself fail), leaves fd 1 as found (a `dup2` would silence later
+    writes, children's included), and a later write re-raises the original failure. `flush`
+    and `close` do nothing: the bytes are already lost.
     """
 
     closed = False
@@ -1671,10 +1098,9 @@ def _write_summary(path: str, summary: dict) -> str | None:
 
 
 def _print_table(table: str) -> str | None:
-    """Write the table and flush it. None when it was delivered or nobody was reading; else why it
-    could not be rendered. The two classes caught are what the CALLER owns about stdout: the
-    descriptor (`OSError`) and the codec it is wrapped in (`UnicodeEncodeError`). Anything else
-    raised by the write is a bug here and propagates.
+    """Write and flush the table. None when delivered or nobody was reading; else why it could
+    not be rendered. Catches only what the caller owns: the descriptor (`OSError`) and its codec
+    (`UnicodeEncodeError`).
     """
     if sys.stdout is None:
         # fd 1 was not open when this process started (`prog 1>&-`): `print` to it is a silent
@@ -1735,13 +1161,9 @@ def _command_host() -> dict:
 def main(argv: list[str] | None = None) -> None:
     """The CLI. Exits through the contract in `_EXIT_CONTRACT`; see the module comment.
 
-    ONE SIDE EFFECT AN IN-PROCESS CALLER HAS TO KNOW ABOUT (RB-P33). If the write of the
-    table to stdout fails - the reader gone, fd 1 read-only, a full device - this
-    function rebinds `sys.stdout` to a `_LostStdout` and LEAVES it rebound, because
-    CPython's finalization flush happens after this function returns and would otherwise
-    re-fail on the same stream and replace the status with 120. `sys.__stdout__` and fd 1
-    are untouched, and a later write to `sys.stdout` re-raises the original failure, so
-    the loss stays visible to whoever writes next.
+    Side effect for an in-process caller: if writing the table fails, `sys.stdout` is LEFT
+    bound to a `_LostStdout`, because the interpreter's final flush runs after this returns.
+    `sys.__stdout__` and fd 1 are untouched.
     """
     lf_stdio()  # before the parser: help and usage errors are written during the parse
     with _python_errors():
