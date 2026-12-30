@@ -80,8 +80,8 @@ dependencies = [
 
 [[package]]
 name = "crabpot"
-version = "1.0.0"
-source = "git+https://github.com/Ink01101011/crabpot?rev=5114e271a6dc8958d75f621439c7a8f6bd12798a#5114e271a6dc8958d75f621439c7a8f6bd12798a"
+version = "1.1.0"
+source = "git+https://github.com/Ink01101011/crabpot?rev=eeb719aaf9b0569449358f4347d5ee63d1009daa#eeb719aaf9b0569449358f4347d5ee63d1009daa"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",

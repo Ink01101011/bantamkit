@@ -30,7 +30,7 @@ after(() => {
 
 const ROOT = '/w/space';
 const REPO = '/w/repo';
-const EMPTY = { bytes: 7, state: '', worktrees: [], repos: [], mount: '' };
+const EMPTY = { bytes: 7, state: '', memories: [], worktrees: [], repos: [], mount: '' };
 
 /** A host where everything may go, `over` replaces answers; `did` lists what changed the disk. */
 function fake(over = {}) {
@@ -112,6 +112,7 @@ const FAILS = [
   ['4 a file git tracks', temp, { trackedIn: () => 'src/x.ts' }, /src\/x\.ts, which git tracks/],
   ['4 no answer about tracked files', temp, { trackedIn: () => null }, /cannot tell/],
   ['4 a state folder', temp, { lookInto: () => ({ ...EMPTY, state: `${temp.path}/.workflow` }) }, /state folder/],
+  ['4 a store of facts in it', temp, { lookInto: () => ({ ...EMPTY, memories: [`${temp.path}/.bantamkit`] }) }, /holds the folder .*\/\.bantamkit/],
   ['4 a mounted disk in it', temp, { lookInto: () => ({ ...EMPTY, mount: `${temp.path}/m` }) }, /holds the mount/],
   ['4 a worktree in it', temp, { lookInto: () => ({ ...EMPTY, worktrees: [`${temp.path}/w`] }) }, /holds the worktree/],
   ['4 commits that are only there', temp, { lookInto: () => ({ ...EMPTY, repos: [`${temp.path}/r`] }), hasOwnCommits: () => true }, /no remote has/],

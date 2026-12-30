@@ -370,15 +370,15 @@ test('build_identity records the COUNT of underivable fields, never a digest', a
   }
 });
 
-test('the shiftwork tools record the register\'s own result, and `error` is not `raised`', async () => {
+test('a workflow tool records its own result, and `error` is not `raised`', async () => {
   const dir = room();
   const { memory, path, log } = make(dir);
   const client = await connect(memory, log);
-  await client.callTool({ name: 'shiftwork_status', arguments: { checkpoint: join(dir, 'nope.json') } });
+  await client.callTool({ name: 'workflow_status', arguments: { state: join(dir, 'nope.json') } });
   await client.close();
   const [record] = records(path);
-  assert.equal(record.tool, 'shiftwork_status');
-  // A refusal the register COMPOSED and returned normally. `raised` is the handler falling
+  assert.equal(record.tool, 'workflow_status');
+  // A refusal the handler composed and returned normally. `raised` is the handler falling
   // over, and collapsing the two would lose the only distinction between the two.
   assert.equal(record.outcome, 'error');
   assert.deepEqual(record.detail, {});
@@ -583,7 +583,7 @@ test('the only values written are from a closed set', async () => {
   await client.close();
   const vocabulary = new Set([
     'memory_save', 'memory_recall', 'memory_compact', 'validate_json', 'build_identity',
-    'shiftwork_clock_in', 'shiftwork_clock_out', 'shiftwork_status', 'bantamkit_read',
+    'bantamkit_read',
     'manifest', 'page', 'refused-unreadable', 'refused-unknown-part', 'refused-offset',
     'text', 'xlsx', 'docx', 'html', 'mhtml',
     'saved', 'duplicate', 'refused-validation', 'refused-budget',

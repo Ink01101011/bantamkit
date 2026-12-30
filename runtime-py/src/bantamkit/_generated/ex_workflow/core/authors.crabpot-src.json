@@ -1,7 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"0df9ffde6315207aaa6df3312eaf1aae9f2f4b40274ce56c055c378143e3f9aa","functions":[
-{"qualname":"last_dispatch_before","line":39,"text":null,"name":"lastDispatchBefore","length":2},
-{"qualname":"author_of","line":54,"text":null,"name":"authorOf","length":2},
-{"qualname":"authors_of","line":67,"text":null,"name":"authorsOf","length":2},
-{"qualname":"authors_of.<locals>.rank","line":76,"text":null,"name":"rank","length":1},
-{"qualname":"authors_of.<locals>.from_","line":84,"text":null,"name":"from","length":1}
-]}

@@ -3,7 +3,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
+import { cpSync,
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
   symlinkSync, writeFileSync,
 } from 'node:fs';
@@ -81,7 +81,11 @@ function ran(w, paths, { repo = w.one, id = 'j1', cleaner = real } = {}) {
   for (const p of aside) renameSync(p, `${w.top}/aside`);
   const state = open(repo, id, [unit('A', paths)], w.ws);
   start(state);
-  for (const p of aside) renameSync(`${w.top}/aside`, p);
+  for (const p of aside) {
+    // what was moved is older than the job
+    cpSync(`${w.top}/aside`, p, { recursive: true, verbatimSymlinks: true });
+    rmSync(`${w.top}/aside`, { recursive: true });
+  }
   return { state, out: finish(state, 'A', {}, cleaner) };
 }
 /** The entries in the workspace; `null` when nobody has signed on. */

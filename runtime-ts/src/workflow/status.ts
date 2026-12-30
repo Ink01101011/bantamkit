@@ -53,7 +53,7 @@ function jobsOf(repo: string): ListedJob[] {
 }
 
 function oneJob(path: string, sizeOf: SizeOf, now: string): StatusOutput {
-  const { state, job, repo } = openJob(path, REPORT_MAX_BYTES);
+  const { state, job } = openJob(path, REPORT_MAX_BYTES);
   const engine = openEngine({ now });
   const report = engine.methodology.report!(state) as unknown as Report;
   const { units } = readExt<{ units: Record<string, { slot?: string; touches?: string[] }> }>(state, 'drive')!;
@@ -71,7 +71,7 @@ function oneJob(path: string, sizeOf: SizeOf, now: string): StatusOutput {
       };
     });
   // a folder is walked for its size, so not one that only the file names
-  const { held } = rightsOf(state, repo);
+  const { held } = rightsOf(state, absoluteOf(path));
   const leftovers: NonNullable<StatusOutput['leftovers']> = [];
   for (const { item, path: left } of [...report.workspace.remove, ...report.workspace.kept]) {
     const real = absoluteOf(left);

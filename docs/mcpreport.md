@@ -5,7 +5,7 @@ log, joins them, and prints what neither can say alone. It writes nothing anywhe
 no clock, and states the uncertainty of its own join in the output.
 
 This page is the **cross-runtime contract**.
-`runtime-py/src/bantamkit/mcpreport.py` implements what is written here and the
+`tools/python-package/src/bantamkit/mcpreport.py` implements what is written here and the
 `runtime-ts` half implements from **this page, not from the Python**. Section order,
 field names, ordering rules and number formats are all specified below; change them here
 and in both runtimes, or not at all.
@@ -204,8 +204,9 @@ text withheld by design: the host log has been measured to persist argument valu
 - ...four fixed lines...
 ```
 
-A worked example, from the fixture in `runtime-py/tests/test_mcpreport.py` (paths
-shortened):
+A worked example, from the fixture in `tests/python/test_mcpreport.py` (paths
+shortened). Its log is one written by 1.0.x: `shiftwork_clock_in` and `shiftwork_status` were
+removed in 1.1.0, and the new names are `workflow_next` and `workflow_status`.
 
 ```
 [join]
@@ -262,7 +263,7 @@ declare, printing to stdout and returning **before any store, transport or serve
 exists**.
 
 Why a flag and not a new entry point:
-`runtime-py/src/bantamkit/memory/__main__.py` argues that lifecycle needs a stream it
+`tools/python-package/src/bantamkit/memory/__main__.py` argues that lifecycle needs a stream it
 owns, because the server process speaks MCP over stdout. That is true of a **running**
 server and not of a flag that prints and returns before a transport is opened — the wire
 it would corrupt is never opened. `--assets-root` is the precedent. And it is **decisive**
@@ -376,7 +377,7 @@ change this section.
 
 ## Non-vacuity — the mutations that redden each claim
 
-Every one of these was run against `runtime-py/tests/test_mcpreport.py` and produced the
+Every one of these was run against `tests/python/test_mcpreport.py` and produced the
 failure named. The Node half owes the same list.
 
 | mutation | node that goes red | red output |

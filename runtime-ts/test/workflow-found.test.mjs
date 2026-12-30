@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { nextTick } from './_clock.mjs';
 import { workflowChange } from '../dist/workflow/change.js';
 import { cleanUp, sweepTrash } from '../dist/workflow/cleanup.js';
 import { workflowComplete } from '../dist/workflow/complete.js';
@@ -42,15 +43,18 @@ function open(t, units) {
     measure,
   );
   assert.equal(out.result, 'written', JSON.stringify(out));
+  nextTick();
   const state = join(repo, '.workflow/jobs/j.json');
   const change = (op, args) => {
     const answer = workflowChange({ state, op, args }, measure);
     assert.equal(answer.result, 'changed', JSON.stringify(answer));
+    nextTick();
     return answer;
   };
   const next = (units) => {
     const answer = workflowNext({ state, ...(units === undefined ? {} : { units }) }, measure, cleaner);
     assert.notEqual(answer.result, 'error', JSON.stringify(answer));
+    nextTick();
     return answer;
   };
   const finish = (id, more = {}) => {

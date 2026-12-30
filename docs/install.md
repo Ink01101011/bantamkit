@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- **Python >= 3.11** (declared in `runtime-py/pyproject.toml`).
+- **Python >= 3.11** (declared in `tools/python-package/pyproject.toml`).
 - An **OpenAI-compatible chat-completions endpoint**. Anything that speaks
   `POST {base_url}/chat/completions` works: Ollama, vLLM, LM Studio,
   llama.cpp's server, OpenRouter.
@@ -14,11 +14,14 @@ Runtime dependencies (`httpx`, `jsonschema`, `pyyaml`, `crabpot-runtime`) are in
 ## Editable install from a clone
 
 bantamkit is on PyPI (`pip install bantamkit`, or `pip install "bantamkit[mcp]"` for the MCP
-server). To work on it, install it editable from the repo:
+server). To work on it, install it editable from the repo. The Python package folder `runtime-py/` is not in
+Git: build it first. The build needs a Rust compiler and the pinned package sources, once
+([Porting → For a contributor](porting.md#for-a-contributor-start-here)).
 
 ```bash
 git clone <repo-url> bantamkit
 cd bantamkit
+python3 tools/crabpot/build-python.py    # writes runtime-py/
 python -m venv .venv
 .venv/bin/pip install -e runtime-py
 ```
@@ -33,7 +36,8 @@ tests skip):
 ```
 
 The conformance suite (`node tools/conformance/run.mjs --all`) compares the Python answers with
-the Node build's, so build that first: `cd runtime-ts && npm ci && npm run build`.
+the Node build's, so build that first: `cd runtime-ts && npm ci && npm run build`. Until `octopick`
+is on npm, `npm ci` needs its tarball in npm's cache first ([Porting](porting.md), *Packages*).
 
 **Every supported CPython is a gate, not only the repo venv's 3.12** (#316 G4). Python
 must give Node's answer on 3.11, 3.12, 3.13 and 3.14, and 3.13/3.14 changed some of the answers
@@ -69,14 +73,15 @@ context, references, summaries, repository facts, turn snapshot and graph, `memo
 reply-native, the host's native memory resolver and the hook's dispatch). The agent
 library, the model client, the drafters and the MCP server's handlers are compiled the same way. What
 stays hand-written is the public module over each of them and what only Python can do (starting a
-process, the HTTP connection, stdin and stdout). The generated files are committed, so
-installing, testing and building the wheel need no Rust. You need `cargo` only to regenerate.
+process, the HTTP connection, stdin and stdout). Git does not hold the generated files. Installing
+from PyPI needs no Rust; a clone needs `cargo` to build `runtime-py/` before anything runs or tests
+it.
 
-To change one of these modules, edit the TypeScript, never `_generated/`, and regenerate from the
+To change one of these modules, edit the TypeScript, never `_generated/`, and build again from the
 repository root:
 
 ```bash
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py     # write runtime-py/, _generated/ included
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 
@@ -84,7 +89,8 @@ It needs Python 3.11 or later and cargo (`~/.cargo/bin/cargo` when cargo is not 
 built compiler named by `CRABPOT_BIN`. Three places drive it:
 
 - `tools/crabpot/`: the pin (`pin.json`: the compiler and the runtime that goes with it), the one
-  list of TypeScript sources and compile calls (`modules.json`) and `regen.py`.
+  list of TypeScript sources and compile calls (`modules.json`), `build-python.py` and `regen.py`,
+  which the build runs.
 - `tools/crabpot-bantamkit/`: bantamkit's host file (#337; `crabpot.toml`, every adapter row and
   its reason), the adapter module (`adapters.py`, the source of `_crabpot_adapters.py`), the census
   (`census.mjs`) and the tests that compile bantamkit's own modules
@@ -93,17 +99,17 @@ built compiler named by `CRABPOT_BIN`. Three places drive it:
 - the crabpot repository, at the pinned commit: the compiler, its own tests and the runtime
   package `crabpot_runtime`, which the generated modules import.
 
-`regen.py` also reads the TypeScript sources of the three packages `pin.json` names (ex-workflow,
-ex-flow, exsorted). `tools/crabpot/provision.sh --source <a local crabpot clone>` puts the pinned
+`regen.py` also reads the TypeScript sources of the four packages `pin.json` names (ex-workflow,
+ex-flow, exsorted, octopick). `tools/crabpot/provision.sh --source <a local crabpot clone>` puts the pinned
 compiler and the runtime wheel where the build finds them, and
 `--source <package>=<local clone>` (or `=fetch`, which needs the network) does the same for each
 package's sources; see [Porting → Generated modules](porting.md). The Node package takes
-`ex-workflow` 1.5.1 from npm.
+`ex-workflow` 1.5.3 and `octopick` 1.0.0 from npm.
 
-The output is deterministic: on an unchanged tree `regen.py` rewrites the same bytes. Two
-gates refuse a stale or hand-edited file: `runtime-py/tests/test_crabpot_fresh.py` and
+The output is deterministic: on an unchanged tree the build writes the same bytes. Two
+gates refuse a stale or hand-edited file: `tests/python/test_crabpot_fresh.py` and
 `node tools/conformance/run.mjs --suite crabpot`. Both recompile everything and byte-compare it with
-the committed files, so a hand-edited body is refused even when its header still matches. The
+the built files, so a hand-edited body is refused even when its header still matches. The
 pytest file also checks each module's `source-sha256` header against its TypeScript, which needs no
 Rust; on a machine without cargo it runs only that check and skips the byte compare, saying so. Each Python module keeps its public API through a hand-written shim
 beside it; see [Architecture → Generated modules](architecture.md#generated-modules-where-they-sit)
@@ -169,7 +175,7 @@ answers real events.
   aarch64 natively on Apple silicon, x86_64 under emulation, which is most of the time.
   GitHub Actions is not used.
 - Every wheel is built **from the sdist** with `BANTAMKIT_MYPYC=1`, which turns on the compile
-  in `runtime-py/hatch_build.py` (isolated builds fetch `mypy==2.4.1` and `setuptools`). Without
+  in `tools/python-package/hatch_build.py` (isolated builds fetch `mypy==2.4.1` and `setuptools`). Without
   that variable the build is the pure wheel, byte for byte what it was before the hook existed;
   `pip install -e` never compiles.
 
@@ -178,6 +184,11 @@ hatch-mypyc and cibuildwheel; this repository uses its own hook instead because 
 compiles in the source tree and moves `pyproject.toml` aside while it runs.
 
 ## Pinned install from a tag
+
+Installing straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only: later
+commits and tags do not track `runtime-py/`. PyPI is unchanged. From a clone, provision the pinned
+compiler and package sources ([porting.md](porting.md)), run `python3 tools/crabpot/build-python.py`,
+then install the built folder.
 
 To use the library without a clone, install straight from a release tag. The
 repo is public, so HTTPS needs no GitHub auth:
@@ -209,17 +220,19 @@ carries three sibling `runtime-py/dist*/` directories whose artifacts are all ol
 so a glob uploads the wrong version under a green check. The script builds into a clean
 directory named for the version for exactly that reason.
 
-A release goes out in this order: crabpot and `crabpot-runtime`, then ex-workflow, then bantamkit
+A release goes out in this order: crabpot and `crabpot-runtime`, then ex-workflow and Octopick, then
+bantamkit
 ([Releasing to npm](release-npm.md#the-order-of-a-release)).
 
 The hand-run form, which is what the script automates. One version, both runtimes, one release
 commit:
 
 1. Bump `runtime-ts/package.json` `version`, **both** root `version` fields of
-   `runtime-ts/package-lock.json` (`.version` and `.packages[""].version`), `__version__` in
-   `runtime-py/src/bantamkit/__init__.py`, and the `bantamkit[mcp]==<version>` pins in the
-   offline-wheelhouse block of `runtime-py/README.md` — to the same number. Those five are the
-   version *sites*, and `publish.sh` preflight refuses on any one of them left behind; a
+   `runtime-ts/package-lock.json` (`.version` and `.packages[""].version`), and the
+   `bantamkit[mcp]==<version>` pins in the offline-wheelhouse block of
+   `tools/python-package/README.md` — to the same number, then run
+   `python3 tools/crabpot/build-python.py`, which writes `__version__` from `package.json`. Those
+   are the version *sites*, and `publish.sh` preflight refuses on any one of them left behind; a
    version literal that *reports* what some artifact did on a date is a record, not a site, and
    is deliberately not checked.
 2. Run the four gates: `.venv/bin/python -m pytest runtime-py/tests -q`,
@@ -264,7 +277,7 @@ commit:
 ## The MCP server without Python: `npx bantamkit-mcp`
 
 Everything above installs the **library**, and it needs Python. The **MCP server** does
-not, any more. `runtime-ts/` is a pure-Node port of it — the same 22 tools, the same
+not, any more. `runtime-ts/` is a pure-Node port of it — the same 17 tools, the same
 three prompts, the same two resource templates, the same memory store on disk — packaged so a
 teammate can add one line to `.mcp.json` and be done:
 
@@ -471,7 +484,7 @@ claude` then runs `claude mcp remove bantamkit -s user` and `claude mcp add` aga
 **What the writer promises about YOUR file (#118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,
 `install-broken-json`, `install-symlink` and `install-twice-same-day` cases) and in both
-runtimes' own suites (`runtime-py/tests/test_hostinstall.py`, `runtime-ts/test/hostinstall.test.mjs`):
+runtimes' own suites (`tests/python/test_hostinstall.py`, `runtime-ts/test/hostinstall.test.mjs`):
 
 - **Your other entries come back as they went in (#118).** The file is parsed losslessly on
   both runtimes — the port through its own CPython-decoder port, `pyjson.parseJson`, never
@@ -586,7 +599,7 @@ For a machine with no network, `pip download` a wheelhouse on a connected machin
 OS, CPU architecture and Python version, then `pip install --no-index --find-links`. Those must
 match because some wheels are platform-specific. Measured on macOS arm64 with Python 3.12.13:
 `pydantic_core-2.46.5-cp312-cp312-macosx_11_0_arm64.whl`. The steps are in
-[the Python package's README](../runtime-py/README.md#install-once-run-offline).
+[the Python package's README](../tools/python-package/README.md#install-once-run-offline).
 
 ### Online: `npx` at every launch
 
@@ -615,7 +628,7 @@ interpreter of the environment that holds bantamkit:
 ```
 
 Then restart the host. The entries of 0.40.2 keep working. What else changed, and npm:
-[the release notes](release-notes-1.0.0.md#updating), [the migration note](python-1.0.0-migration.md).
+[the release notes of 1.1.0](release-notes-1.1.0.md), [those of 1.0.0](release-notes-1.0.0.md#updating), [the migration note](python-1.0.0-migration.md).
 
 `--update` exists on both CLIs — quoted verbatim from `--help` (`node runtime-ts/dist/cli.js
 --help` and `.venv/bin/bantamkit-mcp --help` print the same line): `--update  check the package
@@ -923,7 +936,7 @@ exit-code interface for it (`0` REACHABLE, `1` UNREACHABLE, `2` FOREIGN, `3` UND
 NO_ENV). **That program has never existed** — `git log --all --diff-filter=A -- '*mcpreach*'` is
 empty across every ref, and `docs/eval.md` records the decision not to ship it, the half-built
 checker having "never been seen to fire". Both citations were rewritten on 2026-08-24, and
-`runtime-py/tests/test_doc_commands_gate.py` is red if any fenced shell block names a `tools/`
+`tests/python/test_doc_commands_gate.py` is red if any fenced shell block names a `tools/`
 program that is not in the tree.
 
 #### `bantamkit-memory`, measured
@@ -1017,7 +1030,7 @@ two runtimes' CLIs print identical bytes, the wrap included, with nothing substi
 
 ### Python package: measured detail
 
-The [Python package's README](../runtime-py/README.md) (the PyPI page) gives the short form. This
+The [Python package's README](../tools/python-package/README.md) (the PyPI page) gives the short form. This
 section keeps the measurements behind it, moved here from that README in job52 so the
 PyPI page could stay short. Nothing moved here was re-measured by that move; dates and versions
 are those of the original measurement. The `--install` transcript at the end is new, measured by

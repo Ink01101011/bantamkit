@@ -1,5 +1,5 @@
 /**
- * The MCP surface: the 22 tools, the two resource templates, and the wire.
+ * The MCP surface: the 17 tools, the two resource templates, and the wire.
  *
  * WHY MOST OF THIS DRIVES A REAL PROCESS RATHER THAN CALLING A HANDLER. Everything this
  * unit adds lives in the gap between a handler's return value and the bytes on stdout —
@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 
@@ -40,7 +40,7 @@ import {
   UPDATE_UNREADABLE,
   updateCommand,
 } from '../dist/updatecheck.js';
-import { FAMILIES, HotIndex, SHARDS } from '../dist/storage/index.js';
+import { HotIndex } from '../dist/storage/index.js';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(packageRoot);
@@ -199,10 +199,10 @@ test('the agent-only tools are absent from tools/list and unknown to tools/call'
   );
   const names = byId(lines, 2).result.tools.map((t) => t.name);
   // Registration order IS served order, so `bantamkit_status` was appended, `memory_compact`
-  // after it, `skill_audit` after that, `memory_dream` after that, and `work_plan` then
-  // `shiftwork_plan` after that (job `workplan-dag`, W5) — and the others stay exactly where
+  // after it, `skill_audit` after that, `memory_dream` after that, and `work_plan`
+  // after that (job `workplan-dag`, W5) — and the others stay exactly where
   // they were. A list that reordered would be a wire change nobody asked for, and the order
-  // of the last two is the reference's own, which `runtime-py/tests/data/
+  // of the tail is the reference's own, which `runtime-py/tests/data/
   // served-tool-surface.json` pins as a golden and `wire.mjs` compares side to side.
   // `bantamkit_read` (tenth) and `repo_map` (thirteenth) left the list on 2026-09-12 (job50
   // I5); the node below pins that.
@@ -210,9 +210,6 @@ test('the agent-only tools are absent from tools/list and unknown to tools/call'
     'memory_save',
     'memory_recall',
     'validate_json',
-    'shiftwork_clock_in',
-    'shiftwork_clock_out',
-    'shiftwork_status',
     'build_identity',
     'bantamkit_status',
     'memory_compact',
@@ -220,9 +217,7 @@ test('the agent-only tools are absent from tools/list and unknown to tools/call'
     'memory_dream',
     'token_ledger',
     'work_plan',
-    'shiftwork_plan',
     'memory_queries',
-    'shiftwork_draft',
     'workflow_draft',
     'workflow_plan',
     'workflow_next',
@@ -271,7 +266,7 @@ test('the retired tools are exactly the ruled ones, none is served, and a call t
     { args: ['--store', freshStore()] },
   );
   const names = byId(lines, 2).result.tools.map((t) => t.name);
-  assert.equal(names.length, 22); // the six workflow tools (J105-BA7) beside the sixteen
+  assert.equal(names.length, 17);
   for (const name of RETIRED_TOOLS) assert.ok(!names.includes(name), `${name} is still served`);
   for (const [id, name] of [[3, 'bantamkit_read'], [4, 'repo_map']]) {
     const refused = byId(lines, id).result;
@@ -834,7 +829,7 @@ test('build_identity names its runtime and refuses to be compared across lineage
   const id = byId(lines, 2).result.structuredContent;
   assert.equal(id.runtime, 'node');
   assert.equal(id.server_name, 'bantamkit');
-  assert.equal(id.assets_files, 106); // +6: the workflow_*.json manifests (J105-BA7)
+  assert.equal(id.assets_files, 101);
   assert.match(id.assets_digest, /^sha256:[0-9a-f]{64}$/);
   assert.match(id.code_digest, /^sha256:[0-9a-f]{64}$/);
   assert.match(id.build_id, /^sha256:[0-9a-f]{64}$/);
@@ -935,7 +930,7 @@ test('a __pycache__ in the pack is not a different pack — the half a different
     assert.equal(compiled.assets_digest, clean.assets_digest);
     assert.equal(compiled.build_id, clean.build_id);
     // And the count is the pack as shipped, not the pack as the interpreter left it.
-    assert.equal(compiled.assets_files, 106); // +6: the workflow_*.json manifests (J105-BA7)
+    assert.equal(compiled.assets_files, 101);
   } finally {
     if (previous === undefined) delete process.env.BANTAMKIT_ASSETS;
     else process.env.BANTAMKIT_ASSETS = previous;
@@ -1028,7 +1023,7 @@ test('--assets-root still answers, and it is the only thing that prints outside 
   const { lines, code } = await session([], { args: ['--assets-root'] });
   assert.equal(code, 0);
   assert.equal(lines[0], ASSETS);
-  assert.equal(lines[1], '106 files'); // +4: assets/langs/ (#292)
+  assert.equal(lines[1], '101 files');
 });
 
 // ================================================= the pydantic-shaped argument refusals
@@ -1267,7 +1262,7 @@ test('a healthy server reports Active, and the report is the six lines docs/stat
   assert.equal(rows[1].split(',')[0], `version ${declared}`);
   // AMENDED job73 A6 (#205 Task 6): 1 prompt -> 2, `skill_audit` joined `bantamkit_status`.
   // AMENDED job73 C12 (#206 Task 11): 2 prompts -> 3, `skill_propose`.
-  assert.equal(rows[2], 'serving 22 tools, 3 prompts, 2 resource templates');
+  assert.equal(rows[2], 'serving 17 tools, 3 prompts, 2 resource templates');
   // AMENDED job65/#142: line 4 names the store it counts, by path. WAS: no path, so a store the
   // walk bound ABOVE the project was invisible on the one surface that reports binding.
   assert.equal(rows[3], `memory: 1 fact in the project store, index ${INDEX_BYTES} of ${HEALTHY_BUDGET} bytes; bound to ${store}`);
@@ -1281,9 +1276,10 @@ test('a healthy server reports Active, and the report is the six lines docs/stat
   // `scripts/run-tests.mjs` sets the index dir for the run; the server inherits it.
   assert.ok(process.env.BANTAMKIT_INDEX_DIR, 'run through `npm test`, which sets BANTAMKIT_INDEX_DIR');
   const hot = new HotIndex(store, 'facts', tmpdir(), process.env.BANTAMKIT_INDEX_DIR);
-  const files = [hot.path];
-  for (const f of FAMILIES) for (let i = 0; i < SHARDS; i += 1) files.push(hot.shardPath(f, i));
-  const held = files.reduce((n, p) => n + (existsSync(p) ? statSync(p).size : 0), 0);
+  // every file of the index that is there: the head, the postings parts and the documents parts
+  const own = basename(hot.path).slice(0, -'head'.length);
+  const files = readdirSync(dirname(hot.path)).filter((n) => n.startsWith(own));
+  const held = files.reduce((n, f) => n + statSync(join(dirname(hot.path), f)).size, 0);
   assert.ok(held > 0, 'the report left no index on disk');
   assert.equal(rows[7], `index facts project: 1 doc, ${held} bytes, persisted`);
   // AMENDED job68 J68-6 (#199, plan Task 6 names both changes): WAS 'logs: none'. `memory_save` now appends
@@ -1863,6 +1859,7 @@ test('a real install whose `file:` origin is gone says so — on the wire, in th
     'dir',
   );
   symlinkSync(join(packageRoot, 'node_modules', 'ex-workflow'), join(project, 'node_modules', 'ex-workflow'), 'dir');
+  symlinkSync(join(packageRoot, 'node_modules', 'octopick'), join(project, 'node_modules', 'octopick'), 'dir');
   writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'host', version: '1.0.0' }), 'utf8');
   writeFileSync(
     join(project, 'node_modules', '.package-lock.json'),
@@ -2048,4 +2045,16 @@ test('the queries line counts the facts that carry queries, LAST before any prob
   } finally {
     [process.env.HOME, process.env.USERPROFILE] = was;
   }
+});
+
+test('the calls of one client on one store are carried out in the order they came', async () => {
+  const cwd = join(scratch, 'in-order');
+  const save = (id, body) => call(id, 'memory_save', { type: 'project', name: 'one', description: 'the only fact', body });
+  const requests = [];
+  for (let at = 0; at < 20; at += 1) {
+    requests.push(save(`s${at}`, `text ${at}.`), call(`r${at}`, 'memory_recall', { query: 'the only fact' }));
+  }
+  const { lines } = await session([INIT, INITIALIZED, ...requests], { cwd });
+  for (let at = 0; at < 20; at += 1) assert.match(byId(lines, `r${at}`).result.content[0].text, new RegExp(`text ${at}\\.`));
+  assert.match(readFileSync(join(cwd, '.bantamkit', 'memory', 'facts', 'one.md'), 'utf8'), /text 19\./);
 });

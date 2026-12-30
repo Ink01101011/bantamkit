@@ -4,7 +4,7 @@ A JSONL file that records **only the outcomes the MCP host cannot see**. It is o
 an operator turns it on, it never touches stdout or stderr, it never carries an argument
 value, and it is bounded.
 
-This page is the **cross-runtime contract**. `runtime-py/src/bantamkit/eventlog.py` and
+This page is the **cross-runtime contract**. `tools/python-package/src/bantamkit/eventlog.py` and
 its `runtime-ts` counterpart both implement what is written here, and a conformance case
 byte-compares the two files. Record shape, key order, timestamp format, file location and
 rotation rule are all specified below; change them here and in both runtimes, or not at
@@ -335,7 +335,7 @@ The gate, and the mutation that proves it:
 > change the wording of one reply and the record must be **byte-identical**. If the record
 > moves, you classified by string.
 
-`runtime-py/tests/test_eventlog.py::test_the_record_does_not_move_when_the_reply_wording_does`
+`tests/python/test_eventlog.py::test_the_record_does_not_move_when_the_reply_wording_does`
 holds it for both `saved` and `duplicate`, using a second wording that deliberately drops
 every phrase a classifier would key on.
 
@@ -359,7 +359,7 @@ One JSON object per line, UTF-8, terminated by a single `\n`.
 |---|---|---|
 | `v` | int | record schema version, currently `1`. Bump only when a key is added, removed or renamed; both runtimes move together. |
 | `ts` | string | UTC, `YYYY-MM-DDTHH:MM:SS.mmmZ`. Byte-identical to JavaScript's `new Date(ms).toISOString()`. |
-| `tool` | string | one of the 22 served tools (a log written before job50 I5 retired them may also carry `bantamkit_read` or `repo_map`). The **join key** to the host's log, not the payload. |
+| `tool` | string | one of the 17 served tools (a log written by an earlier release may also carry `bantamkit_read`, `repo_map` or a `shiftwork_*` name). The **join key** to the host's log, not the payload. |
 | `outcome` | string | the decision. Closed vocabulary, below. |
 | `detail` | object | metadata: counts, booleans, and one string — `memory_recall`'s `source`, a layer kind from a closed set. Always present; `{}` when empty. |
 
@@ -391,7 +391,7 @@ Python needs `ensure_ascii=False`). No value written today is non-ASCII.
 | `workflow_complete` | `recorded`, `error` | — |
 | `workflow_status` | `status`, `error` | — |
 | `workflow_change` | `changed`, `error` | — |
-| the five old `shiftwork_*` names | `error` | — |
+| the `shiftwork_*` names, in a log written by 1.0.x | `error` | — |
 | `work_plan` | `plan`, `error` | — |
 | `build_identity` | `complete`, `partial` | `unavailable` (a count) |
 | `bantamkit_status` | none: it records only `raised` | — |

@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 /// The interpreter the generated code runs under. A missing interpreter fails the test (J85-R2 L2).
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
@@ -147,11 +149,19 @@ fn codec_compiles_and_round_trips_like_node() {
             .code
             .contains("from .pyyaml import construct_plain, is_array_index_key, PyScalar, safe_dump_mapping, YamlEmitError\n")
     );
-    assert!(
-        modules[1]
-            .code
-            .contains("from ._crabpot_adapters import Date, py_strip as strip, skip_well_formed, store_fact_text, store_frontmatter, TextDecoder\n")
+    let factfile = &modules[1].code;
+    assert_eq!(
+        common::imported(factfile, common::ADAPTERS),
+        [
+            "Date",
+            "py_strip",
+            "skip_well_formed",
+            "store_fact_text",
+            "store_frontmatter",
+            "TextDecoder",
+        ]
     );
+    assert_eq!(common::local(factfile, "py_strip"), "strip");
     assert!(
         modules[0]
             .code

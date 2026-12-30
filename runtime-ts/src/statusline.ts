@@ -36,9 +36,10 @@
  * and `v` are never read. No parsed record has a field that could hold borrowed text, so
  * no code path CAN print one.
  */
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, readSync } from 'node:fs';
 
 import { resolveEventLogPath } from './mcpreport.js';
+import { openRegular } from './regularfile.js';
 
 /**
  * How many of the log's most recent records the line describes.
@@ -77,12 +78,12 @@ export const OUTCOMES: ReadonlySet<string> = new Set([
   // validate_json
   'valid',
   'invalid',
-  // shiftwork_clock_in
+  // `brief`, `escalate`, `success`: in lines an older version logged
   'brief',
   'escalate',
   'success',
   'error',
-  // shiftwork_clock_out / shiftwork_status / workflow_status
+  // `ok`: older lines too; `status`: workflow_status
   'ok',
   'status',
   // the workflow tools' `result` words (`error` is above)
@@ -188,7 +189,7 @@ const unknown = (reason: string): Reading => ({
  * Throws the underlying filesystem error; the caller turns it into a rendered state.
  */
 export function readTail(path: string): Buffer {
-  const fd = openSync(path, 'r');
+  const fd = openRegular(path);
   let data: Buffer;
   try {
     const size = fstatSync(fd).size;

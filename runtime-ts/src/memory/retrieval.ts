@@ -530,6 +530,17 @@ export function weight(
   return weightOf(c.type, stale(c.description), usage.get(c.name) ?? 0.0, ctx ?? 0.0);
 }
 
+/** The part of `weightOf` that a row's type and staleness decide. */
+export function weightBase(type: string, isStale: boolean): number {
+  return (W_TYPE.get(type) ?? W_TYPE_OTHER) + (isStale ? W_FRESH_DEMOTE : 0.0);
+}
+
+/** `weightOf` without file context, from its `weightBase` and a usage above 0. */
+export function usedWeight(base: number, usage: number): number {
+  const w = base + W_USAGE * pyLog1p(usage);
+  return w > W_FLOOR ? w : W_FLOOR;
+}
+
 /**
  * `weight` from its inputs: a type, whether the description is stale, a usage, and the file
  * context `ctx` (#200, `touch/context`), clamped into `[0, 1]` (NaN is no context).
@@ -537,7 +548,7 @@ export function weight(
 export function weightOf(type: string, isStale: boolean, usage: number, ctx = 0.0): number {
   const u = usage > 0.0 ? usage : 0.0; // a negative or NaN usage is no usage, never log1p(<= -1)
   const c = !(ctx > 0.0) ? 0.0 : ctx > 1.0 ? 1.0 : ctx;
-  const w = (W_TYPE.get(type) ?? W_TYPE_OTHER) + (isStale ? W_FRESH_DEMOTE : 0.0) + W_USAGE * pyLog1p(u) + W_CONTEXT * c;
+  const w = weightBase(type, isStale) + W_USAGE * pyLog1p(u) + W_CONTEXT * c;
   return w > W_FLOOR ? w : W_FLOOR;
 }
 
@@ -545,13 +556,15 @@ export function weightOf(type: string, isStale: boolean, usage: number, ctx = 0.
  * `rank` over columns: the ids `gate` admits, best first by `(-final, id)` — equal to `rank`
  * when ids run in `(layerOrder, name)` order, as the pooled columns do. The reference's
  * `rank_columns`. `floor` is the scorer's absolute floor (#207: `Scorer.floor()`); `null` reads
- * `GATE_FLOOR`.
+ * `GATE_FLOOR`. With `tie`, equal finals go by
+ * `place`, then by name: for ids that do not run in that order.
  */
 export function rankColumns(
   scores: readonly number[],
   weights: readonly number[],
   ratio = GATE_RATIO,
   floor: number | null = null,
+  tie: { readonly place: readonly number[]; readonly names: readonly string[] } | null = null,
 ): number[] {
   const m = scores.length;
   let best = 0.0;
@@ -569,7 +582,12 @@ export function rankColumns(
       final[i] = pyRoundFloat9(x * weights[i]!);
     }
   }
-  return admitted.sort((a, b) => final[b]! - final[a]! || a - b);
+  // Two sorts, each of a form that crabpot turns into a sort by key.
+  if (tie === null) return admitted.sort((a, b) => final[b]! - final[a]! || a - b);
+  const { place, names } = tie;
+  const key: number[] = [];
+  for (let i = 0; i < m; i += 1) key.push(final[i]!);
+  return admitted.sort((a, b) => key[b]! - key[a]! || place[a]! - place[b]! || cmpCodepoint(names[a]!, names[b]!));
 }
 
 /** Indices of the items the gate admits, best first by `(-final, layerOrder, name)`. */

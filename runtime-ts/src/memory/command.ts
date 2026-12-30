@@ -494,13 +494,15 @@ function cmdCandidates(store: MemoryStore, args: Args, host: CommandHost): numbe
     out(host, `dry run; rerun with --apply to archive these ${found.length}`);
     return 0;
   }
-  let done = 0;
-  for (const [fact] of found) {
+  const names = found.map(([fact]) => pyText(fact.name));
+  const { archiveFirst } = store.internals();
+  let done = archiveFirst(names);
+  for (const name of names.slice(done)) {
     try {
-      store.archive(pyText(fact.name));
+      store.archive(name);
     } catch (error) {
       if (error instanceof MemoryValidationError) {
-        err(host, `candidates failed at '${pyText(fact.name)}': ${error.message}; ${done} already archived`);
+        err(host, `candidates failed at '${name}': ${error.message}; ${done} already archived`);
         return 1;
       }
       throw error;
@@ -623,6 +625,9 @@ function cmdRestore(store: MemoryStore, args: Args, host: CommandHost): number {
     throw error;
   }
   out(host, `restored '${args.name}' — index now ${size(store)}/${store.indexBudget} bytes`);
+  const { alsoArchived } = store.internals();
+  const others = alsoArchived(args.name);
+  if (others.length > 0) out(host, `'${args.name}' is also the name in archive/: ${others.join(', ')}`);
   return 0;
 }
 

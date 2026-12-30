@@ -27,8 +27,12 @@
  * depth is not this seam's: the generated `loadRecord` refuses a record nested deeper than
  * `PARSE_JSON_DEPTH` (512) before it calls `parseRecordText` (U7).
  */
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+import { holdsLongNumber } from './jsondepth.js';
+import { openRegular } from './regularfile.js';
+import { quoteWords } from './shellwords.js';
 
 /**
  * UTF-8, STRICTLY. `readFileSync(path, 'utf8')` would substitute U+FFFD for an undecodable
@@ -66,11 +70,17 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true });
  * regular file leaves the operator exactly where one who has never been checked stands).
  * `[true, null]` when something is there and cannot be read: `EISDIR`, `EACCES`, any other
  * error, and the `TypeError` a fatal `TextDecoder` throws on bytes that are not UTF-8.
- * `[true, text]` otherwise.
+ * `[true, text]` otherwise. What is no regular file (a pipe would be waited for) or holds more than
+ * `most` bytes is there and cannot be read.
  */
-export function readRecordText(path: string): [boolean, string | null] {
+export function readRecordText(path: string, most: number): [boolean, string | null] {
   try {
-    return [true, UTF8.decode(readFileSync(path))];
+    const fd = openRegular(path);
+    try {
+      return [true, fstatSync(fd).size > most ? null : UTF8.decode(readFileSync(fd))];
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return [!(code === 'ENOENT' || code === 'ENOTDIR'), null];
@@ -78,12 +88,13 @@ export function readRecordText(path: string): [boolean, string | null] {
 }
 
 /**
- * `[true, value]` for text that is JSON, `[false, null]` for text that is not. The depth is the
+ * `[true, value]` for text that is JSON, `[false, null]` for text that is not, or that holds an int
+ * CPython does not read. The depth is the
  * generated `loadRecord`'s (`PARSE_JSON_DEPTH`, #316 J103-A3), checked before this is called.
  */
 export function parseRecordText(text: string): [boolean, unknown] {
   try {
-    return [true, JSON.parse(text)];
+    return holdsLongNumber(text) ? [false, null] : [true, JSON.parse(text)];
   } catch {
     return [false, null];
   }
@@ -101,7 +112,7 @@ export function parseRecordText(text: string): [boolean, unknown] {
  * *the update command names each runtime's own interpreter*.
  */
 export function updateCommand(): string {
-  return `"${process.execPath}" "${fileURLToPath(new URL('./cli.js', import.meta.url))}" --update`;
+  return `${quoteWords([process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url))])} --update`;
 }
 
 /**

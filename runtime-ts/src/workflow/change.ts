@@ -19,7 +19,7 @@ import type { DriveJob, DriveUnit, DriveWorkflow, ResolvedDriveConfig } from 'ex
 import { cleanUp, sweepTrash } from './cleanup.js';
 import { hasEnded, noteOf, openEngine, parseState, serialize, stopsOf, type Engine, type JobCeremony } from './engine.js';
 import { treeFolderOf } from './facts.js';
-import { noteFound } from './found.js';
+import { firstStart, noteFound } from './found.js';
 import { signOn } from './neighbours.js';
 import { cleanJob, openToWrite } from './next.js';
 import { absoluteOf, lookAhead, refusalOf, type Measure } from './plan.js';
@@ -55,7 +55,8 @@ interface Call {
   state: DriveWorkflow;
   args: Fields;
   engine: Engine;
-  /** The folder of the job's repository. */
+  /** The job file, and the folder of its repository. */
+  path: string;
   repo: string;
   removed: RemovedPath[];
   kept: KeptPath[];
@@ -133,8 +134,8 @@ function unitChecked(value: unknown, what: string, names: readonly string[]): Fi
 }
 
 /** What the call declares gets its record on this machine; `after` again. */
-function declared({ state, repo, notes }: Call, after: DriveWorkflow, said: Said): DriveWorkflow {
-  const note = declare(state, after, repo, said);
+function declared({ state, path, notes }: Call, after: DriveWorkflow, said: Said): DriveWorkflow {
+  const note = declare(state, after, path, said);
   if (note !== '') notes.push(note);
   return after;
 }
@@ -146,11 +147,20 @@ function add(call: Call): DriveWorkflow {
   const fields = (units as unknown[]).map((u) =>
     driveUnit(unitChecked(u, 'a unit of add', NEW_UNIT_FIELDS) as unknown as ToolUnit),
   );
-  return declared(call, noteFound(state, engine.run(state, 'add', { units: fields }).state), { units: [], root: false });
+  return declared(call, noteFound(state, engine.run(state, 'add', { units: fields }).state, call.repo), { units: [], root: false });
+}
+
+/** Evidence of a unit that ran stays declared: under another name the clean-up would take it for the unit's own waste. */
+function assertEvidence(id: string, before: DriveWorkflow, after: DriveWorkflow): void {
+  if (firstStart(before, id) === '') return;
+  const now = driveOf(after).units[id]!.workspace ?? [];
+  for (const { path, kind } of driveOf(before).units[id]!.workspace ?? [])
+    if (kind === 'evidence' && !now.some((e) => e.kind === kind && e.path === path))
+      refuse(`unit ${id} has run, and ${path} is its evidence`, 'nothing was changed; name it as evidence again, beside the other paths');
 }
 
 function update(call: Call): DriveWorkflow {
-  const { state, args, engine, repo } = call;
+  const { state, args, engine, path, repo } = call;
   const input: Fields = {};
   const said: Said = { units: [], root: false };
   // ex-workflow has no place for the branch: it stands in bantamkit's part of the job, as after a draft
@@ -188,12 +198,13 @@ function update(call: Call): DriveWorkflow {
   const after =
     branch !== undefined && Object.keys(input).length === 0
       ? state
-      : noteFound(state, engine.run(state, 'update', input).state);
+      : noteFound(state, engine.run(state, 'update', input).state, repo);
   const { job } = driveOf(after);
-  if (said.root && job.workspace_root !== undefined && !(job.workspace_root === driveOf(state).job.workspace_root && rightsOf(state, repo).held)) {
+  if (said.root && job.workspace_root !== undefined && !(job.workspace_root === driveOf(state).job.workspace_root && rightsOf(state, path).held)) {
     const problem = rootProblem(job.workspace_root, repo, job.id, Object.values(driveOf(after).units));
     if (problem !== '') refuse(`update.job.${problem}`, 'nothing was changed');
   }
+  for (const id of said.units) assertEvidence(id, state, after);
   declared(call, after, said);
   return branch === undefined ? after : writeExt(after, 'bantamkit', { ...readExt<Fields>(after, 'bantamkit'), branch });
 }
@@ -319,13 +330,13 @@ function resume({ state, args, engine }: Call): DriveWorkflow {
 }
 
 function cleanup(call: Call): DriveWorkflow | null {
-  const { state, args, engine, repo, removed, kept } = call;
+  const { state, args, engine, path, removed, kept } = call;
   const paths = args['paths'];
   if (paths !== undefined && !(Array.isArray(paths) && paths.every((p) => typeof p === 'string')))
     refuse('cleanup.paths must be a list of paths', 'name the paths that a person said may go');
   const unit = args['unit'] as string | undefined;
   if (unit !== undefined) getItem(state, unit);
-  const cleaned = cleanJob(state, engine, repo, { cleanUp }, {
+  const cleaned = cleanJob(state, engine, path, { cleanUp }, {
     ...(unit === undefined ? {} : { unit }),
     ...(paths === undefined ? {} : { paths: paths as string[] }),
   });
@@ -355,14 +366,14 @@ function leftBehind(state: DriveWorkflow, listed: { path: string }[]): KeptPath[
  * named and does not hold the cancel back.
  */
 function close(call: Call): DriveWorkflow | null {
-  const { state, args, engine, repo, removed, kept, notes } = call;
+  const { state, args, engine, path, removed, kept, notes } = call;
   const run = pass('close');
   if (args['cancel'] !== true) return run(call);
   // ex-workflow refuses a cancel (a unit runs, no reason) before anything is deleted
   const before = notes.length;
   run(call);
   notes.length = before;
-  const cleaned = cleanJob(state, engine, repo, { cleanUp }, {});
+  const cleaned = cleanJob(state, engine, path, { cleanUp }, {});
   call.sweep = cleaned.sweep;
   removed.push(...cleaned.removed);
   kept.push(...cleaned.kept);
@@ -475,12 +486,12 @@ function treeAsked(name: string, args: Fields, state: DriveWorkflow, repo: strin
 }
 
 /** The other jobs of the workspace see a closed job no more, but for its evidence. The close stands without it. */
-function signOff(path: string, repo: string, notes: string[]): void {
+function signOff(path: string, notes: string[]): void {
   try {
     withJob(path, (text) => {
       const state = parseState(text, path);
-      signOn(state, repo, true, rightsOf(state, repo).held);
-      forget(state, repo);
+      signOn(state, path, true, rightsOf(state, path).held);
+      forget(state, path);
       return null;
     });
   } catch (error) {
@@ -544,6 +555,7 @@ export function workflowChange(
         state,
         args: name === 'check' ? { ...args, tree: facts.tree } : args,
         engine,
+        path,
         repo,
         removed,
         kept,
@@ -556,7 +568,7 @@ export function workflowChange(
       return after === null ? null : serialize(after);
     });
     if (root !== undefined && sweep) sweepTrash(root);
-    if (name === 'close') signOff(path, repo, notes);
+    if (name === 'close') signOff(path, notes);
     return { result: 'changed', op: name, changed, ready, removed, kept, ...(notes.length === 0 ? {} : { notes }) };
   } catch (error) {
     return refusalOf(error);

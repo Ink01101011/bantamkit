@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"b0cd1ab005a9dbbeb9efd69b75f445ac91fc89730b34339a9724c103d4d05307","functions":[
-{"qualname":"waits","line":33,"text":null,"name":"waits","length":1},
-{"qualname":"place_after_wait","line":37,"text":null,"name":"placeAfterWait","length":2},
-{"qualname":"end_wait","line":81,"text":null,"name":"endWait","length":4},
-{"qualname":"waits_since","line":120,"text":null,"name":"waitsSince","length":3}
-]}

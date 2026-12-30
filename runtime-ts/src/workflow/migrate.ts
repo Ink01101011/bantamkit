@@ -66,7 +66,7 @@ function refuse(what: string): never {
   return fail(
     'invalid-input',
     `not a Shiftwork checkpoint that can be converted: ${what}`,
-    'nothing was written; give the path of a checkpoint that shiftwork_status accepts',
+    'nothing was written; give the path of a valid Shiftwork checkpoint',
   );
 }
 

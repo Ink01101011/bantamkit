@@ -356,7 +356,7 @@ function scenarios() {
     },
     {
       // J88-1F (#30): agreeing since Python opens each temp with mode 0o666, as Node's
-      // openSync(tmp, 'wx') does, so every file is 0o666 & ~umask on both (was 0o777 on Python).
+      // openSync(tmp, 'wx') does, so both agree (was 0o777 on Python). Since 1.1.0 a new log is its owner's alone.
       label: 'J88-1 the permission bits of a rewritten log, a segment and a write_over target',
       ops: [
         append({ ts: '0' }),
@@ -654,8 +654,8 @@ export async function run(ctx) {
     const dirMode = statSync(probe).mode & 0o777;
     const m = all.findIndex((s) => s.label.startsWith('J88-1 the permission bits'));
     const modes = (side) => all[m].ops.map((op, k) => (op.op === 'mode' ? (side === 'py' ? py : nd).beds[m][k] : undefined)).filter((v) => v !== undefined);
-    const want = [0, 0, 0, 0].map(() => dirMode & 0o666);
-    cases.push(...literalCases(modes('py'), modes('node'), 'LITERAL: J88-1F every file, appended or rewritten, is 0o666 & ~umask', want));
+    const want = [0, 0, 0, 0].map(() => dirMode & 0o600);
+    cases.push(...literalCases(modes('py'), modes('node'), 'LITERAL: J88-1F every new file, appended or rewritten, is 0o600 & ~umask', want));
   }
 
   {

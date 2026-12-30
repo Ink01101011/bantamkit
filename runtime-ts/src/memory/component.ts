@@ -36,17 +36,18 @@ import {
   resolveProjectStore,
   type StoreBinding,
 } from './layers.js';
-import { pyHome, pyIsDir, pyJoin, pyName, pyParent, pyRealpath, pyResolve, PyOSError, PyUnicodeDecodeError } from './pyfs.js';
+import { pyHome, pyIsDir, pyJoin, pyName, pyOSErrorText, pyParent, pyRealpath, pyResolve, PyOSError, PyUnicodeDecodeError } from './pyfs.js';
 import { homedir } from 'node:os';
 import { NATIVE_LAYER, NativeStore } from './native.js';
 import { fireOn, isSkillStore, type Offer, SKILL_LAYER, SkillStore, skillRoots, triggersEnabled } from './skills.js';
+import { layerQueries } from './queryrows.js';
+import { dirStamp } from '../storage/statstamp.js';
 import { BM25F, QueryScorer, queryTerms, type Scorer, stale, weightOf } from './retrieval.js';
 // Named, not `* as queriesMod` (#316 G3 U4, J89-6): crabpot compiles named imports only.
 import {
   BODY_EXCERPT,
   checkQueries,
   factSha,
-  layerTerms,
   LIST_LIMIT,
   readSidecar,
   type Row,
@@ -58,7 +59,7 @@ import {
 import { loadSkill } from '../assets.js';
 import { cmpCodepoint, pyLower, pyRepr } from '../pysem.js';
 import { type TouchContext, viaEnabled, viaLabel, viaPick } from '../touch/context.js';
-import { fileLinks, QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE } from '../touch/recallfile.js';
+import { QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE } from '../touch/refs.js';
 import {
   allNames,
   DEFAULT_INDEX_BUDGET,
@@ -76,8 +77,7 @@ import {
   type SkippedFact,
 } from './store.js';
 import { UsageLedger } from './usage.js';
-import { dream, SUPERSEDED_HEADING } from './dream.js';
-import { formatFixed3 } from './dreamre.js';
+import { dream, dreamReply, fileLinks } from '../lazymodules.js';
 import type { DreamResult } from './dream.js';
 import { oneLine, quoted } from '../textutil.js';
 
@@ -114,6 +114,10 @@ function contextWeights(context: TouchContext): ReadonlyMap<string, number> {
   const { weights } = context;
   return weights;
 }
+
+/** `WRITE_FAILED` with its reason. */
+const writeFailed = (e: unknown): string =>
+  oneLine(`${WRITE_FAILED}: ${e instanceof PyOSError ? pyOSErrorText(e) : (e as Error).message}`);
 
 /** A failure the save's best-effort sidecar write absorbs: the reference's `(BantamError, OSError, UnicodeError)`. */
 const sidecarFailure = (e: unknown): boolean =>
@@ -308,9 +312,32 @@ function lendsShadow(store: LayerStore): boolean {
   return !isReadOnly(store) || isSkillStore(store);
 }
 
+/** `facts/` counts by layer root, each with the directory's stamp from before it was listed. */
+const COUNTED = new Map<string, [string, number]>();
+const COUNTED_MAX = 8;
+
+/**
+ * `countFacts(root)`, listed again only when the stamp of `facts/` moved. A count is kept only when the
+ * stamp was settled (`dirStamp`): then any later change gives the directory another one. A directory that
+ * cannot be stated is listed, so it answers or raises as `countFacts` does.
+ */
+function heldCount(root: string): number {
+  const at = dirStamp(pyJoin(root, 'facts'));
+  if (at === null) return countFacts(root);
+  const [stamp, settled] = at;
+  const held = COUNTED.get(root);
+  if (held !== undefined && held[0] === stamp) return held[1];
+  const count = countFacts(root);
+  if (settled) {
+    if (COUNTED.size >= COUNTED_MAX) COUNTED.clear();
+    COUNTED.set(root, [stamp, count]);
+  }
+  return count;
+}
+
 /** A layer's fact count: `facts/*.md` for a bantamkit store, the listing for a read-only one. */
 function countOf(store: LayerStore): number {
-  return isReadOnly(store) ? store.count() : countFacts(store.root);
+  return isReadOnly(store) ? store.count() : heldCount(store.root);
 }
 
 /**
@@ -429,6 +456,10 @@ export interface RecallOutcome {
   /** #301: the skill a trigger phrase fired, its header last; `null` when none did. */
   readonly fired?: string | null;
 }
+
+/** What an answer adds when `<target>.lock` was another's for the whole wait. */
+const withoutLock = (target: string): string =>
+  `\n\nThe lock ${target}.lock stayed taken, so this was written without it. If no other bantamkit is writing, remove it.`;
 
 /**
  * What `dream` DID, beside the sentence it says about it.
@@ -738,6 +769,7 @@ export class Memory {
     const normalized = normalizeName(name);
     const normalizedLinks = (links ?? []).map((link) => normalizeName(link));
     let result;
+    let noIndex = '';
     try {
       if (queries !== null) checkQueries(queries);
       // A SPELLING IS NOT A NAME (job65/#156): a name that had to be bent never lands ON
@@ -752,7 +784,15 @@ export class Memory {
           status: 'duplicate',
         };
       }
-      result = this.store.save(type, normalized, description, body, normalizedLinks, keywords ?? [], outcome, status);
+      try {
+        result = this.store.save(type, normalized, description, body, normalizedLinks, keywords ?? [], outcome, status);
+      } catch (e) {
+        const { unindexed } = this.store.internals();
+        const kept = unindexed();
+        if (kept === null) throw e;
+        result = kept.saved;
+        noIndex = ` (index.md not written: ${kept.why}; the next save writes it)`;
+      }
     } catch (e) {
       if (e instanceof MemoryValidationError) {
         return { reply: `error: ${e.message}`, status: 'refused-validation' };
@@ -794,19 +834,22 @@ export class Memory {
     const { now } = this.store;
     this.ledger().append(result.name as string, 'save', now(), [...(keywords ?? [])]);
     let tail = '';
+    let busy = '';
     if (queries !== null) {
       try {
         const saved = result.name as string;
         const fact = this.store.lookup(saved, false, []);
         const sha = factSha(fact !== null ? fact.source : null);
         const side = sidecarPath(pyHome(), this.store.root);
-        writeEntries(side, new Map([[saved, queries.length > 0 ? [[...queries], sha] as const : null]]));
+        if (!writeEntries(side, new Map([[saved, queries.length > 0 ? [[...queries], sha] as const : null]]))) busy = side;
       } catch (e) {
         if (!sidecarFailure(e)) throw e;
-        tail = ` (queries not written: ${WRITE_FAILED})`;
+        tail = ` (queries not written: ${writeFailed(e)})`;
       }
     }
-    return { reply: `saved '${result.name}'${note}${tail}`, status: 'saved' };
+    const { unlocked } = this.store.internals();
+    const waited = unlocked() ? withoutLock(pyJoin(this.store.root, 'store')) : busy !== '' ? withoutLock(busy) : '';
+    return { reply: `saved '${result.name}'${note}${noIndex}${tail}${waited}`, status: 'saved' };
   }
 
   /**
@@ -916,11 +959,11 @@ export class Memory {
       if (named !== null) return named;
       lookup = 'miss';
     }
-    const { picked, reached, unreadable, candidates, skipped } = this.pooled(query, budget, minRatio, context, head, outcome);
+    const { picked, reached, unreadable, candidates, skipped, ledger } = this.pooled(query, budget, minRatio, context, head, outcome);
     const via = this.viaOf(picked, context);
     if (stamp) {
-      this.use(picked.map(([, fact]) => fact), 'recall_hit');
-      this.repair(picked);
+      this.use(picked.map(([, fact]) => fact), 'recall_hit', ledger);
+      this.repair(picked, ledger);
     }
     const counts = {
       budget,
@@ -946,7 +989,7 @@ export class Memory {
         ...(via === null ? [] : [via[1].name as string]),
       ]),
     );
-    if (fired !== null && stamp) this.use([fired[1]], 'recall_hit');
+    if (fired !== null && stamp) this.use([fired[1]], 'recall_hit', ledger);
     if (fired !== null) counts.returned = picked.length + archived.length + (via !== null ? 1 : 0) + 1;
     if (picked.length === 0 && archived.length === 0 && via === null && fired === null) {
       const [status, reply] = this.nothingToReport();
@@ -1105,6 +1148,7 @@ export class Memory {
     unreadable: number;
     candidates: number;
     skipped: SkippedInLayer[];
+    ledger: UsageLedger;
   } {
     // LIKELY-PROMPT QUERIES (#207 amendment 3, Q2/Q4). Every layer's sidecar is read first.
     // When none holds an entry this is the BM25F walk, bit for bit. When any does, every pool
@@ -1115,11 +1159,11 @@ export class Memory {
     // `outcome` (#219, 0.36.2) keeps only facts saved with that outcome, BEFORE scoring, so the
     // gate, the IDF and the budget apply to the filtered pool; a filtered walk pools from the
     // parsed files (`candidates`), never the hot index, which carries no outcome.
-    // Each layer's queries as tokenized rows (J72-30): from the derived cache beside the hot
-    // index when it is the sidecar's, else from the sidecar itself.
+    // Each layer's queries as tokenized rows (J72-30), held between recalls while the files stay the
+    // same. `pickHits` scores them beside BM25F over the rows that can score (`sparserank.ts`).
     const home = pyHome();
-    const sides = this.layers.map((layer) => layerTerms(home, layer[1].root));
-    const everyRow = sides.some((side) => side.size > 0);
+    const sides = this.layers.map((layer) => layerQueries(home, layer[1].root));
+    const everyRow = sides.some((side) => side !== null);
     const q = queryTerms(head === null ? query : head);
     const stores: LayerStore[] = [];
     const pools: Array<Pool | null> = [];
@@ -1132,6 +1176,8 @@ export class Memory {
     // The names every bantamkit layer read so far holds: the native layer drops them before it
     // is scored (#199 J68-11), so an exported copy never answers twice.
     const shadow = new Set<string>();
+    // Only a read-only layer reads them.
+    const shadows = this.layers.some(([, store]) => isReadOnly(store));
     this.offer = null;
     for (const [, store, writable] of this.layers) {
       reached += 1;
@@ -1142,16 +1188,16 @@ export class Memory {
         if (outcome !== null) {
           const native = isReadOnly(store);
           const got = native ? store.candidates(leftOut, shadow) : store.candidates(leftOut);
-          if (lendsShadow(store)) for (const f of got) shadow.add(pyText(f.name));
+          if (shadows && lendsShadow(store)) for (const f of got) shadow.add(pyText(f.name));
           pools.push(poolOf(got.filter((f) => f.outcome === outcome), q, everyRow));
         } else if (isReadOnly(store)) {
           const pool = store.pool(q, leftOut, shadow, everyRow);
           // a skill is bantamkit's own: the host's copy of a name never answers
-          if (lendsShadow(store)) for (const name of allNames(pool)) shadow.add(name);
+          if (shadows && lendsShadow(store)) for (const name of allNames(pool)) shadow.add(name);
           pools.push(pool);
         } else {
           const pool = store.pool(q, leftOut, everyRow);
-          for (const name of allNames(pool)) shadow.add(name);
+          if (shadows) for (const name of allNames(pool)) shadow.add(name);
           pools.push(pool);
         }
         // the walk just read every SKILL.md: `fire` reuses it (#302)
@@ -1189,7 +1235,12 @@ export class Memory {
     let rows: ((i: number, p: Pool) => Array<Row | null>) | null = null;
     if (everyRow) {
       scorer = new QueryScorer(query);
-      rows = (i: number, p: Pool) => p.names.map((n) => sides[i]!.get(n) ?? null);
+      rows = (i: number, p: Pool) => {
+        // Looked up before the map: mypyc 2.4.1 breaks a `?.` inside it.
+        const side = sides[i];
+        if (!side) return p.names.map(() => null);
+        return p.names.map((n) => side.row(n) ?? null);
+      };
     }
     const weights = context === null ? null : contextWeights(context);
     const hits = pickHits(
@@ -1204,6 +1255,7 @@ export class Memory {
       weights,
       scorer,
       rows,
+      everyRow ? { prompt: queryTerms(query), sides } : null,
     );
     const skipped: SkippedInLayer[] = [];
     for (let i = 0; i < this.layers.length; i += 1) {
@@ -1211,14 +1263,15 @@ export class Memory {
       for (const s of left[i]!) skipped.push({ layer: label, ...s });
     }
     const picked = hits.map(([i, fact]): [string, Fact] => [this.layers[i]![0], fact]);
-    return { picked, reached, unreadable, candidates, skipped };
+    return { picked, reached, unreadable, candidates, skipped, ledger };
   }
 
   /**
    * The usage ledger this memory reads and writes (#199 D5): keyed on the FIRST layer, the
    * project store. Every layer's use is recorded there; nothing is written into a read-only
    * layer. The reference's `usage`; private here so the published `.d.ts` names no
-   * `UsageLedger` (job66/#144: its types reach `Buffer`).
+   * `UsageLedger` (job66/#144: its types reach `Buffer`). One recall makes one and hands it on:
+   * its path is a hash of the store's real path.
    */
   private ledger(): UsageLedger {
     const make = this.factories.makeLedger;
@@ -1227,8 +1280,7 @@ export class Memory {
   }
 
   /** One `kind` event per fact, best-effort (#123). */
-  private use(facts: readonly Fact[], kind: 'recall_hit' | 'body_read'): void {
-    const ledger = this.ledger();
+  private use(facts: readonly Fact[], kind: 'recall_hit' | 'body_read', ledger: UsageLedger): void {
     const { now: clock } = this.store;
     const now = clock();
     ledger.appendUses(facts.map((fact) => fact.name).filter((name) => typeof name === 'string'), kind, now);
@@ -1239,13 +1291,12 @@ export class Memory {
    * (`stamp=false`), never a read-only layer's. A repair that cannot happen leaves the fact as
    * it was and the recall answers anyway (#123). The reference's `_repair`.
    */
-  private repair(picked: ReadonlyArray<readonly [string, Fact]>): void {
+  private repair(picked: ReadonlyArray<readonly [string, Fact]>, ledger: UsageLedger): void {
     const writable = new Map<string, MemoryStore>();
     for (const [label, store, w] of this.layers) if (w && store instanceof MemoryStore) writable.set(label, store);
-    // The ledger is made for a fact `MemoryStore.repair` may write only: one with an old stamp, or
-    // without keywords, which the ledger may hold.
+    // `MemoryStore.repair` writes only a fact with an old stamp, or one without keywords, which the
+    // ledger may hold.
     if (!picked.some(([label, fact]) => writable.has(label) && (fact.last_recalled !== null || !fact.keywords?.length))) return;
-    const ledger = this.ledger();
     const { now: clock } = this.store;
     const now = clock();
     for (const [label, fact] of picked) {
@@ -1442,16 +1493,18 @@ export class Memory {
       plan.get(at)!.set(name, queries.length > 0 ? [[...queries], factSha(fact.source)] : null);
     }
     const home = pyHome();
+    let note = '';
     for (const [at, entries] of plan) {
+      const side = sidecarPath(home, this.layers[at]![1].root);
       try {
-        writeEntries(sidecarPath(home, this.layers[at]![1].root), entries);
+        if (!writeEntries(side, entries)) note = pyStrip(withoutLock(side));
       } catch (e) {
         if (!(e instanceof SidecarWriteError || e instanceof PyOSError)) throw e;
-        return refused(WRITE_FAILED);
+        return refused(writeFailed(e));
       }
     }
     const remaining = this.missingOf(this.namedFacts()).length;
-    return { result: 'written', written: facts.length, remaining };
+    return { result: 'written', written: facts.length, remaining, ...(note === '' ? {} : { note }) };
   }
 
   /** `includeArchived`: each layer's archived matches, in layer order, up to `budget`. */
@@ -1515,8 +1568,9 @@ export class Memory {
       }
       if (fact !== null) {
         if (stamp) {
-          this.use([fact], 'body_read');
-          this.repair([[label, fact]]);
+          const ledger = this.ledger();
+          this.use([fact], 'body_read', ledger);
+          this.repair([[label, fact]], ledger);
         }
         return {
           reply: this.format(label, fact) + skippedNote(skipped),
@@ -1645,7 +1699,7 @@ export class Memory {
     else if (result.applied) status = 'consolidated';
     else status = 'previewed';
     return {
-      reply: Memory.dreamReply(status, result),
+      reply: dreamReply(status, result),
       status,
       dryRun: result.dryRun,
       merged: result.merged.length,
@@ -1657,112 +1711,6 @@ export class Memory {
       budget: result.budget,
       result,
     };
-  }
-
-  /**
-   * The whole diff as prose: what merged, what was dated, what moved, what it cost.
-   *
-   * THE HONESTY SENTENCE AT THE END IS NOT DECORATION. Row 5 was planned as a token saving
-   * and J45-1 measured that it is not one: the profile store has no `index.md` on disk, its
-   * index is derived at read time, and nothing loads it into a prompt — so deduplicating it
-   * frees approximately zero prompt bytes. The value is that one ruling now has one copy
-   * instead of two that can disagree, and the reply says which of those two things the
-   * operator just bought.
-   *
-   * `formatFixed3` and not `toFixed(3)` for the two similarity figures: see the header of
-   * `dream.ts`. CPython's `.3f` rounds ties to EVEN and they are reachable.
-   */
-  private static dreamReply(status: string, result: DreamResult): string {
-    const lines: string[] = [];
-    if (status === 'nothing-to-consolidate' && result.refused.length > 0) {
-      lines.push(
-        `nothing was consolidated: ${result.refused.length} fact(s) of ${result.projectRoot} and ` +
-          `${result.profileRoot} were left alone, each named below with the reason.`,
-      );
-    } else if (status === 'nothing-to-consolidate') {
-      lines.push(
-        `nothing to consolidate: ${result.projectRoot} and ${result.profileRoot} ` +
-          'hold no fact under the same name, and no project fact carries a relative ' +
-          'date this pass will resolve.',
-      );
-    } else {
-      const identical = result.merged.filter((merge) => merge.kind === 'identical').length;
-      const diverged = result.merged.length - identical;
-      const verb = status === 'consolidated' ? 'consolidated' : 'would consolidate';
-      lines.push(
-        `${verb} ${result.merged.length} cross-layer name collision(s) — ${identical} ` +
-          `byte-identical, ${diverged} diverged and unioned — and rewrote ` +
-          `${result.rewritten.length} project fact(s). The survivor stays in the ` +
-          `project layer; the profile copy moves to ${result.archiveDir} and is NOT ` +
-          'deleted: restore it by name.',
-      );
-    }
-    for (const merge of result.merged) {
-      lines.push(
-        `- ${pyText(merge.name)} (${merge.kind}, name+description similarity ` +
-          `${formatFixed3(merge.jaccard)}) — body ${merge.bodyBefore} -> ${merge.bodyAfter} ` +
-          `bytes, ${merge.blocksAdded} block(s) kept from the ${merge.consumedLayer} ` +
-          `copy, survivor in ${merge.survivorLayer}`,
-      );
-      if (merge.kind === 'diverged') {
-        lines.push(
-          `- ${pyText(merge.name)} leaves the profile store, so it answers in no other project; what stays is the ` +
-            "project's text with what the profile copy adds. If this store came with a repository, read that text first",
-        );
-      }
-    }
-    for (const record of result.superseded) {
-      lines.push(
-        `- superseded '${record.subject}': the ${record.lostLayer} copy ` +
-          `(${record.lostDate}) lost to the ${record.keptLayer} copy ` +
-          `(${record.keptDate}); the older claim is kept verbatim under ` +
-          `'${SUPERSEDED_HEADING}'`,
-      );
-    }
-    for (const hit of result.absolutised) {
-      lines.push(
-        `- dated ${pyText(hit.name)} (${hit.layer}): '${hit.term}' -> ${hit.resolved}, ` +
-          `resolved against that fact's own mtime ${hit.basis}, not today`,
-      );
-    }
-    for (const hit of result.unresolved) {
-      lines.push(
-        `- left alone in ${pyText(hit.name)} (${hit.layer}): '${hit.term}' — no exact day ` +
-          'follows from an mtime, so nothing was substituted',
-      );
-    }
-    for (const [name, reason] of result.refused) {
-      lines.push(`- refused ${pyText(name)}: ${reason}`);
-    }
-    for (const pair of result.similarUnmerged) {
-      lines.push(
-        `- similar but NOT merged: ${pyText(pair.projectName)} (project) and ` +
-          `${pyText(pair.profileName)} (profile) score ${formatFixed3(pair.jaccard)}; this pass merges ` +
-          'on name equality only, so nothing was done about it',
-      );
-    }
-    lines.push(
-      `project index ${result.indexBefore} -> ${result.indexAfter} bytes against a ` +
-        `${result.budget}-byte budget; the profile index (derived, no file on disk) ` +
-        `${result.profileIndexBefore} -> ${result.profileIndexAfter}; fact bytes ` +
-        `across both layers ${result.factBytesBefore} -> ${result.factBytesAfter}.`,
-    );
-    if (status === 'refused-budget') {
-      lines.push(
-        `NOTHING WAS WRITTEN: the merged index would be ${result.indexAfter} bytes ` +
-          `against a ${result.budget}-byte budget. Call \`memory_compact\` to archive ` +
-          'the stalest facts, then run this again.',
-      );
-    } else if (result.dryRun) {
-      lines.push('DRY RUN: nothing was written. Re-run with dry_run false to apply it.');
-    }
-    lines.push(
-      'This is a correctness pass, not a token saving: the profile index is derived ' +
-        'at read time and is not loaded from a file, so consolidating it frees ' +
-        'approximately no prompt bytes. What it buys is one copy of a ruling instead ' +
-        'of two that can diverge.',
-    );
-    return lines.map((line) => oneLine(line)).join('\n');
   }
 
   /**
@@ -1851,11 +1799,10 @@ export class Memory {
     }
   }
 
-  /** `factCount` for one bound layer; a read-only layer counts its own listing. */
+  /** A bound layer's count for the empty answer, as the walk counts it (`countOf`); `null` as `factCount`. */
   private static layerCount(store: LayerStore): number | null {
-    if (!isReadOnly(store)) return Memory.factCount(store.root);
     try {
-      return store.count();
+      return countOf(store);
     } catch (e) {
       if (e instanceof PyOSError) return null;
       throw e;

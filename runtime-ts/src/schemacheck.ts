@@ -154,6 +154,25 @@ export function pyEqual(a: PyValue, b: PyValue): boolean {
   return false;
 }
 
+/**
+ * One text for all values that are equal as JSON, so that a list is searched for twins once and not
+ * pair by pair: `1` and `1.0` share it, `1` and `true` do not, the order of an object's keys is nothing.
+ */
+export function valueKey(value: PyValue): string {
+  if (value.t === 'null') return 'null';
+  if (value.t === 'str') return JSON.stringify(value.v);
+  if (value.t === 'list') return `[${value.v.map((each) => valueKey(each)).join(',')}]`;
+  if (value.t === 'dict') {
+    const rows: string[] = [];
+    for (const [name, each] of value.v) rows.push(`${JSON.stringify(name)}:${valueKey(each)}`);
+    return `{${rows.sort().join(',')}}`;
+  }
+  // In hexadecimal, which is written in one pass however long the number is.
+  if (value.t === 'int') return value.v.toString(16);
+  if (value.t === 'float' && Number.isInteger(value.v)) return BigInt(value.v).toString(16);
+  return String(value.v);
+}
+
 // ------------------------------------------------------------------------ the sentences
 
 /**
@@ -215,6 +234,14 @@ export function refCycleSentence(): string {
   );
 }
 
+/** The sentence both runtimes answer for a reference that is not a fragment of the one schema. */
+export function refOutsideSentence(ref: string): string {
+  return (
+    `the reference ${JSON.stringify(ref)} cannot be resolved: only references into this ` +
+    'schema ("#", "#/..." and "#name") are supported'
+  );
+}
+
 /** The sentence both runtimes answer for a JSON pointer `#<pointer>` that reaches nothing. */
 export function pointerToNowhereSentence(pointer: string): string {
   return `the reference ${JSON.stringify(`#${pointer}`)} points at nothing in this schema`;
@@ -239,32 +266,45 @@ const WALK_MAP = new Set(['$defs', 'definitions', 'dependencies', 'dependentSche
 /** …whose value is an array of schemas. */
 const WALK_LIST = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems']);
 
+/** A subschema, and where it stands: under the name `name` in the one before it at `up`. */
+export interface Subschema {
+  own: Map<string, PyValue>;
+  up: number;
+  name: string;
+}
+
 /**
- * Every subschema of `schema`, root first, in document order, with its path in the form
- * the refusal sentence prints. Structural, not blind: a PROPERTY named `$ref` is not a
- * reference, and this walk never mistakes it for one.
+ * Every subschema of `schema`, root first, in document order. Structural, not blind: a PROPERTY
+ * named `$ref` is not a reference, and this walk never mistakes it for one.
  */
-export function subschemas(schema: PyValue, path = ''): [string, Map<string, PyValue>][] {
-  const out: [string, Map<string, PyValue>][] = [];
-  collectSubschemas(schema, path, out);
+export function subschemas(schema: PyValue): Subschema[] {
+  const out: Subschema[] = [];
+  collectSubschemas(schema, -1, '', out);
   return out;
 }
 
-function collectSubschemas(schema: PyValue, path: string, out: [string, Map<string, PyValue>][]): void {
+function collectSubschemas(schema: PyValue, up: number, name: string, out: Subschema[]): void {
   if (schema.t !== 'dict') return;
-  out.push([path, schema.v]);
+  const at = out.length;
+  out.push({ own: schema.v, up, name });
   for (const [k, v] of schema.v) {
-    const at = path === '' ? k : `${path}/${k}`;
     if (k === 'items' && v.t === 'list') {
-      for (let i = 0; i < v.v.length; i += 1) collectSubschemas(v.v[i]!, `${at}/${i}`, out);
+      for (let i = 0; i < v.v.length; i += 1) collectSubschemas(v.v[i]!, at, `${k}/${i}`, out);
     } else if (WALK_SUBSCHEMA.has(k)) {
-      collectSubschemas(v, at, out);
+      collectSubschemas(v, at, k, out);
     } else if (WALK_MAP.has(k) && v.t === 'dict') {
-      for (const [n, x] of v.v) collectSubschemas(x, `${at}/${n}`, out);
+      for (const [n, x] of v.v) collectSubschemas(x, at, `${k}/${n}`, out);
     } else if (WALK_LIST.has(k) && v.t === 'list') {
-      for (let i = 0; i < v.v.length; i += 1) collectSubschemas(v.v[i]!, `${at}/${i}`, out);
+      for (let i = 0; i < v.v.length; i += 1) collectSubschemas(v.v[i]!, at, `${k}/${i}`, out);
     }
   }
+}
+
+/** The path of `subs[index]` as the refusal prints it: built for that one, and not for each. */
+function pathOf(subs: readonly Subschema[], index: number): string {
+  const names: string[] = [];
+  for (let at = index; at > 0; at = subs[at]!.up) names.push(subs[at]!.name);
+  return names.reverse().join('/');
 }
 
 /**
@@ -281,18 +321,18 @@ function collectSubschemas(schema: PyValue, path: string, out: [string, Map<stri
  * Both runtimes refusing the same document is the property; refusing a branch the
  * instance never reached is the price, and it is the same trade `pattern` already takes.
  */
-function refuseUnsupportedReferences(schema: PyValue, draft: Draft): void {
+function refuseUnsupportedReferences(subs: readonly Subschema[], draft: Draft): void {
   const idKey = draft === 4 ? 'id' : '$id';
   const refs: [string, string][] = [];
-  const ids: string[] = [];
-  for (const [path, sub] of subschemas(schema)) {
-    if (path !== '') {
+  let nestedId = 0;
+  for (const [index, { own: sub }] of subs.entries()) {
+    if (index > 0) {
       const nested = sub.get('$schema');
       if (nested !== undefined && nested.t === 'str' && DRAFT_BY_URI.get(pyUrlNormalize(nested.v)) === 3) {
         throw new PyJsonSchemaRefusal(draft3Sentence(nested.v));
       }
       const id = sub.get(idKey);
-      if (id !== undefined && id.t === 'str') ids.push(path);
+      if (nestedId === 0 && id !== undefined && id.t === 'str') nestedId = index;
     }
     for (const k of REF_KEYWORDS) {
       const v = sub.get(k);
@@ -301,15 +341,12 @@ function refuseUnsupportedReferences(schema: PyValue, draft: Draft): void {
   }
   for (const [k, v] of refs) {
     if (k !== '$recursiveRef' && v !== '' && !v.startsWith('#')) {
-      throw new PyJsonSchemaRefusal(
-        `the reference ${JSON.stringify(v)} cannot be resolved: only references into this ` +
-          'schema ("#", "#/..." and "#name") are supported',
-      );
+      throw new PyJsonSchemaRefusal(refOutsideSentence(v));
     }
   }
-  if (refs.length > 0 && ids.length > 0) {
+  if (refs.length > 0 && nestedId > 0) {
     throw new PyJsonSchemaRefusal(
-      `the schema declares "${idKey}" at ${ids[0]}; references are only resolved in a schema ` +
+      `the schema declares "${idKey}" at ${pathOf(subs, nestedId)}; references are only resolved in a schema ` +
         'with a single resource',
     );
   }
@@ -320,8 +357,8 @@ function refuseUnsupportedReferences(schema: PyValue, draft: Draft): void {
  * `patternProperties` key, in document order, that `re` parses but the two runtimes do not
  * share is refused with one sentence. A pattern `re` itself refuses is left to `checkSchema`.
  */
-function refuseUnsupportedPatterns(schema: PyValue): void {
-  for (const [, sub] of subschemas(schema)) {
+function refuseUnsupportedPatterns(subs: readonly Subschema[]): void {
+  for (const { own: sub } of subs) {
     const candidates: string[] = [];
     const pattern = sub.get('pattern');
     if (pattern !== undefined && pattern.t === 'str') candidates.push(pattern.v);
@@ -585,12 +622,13 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
       if (d === 4) {
         // Draft 4: `"minItems": 1, "uniqueItems": true`; draft 6 on, any array.
         if (value.v.length === 0) throw new PyJsonSchemaUnsupported(`${at} must be a non-empty array`);
-        for (let i = 0; i < value.v.length; i += 1) {
-          for (let j = 0; j < i; j += 1) {
-            if (pyEqual(value.v[j]!, value.v[i]!)) {
-              throw new PyJsonSchemaUnsupported(`${at} must have unique items, got ${reprValue(value.v[i]!)} twice`);
-            }
+        const seen = new Set<string>();
+        for (const each of value.v) {
+          const key = valueKey(each);
+          if (seen.has(key)) {
+            throw new PyJsonSchemaUnsupported(`${at} must have unique items, got ${reprValue(each)} twice`);
           }
+          seen.add(key);
         }
       }
     } else if (keyword === 'uniqueItems') {
@@ -668,6 +706,41 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
   }
 }
 
+// ------------------------------------------------------------------ what a check may cost
+
+/**
+ * What one check may spend, in steps of `VISIT`. Each engine spends while it works, for what it reads
+ * and never for what it might have read, and both pay the same prices at the same places
+ * (`pyjsonschema.ts`, `contract.py`). So the sum is the same whatever the order, and so is the refusal.
+ */
+export const MAX_VISITS = 1_600_000;
+/** One place of the schema read against one value; the prices below are in the same unit. */
+export const VISIT = 1000;
+/** Such a place that is only `true` or `false`. */
+export const VISIT_BOOL = 200;
+/** One keyword of a place, one name that it lists, one property that `additionalProperties` looks at. */
+export const LOOK = 40;
+/** One value inside `const` or `enum`. */
+export const COMPARE = 100;
+/** The characters of names and texts to compare that cost as much as one unit. */
+export const COMPARED = 16;
+/** One character to read: of a `$schema`, of a property that `additionalProperties` sorts. */
+export const READ = 4;
+/** One value inside a list that `uniqueItems` reads; and one for each character of a text or a long number. */
+export const UNIQUE = 500;
+/** One error, each character of its sentence, and each place that it passes on its way out. */
+export const ERROR = 5000;
+export const ERROR_CHARACTER = 25;
+export const ERROR_PASSED = 300;
+
+/** The sentence both runtimes answer for a check past `MAX_VISITS`. */
+export function tooManyVisitsSentence(): string {
+  return (
+    `checking this output against the schema takes more than ${MAX_VISITS} steps, so it was not checked; ` +
+    'a schema whose $ref or anyOf branches multiply does that: flatten it, or check a smaller output'
+  );
+}
+
 /**
  * Everything `schema_error` does to a caller schema before it looks at the instance, in the
  * reference's order: the dialect (`validator_for`, which raises on a non-string `$schema`), the
@@ -678,10 +751,9 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
 export function prepareSchema(schema: PyValue): Draft {
   requirePyValue(schema, 'the schema', false);
   const draft = dialectOf(schema, 2020);
-  if (schema.t === 'dict') {
-    refuseUnsupportedReferences(schema, draft);
-    refuseUnsupportedPatterns(schema);
-  }
+  const subs = subschemas(schema);
+  refuseUnsupportedReferences(subs, draft);
+  refuseUnsupportedPatterns(subs);
   checkSchema(schema, 'the schema', draft);
   return draft;
 }

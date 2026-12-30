@@ -11,15 +11,16 @@ package, see [`runtime-ts/README.md`](../runtime-ts/README.md).
 
 **Edit the TypeScript in `runtime-ts/src/`. Never edit `runtime-py/src/bantamkit/_generated/`.**
 Most of the Python runtime is compiled from that TypeScript by
-[crabpot](https://github.com/Ink01101011/crabpot) and committed, so installing the package needs
+[crabpot](https://github.com/Ink01101011/crabpot) into an ignored build directory, so installing the published package needs
 no Rust. Only `_generated/__init__.py` is hand-written there. The workflow engine is
 [ex-workflow](https://github.com/Ink01101011/ex-workflow): an npm dependency of `runtime-ts`, and
-generated code on the Python side.
+generated code on the Python side. The search package,
+[Octopick](https://github.com/Ink01101011/octopick), comes in the same two ways.
 
 **Regenerate** after you edit a compiled source, `tools/crabpot-bantamkit/` or a pin:
 
 ```
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py    # write the entire runtime-py/ build
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 
@@ -29,14 +30,17 @@ It needs:
 - the TypeScript sources of the pinned packages, which `tools/crabpot/provision.sh` puts in
   `~/.cache/bantamkit-offline/sources` (`CRABPOT_SOURCES` overrides it).
 
-`tools/crabpot/modules.json` lists what is compiled. Commit the regenerated files with the source.
+`tools/crabpot/modules.json` lists what is compiled. Commit only source, pinned compiler inputs, native shims in `tools/python-package/`, and tests in `tests/python/`. The build replaces the disposable runtime-py directory only after compilation succeeds.
+
+A rebuild that would delete a file you added or changed in `runtime-py/` stops and names it (exit 1,
+nothing touched). Move it away, or run `build-python.py --discard`; edit the tracked inputs, not the copy.
 
 **What catches a stale file.**
 
-- `runtime-py/tests/test_crabpot_fresh.py`: each module's source hash, the runtime pin, the adapter
+- `tests/python/test_crabpot_fresh.py`: each module's source hash, the runtime pin, the adapter
   file, and no unaccounted file. With the compiler available it also runs `regen.py --check`.
 - `node tools/conformance/run.mjs --suite crabpot` and `--suite crabpot-codec`: compile fresh
-  and compare the two runtimes' answers. The first also compares every committed generated file
+  and compare the two runtimes' answers. The first also compares every built generated file
   byte for byte.
 - A change that reaches `_generated/` also has to pass the compiled (mypyc) build:
   `tools/release/compiled-gate.sh`.
@@ -53,11 +57,11 @@ both runtimes: check the adapter, not only the TypeScript.
 
 - the compiler (repository, commit, version) and the `crabpot-runtime` it goes with (hashes);
 - under `packages`, each TypeScript package compiled from outside this repository (ex-workflow,
-  ex-flow, exsorted) with its commit and content hash.
+  ex-flow, exsorted, octopick) with its commit and content hash.
 
 To move the compiler, change `pin.json`, `tools/crabpot-bantamkit/Cargo.toml` with its
 `Cargo.lock`, and `tools/crabpot/crabpot-runtime.pin.txt` together, then regenerate;
-`runtime-py/pyproject.toml` requires that exact `crabpot-runtime` version. To move a package:
+`tools/python-package/pyproject.toml` requires that exact `crabpot-runtime` version. To move a package:
 write the new commit into `pin.json`, run `provision.sh`, write the content hash it names, run it
 again, then regenerate.
 
@@ -299,8 +303,10 @@ reason: it is a Node library that would have worked, and was rejected anyway.
 unsatisfied dependency, emit them, repeat. `ex-flow`/`exsorted` do that, and taking them
 would have removed on the order of a hundred hand-written lines from `runtime-ts`.
 
-**Why it was rejected.** `runtime-ts` carries **exactly one runtime dependency**,
-`@modelcontextprotocol/sdk`. That is not a style preference; it is load-bearing, and three
+**Why it was rejected.** At the time `runtime-ts` carried **exactly one runtime dependency**,
+`@modelcontextprotocol/sdk`. (It now has three, with `ex-workflow` and `octopick`, so the argument
+from the count below no longer holds. `workplan` stays as written; whether the three refusals
+quoted below should be looked at again has not been decided.) That was not a style preference; it was load-bearing, and three
 rows of [Where the two runtimes deliberately differ](#where-the-two-runtimes-deliberately-differ)
 cite it *by name* as the reason the port refuses a format the reference reads:
 
@@ -493,10 +499,10 @@ functions `evalMain` and `criticMain`. Nothing forces this; no ruling has been m
 
 **Policy, not a divergence: the two runtimes answer alike, so this adds no row to the table above.** A handler that raises answers `isError: true` with the text `Error executing tool <name>: <exc>` on the reference and on the port. The user ruled option (b) of #274 on 2026-11-05: the #268 override stays, and the SDK's bare-envelope policy is declined.
 
-- **Where it lives.** Python: `_answer_tool` in `runtime-py/src/bantamkit/mcpserver.py` raises `ToolError` with that text. Node: the `Error executing tool ${name}: ${message}` envelope in `runtime-ts/src/mcp/server.ts`, which the Node SDK gives every exception.
+- **Where it lives.** Python: `_answer_tool` in `tools/python-package/src/bantamkit/mcpserver.py` raises `ToolError` with that text. Node: the `Error executing tool ${name}: ${message}` envelope in `runtime-ts/src/mcp/server.ts`, which the Node SDK gives every exception.
 - **What `mcp` 2.1+ does instead.** It hides a crash from the client: any exception that is not `ToolError`, `ResourceError` or `MCPError` becomes `UnexpectedToolError("Error executing tool <name>")` with no suffix, and the traceback goes to the server log. That was considered and declined on 2026-11-05.
 - **Why.** (1) Both runtimes answer alike, and the suffixed text is what 0.37.2 sent, so no client sees a change. (2) Adopting the SDK policy needs a deliberate-versus-crash split: every Python handler that refuses with `ValueError`/`KeyError` (`memory_recall needs a query or a file.`, the #133 `unknown argument '<key>'; known: …` sentence) would have to be converted to `ToolError` so its text still reaches the client, and the port would need the same split, which the Node SDK does not make for us. (3) The conformance cases below would change on both sides in one job.
-- **The trade-off, stated plainly.** The suffix can leak an exception message to the client (for a `KeyError` it is the key, `'id'`). The server's own log already carries the traceback, and `eventlog` records the exception type and no argument value (`test_a_raising_handler_names_the_type_and_leaks_no_argument_value` in `runtime-py/tests/test_eventlog.py`), so the client-visible suffix is the only extra exposure.
+- **The trade-off, stated plainly.** The suffix can leak an exception message to the client (for a `KeyError` it is the key, `'id'`). The server's own log already carries the traceback, and `eventlog` records the exception type and no argument value (`test_a_raising_handler_names_the_type_and_leaks_no_argument_value` in `tests/python/test_eventlog.py`), so the client-visible suffix is the only extra exposure.
 - **What pins it.** `node tools/conformance/run.mjs --suite workplan`: `tool/no-id` (a node without `id` answers `Error executing tool work_plan: 'id'`, compared as the whole frame). `--suite wire`: the per-tool `unknown argument '<key>'` refusal cases, the lone-surrogate refusals for `memory_recall` and `memory_save`, and `#200 memory_recall file: PINNED PER SIDE …` (the neither-argument refusal `Error executing tool memory_recall: memory_recall needs a query or a file.`). `--suite mcpreport` pins the `validate_json` envelope. `mcpreport.py`/`mcpreport.ts` parse the prefix with `^Error executing tool ([a-z0-9_]{1,64}):`, so dropping the colon would also change the report.
 - **Reversing it** means ruling again, then doing (a) of #274 in both runtimes at once, with cases for both the bare crash and the suffixed refusal.
 
@@ -664,7 +670,8 @@ so the two "the index answered and it was not the index" refusals stay comparabl
 version check asks the package manager the install goes through — `npm view --prefix <root>
 bantamkit-mcp@latest --json --fetch-retries=0` on the port (the dist-tag's manifest, `version`
 at the top level, so the parser is unchanged) and `<sys.executable> -P -m pip install --dry-run
---no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit`
+--no-deps --ignore-installed --only-binary bantamkit --retries 0 --disable-pip-version-check -q
+--report - bantamkit`
 on the reference (pip's installation report, format 1, the version at
 `install[0].metadata.version`) — so `npm_config_registry`, `.npmrc`, `PIP_INDEX_URL`,
 `pip.conf`, `HTTPS_PROXY` and a mirror's auth are honoured by the check exactly as the install
@@ -674,7 +681,7 @@ named above now carries the two COMMANDS and the two document shapes (the refere
 interpreter masked as `<sys.executable>`); `update/every arm asked its package manager through
 the seam` compares, unruled, that every arm reached the seam on both sides; and the real
 package managers are measured against loopback indexes in `runtime-ts/test/selfupdate.test.mjs`
-and `runtime-py/tests/test_selfupdate.py`. `tools/hooks/update-probe.mjs` was NOT changed by this
+and `tests/python/test_selfupdate.py`. `tools/hooks/update-probe.mjs` was NOT changed by this
 amendment; it fetched both registries by URL until #201 (job67 J67-9), and now asks through the
 same two commands — `selfupdate.indexCommand` / `fetchIndex` from the built port for npm, and the
 checkout venv running `bantamkit.selfupdate`'s `index_command()` / `fetch_index` for PyPI.
@@ -728,7 +735,7 @@ J51-5 (`01cee52`)**, which gave `runUpdate` an `install` option (default `curren
 the port's shape can be handed in. The reference's `_run_update` still takes no arguments; it
 is reached by replacing `mcpserver.current_install`, `mcpserver._version` and
 `selfupdate.update` (bound to a stub `fetch` and `installer`) for one call — the idiom
-`runtime-py/tests/test_selfupdate.py` already uses on the same function, and no product
+`tests/python/test_selfupdate.py` already uses on the same function, and no product
 surface: there is still deliberately no environment variable on either runtime that redirects
 the lookup. So the `cli` suite's `update-dispatch/…` block now drives both dispatchers over
 eight arms with the shape, the index, the installer and HOME handed in on both sides, and
@@ -1200,7 +1207,7 @@ sources and compile calls. `regen.py` runs it.
 the repository root:
 
 ```
-python3 tools/crabpot/regen.py            # write _generated/
+python3 tools/crabpot/build-python.py    # write the entire runtime-py/ build
 python3 tools/crabpot/regen.py --check    # compare only; exit 1 on a difference
 ```
 
@@ -1214,7 +1221,7 @@ come from that file.
 **Packages.** A compile call may also take TypeScript from packages that are not in this
 repository. `pin.json` pins each under `packages` (url, commit, and `sha256` over its `src`,
 `LICENSE` and `package.json`): ex-workflow, ex-flow and exsorted, the rules behind the workflow
-tools. Their npm packages hold no TypeScript. In `modules.json` such a call has a `package_root` and
+tools, and octopick, the search tables. Their npm packages hold no TypeScript. In `modules.json` such a call has a `package_root` and
 a `packages` map from import name to a folder of the pinned tree (`"ex-workflow": "src"`,
 `"ex-workflow/drive": "src/methodologies/drive"`); it writes one folder for each folder below the
 root. `tools/crabpot/provision.sh --source <package>=<local clone>` (`=fetch` takes the pinned
@@ -1224,6 +1231,20 @@ commit from the url, which needs the network) puts the sources into
 into `<cache>/npm`, for `npm install --no-save` in `runtime-ts` without the network. To
 move a pin: write the new commit into `pin.json`, run `provision.sh`, write the content hash it
 names, run it again, then `regen.py`.
+
+`ex-workflow` and `octopick` are also npm dependencies of `runtime-ts`, at the exact versions in
+`package.json`: Node runs the npm package, Python the code compiled from the pinned source.
+
+**Octopick** is compiled in a call of its own, so that its method names (`add`, `delete`) do not
+change how other modules are compiled. TypeScript code imports it from `runtime-ts/src/octopick.ts`,
+the only file that names the package; in the flat call that file is a facade, and its names are
+`octopick` adapter rows, which hand Python the compiled classes.
+
+Until `octopick` is on npm (this paragraph goes then), `npm ci` in `runtime-ts` finds it in npm's
+cache only, by the integrity in `package-lock.json`. Without it: `E404`. So once per pin:
+`tools/crabpot/provision.sh --source octopick=<local clone>` (with its dependencies installed) or
+`--source octopick=fetch` packs it, and `npm cache add <the tarball it names>` comes before `npm ci`.
+CI's `crabpot-inputs` action and `tools/release/compiled-gate.sh` do the same.
 
 **Offline.** `tools/crabpot/provision.sh --source <a local crabpot clone>` puts the pinned compiler
 into the cargo home and the `crabpot-runtime` wheel into `~/.cache/bantamkit-offline/wheelhouse`,
@@ -3296,6 +3317,28 @@ ensure_ascii=False, separators=(",", ":"))` because the UNGENERATED modules writ
 reached a private: `test_touch_graph.py` reads `idx._loaded()["shards"]`, which the shim keeps as the
 generated head's `shards` (no test was rewritten).
 
+The paragraph above is J90-2's. The index of rows (below) changed what the front answers.
+
+### The index of rows (#400): the modules, and what the Python front answers
+
+The hot index is compiled from `storage/hotindex.ts` with `indexdoc`, `indexhead`, `rowparts`,
+`rowpatch` and `rowindex` beside it; the recall over it from `memory/queryrows.ts` and
+`memory/sparserank.ts`. `octopick` (the posting and row tables) is compiled in its own call
+(*Packages*). The files are described in `docs/storage.md`, *The hot index*.
+
+`bantamkit.storage.hotindex` keeps its public names. What changed in what they answer:
+
+- A document keeps its row, and a row whose name is `""` is free. `cols()` answers columns by row,
+  in no order, and `segments(terms)` answers `{term: [row, count, code, ...]}`.
+- `docs()` is in name order, always. `postings()`, `query()`, `df()`, `lens()`, `avgdl()` and
+  `query_words()` answer by name, worked out from the parts when asked.
+- `SEG` is 3. `decode(names, segment)` reads `(start, count, code)` triples and `encode(rows)` takes
+  `(row, tf_name, tf_description, tf_keywords)`.
+- There is one family of parts: `shard_path("postings", i)` is `<sha16>.v6.p<i>`, and any other
+  family is a `ValueError`.
+- `head_text(data)` takes a dict of `HEAD_KEYS`; `TAIL_KEYS` is empty.
+- `head_print()` is made from the prints of the document parts, `dir_mtime_ns` and `full_at`.
+
 **What the generated index reads through an adapter.** `parseNative` stays the adapter onto
 `divergence.parse_fact` (**J103-B1: retired; `storage/nativefact.ts` is compiled and reads with the codec, as Node does**) (the #228 row above: the reference's index keeps reading a native file with
 PyYAML); since the generated index reads a native file's `links` and `tags` from `parseNative`'s
@@ -3847,6 +3890,39 @@ four `test_conformance_harness_resilience` failures, a different cause (the rig 
 the suites after it never ran (a suite that does not settle is now one red suite, and a run that
 dies inside a suite prints a FAIL line naming it). A real install is not affected: the group
 library is in the wheel's `RECORD` (`docs/install.md`, *The wheel and the compiled build*).
+
+**What a Python module over a generated one may not do.** Three things hold over the pure build
+and not over the compiled one; `tests/python/test_compiled_adapters.py` checks the first two on
+both, by behaviour and by reading the sources:
+
+- **Write a name or a doc on a method of a generated class.** A compiled method is no Python
+  function: `GuardedReplay.replay.__name__ = "replay"` raises `AttributeError`, at import. Put a
+  Python function that calls the compiled method on the class, and write on that
+  (`criticreplay._replay`). Attributes of the class itself (`__doc__`, `__module__`, a new method,
+  a property) are written as on any class.
+- **Leave a getter of a generated class to a Python subclass, up to crabpot 1.0.0.** Its getters had a
+  typed `self`, and compiled they took an instance of that very class only: `TypeError:
+  ...EndpointDrafter object expected; got bantamkit.skilldraft.EndpointDrafter`. crabpot 1.1.0
+  writes `self: _JsAny`, so a subclass works (crabpot #107). `skilldraft.EndpointDrafter` still
+  answers its `label` itself, which does no harm.
+- **Expect Python's words for a wrong call.** `f() missing 1 required positional argument: 'x'` is
+  `__call__() missing required argument 'x' (pos 2)` from a compiled method, which has no
+  `__name__`, no `__qualname__` and no signature for `inspect` either. Where the words are part of
+  the surface the constructor or the method is a Python one (`client.APIError`,
+  `agent.MaxTurnsExceeded`).
+
+**Threads and the runtime's tables.** `crabpot-runtime` 1.0.0 asked a table per compiled module what
+a compiled function takes, and stored that table before it was full: of the first calls of a server,
+one from another thread was refused ("compiled with mypyc without its .py beside it"), a
+`memory_save` included. `bantamkit._compiled` puts one lock around it; `bantamkit/__init__.py`
+imports it only where the generated modules are extensions. 1.1.0 has the fault
+fixed (crabpot #106); the lock stays as a second guard and can go.
+
+**A test that puts a spy in a compiled module.** Compiled code calls a function of a compiled module
+directly, so one put in its place there is never called. A name that comes from
+`_crabpot_adapters`, which is not compiled, is read at each call: watch that one
+(`atomicwrite.py_replace`, `updatecheck.uc_read_record_text`, `docread.doc_stat_path`), or look at
+what the call leaves on disk.
 
 ### The compiled build's last three losses closed (#316 G4, J90-P7B)
 
@@ -5123,12 +5199,14 @@ The six rows removed are G3's for the skill layer (`SKILL_LAYER`, `SkillStore` a
 `skillRoots`, `triggersEnabled`, `isSkillStore`, `fireOn`): since J94-6 the component imports
 `./skills.js` inside the call.
 
-**One Unicode row drifts with the interpreter's tables.** `pyMark` asks CPython's `unicodedata`
-(Unicode 15.0.0 on 3.12.13) in Python and Node's `\p{…}` patterns (Unicode 17.0 on v26.13.0) on Node:
-93 marks differ, each unassigned in CPython's tables. The words a recall is matched on (`WORDCHAR`,
-`pyNfkcLower`) drift the same way, for characters newer than Unicode 15.0 only: both are kept because
-stored search words depend on them. What `repr()` prints and what a `pattern` group name takes on npm
-is Unicode 15.0 on every Node.
+**The words of a recall are Unicode 15.0's everywhere.** The characters of a word (`pyWordchar`), the marks
+(`pyMark`) and the folding (`pyNfkcLower`) do not move with the engine. Node reads the package's own table
+(`pyunicode.ts`). Python asks CPython's `unicodedata` where that is 15.0.0 (3.12) and the generated table on any
+other version (14.0 on 3.11, 15.1 on 3.13, 16.0 on 3.14). A character newer than 15.0 is no word character and
+is not folded; the 62 letters of 15.0 that 3.11 cannot fold are spelled out in the adapter. All 0x110000 code
+points give the same words on Python 3.11 to 3.14 and on Node. On Node about 9,800 characters newer than 15.0
+are split otherwise than in 1.0.0. What `repr()` prints and what a `pattern` group name takes on npm is
+Unicode 15.0 on every Node too.
 
 **The `rmSync` correction (J94-8).** J94-4's port of Node's `binding.rmSync` stopped at the first
 failed entry. Node calls libc++'s `std::filesystem::remove_all`, and libc++ clears the error code

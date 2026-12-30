@@ -46,7 +46,8 @@ import { basename } from 'node:path';
 import { BantamError } from '../errors.js';
 import { pySearchWord } from '../pysem.js';
 import { ColdIndex, ColdIndexError } from '../storage/coldindex.js';
-import { HotIndex, INDEX_DIR_ENV, type IndexDoc } from '../storage/hotindex.js';
+import { HotIndex, INDEX_DIR_ENV, nameOrderOf, type IndexDoc, type NameOrder } from '../storage/hotindex.js';
+import { CODE_KEYWORDS, CODE_NAME } from '../storage/rowparts.js';
 import type { Fact, FactValue } from './factfile.js';
 import {
   extraOf,
@@ -58,6 +59,7 @@ import {
   pyTruthy,
   splitFactText,
   tooLongFact,
+  tooLongFile,
   todayLocal,
   VALID_OUTCOMES,
 } from './factfile.js';
@@ -74,12 +76,17 @@ import {
   type Scorer,
   stale,
   tokenizeV2,
+  usedWeight,
+  weightBase,
   weightOf,
 } from './retrieval.js';
+import { inParts, type Part, sparseRanking } from './sparserank.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
-import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
+import { movedAway, moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
+import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
 import { entryMode, errorAt } from './indexseams.js';
-import { exclusive } from '../storage/lock.js';
+import { dropTemps, inTurns, type Turn } from '../storage/lock.js';
+import { lstatStamp } from '../storage/statstamp.js';
 import {
   asPyOSError,
   cmpCodepoint,
@@ -467,6 +474,49 @@ export function refusedByStore(message: string): MemoryValidationError {
   return new MemoryValidationError(oneLine(message));
 }
 
+/** Thrown inside a store's lock when it is another's by now: the body runs again under a new one. */
+class LockLost extends Error {
+  constructor(readonly root: string) {
+    super(`${pyJoin(root, 'store.lock')} was taken over`);
+  }
+}
+
+/** A save's fact file: the text it wrote and the text that was there, `null` for no file. */
+interface Written {
+  name: string;
+  refusal: MemoryBudgetExceeded;
+  path: string;
+  mine: string;
+  was: string | null;
+}
+
+/** `occupant`: the path opens a file, and no listed one. */
+const UNLISTED = '';
+
+/** Whether the file `path` reads as `was`; `null` is no file. */
+function textIs(path: string, was: string | null): boolean {
+  if (was === null) return !pyExists(path);
+  try {
+    return pyReadText(path) === was;
+  } catch (e) {
+    if (!(e instanceof PyOSError)) throw e;
+    return false;
+  }
+}
+
+/** Which file `path` opens, for comparing two names; the path itself when it opens none, or the disk has no number for it. */
+function fileId(path: string): string {
+  try {
+    const st = statSync(path, { bigint: true });
+    return st.ino === 0n ? path : `${st.dev}:${st.ino}`;
+  } catch {
+    return path;
+  }
+}
+
+const alreadyArchived = (name: string): MemoryValidationError =>
+  refusedByStore(`fact '${name}' is already archived; refusing to overwrite it`);
+
 export class MemoryBudgetExceeded extends BantamError {}
 
 export interface MergeResult {
@@ -522,7 +572,7 @@ export interface CompactResult {
 }
 
 /**
- * The store members `dream.ts` needs and no caller outside it should have. See
+ * The store members `dream.ts` and the memory CLI need and no other caller should have. See
  * `MemoryStore.internals`.
  */
 export interface StoreInternals {
@@ -530,9 +580,18 @@ export interface StoreInternals {
   factPath(name: FactValue): string;
   indexLine(fact: Fact): string;
   writeFact(fact: Fact): void;
+  /** Asked before a file is moved: throws when the store's lock was taken over. */
+  look(): void;
   rebuildIndex(): void;
   afterWrite(): void;
   locked<T>(body: () => T): T;
+  archiveFirst(names: readonly string[]): number;
+  /** Whether the last write ran without the store's lock, which another held for the whole wait. */
+  unlocked(): boolean;
+  /** Of a save that threw: the fact it saved all the same, and why `index.md` was not written. */
+  unindexed(): { saved: SaveResult; why: string } | null;
+  /** The archived files that hold a fact of this name under another file name. */
+  alsoArchived(name: string): string[];
 }
 
 export interface MemoryStoreOptions {
@@ -574,64 +633,172 @@ export interface Pool {
    * dedupe (#199 J68-11). The reference's `Pool.every`.
    */
   every: readonly string[] | null;
+  /**
+   * Set when the rows are in no order: the row of a name among THESE rows, whatever the index does
+   * meanwhile. A row named `''` is then free: it holds no fact, no run names it, and neither `n`
+   * nor `total` counts it. Not set, `''` is a name like another.
+   */
+  rowOf?: ((name: string) => number | undefined) | null;
+  /** Beside `rowOf`, when it is known; `pooledRanking` finds it for a pool without. */
+  order?: NameOrder | null;
+}
+
+/** One layer's saved queries laid over the rows of its pool: what the ranking reads of a `QuerySide`. */
+export interface SavedSide {
+  readonly total: number;
+  lengthOf(row: number): number;
+  lengths(into: number[]): void;
+  runs(t: string, offset: number, into: number[]): number;
+}
+
+/**
+ * The terms of the bare prompt, and each layer's `LayerQueries` to score them on. Structural, so the
+ * published declarations name neither class.
+ */
+export interface SavedQueries {
+  readonly prompt: readonly string[];
+  readonly sides: ReadonlyArray<{ side(names: readonly string[], free?: boolean): SavedSide } | null>;
 }
 
 /** Every name a pool's layer holds, whether or not it holds a query term (`Pool.all_names`). */
 export function allNames(pool: Pool): readonly string[] {
-  return pool.every === null ? pool.names : pool.every;
+  if (pool.every !== null) return pool.every;
+  return (pool.rowOf ?? null) === null ? pool.names : pool.names.filter((name) => name !== '');
 }
 
 /**
  * `pool` as if the facts named in `drop` had never been listed (#199 J68-11). For a pool whose
  * rows are EVERY fact of its layer (an index's): `n` loses each dropped row and `total` its
  * length, rows are renumbered in order, each term's run-length segments are cut and re-run over
- * the new ids, and `df` is recounted from them. The reference's `pool_without`.
+ * the new ids, and `df` is recounted from them. Free rows go too. The reference's `pool_without`.
  */
 export function poolWithout(pool: Pool, drop: ReadonlySet<string>): Pool {
-  const keep: number[] = [];
-  pool.names.forEach((name, i) => {
-    if (!drop.has(name)) keep.push(i);
-  });
-  if (keep.length === pool.names.length) return pool;
-  const newId = new Map<number, number>(keep.map((old, i) => [old, i]));
+  const free = (pool.rowOf ?? null) !== null;
+  const parts: Array<[number, number, number]> = [];
+  let to = 0;
+  let gone = 0;
   let total = pool.total;
   pool.names.forEach((name, i) => {
-    if (drop.has(name)) total -= pool.lengths[i]!;
+    if (free && name === '') return;
+    if (drop.has(name)) {
+      gone += 1;
+      total -= pool.lengths[i]!;
+    } else {
+      const last = parts.at(-1);
+      if (last !== undefined && last[0] + last[1] === i) last[1] += 1;
+      else parts.push([i, 1, to]);
+      to += 1;
+    }
   });
+  if (gone === 0) return pool;
+  const out = takeRows(pool, columnsOf(pool, parts), pool.n - gone, total);
+  if (free) out.rowOf = rowsByName(out.names);
+  return out;
+}
+
+/** The row of each of `names`; its table is made when first asked. */
+export function rowsByName(names: readonly string[]): (name: string) => number | undefined {
+  let table: Map<string, number> | null = null;
+  return (name: string): number | undefined => {
+    if (table === null) table = new Map<string, number>(names.map((n, i) => [n, i]));
+    return table.get(name);
+  };
+}
+
+/** `pool` with its rows in name order and no free row; `pool` itself when it has no `rowOf`. */
+export function inNameOrder(pool: Pool): Pool {
+  const rowOf = pool.rowOf ?? null;
+  if (rowOf === null) return pool;
+  const order = pool.order ?? nameOrderOf(pool.names, rowOf);
+  order.kept ??= columnsOf(pool, order.parts);
+  return takeRows(pool, order.kept as KeptRows, pool.n, pool.total);
+}
+
+/** Some rows of a pool in a new order: their columns, and the parts that stayed together. */
+interface KeptRows {
+  readonly cols: Pick<Pool, 'names' | 'lengths' | 'types' | 'stale' | 'files'>;
+  /** By old row. */
+  readonly parts: readonly Part[];
+  /** The runs of each term asked so far, and the rows they hold: all pools that share these rows are of one index head. */
+  readonly terms: Map<string, readonly [number[], number]>;
+}
+
+/** The rows of `pool` that `parts` name, in the order of `parts`. */
+function columnsOf(pool: Pool, parts: readonly Part[]): KeptRows {
+  const byRow = [...parts].sort((a, b) => a[0] - b[0]);
+  const stale: number[] = [];
+  let at = 0;
+  for (const row of [...pool.stale].sort((a, b) => a - b)) {
+    while (at < byRow.length && byRow[at]![0] + byRow[at]![1] <= row) at += 1;
+    if (at < byRow.length && byRow[at]![0] <= row) stale.push(byRow[at]![2] + row - byRow[at]![0]);
+  }
+  return {
+    cols: {
+      names: inParts(pool.names, parts),
+      lengths: inParts(pool.lengths, parts),
+      types: inParts(pool.types, parts),
+      stale: stale.sort((a, b) => a - b),
+      files: pool.files === null ? null : inParts(pool.files, parts),
+    },
+    parts: byRow,
+    terms: new Map(),
+  };
+}
+
+/** The rows `kept` of `pool` as a pool of `n` facts and `total` tokens. */
+function takeRows(pool: Pool, kept: KeptRows, n: number, total: number): Pool {
+  const parts = kept.parts;
   const segs = new Map<string, number[]>();
   const df = new Map<string, number>();
   for (const t of pool.df.keys()) {
-    const out: number[] = [];
+    const held = kept.terms.get(t);
+    if (held !== undefined) {
+      segs.set(t, held[0].slice());
+      df.set(t, held[1]);
+      continue;
+    }
+    const runs: Array<[number, number, number]> = [];
     const seg = pool.segs.get(t) ?? [];
+    let d = 0;
+    let first = 0; // the first part that ends after the run before starts: runs go by row
     for (let j = 0; j < seg.length; j += 3) {
       const start = seg[j]!;
-      const count = seg[j + 1]!;
-      const weight = seg[j + 2]!;
-      for (let old = start; old < start + count; old += 1) {
-        const nid = newId.get(old);
-        if (nid === undefined) continue;
-        const k = out.length;
-        if (k > 0 && out[k - 3]! + out[k - 2]! === nid && out[k - 1] === weight) out[k - 2] = out[k - 2]! + 1;
-        else out.push(nid, 1, weight);
+      const end = start + seg[j + 1]!;
+      if (j > 0 && start < seg[j - 3]!) first = 0;
+      while (first < parts.length && parts[first]![0] + parts[first]![1] <= start) first += 1;
+      for (let at = first; at < parts.length && parts[at]![0] < end; at += 1) {
+        const [old, count, row] = parts[at]!;
+        const lo = Math.max(start, old);
+        const rows = Math.min(end, old + count) - lo;
+        runs.push([row + lo - old, rows, seg[j + 2]!]);
+        d += rows;
       }
     }
+    runs.sort((a, b) => a[0] - b[0]);
+    const out: number[] = [];
+    for (const [row, count, weight] of runs) {
+      const k = out.length;
+      if (k > 0 && out[k - 3]! + out[k - 2]! === row && out[k - 1] === weight) out[k - 2] = out[k - 2]! + count;
+      else out.push(row, count, weight);
+    }
+    if (kept.terms.size < 4096) kept.terms.set(t, [out.slice(), d]);
     segs.set(t, out);
-    let d = 0;
-    for (let j = 1; j < out.length; j += 3) d += out[j]!;
     df.set(t, d);
   }
+  const { names, lengths, types, stale, files } = kept.cols;
   return {
-    n: pool.n - (pool.names.length - keep.length),
+    n,
     total,
     df,
-    names: keep.map((i) => pool.names[i]!),
-    lengths: keep.map((i) => pool.lengths[i]!),
-    types: keep.map((i) => pool.types[i]!),
+    // Copies, as in `poolIndexed`: the kept are for the next pool too.
+    names: names.slice(),
+    lengths: lengths.slice(),
+    types: types.slice(),
+    stale: stale.slice(),
+    files: files && files.slice(),
     typeNames: pool.typeNames,
-    stale: pool.stale.filter((i) => newId.has(i)).map((i) => newId.get(i)!),
     segs,
     facts: null,
-    files: pool.files === null ? null : keep.map((i) => pool.files![i]!),
     indexed: pool.indexed,
     every: null,
   };
@@ -656,29 +823,36 @@ function bisectName(names: readonly string[], name: string, right: boolean): num
   return lo;
 }
 
+/** The rows named `name`: from the first up to, not including, the second. */
+function rowsNamed(p: Pool, name: string): readonly [number, number] {
+  const rowOf = p.rowOf ?? null;
+  if (rowOf === null) return [bisectName(p.names, name, false), bisectName(p.names, name, true)];
+  const row = rowOf(name);
+  return row === undefined ? [0, 0] : [row, row + 1];
+}
+
 /**
  * `retrieval.weight` per row of `p`: once per (type, staleness), then per used name, then per
  * name with file context (#200: `context[name] > 0`, the usage kept).
  */
-function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: ReadonlyMap<string, number> | null = null): number[] {
+export function poolWeights(p: Pool, usage: ReadonlyMap<string, number>, context: ReadonlyMap<string, number> | null = null): number[] {
   const plain = p.typeNames.map((t) => weightOf(t, false, 0.0));
   const out = p.types.map((c) => plain[c]!);
   for (const i of p.stale) out[i] = weightOf(p.typeNames[p.types[i]!]!, true, 0.0);
   if (usage.size > 0) {
     const staleIds = new Set(p.stale);
+    const [fresh, demoted] = [false, true].map((old) => p.typeNames.map((t) => weightBase(t, old))) as [number[], number[]];
     for (const [name, u] of usage) {
       if (!(u > 0.0)) continue; // no usage weighs as none (`weightOf`)
-      const lo = bisectName(p.names, name, false);
-      const hi = bisectName(p.names, name, true);
-      for (let i = lo; i < hi; i += 1) out[i] = weightOf(p.typeNames[p.types[i]!]!, staleIds.has(i), u);
+      const [lo, hi] = rowsNamed(p, name);
+      for (let i = lo; i < hi; i += 1) out[i] = usedWeight((staleIds.has(i) ? demoted : fresh)[p.types[i]!]!, u);
     }
   }
   if (context !== null && context.size > 0) {
     const staleIds = new Set(p.stale);
     for (const [name, c] of context) {
       if (!(c > 0.0)) continue; // no context weighs as none (`weightOf`)
-      const lo = bisectName(p.names, name, false);
-      const hi = bisectName(p.names, name, true);
+      const [lo, hi] = rowsNamed(p, name);
       const u = usage.get(name) ?? 0.0;
       for (let i = lo; i < hi; i += 1) out[i] = weightOf(p.typeNames[p.types[i]!]!, staleIds.has(i), u, c);
     }
@@ -749,6 +923,10 @@ export function poolOf(facts: readonly Fact[], q: readonly string[], everyRow = 
  * A dense scorer (`scorer.dense`) skips the term-hit early exit, reads one vector per row
  * through `rows(layer, pool)`, and when its `column` cannot score every row (`null`) the whole
  * recall is ranked by BM25F, with BM25F's floor: scores are never mixed (#207 D1, D6).
+ *
+ * BM25F, and the saved queries of `saved` beside it, are scored by `sparseRanking` over the rows
+ * that can score at all. `saved` says that `scorer` is the `QueryScorer` of those same queries;
+ * its `column` is asked only when `sparseRanking` cannot answer.
  */
 export function* pooledRanking(
   pools: ReadonlyArray<Pool | null>,
@@ -758,11 +936,27 @@ export function* pooledRanking(
   context: ReadonlyMap<string, number> | null = null,
   scorer: Scorer = BM25F,
   rows: RowsOf | null = null,
+  saved: SavedQueries | null = null,
 ): Generator<[number, number]> {
   const live: Array<[number, Pool]> = [];
   pools.forEach((p, i) => {
     if (p !== null) live.push([i, p]);
   });
+  for (const pair of live) {
+    const p = pair[1];
+    const rowOf = p.rowOf ?? null;
+    if (rowOf !== null && (p.order ?? null) === null) pair[1] = { ...p, order: nameOrderOf(p.names, rowOf) };
+  }
+  if (!scorer.dense || saved !== null) {
+    const best = scorer.dense ? scorer.floor() : BM25F.floor();
+    const got = sparseRanking(live, q, saved, ratio, best, usage, context, poolWeights);
+    if (got !== null) {
+      for (const at of got) yield at;
+      return;
+    }
+  }
+  // The walk's rows stand in name order: that order is its tie-break, and a scorer reads it.
+  for (const pair of live) pair[1] = inNameOrder(pair[1]);
   const anyHit = (): boolean => live.some(([, p]) => q.some((t) => (p.segs.get(t)?.length ?? 0) > 0));
   if (!scorer.dense && !anyHit()) return;
   let n = 0;
@@ -805,7 +999,10 @@ export function* pooledRanking(
   for (const g of order) {
     let at = starts.length - 1;
     while (starts[at]! > g) at -= 1;
-    yield [live[at]![0], g - starts[at]!];
+    const row = g - starts[at]!;
+    const [layer, p] = live[at]!;
+    const rowOf = pools[layer]!.rowOf ?? null;
+    yield [layer, rowOf === null ? row : rowOf(p.names[row]!)!];
   }
 }
 
@@ -850,6 +1047,7 @@ export function pickHits(
   context: ReadonlyMap<string, number> | null = null,
   scorer: Scorer = BM25F,
   rows: RowsOf | null = null,
+  saved: SavedQueries | null = null,
 ): Array<[number, Fact]> {
   let memo: ReadonlyMap<string, number> | null = null;
   const weights = (): ReadonlyMap<string, number> => {
@@ -861,7 +1059,7 @@ export function pickHits(
     const out: Array<[number, Fact]> = [];
     const seen = new Set<string>();
     let redo: number | null = null;
-    for (const [layer, row] of pooledRanking(live, q, ratio, weights, context, scorer, rows)) {
+    for (const [layer, row] of pooledRanking(live, q, ratio, weights, context, scorer, rows, saved)) {
       if (k >= 0 && out.length >= k) break;
       const fact = stores[layer]!.resolve(live[layer]!, row);
       if (fact === null) {
@@ -1114,7 +1312,7 @@ export function sortScored<T extends { score: number; name: FactValue }>(scored:
       : pyEqualValue(x.name, y.name)
         ? false
         : pyCompareLt(x.name, y.name);
-  const a: T[] = [...scored];
+  let a: T[] = [...scored];
   const n = a.length;
   if (n < 2) return a;
   // `count_run`
@@ -1123,7 +1321,7 @@ export function sortScored<T extends { score: number; name: FactValue }>(scored:
     let i = 2;
     while (i < n && lt(a[i]!, a[i - 1]!)) i += 1;
     k = i;
-    a.splice(0, k, ...a.slice(0, k).reverse());
+    a = [...a.slice(0, k).reverse(), ...a.slice(k)];
   } else {
     let i = 2;
     while (i < n && !lt(a[i]!, a[i - 1]!)) i += 1;
@@ -1215,16 +1413,6 @@ export interface RepairLedger {
   append(fact: string, kind: 'seed', ts: string): boolean;
 }
 
-/**
- * What `readFact` answered, by path, beside the text it read: a save reads every fact three times,
- * the index and the store each read them, and a server runs for days. Every read still opens the
- * file and compares its text, so an edit is seen at once, whatever its size and time. Emptied when
- * it was given more than `READ_MAX` UTF-16 code units of text.
- */
-const READ = new Map<string, readonly [string, Fact]>();
-const READ_MAX = 1 << 22;
-const readSize = { chars: 0 };
-
 /** Whether every field of `fact` is text (or absent), so that a copy of its lists shares nothing that can change. */
 function allText(fact: Fact): boolean {
   const { name, description, type, last_recalled: recalled, outcome, status } = fact;
@@ -1252,6 +1440,19 @@ export class MemoryStore {
   private pinned: Fact[] | null = null;
   /** `entryMode` of `index.md` as the check before the running write saw it; null: not asked. */
   private indexSeen: number | null = null;
+  /** What the running save has read of `facts/`; null outside a save. */
+  private saveReads: SaveReads | null = null;
+  /** The turn that runs, or ran last. */
+  private turn: Turn = { held: true, still: () => true, waited: false, last: false };
+  /** What the running write has done for good while `index.md` is still to be written. */
+  private stands = '';
+  /** `internals().unindexed`, of the last save. */
+  private noIndex: { saved: SaveResult; why: string } | null = null;
+  /** `exclusive`'s look while the store's lock is held. */
+  private still: () => boolean = () => true;
+  /** What a save over the budget has still to take back, and the answer of one that wants only its index. */
+  private undo: Written | null = null;
+  private landed: SaveResult | null = null;
 
   constructor(root: string, options: MemoryStoreOptions = {}) {
     this.root = pyJoin(root);
@@ -1443,7 +1644,8 @@ export class MemoryStore {
    * `save`, with the names the duplicate check passes over: `merge`'s and nobody else's, so it
    * is private (#316 J103-A3, J102-C row 7: Python's is the keyword-only `_dup_exempt`, and the
    * Python shim reaches this through the same private name). The facts a merge consumes are still
-   * live while it saves, and they cannot be what the new fact duplicates (J73-6).
+   * live while it saves, and they cannot be what the new fact duplicates (J73-6). `instead` runs
+   * where the save would rebuild the index, and answers whether it has done so itself.
    */
   private saveExempt(
     type: string,
@@ -1455,7 +1657,9 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
+    instead: () => boolean = () => false,
   ): SaveResult {
+    this.noIndex = null;
     this.ensureDirs();
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
       throw refusedByStore(
@@ -1491,10 +1695,58 @@ export class MemoryStore {
       throw refusedByStore(`description must be one line; it holds the control character ${broken}`);
     }
 
-    return this.lockedInPlace(() => this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt));
+    return this.lockedInPlace(() => {
+      this.saveReads = new Map();
+      try {
+        this.takeBack();
+        this.landed ??= this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt);
+        const saved = this.landed;
+        if (saved.status === 'saved') this.stands = `fact '${name}' is saved`;
+        if (saved.status === 'saved' && !instead()) {
+          try {
+            this.rebuildIndex(true);
+          } catch (e) {
+            if (e instanceof PyOSError) this.noIndex = { saved, why: pyOSErrorStrerror(e) };
+            throw e;
+          }
+        }
+        return saved;
+      } finally {
+        this.saveReads = null;
+      }
+    });
   }
 
-  /** `saveExempt` past its argument checks, with the store's lock held. */
+  /** Undo a save that the budget refused, unless its file holds another writer's text by now. */
+  private takeBack(): void {
+    if (this.undo === null) return;
+    const { name, refusal, path, mine, was } = this.undo;
+    const unchanged = (): boolean => this.still() && textIs(path, mine);
+    let why = 'another process deleted each new file';
+    for (let left = 5; left > 0; left -= 1) {
+      try {
+        if (was !== null) pyWriteTextAtomic(path, was, undefined, unchanged); // a temp and a rename, as the write it undoes (J89-1F)
+        else if (unchanged()) pyUnlink(path);
+      } catch (e) {
+        if (!(e instanceof PyOSError)) throw e;
+        why = pyOSErrorStrerror(e);
+      }
+      this.look(); // the lock was lost: once more under the next one
+      if (was === mine || !textIs(path, mine)) { // a save that changed nothing has nothing to take back
+        this.undo = null;
+        return;
+      }
+    }
+    this.undo = null;
+    try {
+      this.rebuildIndex(true);
+    } catch (e) {
+      if (!(e instanceof PyOSError || e instanceof LockLost)) throw e;
+    }
+    throw refusedByStore(`${refusal.message}. Fact '${name}' was written all the same and could not be taken back: ${why}`);
+  }
+
+  /** `saveExempt` past its argument checks, with the store's lock held; `index.md` is its caller's. */
   private saveLocked(
     type: string,
     name: string,
@@ -1505,6 +1757,7 @@ export class MemoryStore {
     outcome: string | null,
     status: string | null,
     dupExempt: readonly string[],
+    again = false,
   ): SaveResult {
     const newTokens = tokens(`${name} ${description}`);
     let existing: Fact | null = null;
@@ -1516,7 +1769,8 @@ export class MemoryStore {
     // never skips is the one it would WRITE: a file this runtime cannot read is never
     // overwritten by a save (refused below). See the reference.
     const skipped: SkippedFact[] = [];
-    for (const fact of this.facts(undefined, skipped)) {
+    const facts = this.facts(undefined, skipped);
+    for (const fact of facts) {
       if (fact.name === name) {
         existing = fact; // same name = update, not duplicate
         continue;
@@ -1526,14 +1780,19 @@ export class MemoryStore {
         return { status: 'duplicate', name, similar: fact.name, ...(skipped.length > 0 ? { skipped } : {}) };
       }
     }
-    const target = `${name}.md`;
-    for (const s of skipped) {
-      if (s.file === target) {
-        throw refusedByStore(
-          `${s.reason}; saving '${name}' would overwrite that file, so nothing was saved ` +
-            '-- repair it or move it out of facts/ first',
-        );
-      }
+    const path = this.factPath(name);
+    const exists = pyExists(path);
+    // A file that holds ANOTHER fact is refused like one that cannot be read: it is the only copy.
+    const inTheWay = this.occupant(name, exists, facts, skipped);
+    if (inTheWay === UNLISTED && !again) {
+      // Another writer may have made it since the listing.
+      return this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt, true);
+    }
+    if (inTheWay !== null) {
+      throw refusedByStore(
+        `${inTheWay === UNLISTED ? `${name}.md opens a file that is not listed as a fact` : inTheWay}; saving '${name}' would overwrite that file, so nothing was saved ` +
+          '-- repair it or move it out of facts/ first',
+      );
     }
 
     const fact: Fact = {
@@ -1554,12 +1813,12 @@ export class MemoryStore {
       outcome,
       status: status === 'active' ? null : status,
     };
-    const path = this.factPath(name);
-    const existed = pyExists(path) ? pyReadText(path) : null;
+    const stamp = lstatStamp(path);
+    const existed = exists ? pyReadText(path) : null;
     // #141, the 555 shape: every directory was already there, so the fact write is the first
     // syscall the mode refuses. Only the "exists, not writable" codes become the sentence.
     try {
-      this.writeFact(fact);
+      this.writeFact(fact, () => (stamp !== null && lstatStamp(path) === stamp) || textIs(path, existed));
     } catch (e) {
       if (e instanceof PyOSError && NOT_WRITABLE_CODES.has(e.code)) throw this.unwritable(e);
       throw e;
@@ -1570,13 +1829,40 @@ export class MemoryStore {
       this.checkIndexBudget(true);
     } catch (e) {
       if (!(e instanceof MemoryBudgetExceeded)) throw e;
-      if (existed === null) pyUnlink(path);
-      else pyWriteTextAtomic(path, existed); // a temp and a rename, as the write it undoes (J89-1F)
+      this.undo = { name, refusal: e, path, mine: formatFact(fact), was: existed };
+      this.takeBack();
       this.rebuildIndex(true);
       throw e;
     }
-    this.rebuildIndex(true);
     return { status: 'saved', name, similar: null, ...(skipped.length > 0 ? { skipped } : {}) };
+  }
+
+  /**
+   * Why the file a save of `name` would write is not that fact's, or `null`. When no listed file has
+   * exactly that name and the path opens all the same (`exists`), the disk is asked which file it opened:
+   * which letters are one letter in a file name is for the disk to say. A disk whose file numbers are 0 or
+   * change at each look cannot say it; there the names are compared in lower case.
+   */
+  private occupant(name: string, exists: boolean, facts: readonly Fact[], skipped: readonly SkippedFact[]): string | null {
+    const target = `${name}.md`;
+    const other = (fact: Fact, file: string): string | null =>
+      pyText(fact.name) === name ? null : `fact '${pyText(fact.name)}' in ${file}: the file name does not match the fact name`;
+    for (const s of skipped) if (s.file === target) return s.reason;
+    for (const fact of facts) {
+      if (fact.source !== undefined && basename(fact.source) === target) return other(fact, target);
+    }
+    if (!exists) return null;
+    const opened = fileId(this.factPath(name));
+    for (const s of skipped) if (fileId(pyJoin(this.root, 'facts', s.file)) === opened) return s.reason;
+    for (const fact of facts) {
+      if (fact.source !== undefined && fileId(fact.source) === opened) return other(fact, basename(fact.source));
+    }
+    for (const s of skipped) if (s.file.toLowerCase() === target) return s.reason;
+    for (const fact of facts) {
+      const file = fact.source === undefined ? '' : basename(fact.source);
+      if (file.toLowerCase() === target) return other(fact, file);
+    }
+    return UNLISTED;
   }
 
   /**
@@ -1727,54 +2013,61 @@ export class MemoryStore {
   }
 
   /**
-   * `poolOf`'s answer from the index: the head's columns and `q`'s segments. A run's weight is
-   * `Σ boost · tf` over its fields; a row's length the head's `cols.length`; both exact while
-   * FIELD_BOOST holds whole numbers (the head records them and is rebuilt when they move). `df`
-   * is a term's run lengths summed. `null` (the files decide) for a segment list the index cannot
-   * vouch for. The reference's `_pool_indexed`.
+   * `poolOf`'s answer from the index: the columns, the runs of `q` and the rows of one head, whatever the
+   * index holds by the time the pool is used. A run's weight is `Σ boost · tf` over its fields; a row's length
+   * the head's; both exact while FIELD_BOOST holds whole numbers (the head records them and is rebuilt when
+   * they move). `df` is a term's run lengths summed. `null` = the files decide. The reference's `_pool_indexed`.
    */
   static poolIndexed(idx: HotIndex, q: readonly string[]): Pool | null {
-    const cols = idx.cols();
-    const n = cols.name.length;
+    const got = idx.view(q);
+    if (got === null) return null;
+    const cols = got.cols;
+    const { order, type, types } = idx.shape(cols, got.rowOf);
     const [bn, bd, bk] = FIELD_BOOST.map(([, b]) => b) as [number, number, number];
     const segs = new Map<string, number[]>();
     const df = new Map<string, number>(q.map((t) => [t, 0]));
-    for (const [t, seg] of idx.segments(q)) {
-      if (!Array.isArray(seg) || seg.length % 5 !== 0) return null;
+    let code = 0;
+    let w = 0;
+    const weighed = new Map<number, number>(); // by run code: a store holds few of them
+    for (const [t, run] of got.runs) {
       const out: number[] = [];
       let d = 0;
-      for (let j = 0; j < seg.length; j += 5) {
-        const a = seg[j];
-        const c = seg[j + 1];
-        const x = seg[j + 2];
-        const y = seg[j + 3];
-        const z = seg[j + 4];
-        if (!(Number.isInteger(a) && Number.isInteger(c) && Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z))) return null;
-        if (c < 1 || a < 0 || a + c > n || x < 0 || y < 0 || z < 0) return null;
-        // Most runs hold their term in one field, and each product is a call in the generated Python.
-        let w = x === 0 ? 0 : bn * x;
-        if (y !== 0) w += bd * y;
-        if (z !== 0) w += bk * z;
-        out.push(a, c, w);
-        d += c;
+      for (let j = 0; j < run.length; j += 3) {
+        const count = run[j + 1]!;
+        const c = run[j + 2]!;
+        // Most runs of a term have the code of the run before.
+        if (c !== code) {
+          code = c;
+          w = weighed.get(c) ?? 0;
+          if (w === 0) {
+            const low = c % CODE_KEYWORDS;
+            w = bn * Math.floor(low / CODE_NAME) + bd * (low % CODE_NAME) + bk * Math.floor(c / CODE_KEYWORDS);
+            weighed.set(c, w);
+          }
+        }
+        out.push(run[j]!, count, w);
+        d += count;
       }
       segs.set(t, out);
       df.set(t, d);
     }
     return {
-      n,
-      total: lengthOf(idx.lensTotal()),
+      n: got.live,
+      total: lengthOf(got.total),
       df,
-      names: cols.name,
-      lengths: cols.length,
-      types: cols.type,
-      typeNames: cols.types,
-      stale: cols.stale,
+      // Copies: a caller may change them, and the next patch starts from the index's own.
+      names: cols.name.slice(),
+      lengths: cols.length.slice(),
+      types: type.slice(),
+      typeNames: types.slice(),
+      stale: cols.stale.slice(),
       segs,
       facts: null,
-      files: cols.file,
+      files: cols.file.slice(),
       indexed: true,
       every: null,
+      rowOf: order === null ? null : got.rowOf,
+      order,
     };
   }
 
@@ -1844,7 +2137,12 @@ export class MemoryStore {
 
   /**
    * #220. Dry run by default. Apply = `save` the new fact FIRST (duplicate and budget checks
-   * run there), then `archive` each original in the given order.
+   * run there), then the originals go to `archive/` in the given order, all under one lock with one
+   * rebuild of the index. What `archiveHead` leaves, `archive` does one at a time.
+   *
+   * Until that rebuild `index.md` is the one from before the merge: it does not name the new fact,
+   * and it names originals that have moved. A reader of `facts/` sees the new fact from its write
+   * on. A process killed in between leaves it so until the next write; no fact is lost.
    */
   merge(
     names: readonly string[],
@@ -1919,14 +2217,23 @@ export class MemoryStore {
     }
     linkedFrom.sort(cmpCodepoint);
     if (apply) {
-      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct);
+      // What `archive` would refuse is refused before the save, so a merge is never left half done.
+      for (const n of distinct) {
+        const [, kept] = this.leaving(n);
+        if (this.reachable(kept, pyJoin(this.root, 'archive'), ARCHIVE_DESTINATION_UNREACHABLE)) throw alreadyArchived(n);
+      }
+      let done = 0;
+      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct, () => {
+        done = this.archiveHead(distinct);
+        return done > 0;
+      });
       if (saved.status === 'duplicate') {
         // a fact landed between the check above and the save
         throw refusedByStore(
           `cannot merge into '${name}': it duplicates the live fact '${pyText(saved.similar ?? null)}'`,
         );
       }
-      for (const n of distinct) this.archive(n);
+      for (const n of distinct.slice(done)) this.archive(n);
     }
     return { consumed, producedText: formatFact(projected), linkedFrom, applied: apply };
   }
@@ -1950,7 +2257,7 @@ export class MemoryStore {
   lookup(name: string, stamp = true, skipped?: SkippedFact[]): Fact | null {
     const idx = this.indexed();
     if (idx !== null) {
-      if (!idx.names().has(name)) return null;
+      if (idx.fileOf(name) === null) return null;
       const hit = this.indexedFact(idx, name);
       if (hit !== null) {
         if (stamp) this.use(this.usageLedger(), [hit], 'body_read');
@@ -2311,7 +2618,7 @@ export class MemoryStore {
       reserve =
         this.indexBudget -
         undegradedIndexCeiling(this.indexBudget) +
-        (all.length === 0 ? 0 : Math.max(...all));
+        all.reduce((most, n) => Math.max(most, n), 0);
     }
     // `min(reserve, self.index_budget // 2)`: floor division, and the budget is >= 1 here
     // because both CLIs refuse a smaller one at the edge.
@@ -2321,18 +2628,30 @@ export class MemoryStore {
     let size = all.reduce((total, bytes) => total + bytes, 0);
     const before = size;
     const archived: ArchivedFact[] = [];
+    const moved = new Set<Fact>();
+    let turns = 0;
     this.lockedInPlace(() => {
+      turns += 1;
       for (const fact of this.byEviction(facts, this.usageLedger().lastUsedMap())) {
         if (size <= target) break;
+        // Again under a new lock: another writer may have saved the fact meanwhile.
+        if (turns > 1 && (moved.has(fact) || !this.readsAs(fact, fact.source ?? this.factPath(fact.name)))) continue;
         // THE FILE THE FACT WAS READ FROM, not `facts/<name>.md` (#122). The two are the same
         // path for every fact this store wrote; they part on a hand-edited file whose
         // frontmatter names another fact, and there `factPath(fact.name)` moved the WRONG file
         // — the newest fact, under the name of the stalest — or raised for a name no file
         // carries. `lint` names the mismatch.
         const path = fact.source ?? this.factPath(fact.name);
-        this.moveToArchive(path);
+        this.look();
+        moved.add(fact); // its line is taken off `size` once, whoever moved it
         const bytes = sizes.get(fact)!;
         size -= bytes;
+        try {
+          this.moveToArchive(path);
+        } catch (e) {
+          if (movedAway(e, path)) continue; // by another process, since it was read
+          throw e;
+        }
         archived.push({
           name: fact.name,
           type: fact.type,
@@ -2341,8 +2660,14 @@ export class MemoryStore {
           lastRecalled: fact.last_recalled ?? null,
           created: fact.created ?? null,
         });
+        this.stands = `archived ${archived.map((one) => `'${oneLine(pyText(one.name))}'`).join(', ')}`;
       }
-      this.rebuildIndex();
+      try {
+        this.rebuildIndex();
+      } catch (e) {
+        if (!(e instanceof PyOSError) || archived.length === 0) throw e;
+        throw refusedByStore(`${this.stands}, but index.md is not written: ${pyOSErrorStrerror(e)}; the next save writes it`);
+      }
     });
     return {
       archived,
@@ -2396,6 +2721,62 @@ export class MemoryStore {
       const later = pyJoin(archive, `${name}.${n}.md`);
       if (!this.reachable(later, archive, ARCHIVE_UNREACHABLE)) return last;
       last = later;
+    }
+  }
+
+  /**
+   * The archived file `restore` takes for `name`: that of its name, unless it holds another fact; then, and
+   * when there is none, the latest copy among the files that hold `name` (`compact` keeps a file's name).
+   */
+  private archivedFile(name: string, archive: string): string {
+    const path = this.archivedPath(name, archive);
+    let held = '';
+    if (this.reachable(path, archive, ARCHIVE_UNREACHABLE)) {
+      const inside = this.nameIn(path);
+      if (inside === null || inside === name) return path;
+      held = `; ${basename(path)} holds '${inside}'`;
+    }
+    let found: string | null = null;
+    let latest = 0;
+    for (const file of this.holding(name, archive)) {
+      const copy = Number(/\.([0-9]+)\.md$/.exec(file)?.[1] ?? '1');
+      if (copy > latest) {
+        found = file;
+        latest = copy;
+      }
+    }
+    if (found === null) throw refusedByStore(`no archived fact '${name}' under ${archive}${held}`);
+    return pyJoin(archive, found);
+  }
+
+  /** The files of `archive/` that hold a fact named `name`. */
+  private holding(name: string, archive: string): string[] {
+    let files: string[] = [];
+    try {
+      files = this.listing(archive, ARCHIVE_UNREADABLE);
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    }
+    return files.filter((file) => file.endsWith('.md') && this.nameIn(pyJoin(archive, file)) === name);
+  }
+
+  /** The archived files that hold `name` too and are not its own earlier copies (`<name>.md`, `<name>.2.md`). */
+  private alsoArchived(name: string): string[] {
+    const others = this.holding(name, pyJoin(this.root, 'archive'));
+    return others.filter((file) => file.slice(0, file.length - '.md'.length).replace(LATER_COPY, '') !== name);
+  }
+
+  /**
+   * The name of the fact in the file `path`, `null` when it cannot be read as one or its name is no valid
+   * one (`My Fact`, written by hand): the file name stands for it then.
+   */
+  private nameIn(path: string): string | null {
+    try {
+      const name = pyText(this.readFact(path).name);
+      return NAME_RE.test(name) ? name : null;
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      return null;
     }
   }
 
@@ -2454,32 +2835,147 @@ export class MemoryStore {
    * say, a directory at `archive/<name>.md`, which the guard above stats and refuses first.
    */
   archive(name: string): void {
-    if (!NAME_RE.test(name || '')) {
-      throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
-    }
-    const facts = pyJoin(this.root, 'facts');
-    const source = this.factPath(name);
-    if (!this.reachable(source, facts, FACT_UNREACHABLE)) {
-      throw refusedByStore(`no fact '${name}' under ${facts}`);
-    }
+    const [source, destination] = this.leaving(name);
     const archive = pyJoin(this.root, 'archive');
-    const destination = pyJoin(archive, `${name}.md`);
+    let moved = false; // by a turn before this one, whose lock was taken over
     this.locked(() => {
-      if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) {
-        throw refusedByStore(
-          `fact '${name}' is already archived; refusing to overwrite it`,
-        );
+      if (!moved) {
+        if (this.reachable(destination, archive, ARCHIVE_DESTINATION_UNREACHABLE)) throw alreadyArchived(name);
+        pyMkdirParents(archive);
+        this.look();
+        pyReplace(source, destination);
+        moved = true;
       }
-      pyMkdirParents(archive);
-      pyReplace(source, destination);
+      this.stands = `fact '${name}' is archived`;
       try {
         this.rebuildIndex();
       } catch (error) {
+        this.look();
         pyReplace(destination, source);
+        moved = false;
+        this.stands = '';
         this.rebuildIndex();
         throw error;
       }
     });
+  }
+
+  /** The file of the fact `name` and its place in `archive/`; throws for a name with no file, or an invalid one. */
+  private leaving(name: string): [string, string] {
+    if (!NAME_RE.test(name || '')) {
+      throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
+    }
+    const facts = pyJoin(this.root, 'facts');
+    const source = this.factFile(name);
+    if (source === null || !this.reachable(source, facts, FACT_UNREACHABLE)) {
+      throw refusedByStore(`no fact '${name}' under ${facts}`);
+    }
+    return [source, pyJoin(this.root, 'archive', `${name}.md`)];
+  }
+
+  /**
+   * The file of the fact `name`: `facts/<name>.md` unless it holds another fact and `name` is in another
+   * file; `null` when it holds another and no file holds `name`. A file that cannot be read, or whose fact
+   * has no valid name, stands for its file name, so that it can be archived.
+   */
+  private factFile(name: string): string | null {
+    const path = this.factPath(name);
+    let found: string | null = path;
+    try {
+      if (pyExists(path)) {
+        const inside = this.nameIn(path);
+        if (inside === name) return path;
+        if (inside !== null) found = null;
+      }
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    }
+    try {
+      const holder = this.facts(undefined, []).find((fact) => pyText(fact.name) === name);
+      if (holder?.source !== undefined) found = holder.source;
+    } catch (e) {
+      if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+    }
+    return found;
+  }
+
+  /** `archiveHead` under a lock of its own; one name is `archive`'s. */
+  private archiveFirst(names: readonly string[]): number {
+    if (names.length < 2) return 0;
+    let began = false;
+    try {
+      return this.locked(() => {
+        began = true;
+        return this.archiveHead(names);
+      });
+    } catch (e) {
+      if (began || !(e instanceof BantamError || e instanceof PyOSError)) throw e;
+      return 0; // the store takes no writes: `archive` says why
+    }
+  }
+
+  /**
+   * Archive the facts at the head of `names` with one `rebuildIndex`, the store's lock held; how many
+   * it archived. The caller hands the rest to `archive`, one at a time: this method never says why it
+   * stopped, `archive` does, and it stops exactly where `archive` would refuse, so the messages,
+   * the count and the files are those of `archive` called for each name.
+   *
+   * The head ends before the first name `archive` would refuse, a name given twice, and a name
+   * whose place in `archive/` is taken, by a dangling link too (`archive` replaces that one). Each
+   * place is looked at again right before its move, so a copy that a writer without the lock puts there
+   * meanwhile is kept and ends the head; between that look and the rename it is lost, as in `archive`.
+   *
+   * When a move or the rebuild fails, every moved file goes back and the answer is 0. A file that has
+   * come to `facts/` under a moved name since, from a writer that did not wait for the lock, is
+   * kept, and the older one stays in `archive/`. A file that cannot be put back stays in `archive/`
+   * and its error is thrown once the others are back.
+   *
+   * A process killed in here leaves each fact in `facts/` or in `archive/`, never in both or in
+   * neither, and `index.md` still naming the facts that have moved, until the next write. `archive`
+   * has that window for one fact; here it spans the list.
+   */
+  private archiveHead(names: readonly string[]): number {
+    const facts = pyJoin(this.root, 'facts');
+    const archive = pyJoin(this.root, 'archive');
+    const place = (name: string): string => pyJoin(archive, `${name}.md`);
+    const head = new Map<string, string>(); // by name, the file it is moved from
+    const moved: string[] = [];
+    try {
+      for (const name of names) {
+        if (!NAME_RE.test(name) || head.has(name)) break;
+        const live = this.factFile(name);
+        if (live === null || !this.reachable(live, facts, FACT_UNREACHABLE) || pyLexists(place(name))) break;
+        head.set(name, live);
+      }
+      if (head.size === 0) return 0;
+      pyMkdirParents(archive);
+      for (const [name, live] of head) {
+        const kept = place(name);
+        if (pyLexists(kept)) break;
+        this.look();
+        pyReplace(live, kept);
+        moved.push(name);
+      }
+      if (moved.length > 0) this.rebuildIndex();
+      return moved.length;
+    } catch (e) {
+      let fault: unknown = e instanceof BantamError || e instanceof PyOSError ? null : e;
+      for (const name of moved) {
+        const live = head.get(name)!;
+        try {
+          if (!pyLexists(live)) pyReplace(place(name), live);
+        } catch (x) {
+          if (fault === null) fault = x;
+        }
+      }
+      try {
+        if (moved.length > 0) this.rebuildIndex();
+      } catch {
+        /* the next write rebuilds it */
+      }
+      if (fault !== null) throw fault;
+      return 0; // `archive` meets the same fault and names it
+    }
   }
 
   /**
@@ -2530,26 +3026,35 @@ export class MemoryStore {
       throw refusedByStore(`invalid name '${name}'; must match ${NAME_PATTERN}`);
     }
     const archive = pyJoin(this.root, 'archive');
-    const source = this.archivedPath(name, archive);
-    if (!this.reachable(source, archive, ARCHIVE_UNREACHABLE)) {
-      throw refusedByStore(`no archived fact '${name}' under ${archive}`);
-    }
+    const source = this.archivedFile(name, archive);
     const destination = this.factPath(name);
     const facts = pyJoin(this.root, 'facts');
+    let moved = false; // as in `archive`
     this.locked(() => {
-      if (this.reachable(destination, facts, FACTS_UNREACHABLE)) {
+      if (!moved && this.reachable(destination, facts, FACTS_UNREACHABLE)) {
         throw refusedByStore(
           `fact '${name}' is already live; refusing to overwrite it from archive`,
         );
       }
-      if (pyLexists(destination)) {
+      if (!moved && pyLexists(destination)) {
         throw refusedByStore(
           `facts/${name}.md already exists but cannot be read as a fact; refusing to restore over it`,
         );
       }
-      this.facts(); // parse BEFORE the move, not after it
+      // parse BEFORE the move, not after it
+      const holder = this.facts().find((fact) => pyText(fact.name) === name);
+      if (!moved && holder !== undefined) {
+        throw refusedByStore(
+          `fact '${name}' is already live in facts/${basename(holder.source ?? destination)}; refusing to restore a second one from archive`,
+        );
+      }
       pyMkdirParents(facts);
-      pyReplace(source, destination);
+      if (!moved) {
+        this.look();
+        pyReplace(source, destination);
+        moved = true;
+      }
+      this.stands = `fact '${name}' is restored`;
       // THE FINAL `rebuildIndex()` IS INSIDE THIS TRY, and job44's reconciliation is why: it
       // used to sit AFTER this block, uncovered, so a failure there — measured by driving the
       // real fault (`index.md` a directory) rather than reading the code shape — left the fact
@@ -2562,7 +3067,10 @@ export class MemoryStore {
         this.checkIndexBudget();
         this.rebuildIndex();
       } catch (error) {
+        this.look();
         pyReplace(destination, source);
+        moved = false;
+        this.stands = '';
         this.rebuildIndex();
         throw error;
       }
@@ -2621,9 +3129,17 @@ export class MemoryStore {
       factPath: (name) => this.factPath(name),
       indexLine: (fact) => this.indexLine(fact),
       writeFact: (fact) => this.writeFact(fact),
+      look: () => {
+        this.look();
+        if (this.stands === '') this.stands = 'a part of the changes is made';
+      },
       rebuildIndex: () => this.rebuildIndex(),
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
+      archiveFirst: (names) => this.archiveFirst(names),
+      unlocked: () => this.turn.waited,
+      unindexed: () => this.noIndex,
+      alsoArchived: (name) => this.alsoArchived(name),
     };
   }
 
@@ -2642,11 +3158,49 @@ export class MemoryStore {
 
   /** `locked` for a caller whose `ensureDirs` has just checked the store's place. */
   private lockedInPlace<T>(body: () => T): T {
+    const guarded = [pyJoin(this.root, 'facts', '*'), pyJoin(this.root, 'index.md')];
+    const done: T[] = [];
+    const once = (turn: Turn): boolean => {
+      this.turn = turn;
+      this.still = turn.still;
+      try {
+        done.push(body());
+        return true;
+      } catch (e) {
+        if (!(e instanceof LockLost) || e.root !== this.root) throw e;
+        this.indexSeen = null;
+        return false;
+      }
+    };
     try {
-      return exclusive(pyJoin(this.root, 'store'), () => body());
+      if (inTurns(pyJoin(this.root, 'store'), once, { guarded })) return done[0]!;
+      throw this.givenUp();
     } finally {
       this.indexSeen = null;
+      this.still = () => true;
+      this.undo = null;
+      this.landed = null;
+      this.stands = '';
     }
+  }
+
+  /** The error of a write whose last turn was disturbed too. It says what is on disk all the same. */
+  private givenUp(): BantamError {
+    const why = this.turn.waited ? 'other processes wrote at the same time' : new LockLost(this.root).message;
+    if (this.undo !== null) {
+      const { refusal } = this.undo;
+      this.still = () => true;
+      this.takeBack();
+      return refusal;
+    }
+    if (this.stands === '') return refusedByStore(`${why} again and again, so the write was given up; try it once more`);
+    if (this.landed !== null) this.noIndex = { saved: this.landed, why };
+    return refusedByStore(`${this.stands}, but index.md is not written: ${why} again and again; the next save writes it`);
+  }
+
+  /** Throw when the lock this write runs under is another's by now (`docs/storage.md`, *Who holds a lock*). */
+  private look(): void {
+    if (!this.still()) throw new LockLost(this.root);
   }
 
   private factPath(name: FactValue): string {
@@ -2863,14 +3417,12 @@ export class MemoryStore {
   private facts(findings?: string[], skipped?: SkippedFact[]): Fact[] {
     const out: Fact[] = [];
     for (const path of this.factPaths()) {
-      if (skipped === undefined) {
-        out.push(this.readFact(path, findings));
-        continue;
-      }
       try {
         out.push(this.readFact(path, findings));
       } catch (e) {
-        if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+        // Another process archived it since the listing: it is not there, as for `HotIndex.listing`.
+        if (movedAway(e, path)) continue;
+        if (skipped === undefined || !(e instanceof BantamError || e instanceof PyOSError)) throw e;
         skipped.push({ file: basename(path), reason: oneLine(e instanceof PyOSError ? pyOSErrorText(e) : e.message) });
       }
     }
@@ -2878,7 +3430,8 @@ export class MemoryStore {
   }
 
   /**
-   * Why `path` is not opened as a fact, or `null`: a pipe or a device would block or never end, and a
+   * Why `path` is not opened as a fact, or `null`: a file far too long is not read into memory only to be
+   * refused, a pipe or a device would block or never end, and a
    * link shows a file of somewhere else, so it is followed only in the user's own store
    * (`isUsersOwn`). A path that cannot be looked at is left to the read, which names the error.
    */
@@ -2889,14 +3442,35 @@ export class MemoryStore {
         if (!this.isUsersOwn()) return 'it is a link, and a link is not read as a fact';
         st = statSync(path);
       }
-      return st.isFile() || st.isDirectory() ? null : 'it is not a regular file';
+      if (st.isDirectory()) return null;
+      return st.isFile() ? tooLongFile(st.size) : 'it is not a regular file';
     } catch {
       return null;
     }
   }
 
-  /** One fact file, parsed, or the `malformed fact file` sentence for it (see `facts`). */
+  /**
+   * One fact file, parsed, or the `malformed fact file` sentence for it (see `facts`).
+   *
+   * A save lists `facts/` three times. While it runs, a file whose `lstatStamp` has not moved since
+   * it was read is answered with a copy of what was read; the stamp is taken again each time, so an
+   * edit from outside between two passes is seen. A file that was refused is not kept.
+   * Where ctime is coarse, two edits of one size within one tick, one on each side of a pass, look the
+   * same: `index.md` then holds the older line until the next write that rebuilds it.
+   */
   readFact(path: string, findings?: string[]): Fact {
+    const reads = this.saveReads;
+    const stamp = reads === null || findings !== undefined ? null : lstatStamp(path);
+    if (reads === null || stamp === null) return this.parseFact(path, findings, null);
+    const kept = reads.get(path);
+    if (kept !== undefined && kept[0] === stamp) return copyFact(kept[1]);
+    const fact = this.parseFact(path, undefined, Number(stamp.split(':')[2]));
+    reads.set(path, [stamp, copyFact(fact)]);
+    return fact;
+  }
+
+  /** `readFact` from the disk; `size` when `path` was just seen to be a regular file of that many bytes. */
+  private parseFact(path: string, findings: string[] | undefined, size: number | null): Fact {
     const timestampText = (value: FactValue | FactValue[] | undefined): FactValue | FactValue[] | undefined =>
       value instanceof PyScalar && (value.ord.kind === 'date' || value.ord.kind === 'datetime')
         ? value.text
@@ -2905,7 +3479,7 @@ export class MemoryStore {
       const file = basename(path);
       const malformed = (reason: string): MemoryValidationError =>
         refusedByStore(`malformed fact file ${file}: ${reason}`);
-      const other = this.notAFile(path);
+      const other = size === null ? this.notAFile(path) : tooLongFile(size);
       if (other !== null) throw malformed(other);
       let text: string;
       try {
@@ -2917,7 +3491,7 @@ export class MemoryStore {
       }
 
       // `findings` wants what a parse has to say about the file, so it always parses.
-      const before = findings === undefined ? READ.get(path) : undefined;
+      const before = findings === undefined ? getRead(path) : undefined;
       if (before !== undefined && before[0] === text) return ownLists(before[1]);
 
       const long = tooLongFact(text);
@@ -3040,12 +3614,7 @@ export class MemoryStore {
       };
       // Not a fact dated by its file's mtime: the same text may get another date.
       if (dated && typeof rawCreated === 'string' && allText(fact)) {
-        readSize.chars += text.length;
-        if (readSize.chars > READ_MAX) {
-          READ.clear();
-          readSize.chars = text.length;
-        }
-        READ.set(path, [text, ownLists(fact)]);
+        putRead(path, text, ownLists(fact));
       }
       return fact;
     }
@@ -3062,12 +3631,20 @@ export class MemoryStore {
    * onto the fact, and unlinked on any failure before the error goes on up. `*.md` listings
    * never see it.
    */
-  private writeFact(fact: Fact): void {
+  private writeFact(fact: Fact, unchanged: () => boolean = () => true): void {
     // `pyWriteTextAtomic` IS this shape, written once (J89-1F): open `wx`, a loop until every
     // byte is written, close, rename, unlink on failure. A failed write names no file, as
     // CPython's buffered `write` raises it (`[Errno 27] File too large`); before, libuv's text
     // and the temp's path came through `writeFileSync`.
-    pyWriteTextAtomic(this.factPath(fact.name), formatFact(fact));
+    // `unchanged`: the file is what the save has read. Another by the rename, and it begins again.
+    const path = this.factPath(fact.name);
+    const text = formatFact(fact);
+    let landed = pyWriteTextAtomic(path, text, undefined, () => this.still() && unchanged());
+    if (landed && !this.turn.held && !this.turn.last) {
+      dropTemps(path);
+      landed = textIs(path, text);
+    }
+    if (!landed) throw new LockLost(this.root);
   }
 
   /**
@@ -3081,7 +3658,7 @@ export class MemoryStore {
    * the old text whole, and a second name of the old file (a hard link) keeps it. A link stays a
    * link, and the file it leads to is the one replaced. An error names `index.md`, not the temp.
    */
-  private rebuildIndex(tolerant = false): void {
+  private rebuildIndex(tolerant = false, again = 2): void {
     const text = this.indexTextOf(tolerant);
     const index = pyJoin(this.root, 'index.md');
     let file = index;
@@ -3091,9 +3668,14 @@ export class MemoryStore {
       mode = entryMode(file);
     }
     try {
-      pyWriteTextAtomic(file, text, mode < 0 ? undefined : mode & 0o7777);
+      if (!pyWriteTextAtomic(file, text, mode < 0 ? undefined : mode & 0o7777, this.still)) throw new LockLost(this.root);
     } catch (e) {
       throw e instanceof PyOSError ? errorAt(e, index) : e;
+    }
+    // Without the lock another's fact may have come since `text` was made, and its index before this one.
+    if (!this.turn.held && again > 0 && this.indexTextOf(tolerant) !== text) {
+      this.rebuildIndex(tolerant, again - 1);
+      return;
     }
     // Every writer of a fact file ends here (save, its rollback, compact, archive, restore),
     // so this is where the hot index follows the files (#204).

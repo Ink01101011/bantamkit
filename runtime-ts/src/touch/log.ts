@@ -50,7 +50,7 @@ export const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export function isAgentId(s: string): boolean {
   return AGENT_ID.test(s);
 }
-const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookadapter
+const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookledger
 const RECALL = 'mcp__bantamkit__memory_recall';
 const SAVE = 'mcp__bantamkit__memory_save';
 
@@ -154,7 +154,8 @@ export class TouchLog {
    */
   bound(): boolean {
     try {
-      return exclusive(this.path, (held) => held && rewriteHeld(this.path, (data) => (data.length > TOUCH_LOG_CAP_BYTES ? boundBody(data) : null)));
+      const build = (data: Buffer): Buffer | null => (data.length > TOUCH_LOG_CAP_BYTES ? boundBody(data) : null);
+      return exclusive(this.path, (held, still) => held && rewriteHeld(this.path, build, undefined, undefined, still));
     } catch {
       return false; // the bound is an enhancement; the line is written
     }
@@ -240,7 +241,7 @@ export function boundBody(data: Buffer): Buffer {
   }
   let keptSize = kept.reduce((a, [, b]) => a + b.length, 0);
   if (keptSize > TOUCH_LOG_FOLD_TARGET_BYTES) {
-    old.push(...kept.map(([r]) => r));
+    for (const [r] of kept) old.push(r);
     kept = [];
     keptSize = 0;
   }
@@ -267,11 +268,11 @@ export function currentSeq(stateDir: string, session: string): number {
 export function nextSeq(stateDir: string, session: string): number {
   const p = seqPath(stateDir, session);
   fs.mkdirSync(stateDir, { recursive: true });
-  return exclusive(p, () => {
+  const got = exclusive(p, (_held, still) => {
     const n = currentSeq(stateDir, session) + 1;
-    replaceFile(p, JSON.stringify({ seq: n }));
-    return n;
+    return replaceFile(p, JSON.stringify({ seq: n }), undefined, undefined, still) ? n : 0;
   });
+  return got > 0 ? got : nextSeq(stateDir, session); // the lock was taken over meanwhile
 }
 
 function textOf(response: unknown): string {

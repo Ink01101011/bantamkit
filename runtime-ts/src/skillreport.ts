@@ -39,7 +39,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { cmpCodepoint, pyRstripChars, pyStripChars } from './pysem.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
 import { auditRoots, KIND_NEVER_INVOKED, scanRoots } from './skillaudit.js';
 import type { FindingDict, LabelledRoot, OmissionDict, ScannedSkill } from './skillaudit.js';
 import { parseSkill } from './skillfile.js';
@@ -122,7 +122,7 @@ const plural = (count: number, word: string): string => (count === 1 ? `${count}
 function locate(file: string, plugin: string): [number | null, string | null, string | null] {
   let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readRegular(file));
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readSmall(file));
   } catch {
     return [null, null, null];
   }
@@ -228,7 +228,7 @@ export function ownRoots(home: string, cwd: string | null): [string, string][] {
 /** Whether the `SKILL.md` at `file` carries a `bantamkit-generated-by` string; any failure is false. */
 function stamped(file: string): boolean {
   try {
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readRegular(file));
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readSmall(file));
     const value = parseSkill(text).metadata[GENERATED_KEY];
     return typeof value === 'string' && value !== '';
   } catch {

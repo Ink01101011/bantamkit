@@ -4,7 +4,8 @@ Layer discipline is strict: a change lives in exactly one layer
 (docs/architecture.md). Run the suite from the repo venv. A fresh clone or
 worktree has none, and a venv borrowed from another checkout tests THAT
 checkout's source, so make this tree's own first (docs/install.md):
-`python3 -m venv .venv && .venv/bin/pip install -e "runtime-py[dev,mcp]"`.
+Provision the pinned Crabpot inputs (docs/porting.md), then run
+`python3 tools/crabpot/build-python.py && python3 -m venv .venv && .venv/bin/pip install -e "runtime-py[dev,mcp]"`.
 That resolves the `mcp` SDK inside the bound runtime-py/pyproject.toml declares,
 which is upper-capped on purpose: `runtime-py/src/bantamkit/mcpstdio.py` reaches four
 private SDK names, and a new minor must be rerun against `--suite wire` before the
@@ -12,17 +13,17 @@ cap moves (the comment above the bound names them).
 Then `.venv/bin/python -m pytest runtime-py/tests -q` and keep
 `.venv/bin/ruff check runtime-py tools` clean. Every conformance gate below
 runs the Node build, which a fresh tree also lacks:
-`cd runtime-ts && npm ci && npm run build` first. That install takes `ex-workflow` from npm;
+`cd runtime-ts && npm ci && npm run build` first. That install takes `ex-workflow` and `octopick` from npm;
 for the package sources `regen.py` reads, see `docs/porting.md`, *Packages*.
 
 ## Two runtimes, one surface — a feature lands in BOTH or it does not land
 
-`runtime-py/` and `runtime-ts/` are two implementations of the same product. They
+`runtime-py/` and `runtime-ts/` are two build targets of the same product. TypeScript is the canonical business logic; Python-specific packaging and native shims live in `tools/python-package/`, and Python tests live in `tests/python/`. They
 share a memory store on disk, so a surface that exists in one and not the other is
 not a gap in coverage — it is a way for the two to disagree about a user's data.
 
 **Any new feature, flag, tool, error message, or behaviour MUST be implemented in
-both `runtime-py/` and `runtime-ts/` in the same job.** Not "Python first, Node
+`runtime-ts/` and verified in both build targets in the same job.** Not "Python first, Node
 later". Not "the port will catch up". Neither runtime is allowed to grow a surface
 the other lacks.
 
@@ -56,15 +57,17 @@ flag undocumented. Nothing failed, because nothing compared the two CLIs at all.
 ## Generated Python modules — edit the TypeScript, then regenerate
 
 Every `.py` in `runtime-py/src/bantamkit/_generated/` is compiled from `runtime-ts/src` by
-crabpot (a Rust compiler in its own repository, pinned by `tools/crabpot/pin.json`) and committed.
+crabpot (a Rust compiler in its own repository, pinned by `tools/crabpot/pin.json`) and ignored by Git.
 For one of those modules, edit the TypeScript, never `_generated/`, then regenerate from the
-repository root with `python3 tools/crabpot/regen.py` (`docs/porting.md`, *Generated modules*;
+repository root with `python3 tools/crabpot/build-python.py` (`docs/porting.md`, *Generated modules*;
 cargo is needed only for this, and `tools/crabpot/provision.sh` for an offline build). The modules
 import the installed package `crabpot_runtime`; no runtime file is committed. A stale or
 hand-edited file is refused by the byte compare in `node tools/conformance/run.mjs --suite crabpot`
-and by `runtime-py/tests/test_crabpot_fresh.py`. The public Python name stays a hand-written shim
-beside it (`bantamkit/memory/store.py` over `_generated/store.py`); an import crabpot does not
+and by `runtime-py/tests/test_crabpot_fresh.py`. The public Python name stays a hand-written shim in `tools/python-package/src/bantamkit/`
+that is copied beside it (`bantamkit/memory/store.py` over `_generated/store.py`); an import crabpot does not
 compile reaches Python only through a measured row in `tools/crabpot-bantamkit/crabpot.toml`.
+
+Never edit or commit anything under `runtime-py/`, including its copied tests. Update the tracked inputs and rebuild. New business logic belongs only in TypeScript.
 
 For a generated module, the "lands in both runtimes" rule above is met by regenerating — one
 TypeScript change is both halves — plus a conformance case that compares the two answers, as
@@ -91,7 +94,7 @@ pytest and `--all` green with the mypyc extensions beside the `.py` files as wel
 build (`docs/porting.md`, *The generated Python compiled with mypyc*; the wheels:
 `docs/install.md`, *The wheel and the compiled build*; PyPI carries the pure wheel only).
 `tools/release/compiled-gate.sh --python <py>` runs that gate in one command and checks `build_identity`
-(`mypyc (64 compiled, 1 interpreted)`, the workflow tools not counted, since the switch to crabpot, J105; 58 since G9 J97-5; 23 at G4, 25 at G5, 36 at G6, 48 at G7, 50 at G8 J96-2, 51 at J96-3, 53 at J96-4, 55 at J97-2, 56 at J97-3, 57 at J97-4). A construct mypyc miscompiles while pure Python runs it right is
+(`mypyc (141 compiled, 1 interpreted)` since 1.1.0, the workflow tools not counted; 64 since the switch to crabpot, J105; 58 since G9 J97-5; 23 at G4, 25 at G5, 36 at G6, 48 at G7, 50 at G8 J96-2, 51 at J96-3, 53 at J96-4, 55 at J97-2, 56 at J97-3, 57 at J97-4). A construct mypyc miscompiles while pure Python runs it right is
 fixed in crabpot (its `docs/compiler/rules.md`), never by hand in `_generated/`; only the compiled
 build shows it.
 

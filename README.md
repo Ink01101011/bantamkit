@@ -42,7 +42,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 - **Offline after one install:** no launch needs the network or your shell's PATH.
 - **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](docs/hooks.md)).
 
-There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+There is more than memory in it: [the 17 tools](#-what-it-serves), and what is
 [under the hood](#-under-the-hood).
 
 ## 📑 Contents
@@ -62,7 +62,7 @@ There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
 | [Configuration](#-configuration) | Every flag and environment variable, with its default |
 | [Update](#-update) | `--update`, then restart the server |
 | [Troubleshooting](#-troubleshooting) | Timeouts, Connection closed, refusals, the wrong store |
-| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 17 tools, three prompts, two resource templates |
 | [Use it as a Python library](#-use-it-as-a-python-library) | `pip install bantamkit` and a minimal agent |
 | [Recommended defaults](#-recommended-defaults) | Which components to attach, measured on four models |
 | [Under the hood](#-under-the-hood) | The store, the hooks, one source for two runtimes |
@@ -124,13 +124,13 @@ bantamkit-mcp --install claude          # or claude-desktop, copilot, cursor
 `--install` records the venv's console script by absolute path with `"args": []`, so no launch
 needs the network. With no network at all, `pip download` a wheelhouse on a machine with the
 same OS, CPU architecture and Python version, then `pip install --no-index --find-links`:
-[steps](runtime-py/README.md#install-once-run-offline).
+[steps](tools/python-package/README.md#install-once-run-offline).
 
 There is one wheel, pure Python (`py3-none-any`), for every system and for CPython 3.11 and later.
 It needs no Rust and no C compiler: [the wheel](docs/install.md#the-wheel-and-the-compiled-build).
 
-**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
-handles Windows paths and files, but nobody has run this release there. If something fails, open an
+**Windows is not tested.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run a release from 1.0.0 on there. If something fails, open an
 [issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
 
 ## 🔌 Connect to a host
@@ -230,7 +230,7 @@ stdin it prints `usage: bantamkit-mcp …` and exits 0.
 Any stdio MCP client runs the same `command`/`args`; nothing is host-specific. Codex and a
 generic JSON config: [docs/mcp.md → Client setup](docs/mcp.md#client-setup). Hand-written forms
 for every host: [npm README](runtime-ts/README.md#-connect-to-a-host) ·
-[Python README](runtime-py/README.md#-connect-it-to-a-host).
+[Python README](tools/python-package/README.md#-connect-it-to-a-host).
 
 ## 🔧 Configuration
 
@@ -302,7 +302,7 @@ means an old process. Per-install table: [npm README → Updating](runtime-ts/RE
 
 ## 🧰 What it serves
 
-Both servers serve the same 22 tools, three prompts and two resource templates
+Both servers serve the same 17 tools, three prompts and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`). The prompts are what a person invokes from
 the host's slash menu: `bantamkit_status` (the status report), `skill_audit` (#205: gathers the
 skills this host loads, audits them, and inserts the report plus a proposed `settings.json` change
@@ -331,8 +331,7 @@ the ones it installed, and approves, rejects, undoes, promotes or demotes one; i
 | `workflow_status` | read-only report of one job or all jobs; searches archived ones |
 | `workflow_change` | every other change to a job, one `op` per call |
 
-The list also holds the five former `shiftwork_*` names. They write nothing, answer with the new
-name, and are removed in 1.1.0.
+The former `shiftwork_*` names are not served since 1.1.0: call the `workflow_*` tools.
 
 ## 🐍 Use it as a Python library
 
@@ -409,8 +408,8 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
   it into the Python modules in `bantamkit/_generated/`: the memory store, recall, layers and
   dream, the storage layer's lock, indexes, retention and tiers, the fact-file codec, the event
   log, the token ledger, the work planner, the workflow jobs, the skill catalogue, the touch graph,
-  the status line and the hook's dispatch among them. They are committed and run on the
-  `crabpot-runtime` package, so installing from PyPI or npm needs no Rust.
+  the status line and the hook's dispatch among them. They are built with the package, not kept in
+  Git, and run on the `crabpot-runtime` package, so installing from PyPI or npm needs no Rust.
 - **The Python API.** It is unchanged. A few edge-case Python answers moved to Node's on the way:
   [the 1.0.0 migration note](docs/python-1.0.0-migration.md).
 - **A Python library for small models, too.** `pip install bantamkit` lifts small-model agents
@@ -442,6 +441,7 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | [Python 1.0.0 migration](docs/python-1.0.0-migration.md) | Edge-case Python answers that moved to Node's in 1.0.0, each with its conformance case ([CHANGELOG](CHANGELOG.md)) |
 | [Conformance](docs/conformance.md) | The two-runtime diff harness and what a `ruling:` pins |
 | [1.0.0 roadmap](docs/roadmap-1.0.0.md) | One TypeScript source, npm and PyPI targets, and release criteria |
+| [Release notes 1.1.0](docs/release-notes-1.1.0.md) | What changes with 1.1.0, for people who upgrade |
 | [Release notes 1.0.0](docs/release-notes-1.0.0.md) | What changes with 1.0.0, for people who upgrade |
 | [Releasing to npm](docs/release-npm.md) | What ships and the pre-publish checklist |
 | [Storage](docs/storage.md) | The indexes, logs, cold tier and the daily Retention job under the memory store |
@@ -455,11 +455,13 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 
 | Path | What |
 |---|---|
-| `runtime-py/` | The Python runtime (`bantamkit` package) and its test suite |
+| `runtime-py/` | Ignored Python build output; produced by `python3 tools/crabpot/build-python.py` after provisioning pinned inputs |
+| `tools/python-package/` | The hand-written Python: packaging, the public modules and native adapters |
+| `tests/python/` | The Python tests, copied into `runtime-py/` by the build and run from there |
 | `runtime-ts/` | The pure-Node MCP server (`bantamkit-mcp` on npm) |
 | `assets/` | Language-agnostic asset pack: skills, rubrics, tool schemas, eval tasks |
 | `examples/` | Runnable starter scripts (quickstart, structured output, layered memory) |
-| `tools/` | Repo tools that ship outside the wheel (e.g. `tools/crabpot/`, the pin and the script by which the crabpot compiler generates `runtime-py`'s `_generated/` modules from `runtime-ts`) |
+| `tools/` | Repo tools that ship outside the wheel (e.g. `tools/crabpot/`, the pin and the scripts by which the crabpot compiler builds `runtime-py/` from `runtime-ts` and the Python inputs) |
 | `docs/` | This runbook |
 
 Design notes live in `docs/superpowers/specs/`.

@@ -25,6 +25,7 @@ import { DURABLE_TYPES, MemoryStore, pyEqualValue, pyText } from './memory/store
 import type { Fact } from './memory/store.js';
 import { message } from './hookmessage.js';
 import { pyRealpath } from './memory/pyfs.js';
+import { readSmall } from './regularfile.js';
 import { UsageLedger } from './memory/usage.js';
 
 /**
@@ -205,7 +206,7 @@ export function resolveNativeMemory(home: string, transcriptPath: unknown): Nati
   tried.push('env');
 
   try {
-    const raw = fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8');
+    const raw = readSmall(path.join(home, '.claude', 'settings.json')).toString('utf8');
     const settings = JSON.parse(raw) as Record<string, unknown>;
     const configured = settings['autoMemoryDirectory'];
     if (typeof configured === 'string' && configured.trim()) {

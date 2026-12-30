@@ -23,8 +23,8 @@ import { dumpJson, encodeBasestringAscii, parseJson, type PyValue } from '../pyj
 import { cmpCodepoint } from '../pysem.js';
 import { readRegular } from '../regularfile.js';
 import { INDEX_DIR_ENV, sha16 } from '../storage/hotindex.js';
-import { exclusive } from '../storage/lock.js';
-import { replaceFile } from '../storage/tempfile.js';
+import { dropTemps, inTurns, type Turn } from '../storage/lock.js';
+import { bytesOf, holds, replaceFile } from '../storage/tempfile.js';
 import { asPyOSError, pyDecodeUtf8, PyOSError, pyOSErrorText } from './pyfs.js';
 import { stripNospace, tokenizeV2 } from './retrieval.js';
 import { loneSurrogate, refusedByStore } from './store.js';
@@ -65,7 +65,7 @@ type Dict = Map<string, PyValue>;
 function docOf(p: string): Dict | null {
   let raw: Buffer;
   try {
-    raw = fs.readFileSync(p);
+    raw = readRegular(p);
   } catch {
     return null;
   }
@@ -155,7 +155,7 @@ export type Row = readonly [ReadonlyMap<string, number>, number];
  * of a term wins, as in the reference.
  */
 class CountsView implements Pick<ReadonlyMap<string, number>, 'has' | 'get' | 'keys'> {
-  private readonly flat: readonly unknown[];
+  readonly flat: readonly unknown[];
   constructor(flat: readonly unknown[]) {
     this.flat = flat;
   }
@@ -192,6 +192,26 @@ class CountsView implements Pick<ReadonlyMap<string, number>, 'has' | 'get' | 'k
   }
 }
 
+// Another module reads a row's counts through these two. `CountsView` stays private: a class with a
+// `get` that other modules can reach makes every `get` of the generated Python a dynamic call.
+
+/** `row`'s count of `t`; undefined when it does not hold `t`. */
+export function termCount(row: Row, t: string): number | undefined {
+  return row[0].get(t);
+}
+
+/**
+ * A row's `[term, count, ...]`, in place when it came from the cache. A term may appear twice
+ * there; its first count is the one read.
+ */
+export function flatOf(counts: ReadonlyMap<string, number>): readonly unknown[] {
+  const w: unknown = counts;
+  if (w instanceof CountsView) return w.flat;
+  const out: unknown[] = [];
+  for (const [t, c] of counts) out.push(t, c);
+  return out;
+}
+
 export function termsPath(home: string, root: string): string {
   const override = process.env[INDEX_DIR_ENV] || null;
   const where = override ?? path.join(home, '.bantamkit', 'index');
@@ -207,7 +227,7 @@ function cached(p: string, sha: string): Map<string, Row> | null {
   let doc: unknown;
   try {
     // The BOM is KEPT, so it fails the parse as Python's `json.loads` fails on it.
-    doc = JSON.parse(pyDecodeUtf8(fs.readFileSync(p)));
+    doc = JSON.parse(pyDecodeUtf8(readRegular(p)));
   } catch {
     return null;
   }
@@ -350,12 +370,15 @@ export { sidecarEntries };
 export function layerTerms(home: string, root: string): Map<string, Row> {
   let raw: Buffer;
   try {
-    raw = fs.readFileSync(sidecarPath(home, root));
+    raw = readRegular(sidecarPath(home, root));
   } catch {
     return new Map();
   }
-  const sha = createHash('sha1').update(raw).digest('hex');
-  const cache = termsPath(home, root);
+  return layerTermsOf(raw, createHash('sha1').update(raw).digest('hex'), termsPath(home, root));
+}
+
+/** `layerTerms` of the sidecar bytes `raw`, whose sha1 is `sha`, with the cache file at `cache`. */
+export function layerTermsOf(raw: Uint8Array, sha: string, cache: string): Map<string, Row> {
   const got = cached(cache, sha);
   if (got !== null) return got;
   const facts = new Map<string, [number, Map<string, number>]>();
@@ -406,50 +429,66 @@ export function factSha(p: string | null | undefined): string {
   }
 }
 
+/** By fact name its queries and the fact file's sha; `null` removes the name. */
+type Entries = ReadonlyMap<string, readonly [readonly string[], string] | null>;
+
 /**
  * Merge `entries` into the sidecar under its lock; `null` removes a name. A malformed sidecar
  * is replaced. Throws `SidecarWriteError` when the sidecar cannot be written, and leaves no tmp
- * file behind.
+ * file behind. False when it was written without the lock, which another kept for the whole wait.
  */
-export function writeEntries(p: string, entries: ReadonlyMap<string, readonly [readonly string[], string] | null>): void {
+export function writeEntries(p: string, entries: Entries): boolean {
   try {
     fs.mkdirSync(path.dirname(p), { recursive: true });
   } catch (e) {
     throw writeFailed(e, path.dirname(p));
   }
-  exclusive(p, () => {
-    const doc: Dict = docOf(p) ?? new Map<string, PyValue>([
-      ['v', { t: 'int', v: BigInt(SIDECAR_VERSION) }],
-      ['facts', { t: 'dict', v: new Map() }],
-    ]);
-    // A new Map, not `delete` in place: the sidecar is written with sorted keys, so the order the
-    // names are held in never reaches its bytes.
-    const facts: Dict = new Map();
-    for (const [name, held] of (doc.get('facts') as { t: 'dict'; v: Dict }).v) {
-      if (!entries.has(name)) facts.set(name, held);
-    }
-    doc.set('facts', { t: 'dict', v: facts });
-    for (const [name, entry] of entries) {
-      if (entry !== null) {
-        facts.set(name, {
-          t: 'dict',
-          v: new Map<string, PyValue>([
-            ['queries', { t: 'list', v: entry[0].map((x): PyValue => ({ t: 'str', v: x })) }],
-            ['sha', { t: 'str', v: entry[1] }],
-          ]),
-        });
-      }
-    }
-    const text = dumpJson({ t: 'dict', v: doc }, { sortKeys: true, ensureAscii: false, separators: [',', ':'] });
-    // Python's `write_text(encoding="utf-8")` raises on a lone surrogate; Buffer would write U+FFFD.
-    const bad = loneSurrogate(text);
-    if (bad !== null) throw new SidecarWriteError(`'utf-8' codec can't encode character ${bad}`);
-    try {
-      replaceFile(p, text);
-    } catch (e) {
-      throw writeFailed(e, p);
-    }
+  let waited = false;
+  const landed = inTurns(p, (turn) => {
+    waited = turn.waited;
+    return mergeInto(p, entries, turn);
   });
+  if (landed) return !waited;
+  throw new SidecarWriteError(`${p}.lock was taken over again and again`);
+}
+
+/** One turn of `writeEntries`; false when another writer came between the read and the rename. */
+function mergeInto(p: string, entries: Entries, turn: Turn): boolean {
+  const was = bytesOf(p);
+  const doc: Dict = docOf(p) ?? new Map<string, PyValue>([
+    ['v', { t: 'int', v: BigInt(SIDECAR_VERSION) }],
+    ['facts', { t: 'dict', v: new Map() }],
+  ]);
+  // A new Map, not `delete` in place: the sidecar is written with sorted keys, so the order the
+  // names are held in never reaches its bytes.
+  const facts: Dict = new Map();
+  for (const [name, held] of (doc.get('facts') as { t: 'dict'; v: Dict }).v) {
+    if (!entries.has(name)) facts.set(name, held);
+  }
+  doc.set('facts', { t: 'dict', v: facts });
+  for (const [name, entry] of entries) {
+    if (entry !== null) {
+      facts.set(name, {
+        t: 'dict',
+        v: new Map<string, PyValue>([
+          ['queries', { t: 'list', v: entry[0].map((x): PyValue => ({ t: 'str', v: x })) }],
+          ['sha', { t: 'str', v: entry[1] }],
+        ]),
+      });
+    }
+  }
+  const text = dumpJson({ t: 'dict', v: doc }, { sortKeys: true, ensureAscii: false, separators: [',', ':'] });
+  // Python's `write_text(encoding="utf-8")` raises on a lone surrogate; Buffer would write U+FFFD.
+  const bad = loneSurrogate(text);
+  if (bad !== null) throw new SidecarWriteError(`'utf-8' codec can't encode character ${bad}`);
+  try {
+    if (!replaceFile(p, text, undefined, undefined, () => turn.still() && holds(p, was))) return false;
+  } catch (e) {
+    throw writeFailed(e, p);
+  }
+  if (turn.held || turn.last) return true;
+  dropTemps(p);
+  return holds(p, Buffer.from(text, 'utf8'));
 }
 
 /** S10, the `bantamkit_status` line. */

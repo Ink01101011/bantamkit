@@ -38,6 +38,7 @@ would not tell a releaser what to do next.
 from __future__ import annotations
 
 import hashlib
+import stat
 import sys
 import tarfile
 import zipfile
@@ -57,8 +58,21 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _refuse_member(archive: Path, name: str, why: str) -> None:
+    print(f"check-asset-pack: {archive}: {name} {why}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def _refuse_odd(archive: Path, name: str, mode: int, seen: dict[str, bytes]) -> None:
+    if name in seen:
+        _refuse_member(archive, name, "is in it twice, and an unpacker keeps one of them")
+    if mode & 0o7022:
+        _refuse_member(archive, name, f"has mode {mode & 0o7777:04o}")
+
+
 def _read_members(archive: Path) -> dict[str, bytes]:
-    """Every regular file in the archive, keyed by its member path as stored."""
+    """Every file in the archive, keyed by its member path as stored. A link, a device, a name that
+    comes twice, a set-id bit and a file others may write are refused: none is a file of ours."""
     name = archive.name.lower()
     members: dict[str, bytes] = {}
     if name.endswith((".tgz", ".tar.gz")):
@@ -67,8 +81,11 @@ def _read_members(archive: Path) -> dict[str, bytes]:
             for info in tar:
                 size += info.size
                 _refuse_large(archive, size)
-                if not info.isfile():
+                if info.isdir():
                     continue
+                if not info.isfile():
+                    _refuse_member(archive, info.name, "is no regular file")
+                _refuse_odd(archive, info.name, info.mode, members)
                 handle = tar.extractfile(info)
                 if handle is None:
                     continue
@@ -79,6 +96,10 @@ def _read_members(archive: Path) -> dict[str, bytes]:
             for info in zf.infolist():
                 if info.is_dir():
                     continue
+                mode = info.external_attr >> 16  # 0 where the writer kept none
+                if stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+                    _refuse_member(archive, info.filename, "is no regular file")
+                _refuse_odd(archive, info.filename, mode, members)
                 members[info.filename] = zf.read(info)
     else:
         print(f"check-asset-pack: unsupported archive type: {archive}", file=sys.stderr)

@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"891eaa19e6d7b2c7e4eb1ab66aafae48df973588e59bb3916085cdfe68ef0c74","functions":[
-{"qualname":"merge_sort","line":43,"text":null,"name":"mergeSort","length":1},
-{"qualname":"_merge_sort","line":61,"text":null,"name":"_mergeSort","length":2},
-{"qualname":"_merge","line":90,"text":null,"name":"merge","length":3},
-{"qualname":"_append_remaining_items","line":120,"text":null,"name":"appendRemainingItems","length":3}
-]}

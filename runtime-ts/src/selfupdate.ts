@@ -34,7 +34,7 @@
  * `test/selfupdate.test.mjs` — and it calls `runUpdate` from the flag and returns before a
  * memory store or a transport exists, the same shape `--assets-root` and `--install` use.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -288,11 +288,13 @@ function pinsExactly(manifest: unknown): boolean {
 /**
  * The version the tree `--update` just pointed npm at reports NOW, read off its manifest, or
  * `null` when there is no readable one. The default `installedVersion` seam (J65-19, #128):
- * what the success line is allowed to say is what this returns, never what the index said.
+ * what the success line is allowed to say is what this returns, never what the index said. An
+ * install without its `dist/cli.js` was cut off half way and has none.
  */
 export function readInstalledVersion(environment: Environment): string | null {
   if (environment.root === '') return null;
   try {
+    if (!existsSync(keptCli(environment.root))) return null;
     const manifest = JSON.parse(
       readFileSync(join(environment.root, 'node_modules', PACKAGE, 'package.json'), 'utf8'),
     ) as { version?: unknown };

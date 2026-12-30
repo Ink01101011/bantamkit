@@ -4,10 +4,4 @@
  */
 
 /** `[true, value]` for an index answer that is JSON, `[false, null]` for one that is not. */
-export function parseIndexText(text: string): [boolean, unknown] {
-  try {
-    return [true, JSON.parse(text)];
-  } catch {
-    return [false, null];
-  }
-}
+export { parseRecordText as parseIndexText } from './updateseams.js';

@@ -46,7 +46,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 - **Offline after one install:** no launch needs npx, the registry or your PATH.
 - **Claude Code hooks, if you want them:** `--install-hooks` recalls facts for you ([docs/hooks.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/hooks.md)).
 
-There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
+There is more than memory in it: [the 17 tools](#-what-it-serves), and what is
 [under the hood](#-under-the-hood).
 
 ## 📑 Contents
@@ -65,7 +65,7 @@ There is more than memory in it: [the 22 tools](#-what-it-serves), and what is
 | [Updating](#-updating) | `--update`, the per-install table, then restart |
 | [Troubleshooting](#-troubleshooting) | Connection closed, timeouts, `ENOENT`, refusals, the wrong store |
 | [Configuration](#-configuration) | Every flag and environment variable, with its default |
-| [What it serves](#-what-it-serves) | 22 tools, three prompts, two resource templates |
+| [What it serves](#-what-it-serves) | 17 tools, three prompts, two resource templates |
 | [Silent version float](#-silent-version-float) | Why two machines run different builds, and `build_identity` |
 | [The operator CLI: `bantamkit-memory`](#-the-operator-cli-bantamkit-memory) | The second bin: status, lint, compact, archived, archive, restore, list, candidates, merge |
 | [Memory stores are layered by default](#-memory-stores-are-layered-by-default) | Why not to add `--store` by reflex |
@@ -132,8 +132,8 @@ reports only its own handshake timeout.
 - **`npx --offline -y bantamkit-mcp@<version>`** serves a warm cache without the registry (0.40 s
   measured), and fails at once with `npm error code ENOTCACHED` on a cache that never saw it.
 
-**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
-handles Windows paths and files, but nobody has run this release there. If something fails, open an
+**Windows is not tested.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run a release from 1.0.0 on there. If something fails, open an
 [issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
 
 ## 🔌 Connect to a host
@@ -290,8 +290,8 @@ whole report.)*
 
 ```
 bantamkit Active 🟢
-version 1.0.0, build sha256:e6febc61…
-serving 22 tools, 3 prompts, 2 resource templates
+version 1.1.0, build sha256:2dc42b41…
+serving 17 tools, 3 prompts, 2 resource templates
 ```
 
 A version that moved and a `build_id` that did not means you are reading a config, not a process.
@@ -348,7 +348,7 @@ serves. `--which` belongs to the checkout launchers `tools/bantamkit-mcp` and
 
 ## 🧰 What it serves
 
-It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
+It serves 17 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_propose`) and two resource templates
 (`bantamkit://skills/{name}`, `bantamkit://rubrics/{name}`), the same as the Python server:
 
 | Tool | What it does |
@@ -372,8 +372,7 @@ It serves 22 tools, three prompts (`bantamkit_status`, `skill_audit` and `skill_
 | `build_identity` | report the fingerprint of the source on disk, not the executing code — useful when a machine carries two installs under one name |
 
 The six `workflow_*` tools run a job of many agents from one file; [docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md) is the guide.
-The five `shiftwork_*` names they replace are still listed in 1.0.x, which makes the 22: each writes nothing and
-answers with the new name. They are removed in 1.1.0.
+The `shiftwork_*` names they replace are not served since 1.1.0: call the `workflow_*` tools.
 
 <a id="silent-version-float"></a>
 ## 🔍 Silent version float
@@ -454,15 +453,15 @@ layered form for that reason.
 ## 📦 The asset pack
 
 The pack is language-agnostic data — tool manifests, schemas, skills, rubrics, contract wording,
-eval fixtures — that lives at the **repository root** and is shared verbatim with `runtime-py`.
+eval fixtures — that lives at the **repository root** and is shared verbatim with the Python package.
 npm cannot reach outside a package directory, so `scripts/sync-assets.mjs` vendors it into
 `runtime-ts/assets/` on `prepack`; that directory is generated and git-ignored.
 
 `build_identity` hashes **every byte of the whole tree**, not just the files the tools read, so
-the pack ships whole — 106 files (`--assets-root` prints the count) — or `assets_digest` and `build_id` change. `test/packaging.test.mjs` asserts that
+the pack ships whole — 101 files (`--assets-root` prints the count) — or `assets_digest` and `build_id` change. `test/packaging.test.mjs` asserts that
 against what `npm pack` would put in the tarball.
 
-`assetsRoot()` mirrors `runtime-py/src/bantamkit/assets.py` arm for arm:
+`assetsRoot()` mirrors `tools/python-package/src/bantamkit/assets.py` arm for arm:
 
 1. `$BANTAMKIT_ASSETS`, verbatim, with no existence check.
 2. `<package>/assets/` — one level above `dist/`. **This is the arm `npx` uses.**
@@ -608,7 +607,7 @@ JSON Schema validator) are no longer exported either.
   job come from [ex-workflow](https://github.com/Ink01101011/ex-workflow)
   ([docs/workflow.md](https://github.com/Ink01101011/bantamkit/blob/main/docs/workflow.md)).
 - **Offline.** The kept install records node and `cli.js` by absolute path.
-- **Same answers as the Python server.** The Python server serves the same 22 tools, three prompts
+- **Same answers as the Python server.** The Python server serves the same 17 tools, three prompts
   (`bantamkit_status`, `skill_audit`, `skill_propose`) and two resource templates, and reads and
   writes the same memory store. Every surface is compared between both runtimes by a conformance
   suite (`node tools/conformance/run.mjs --all` in the repository), and every intentional
@@ -636,9 +635,10 @@ node tools/conformance/npx-cold-start.mjs --offline    # + the no-network arms (
 
 The conformance harness shells out to a CPython for the reference side. That is a
 **development-time** dependency of the test tooling; nothing under `tools/` ships, and
-`files: ["dist", "assets"]` is the whole published surface. Runtime dependencies: exactly two, both
-pinned. `ex-workflow` `1.5.1` is the engine of the `workflow_*` tools, and
-`@modelcontextprotocol/sdk` is at `1.32.2`. SDK 1.31.0 was the first release outside advisory
+`files: ["dist", "assets"]` is the whole published surface. Runtime dependencies: exactly three, all
+pinned. `ex-workflow` `1.5.3` is the engine of the `workflow_*` tools,
+[`octopick`](https://github.com/Ink01101011/octopick) `1.0.0` is the search library that recall
+uses, and `@modelcontextprotocol/sdk` is at `1.32.2`. SDK 1.31.0 was the first release outside advisory
 GHSA-6qxp-vccf-f47h (`>= 1.12.0, < 1.31.0`, the SDK's OAuth client); 1.32.0 is the first outside
 GHSA-22jm-h49p-29qw, GHSA-46jr-4wx8-v453, GHSA-6prh-2h8m-c8cw and GHSA-rvq5-wwqv-78pq
 (experimental tasks, HTTP request memory, cross-origin redirects, bearer-token audience). None is

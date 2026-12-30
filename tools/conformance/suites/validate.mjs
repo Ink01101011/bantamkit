@@ -415,7 +415,7 @@ export async function run(ctx) {
   // A schema an eval-run caller would send: the tool manifests' own parameter blocks, whose
   // keyword vocabulary is `minimum`/`maximum`/`pattern`/`enum`/`anyOf` and NOT the
   // checkpoint's.
-  for (const tool of ['memory_save', 'memory_recall', 'document_read', 'shiftwork_clock_out']) {
+  for (const tool of ['memory_save', 'memory_recall', 'document_read', 'workflow_complete']) {
     const manifest = JSON.parse(readFileSync(join(repoRoot, 'assets', 'tools', `${tool}.json`), 'utf8'));
     for (const [nm, args] of [
       ['empty', {}],

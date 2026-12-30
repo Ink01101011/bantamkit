@@ -20,6 +20,19 @@ export const END_WAIT_MS = 10_000;
 export const LAST_LINES_MS = 250;
 /** How often a transport looks whether a wait is over. */
 export const POLL_MS = 10;
+/**
+ * No request is read while the client is owed more than this: a client that reads no answers would
+ * fill the memory of the server. So large that one that writes thousands of requests before it reads
+ * the first answer, which a small limit would lock up, gets them all.
+ */
+export const OWED_MAX_BYTES = 64_000_000;
+/**
+ * What is read ahead meanwhile, and not carried out before the client reads: only so is the end of
+ * its input seen. An end that stands behind more than this is not seen until the client reads.
+ */
+export const AHEAD_MAX_BYTES = 1_000_000;
+/** What a request in hand, or an answer that is not written, counts for in that sum; an answer's own length comes on top. */
+export const OWED_EACH_BYTES = 2_000;
 
 export type FrameKind = 'request' | 'notification' | 'response' | 'error';
 

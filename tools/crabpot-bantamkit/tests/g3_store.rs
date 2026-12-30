@@ -17,8 +17,11 @@ fn run_python(script: &str, args: &[&Path]) -> String {
     // J90-P8F: the adapters answer CPython 3.12's json and timestamp sentences through
     // `bantamkit/stdlib312.py`, found on this path WITHOUT importing the package (whose
     // `__init__` needs its dependencies), so `CRABPOT_PYTHON` may be a bare 3.13 or 3.14.
+    // That is the package's hand-written source, so no build of `runtime-py/` is needed.
+    let package = repo_root().join("tools/python-package/src");
+    assert!(package.join("bantamkit/stdlib312.py").is_file());
     let run = Command::new(&python)
-        .env("PYTHONPATH", repo_root().join("runtime-py").join("src"))
+        .env("PYTHONPATH", package)
         .arg("-c")
         .arg(script)
         .args(args)
@@ -243,10 +246,21 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/memory/pyyaml.ts",
         "runtime-ts/src/memory/factfile.ts",
         "runtime-ts/src/memory/store.ts",
+        // The ranking of a pooled recall.
+        "runtime-ts/src/memory/sparserank.ts",
+        // The facts one store has parsed, held between two reads.
+        "runtime-ts/src/memory/factmemo.ts",
         // J90-2 (#316 G4): the store imports the compiled lock and hot index; J90-3 the cold index
         // (its adapter row retired).
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
+        // The hot index as rows: its class, its head, its postings parts, its patch.
+        "runtime-ts/src/storage/rowindex.ts",
+        "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowparts.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -258,6 +272,10 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/jsondepth.ts",
         // J103-U4: `BantamError` is the compiled `errors` module's class.
         "runtime-ts/src/errors.ts",
+        // The store writes one line through `oneLine`; the indexes replace a file through
+        // `replaceFile`.
+        "runtime-ts/src/textutil.ts",
+        "runtime-ts/src/storage/tempfile.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -784,8 +802,13 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/pyyaml.ts",
         "runtime-ts/src/memory/factfile.ts",
         "runtime-ts/src/memory/store.ts",
+        // The ranking of a pooled recall.
+        "runtime-ts/src/memory/sparserank.ts",
+        // The facts one store has parsed, held between two reads.
+        "runtime-ts/src/memory/factmemo.ts",
         "runtime-ts/src/memory/native.ts",
         "runtime-ts/src/memory/queries.ts",
+        "runtime-ts/src/memory/queryrows.ts",
         "runtime-ts/src/memory/layers.ts",
         // J103-B2: layers.ts imports the compiled grants config reader (adapters 106/107 retired).
         "runtime-ts/src/memory/grantconfig.ts",
@@ -793,6 +816,13 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/component.ts",
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
+        // The hot index as rows: its class, its head, its postings parts, its patch.
+        "runtime-ts/src/storage/rowindex.ts",
+        "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowparts.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -804,6 +834,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/storage/tiers.ts",
         "runtime-ts/src/skilllabel.ts",
         "runtime-ts/src/skillfile.ts",
+        // The name and the folder of a skill file, apart from its parser.
+        "runtime-ts/src/skillpaths.ts",
         "runtime-ts/src/memory/skills.ts",
         "runtime-ts/src/touch/log.ts",
         "runtime-ts/src/touch/context.ts",
@@ -819,6 +851,16 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/jsondepth.ts",
         // J103-U4: `BantamError` is the compiled `errors` module's class.
         "runtime-ts/src/errors.ts",
+        // The store writes one line through `oneLine`; the indexes replace a file through
+        // `replaceFile`.
+        "runtime-ts/src/textutil.ts",
+        "runtime-ts/src/storage/tempfile.ts",
+        // What dreams, the repo log and the grants reader import.
+        "runtime-ts/src/memory/dreamre.ts",
+        "runtime-ts/src/unicodetables.ts",
+        "runtime-ts/src/pyclasses.ts",
+        "runtime-ts/src/gitsafe.ts",
+        "runtime-ts/src/hostfile.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -856,10 +898,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "the via functions are not imported from the compiled module:\n{component}"
     );
     assert!(
-        component.contains(
-            "from .recallfile import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links"
-        ),
-        "the recall-file half is not imported from the compiled module:\n{component}"
+        component.contains("from .refs import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE"),
+        "the words of a recall by file are not imported from the compiled module:\n{component}"
     );
     let skills = &modules
         .iter()

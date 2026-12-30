@@ -594,8 +594,14 @@ const UPDATE_ARMS = [
   },
   {
     id: 'behind-installer-failed',
-    installed: '0.30.0', shape: 'registry', source: '/s', latest: '0.31.0',
+    installed: '0.30.0', shape: 'registry', source: '/s', latest: '0.31.0', after: '0.30.0',
     environment: NPM_PREFIX_TREE, installer: { code: 7, output: 'ERR! EACCES\n' },
+  },
+  // Stopped between two steps: what is read back is not what there was, and its words hold an escape.
+  {
+    id: 'behind-installer-stopped-half-way',
+    installed: '0.30.0', shape: 'registry', source: '/s', latest: '0.31.0', after: null,
+    environment: NPM_PREFIX_TREE, installer: { code: 127, output: 'killed\u001b[2J\n' },
   },
   // J65-19 (#128): the installer exited 0 and the tree did NOT take the version it was told to
   // install. `after` is what the install reports afterwards — the old version, or nothing
@@ -657,6 +663,7 @@ const UPDATE_ARMS = [
   { id: 'garbage-version-blank', installed: '0.30.0', shape: 'registry', source: '/s', body: '{"version": "  ", "install": [{"metadata": {"version": "  "}}]}' },
   // The path the reference READ until J65-19 is garbage on both sides now (#135): the reference
   // no longer reads pypi.org's `info.version`, and the port never did.
+  { id: 'garbage-no-version', installed: '0.30.0', shape: 'registry', source: '/s', latest: 'npm:other@1.0.0' },
   { id: 'garbage-the-old-pypi-path', installed: '0.30.0', shape: 'registry', source: '/s', body: '{"info": {"version": "0.31.0"}}' },
 ];
 
@@ -666,12 +673,23 @@ const UPDATE_COMMAND_ARMS = [
   'behind-global-tree',
   'behind-installer-said-nothing',
   'behind-installer-failed',
+  'behind-installer-stopped-half-way',
   'behind-but-the-tree-kept-the-old-version',
   'behind-but-nothing-readable-afterwards',
   'behind-and-the-tree-reports-it-padded',
   'behind-by-a-two-digit-patch',
   'behind-by-a-two-digit-minor',
   'behind-whitespace-version',
+];
+
+/**
+ * Pairs a numeric order and a string order answer differently, older first, one per component. Their
+ * own, not the build's: no version of the build has to be such a pair.
+ */
+const NUMBER_ORDER = [
+  ['1.9.0', '1.10.0'],
+  ['1.1.9', '1.1.10'],
+  ['9.0.0', '10.0.0'],
 ];
 
 /** The three route sentences that name a package manager and a tree it updates. */
@@ -698,6 +716,7 @@ const UPDATE_COMPARE_PAIRS = [
   ['1.0.0-alpha.1', '1.0.0-beta.1'],
   ['1.0.0rc1', '1.0.0-rc.1'],
   ['1.0', '1.0.0rc1'],
+  ...NUMBER_ORDER.flatMap(([older, newer]) => [[older, newer], [newer, older]]),
 ];
 
 const UPDATE_COMMAND_RULING =
@@ -835,7 +854,7 @@ async function nodeUpdateAnswers(ctx, arms, pairs) {
 const DISPATCH_ARMS = [
   { id: 'up-to-date', installed: '0.30.0', shape: 'registry', latest: '0.30.0', full: true },
   { id: 'behind', installed: '0.30.0', shape: 'registry', latest: '0.31.0', installer: { code: 0, output: 'added 1 package\n' } },
-  { id: 'behind-installer-failed', installed: '0.30.0', shape: 'registry', latest: '0.31.0', installer: { code: 7, output: 'ERR! EACCES\n' } },
+  { id: 'behind-installer-failed', installed: '0.30.0', shape: 'registry', latest: '0.31.0', after: '0.30.0', installer: { code: 7, output: 'ERR! EACCES\n' } },
   // J65-19 (#128): exit 0 from the installer and the tree still at the old version is a refusal
   // on stderr with exit 1 — through the dispatcher, on both sides.
   { id: 'behind-but-not-installed', installed: '0.30.0', shape: 'registry', latest: '0.31.0', after: '0.30.0', installer: { code: 0, output: 'changed 1 package in 1s\n' } },
@@ -1016,23 +1035,28 @@ function installSandbox(scratch, name, seed = null) {
 const PORT_VERSION = JSON.parse(readFileSync(join(repoRoot, 'runtime-ts', 'package.json'), 'utf8')).version;
 
 /**
- * A version NEWER than this build that a STRING comparison ranks OLDER — `0.100.0` against
- * `0.33.0` — so an equality check and a string order both run npm over it, and only a numeric
- * order leaves it alone (J51-9a). Searched, not pasted, so the next release keeps the property.
- * Nothing newer than an `X.0.0` sorts below it, so there the next minor is seeded: it still tells
- * an order from an equality check, and `runtime-ts/test/hostinstall.test.mjs` holds the numeric
- * order against the string one (`0.10.0` kept, `0.9.0` running).
+ * A version NEWER than `version`. Where one exists that a STRING comparison ranks OLDER (`0.100.0`
+ * against `0.33.0`, `1.10.0` against `1.2.0`) it is that one, so an equality check and a string order
+ * both run npm over it and only a numeric order leaves it alone (J51-9a). Nothing newer than `1.0.0` or
+ * `1.1.0` sorts below it, so there it is the next minor, which still tells an order from an equality
+ * check. The numeric order does not hang on that: `NUMBER_ORDER` holds it on both runtimes.
+ * A power of ten above a component is the only newer one that can start with a smaller digit.
  */
-function newerKeptVersionThatSortsOlderAsAString(version) {
-  const [major, minor] = version.split('.').map(Number);
-  for (let n = minor + 1; n <= minor * 10 + 1000; n += 1) {
-    const candidate = `${major}.${n}.0`;
+function newerKeptVersion(version) {
+  const parts = version.split('.').slice(0, 3).map((part) => Number.parseInt(part, 10));
+  for (const at of [1, 2, 0]) {
+    const candidate = parts.map((n, i) => (i < at ? n : i > at ? 0 : 10 ** String(n).length)).join('.');
     if (candidate < version) return candidate;
   }
-  if (minor !== 0) throw new Error(`no minor above ${version} sorts below it as a string; choose another seed`);
-  return `${major}.1.0`;
+  return `${parts[0]}.${parts[1] + 1}.0`;
 }
-const NEWER_KEPT_VERSION = newerKeptVersionThatSortsOlderAsAString(PORT_VERSION);
+/** The seed for each shape a version may have, against this file: the build's own is one of them. */
+const NEWER_KEPT_SEEDS = {
+  '0.33.0': '0.100.0', '1.0.0': '1.1.0', '1.0.7': '1.0.10', '1.1.0': '1.2.0', '1.1.1': '1.2.0',
+  '1.1.2': '1.1.10', '1.2.0': '1.10.0', '1.10.0': '1.11.0', '1.12.3': '1.100.0', '2.0.0': '10.0.0',
+  '9.9.9': '9.10.0', '10.0.0': '10.1.0', '1.2.0-rc.1': '1.10.0', '2.0.0-rc.1': '10.0.0',
+};
+const NEWER_KEPT_VERSION = newerKeptVersion(PORT_VERSION);
 
 /** What the harness writes into a seeded kept `cli.js`, so a reinstall over it is visible. */
 const SEEDED_KEPT_CLI = '// seeded by the conformance harness; npm never wrote this\n';
@@ -1472,7 +1496,7 @@ function updateRegistryCases(spec, py, node) {
       kind: 'json',
       expected: {
         python: [
-          'install --dry-run --no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit',
+          'install --dry-run --no-deps --ignore-installed --only-binary bantamkit --retries 0 --disable-pip-version-check -q --report - bantamkit',
           `install --upgrade bantamkit==${STUB_LATEST}`,
         ],
         node: [
@@ -2232,22 +2256,22 @@ export async function run(ctx) {
       cases.push(...installCases(spec.label, py, node, spec.homes, spec.ruling ?? KEPT_INSTALL_RULING));
       if (spec.keptVersion !== undefined) {
         // THE SEED IS WHAT MAKES THIS A DOWNGRADE QUESTION, so it is asserted rather than trusted:
-        // newer than this build by number, older as a string, and still what the kept manifest
-        // says after both runs — a reinstall of this build would have rewritten it.
+        // newer than this build by number, and still what the kept manifest says after both runs —
+        // a reinstall of this build would have rewritten it.
         const manifestVersion = (home) =>
           JSON.parse(readFileSync(join(dirname(dirname(keptCliUnder(home))), 'package.json'), 'utf8')).version;
         cases.push({
-          name: `${spec.label}/PINNED PER SIDE: the kept install is newer by number, older as a string unless this is an X.0, and still at that version`,
+          name: `${spec.label}/PINNED PER SIDE: the kept install is newer by number, and still at that version`,
           kind: 'json',
           expected: {
-            seed: { newerByNumber: true, olderAsAString: PORT_VERSION.split('.')[1] !== '0' },
+            seed: { newerByNumber: true, ofEachShape: NEWER_KEPT_SEEDS },
             python: spec.keptVersion,
             node: spec.keptVersion,
           },
           actual: {
             seed: {
-              newerByNumber: spec.keptVersion.split('.').map(Number)[1] > PORT_VERSION.split('.').map(Number)[1],
-              olderAsAString: spec.keptVersion < PORT_VERSION,
+              newerByNumber: spec.keptVersion.localeCompare(PORT_VERSION, 'en', { numeric: true }) > 0,
+              ofEachShape: Object.fromEntries(Object.keys(NEWER_KEPT_SEEDS).map((v) => [v, newerKeptVersion(v)])),
             },
             python: manifestVersion(spec.homes.py),
             node: manifestVersion(spec.homes.node),
@@ -3313,7 +3337,7 @@ export async function run(ctx) {
     kind: 'json',
     expected: {
       python: {
-        command: '<sys.executable> -P -m pip install --dry-run --no-deps --ignore-installed --retries 0 --disable-pip-version-check -q --report - bantamkit',
+        command: '<sys.executable> -P -m pip install --dry-run --no-deps --ignore-installed --only-binary bantamkit --retries 0 --disable-pip-version-check -q --report - bantamkit',
         document: '{"install": [{"metadata": {"version": "0.31.0"}}]}',
         timeout: 10,
       },
@@ -3547,6 +3571,20 @@ export async function run(ctx) {
     kind: 'json',
     expected: updatePy.compare,
     actual: updateNode.compare,
+  });
+
+  // ---- the numeric order, against this file on BOTH sides, for the same reason as the next case.
+  const numberOrderOf = (got) => got.slice(-2 * NUMBER_ORDER.length);
+  const NUMBER_ORDER_ANSWERS = NUMBER_ORDER.flatMap(() => [-1, 1]);
+  cases.push({
+    name: 'update/PINNED PER SIDE: versions are compared as numbers where a string order says the opposite',
+    kind: 'json',
+    expected: { stringOrder: NUMBER_ORDER.map(() => false), python: NUMBER_ORDER_ANSWERS, node: NUMBER_ORDER_ANSWERS },
+    actual: {
+      stringOrder: NUMBER_ORDER.map(([older, newer]) => older < newer),
+      python: numberOrderOf(updatePy.compare),
+      node: numberOrderOf(updateNode.compare),
+    },
   });
 
   // ---- the prerelease order, against this file on BOTH sides (#316 J103-A5). A final release is

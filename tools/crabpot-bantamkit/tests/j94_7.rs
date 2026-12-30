@@ -18,6 +18,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -142,8 +144,9 @@ fn want() -> String {
 #[test]
 fn j94_7_rows_answer_like_node() {
     let code = compiled().code;
+    let calls = common::by_row_name(&code);
     for lowered in ["tmpdir()", "mkdtemp_sync(path_join(dir, \"w\", \"p-\"))"] {
-        assert!(code.contains(lowered), "`{lowered}` missing in:\n{code}");
+        assert!(calls.contains(lowered), "`{lowered}` missing in:\n{code}");
     }
     let adapters = crabpot_bantamkit::adapters_module("._crabpot_runtime");
     assert_eq!(

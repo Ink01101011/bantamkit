@@ -36,6 +36,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { openInPlace } from './appendseams.js';
+import { isGone, modeFor, PRIVATE } from './tempfile.js';
 import { LOCK_POLL_MS, LOCK_STALE_MS, exclusive, type ExclusiveOptions } from './lock.js';
 
 export const ROTATE_BYTES = 1_000_000;
@@ -93,21 +94,30 @@ function writeAll(fd: number, data: Buffer): void {
   }
 }
 
-/** `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`; a short write renames nothing. */
-export function writeOver(target: string, data: Buffer): void {
+/**
+ * `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`, whose mode it takes; a new file is its
+ * owner's alone. A short write renames nothing, nor does a `still` that answers false right before the rename.
+ */
+export function writeOver(target: string, data: Buffer, still?: () => boolean): boolean {
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const fd = fs.openSync(tmp, 'wx');
+  const fd = fs.openSync(tmp, 'wx', modeFor(target));
   try {
     try {
       writeAll(fd, data);
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, target);
+    if (still === undefined || still()) {
+      fs.renameSync(tmp, target);
+      return true;
+    }
   } catch (e) {
+    if (still !== undefined && isGone(tmp)) return false; // dropped by who took the lock over
     fs.rmSync(tmp, { force: true });
     throw e;
   }
+  fs.rmSync(tmp, { force: true });
+  return false;
 }
 
 /** An unlocked appender's marker, created before it opens the log; `null` when refused. */
@@ -138,6 +148,13 @@ function readFrom(p: string, offset: number): Buffer {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** How much a gzip file says it holds, in its last four bytes. */
+export function unpackedSize(packed: Uint8Array): number {
+  let size = 0;
+  for (let i = 1; i <= 4; i += 1) size = size * 256 + packed[packed.length - i]!;
+  return size;
 }
 
 function sleepMs(ms: number): void {
@@ -183,7 +200,7 @@ function drain(p: string, keep: string, offset: number, staleMs: number, pollMs:
 
 /**
  * Replace the live file by `build(its bytes)`, losing no unlocked appender's line. The CALLER
- * holds the lock; `build` answers `null` for "no rewrite"; `true` when it rewrote. Throws an
+ * holds the lock, and `still` tells whether it does; `build` answers `null` for "no rewrite"; `true` when it rewrote. Throws an
  * `fs` error (no link support, no file, a refused rename): nothing is lost then.
  */
 export function rewriteHeld(
@@ -191,14 +208,15 @@ export function rewriteHeld(
   build: (data: Buffer) => Buffer | null,
   staleMs: number = LOCK_STALE_MS,
   pollMs: number = LOCK_POLL_MS,
+  still?: () => boolean,
 ): boolean {
   const keep = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.keep`;
   fs.linkSync(p, keep);
   try {
-    const data = fs.readFileSync(keep);
+    const data = readRegular(keep);
     const body = build(data);
     if (body === null) return false;
-    writeOver(p, body);
+    if (!writeOver(p, body, still)) return false; // paused, and another holder has rewritten it
     drain(p, keep, data.length, staleMs, pollMs);
     return true;
   } finally {
@@ -207,6 +225,81 @@ export function rewriteHeld(
     } catch {
       /* a link left behind is removed by the next rewrite once stale */
     }
+  }
+}
+
+/** How often `appendLine` writes again after a rewrite came between. */
+const APPEND_TRIES = 20;
+
+/**
+ * `line` to the end of `p` without the lock; the size of the file after it. A `rewriteHeld` may put
+ * another file at `p` between the open and the write. The name then no longer leads to the file that
+ * was written: once the rewriter is done, a line it did not take over is written again. `p` may be a
+ * link, as every log in the home may: somebody keeps it on another disk.
+ */
+export function appendLine(p: string, line: string): number {
+  const data = Buffer.from(`${line}\n`, 'utf8');
+  for (let left = APPEND_TRIES; ; left -= 1) {
+    const fd = fs.openSync(p, 'a+', PRIVATE);
+    let at = 0;
+    let now: fs.Stats;
+    try {
+      at = fs.fstatSync(fd).ino;
+      writeAll(fd, data);
+      now = fs.statSync(p); // while `fd` is open no other file gets this number
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (now.ino === at || left === 0) return now.size;
+    if (exclusive(p, () => fs.readFileSync(p).includes(data))) return now.size;
+  }
+}
+
+/** What one `KeptRows` holds at most, in bytes of log text. */
+export const KEPT_MAX_BYTES = 4 * ROTATE_BYTES;
+
+interface KeptFile {
+  raw: Buffer;
+  rows: Row[];
+  skipped: number;
+  /** Its bytes of log text, unpacked. */
+  size: number;
+}
+
+/**
+ * The rows a process keeps between two reads of the same logs, by file. `LogSegment.read` still
+ * reads every file and compares its bytes with the kept ones, so a change by anybody is seen; it
+ * parses only what is new. A kept file and the map are replaced whole, never changed: two threads
+ * may read at once. A file that would take the text past `maxBytes` (in Python its rows take about
+ * seven times that) is not kept, and is parsed at each read from what is kept of it.
+ */
+export class KeptRows {
+  private files = new Map<string, KeptFile>();
+
+  /** `wanted` answers the rows to keep; the others are skipped, as damaged lines are. */
+  constructor(
+    readonly wanted: (rows: Row[]) => Row[],
+    private readonly maxBytes: number = KEPT_MAX_BYTES,
+  ) {}
+
+  // Not `get`: a class with a method of a Map's name makes every `Map.get` slower in the generated Python.
+  fileOf(file: string): KeptFile | undefined {
+    return this.files.get(file);
+  }
+
+  keep(file: string, next: KeptFile): void {
+    const files = new Map<string, KeptFile>(this.files);
+    files.set(file, next);
+    let bytes = 0;
+    for (const kept of files.values()) bytes += kept.size;
+    if (bytes <= this.maxBytes) this.files = files;
+  }
+
+  /** Of the files of `log` hold none but `files`: the share of one that no longer reads is free. */
+  holdOnly(log: string, files: readonly string[]): void {
+    const held = new Map<string, KeptFile>();
+    for (const [file, kept] of this.files) if (files.includes(file) || !`${file}.`.startsWith(`${log}.`)) held.set(file, kept);
+    this.files = held;
   }
 }
 
@@ -242,40 +335,85 @@ export class LogSegment {
 
   // ------------------------------------------------------------------------- reading
 
-  private parse(data: Buffer, out: Row[]): void {
-    for (const line of split(data)) {
-      const row = load(line);
-      if (row === null) this.skipped += 1;
-      else out.push(row);
+  /**
+   * What `file` holds, a gzipped segment when `packed`. The kept rows stand when the kept bytes are
+   * all of the file, or, in the live file, its first whole lines.
+   */
+  private fileRows(file: string, packed: boolean, kept: KeptRows | null): KeptFile {
+    const raw = readRegular(file);
+    const held = kept === null ? undefined : kept.fileOf(file);
+    let rows: Row[] = [];
+    let skipped = 0;
+    let from = 0;
+    if (held !== undefined) {
+      const { length } = held.raw;
+      const more = raw.length > length && !packed && held.raw[length - 1] === 10;
+      if ((more || raw.length === length) && raw.subarray(0, length).equals(held.raw)) {
+        if (!more) return held;
+        ({ rows, skipped } = held);
+        from = length;
+      }
     }
+    const data = packed ? zlib.gunzipSync(raw, { maxOutputLength: SEGMENT_MAX_BYTES }) : raw.subarray(from);
+    const lines = split(data);
+    let fresh: Row[] = [];
+    for (const line of lines) {
+      const row = load(line);
+      if (row !== null) fresh.push(row);
+    }
+    if (kept !== null) fresh = kept.wanted(fresh);
+    skipped += lines.length - fresh.length;
+    const next = { raw, rows: from === 0 ? fresh : rows.concat(fresh), skipped, size: from + data.length };
+    if (kept !== null) kept.keep(file, next);
+    return next;
+  }
+
+  /** Whether a rotation came between: a segment more than `segments`, or the last of them still in `live`. */
+  private moved(segments: number, last: KeptFile | null, live: KeptFile | null): boolean {
+    if (fs.existsSync(`${this.path}.${segments + 1}.gz`)) return true;
+    if (last === null || live === null || last.size === 0 || live.size < last.size) return false;
+    return zlib.gunzipSync(last.raw).equals(live.raw.subarray(0, last.size));
   }
 
   /**
    * Every segment in order, then the live file. Never throws an `fs` error. A segment that is, or
-   * unpacks to, more than `SEGMENT_MAX_BYTES` is one skip, as an unreadable one is.
+   * unpacks to, more than `SEGMENT_MAX_BYTES` is one skip, as an unreadable one is. A read that a
+   * rotation came between is done again, twice at most. With `kept` the rows and the array are
+   * shared with the next read: the caller changes neither.
    */
-  read(): Row[] {
-    this.skipped = 0;
-    const out: Row[] = [];
-    for (const seg of this.segments()) {
-      let data: Buffer;
-      try {
-        if (fs.statSync(seg).size > SEGMENT_MAX_BYTES) throw new RangeError('the segment is too large');
-        data = zlib.gunzipSync(readRegular(seg), { maxOutputLength: SEGMENT_MAX_BYTES });
-      } catch {
-        this.skipped += 1;
-        continue;
+  read(kept: KeptRows | null = null): Row[] {
+    let parts: Row[][] = [];
+    for (let left = 2; left >= 0; left -= 1) {
+      this.skipped = 0;
+      parts = [];
+      const good: string[] = [];
+      const segments = this.segments();
+      let last: KeptFile | null = null;
+      for (const seg of segments) {
+        last = null;
+        try {
+          if (fs.statSync(seg).size > SEGMENT_MAX_BYTES) throw new RangeError('the segment is too large');
+          last = this.fileRows(seg, true, kept);
+          this.skipped += last.skipped;
+          parts.push(last.rows);
+          good.push(seg);
+        } catch {
+          this.skipped += 1;
+        }
       }
-      this.parse(data, out);
+      let live: KeptFile | null = null;
+      try {
+        live = this.fileRows(this.path, false, kept);
+        this.skipped += live.skipped;
+        parts.push(live.rows);
+        good.push(this.path);
+      } catch {
+        /* no live file reads as no lines */
+      }
+      kept?.holdOnly(this.path, good);
+      if (left === 0 || !this.moved(segments.length, last, live)) break;
     }
-    let live: Buffer | null = null;
-    try {
-      live = readRegular(this.path);
-    } catch {
-      /* no live file reads as no lines */
-    }
-    if (live !== null) this.parse(live, out);
-    return out;
+    return parts.length === 1 ? parts[0]! : ([] as Row[]).concat(...parts);
   }
 
   // ------------------------------------------------------------------------- writing
@@ -303,7 +441,7 @@ export class LogSegment {
         (held) => {
           const m = held ? null : mark(this.path);
           try {
-            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+');
+            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+', PRIVATE);
             try {
               const size = fs.fstatSync(fd).size;
               if (size > 0) {
@@ -336,7 +474,7 @@ export class LogSegment {
 
   private replace(target: string, data: Buffer): void {
     const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    const fd = fs.openSync(tmp, 'wx');
+    const fd = fs.openSync(tmp, 'wx', modeFor(this.path));
     try {
       try {
         writeAll(fd, data);
@@ -367,12 +505,30 @@ export class LogSegment {
     this.foldWith(olderThan, (old) => Buffer.from(reducer(old).map((l) => `${l}\n`).join(''), 'utf8'));
   }
 
+  /** The live file without what the last segment holds: a rotation that was killed had written it there. */
+  private unrotated(data: Buffer): Buffer {
+    const last = this.segments().at(-1);
+    if (last === undefined) return data;
+    try {
+      const packed = readRegular(last);
+      const size = unpackedSize(packed);
+      if (size === 0 || size > data.length || size > SEGMENT_MAX_BYTES) return data;
+      return zlib.gunzipSync(packed, { maxOutputLength: size }).equals(data.subarray(0, size)) ? data.subarray(size) : data;
+    } catch {
+      return data; // it does not read: it proves nothing
+    }
+  }
+
   /** `rewriteHeld` under this log's lock; `false`, untouched, when the lock is not held. */
   private rewrite(build: (data: Buffer) => Buffer | null): boolean {
+    const once = (data: Buffer): Buffer | null => {
+      const live = this.unrotated(data);
+      return build(live) ?? (live.length < data.length ? live : null);
+    };
     return this.lock(
       this.path,
-      (held) =>
-        held && rewriteHeld(this.path, build, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS),
+      (held, still) =>
+        held && rewriteHeld(this.path, once, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS, still),
       this.lockOptions,
     );
   }

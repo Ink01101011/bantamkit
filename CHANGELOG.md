@@ -6,6 +6,232 @@ All notable changes to bantamkit are recorded here. The format follows
 [GitHub release notes](https://github.com/Ink01101011/bantamkit/releases); this file starts with
 1.0.0.
 
+## [1.1.0] - 2026-12-30
+
+### Added
+
+- One new npm dependency, [Octopick](https://github.com/Ink01101011/octopick), pinned exactly at
+  1.0.0. It has no dependencies of its own. No new Python dependency: the Python package holds the
+  code compiled from its TypeScript.
+
+### Changed
+
+- `ex-workflow`, the engine of the `workflow_*` tools, is pinned at 1.5.3 (was 1.5.1). It no longer lets
+  an approval move an item past an open blocker, nor an edit or an id of the wrong type finish an item
+  without evidence. These tools have no approval gates and refuse such edits and ids themselves, so their
+  answers and job files are the same as before, and a job of 1.0.0 goes on in 1.1.0 and back.
+- `crabpot-runtime`, which the Python package needs, is pinned at 1.1.0 (was 1.0.0). It loads less at
+  start and takes calls from several threads at once in the compiled build.
+- Recall scores only the facts that can match the query, so it costs less on a large store. The
+  replies, their order and their scores are those of a walk over every fact. A recall over 1,000 facts
+  takes 33% less time on Node and 12% less in Python, one with a rare word 70% and 82% less. A word that
+  no fact holds takes longer: 1.6 ms became 2.5 over 10,000 facts on Node. (#396)
+- The index that recall reads has a new format, and a save writes only the parts of it that
+  changed. The first recall after the update builds it once. The index files of 1.0.0 are not read,
+  changed or removed, so a 1.0.0 on the same home keeps working; the fact files stay the only
+  truth. Saving a fact takes 58% less time with 97 facts and 67% less with 1,000 or 10,000, on Node; in
+  Python 60%, 69% and 67% less. A recall in a new process reads 90% fewer bytes of the index. (#400, #390, #392)
+- The `index facts` line of `bantamkit_status` gives the size of the new index files, so its number of
+  bytes is smaller than in 1.0.0 for the same facts. (#400)
+- The hooks rewrite less of the ledger of a long session: above 128 reads it is kept in 16 files, and
+  a read rewrites one of them. In a session of 10,000 reads the update takes 1.1 ms instead of 9.5 on
+  Node and 3.7 ms instead of 47.8 in Python. (#389)
+- Joining the touch graph of a session of 10,000 entries takes 52% less time on Node and 97% less in
+  Python. (#393)
+- A running server keeps what it has read of the usage log and parses only new lines; a log that was
+  cut, replaced or edited is read whole. (#404)
+- `merge` and `candidates --apply` bring the index up to date once for the whole batch, not once for
+  each fact: a merge of three facts takes 68% less time or better. (#395)
+- For code that imports the Python module `bantamkit.storage.hotindex`: `cols()` and `segments()` go
+  by row, in no order, and a row named `""` is free; a segment is `(row, count, code)`; `docs()` goes
+  by name; `encode`, `decode`, `head_text`, `HEAD_KEYS` and `head_print()` speak the new format; `SEG`
+  is 3, `TAIL_KEYS` is empty, and `shard_path` takes no family but `"postings"`. (#400)
+- `runtime-py/` is no longer tracked in Git: it is built from the TypeScript sources. Installing
+  the Python package straight from Git (`#subdirectory=runtime-py`) works up to `v1.0.0` only.
+  Installing from PyPI is unchanged.
+
+### Fixed
+
+- Hooks that run at the same time no longer lose each other's records. A hook that cannot get the lock
+  writes its change to a file of its own, and the next hook adds it to the ledger. What stays possible:
+  [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
+- Shortening `~/.claude/tool-metrics/events.jsonl` no longer loses events that other hooks write
+  meanwhile.
+- The npm package's model client no longer loses about one request in a hundred to `connection lost`
+  behind an HTTPS proxy on Node 22.24, 24.24 and 26.15. These versions take the first bytes of a new
+  tunnel for a leftover of an old one ([nodejs/node#68144](https://github.com/nodejs/node/issues/68144)).
+  A kept connection that they end before the request is sent is now replaced by a new one.
+
+### Security
+
+#### Update and install
+
+- `--update` takes only a version from the package index. Any other text is refused before an installer
+  runs.
+- In Python, `--update` and the hook's check for a new version take wheels only, so pip builds nothing
+  to answer them. An index with no wheel of bantamkit gets "no matching distribution".
+- After an installer that failed, `--update` reads the install back. It says that nothing was changed
+  only if that is so, and otherwise that the update was stopped half way and how to repair it.
+- The words of npm, pip and the index are shown without control characters, and cut when they are long.
+- The hooks of an npm install no longer look for the version writer of a checkout.
+- An update record that is no regular file, or is larger than 1 MB, counts as unreadable and is not
+  waited for.
+- The update command that is shown quotes a path with `$`, a backquote or a quote in it, so a shell
+  takes it as it is.
+- Undoing a skill, or removing one, refuses a folder that is not the skill's own.
+- A `SKILL.md` of more than 64 MB, and a transcript of more than 512 MB, counts as unreadable and is not
+  read into memory.
+- An answer of a model with a number of more than 4,300 digits is refused with the same words on both
+  runtimes.
+
+#### Reading documents
+
+These are for programs that read documents with `extract()` and for the eval harness; no MCP tool opens
+documents.
+
+- PDF: the pages of one file give at most 33,554,432 characters of text, and one code of a font stands
+  for at most 256. What is left out is counted, as with the other limits.
+- PDF: a compressed stream of very many short rows, or of one very long row, no longer takes most of a
+  minute in Python or gigabytes of memory on Node.
+- An XML part with very many namespace declarations no longer takes time that grows with their square on
+  Node.
+- PDF: very many comments, escapes or parentheses in a row no longer make Node refuse a file that Python
+  reads, and a name written in very many escapes no longer takes over a gigabyte in Python.
+- Names and format codes that a file brings are printed on one line and cut after 1,024 characters (128
+  for the names in a PDF) in refusals, manifests and pages, so they can no longer pass for lines of
+  bantamkit. A mark that turns the direction of text is printed as a space. The name of the document
+  itself is printed on one line, too.
+- A manifest gives at most 67,108,864 characters to the rows it shows and 16,777,216 to what is left out,
+  and counts the lines past that. Many sheets that name one part could make it gigabytes long.
+- A UTF-16 part of a `.docx` or `.xlsx` that declares another encoding is read in Python as on Node; an
+  error of a Python library came out before.
+- The parts of one `.docx` or `.xlsx` are unpacked up to 268,435,456 bytes together, where a packed
+  byte counts for three; the sheets past that are counted as not read.
+- A `.doc` or `.rtf` whose path starts with a dash is no longer taken for an option of `textutil`.
+
+#### Workflow tools
+
+The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-deleted-and-when)):
+
+- A path is deleted only when it was made after the job named it, or, if it was there already, after its unit
+  first started. An older one stays, and `kept` says so. On a Linux disk that gives no birth time, what was
+  missing when the job named it goes as before.
+- What git ignores in a folder counts as the unit's own only in a worktree that was made after the job named it.
+- No path that is, holds or lies in a `.bantamkit` folder is deleted, but for a worktree whose facts git holds.
+- `paths` of `op: cleanup` works without a record of this machine only when the job's `workspace_root` is
+  one that a new job could have. Where other jobs signed on, only this machine's records of them count.
+- `update` no longer drops or renames the kind of `evidence` of a unit that has run.
+- A second job file with the id of another job no longer uses that job's rights to delete.
+- A worktree stays when a changed file in it is marked `assume-unchanged` or `skip-worktree`, and a
+  `check` does not take such a tree as committed. `branch` takes the name of a branch only, and the branch
+  that the worktree has checked out does not count as the place where it was merged.
+- What lies under the name of a job's lock is read up to 512 bytes, and only when it is a file. Anything
+  else is named in the answer at once.
+- `workflow_draft {"from"}` does not read a file over 64 MB. A checkpoint or a job file with half a
+  surrogate pair is refused before anything is written.
+
+#### Memory
+
+- In Python, calls that one client sends without waiting for the answers are carried out in the order they
+  came when they use the same store. A save could land after a later save of the same name, so an
+  acknowledged text was lost. Node did this already; reads still run side by side.
+- The server stops taking requests while a client leaves more than 64 MB of answers unread, and goes on
+  when it reads. Its memory grew without a limit before. If that client closes its side and never reads,
+  the server ends after ten seconds, and calls that it had not started are not carried out.
+- `restore` refuses a name that a live fact in another file holds already, and names that file. It made a
+  second fact of that name before.
+- A fact that another process archives while the store is read is left out; `memory_dream`, `memory_compact`
+  and the other tools failed with "No such file or directory" before.
+- A save never replaces a file under `facts/` that holds another fact; it is refused and says which file.
+- `memory` commands that archive a fact move the file it was read from, and a merge that cannot archive
+  every original writes nothing.
+- A fact file or a skill of more than 4 MB is skipped without being read, so one such file no longer stops
+  recall.
+- `workflow_status` with `search` indexes a bounded amount of new archives in one call and names the rest in
+  `notSearched`; [how to go on](docs/storage.md#the-cold-tier).
+- A finished job whose files are larger than 16 MB together stays where it is; `retention.json` names it.
+- A clock that was set back no longer delays when hand-edited facts are seen.
+- A save that wrote the fact but not `index.md` answers `saved`, and says why the index was not written. It answered
+  with the bare error before, as if nothing had been saved. The next save writes the index.
+- A save that had to write without the store's lock says so.
+- New log files are readable by their owner alone; an existing file keeps its mode.
+- A pipe or a device under the name of a saved-queries or usage file no longer makes a command wait.
+- `dream` names a fact whose file name does not match, and goes on with the others.
+
+#### Search and touch
+
+- A fact, a document or a path with a very long run of the same characters no longer holds up recall,
+  the prompt hook or the build of the index: the time to read a text now grows with its length alone.
+- A recall with thousands of different words, and an update of the index after facts with very many
+  words changed, take time by the size of the store and no longer by the words times that size.
+- What counts as a letter in a recall, and how it is folded, is now Unicode 15.0 on every Node and every
+  supported Python, so the two agree in the index they share. On Node about 9,800 characters newer than
+  Unicode 15.0 are therefore split otherwise than in 1.0.0; ordinary text is not.
+- `memory_recall` with a `file` stays quick in a repository with thousands of files of the same name, and
+  when a fact names thousands of paths.
+- On Node, an archive with more than about 120,000 facts that share a word, and a document checked
+  against a schema with as many faults or keys, get their answer and not a `RangeError`.
+
+#### Hooks and their installer
+
+- `--install-hooks` and `--remove-hooks` take an entry without our mark for ours only if it runs our
+  program. Before, a hook of yours with `bantamkit` in its path and `--hook` at its end was removed.
+- The installer keeps what the host writes into its file meanwhile. It looks at the file just before and
+  just after its own write, tries three times, then says that the file was changed by another program.
+- The hooks no longer write `dream-state.json` through a symbolic link.
+- A very long file path in a tool call no longer makes a hook run out of memory or time.
+- A NUL in the memory folder that a project's `.mcp.json` names no longer stops every Python hook.
+- A prompt, a tool's input or a unit title of lists nested a thousand deep no longer ends a Python hook with
+  an error.
+- A project folder whose name starts with `-` is never read as an option of Node.
+- A pipe in place of a transcript or of the event log no longer holds up a hook or the status line.
+- Size limits: 16 MB for a host's settings file and 1 MB for a project's `.mcp.json`; recall reads the
+  first 1,048,576 characters of a prompt.
+
+#### Several processes at once
+
+- A server, command or hook that stood still while it was writing, in a sleeping computer for example, no longer undoes
+  what another one has saved meanwhile: facts, likely-prompt queries, the session ledger and the usage log. It sees
+  that its lock is another's by now and begins again. Beside a running 1.0.0 this holds only in part
+  (`docs/storage.md`, *Who holds a lock*).
+- A lock file dated in the future, left from before the clock was set back, no longer makes each save wait two seconds.
+- `memory_queries` says, as `memory_save` does, when it wrote without the lock because another process kept it.
+- A log whose rotation was killed half way no longer keeps its rows twice, in the live file and in the packed one: the
+  next rotation or fold takes them out of the live file.
+- The archiving of a finished Shiftwork job goes on where it was killed. Its checkpoint is deleted last; before, the
+  briefs and notes that were left stayed for ever.
+- Several servers that save the same fact while a killed server's lock lies there wait for it once, not at each new try,
+  and none of them is refused for it.
+- A save, `archive`, `restore` or `compact` that could not write `index.md` because others kept taking its lock says what
+  it has saved or moved, and so do `memory_compact` and `memory_dream` when the disk refuses
+  `index.md`. A save over the budget that could not be taken back says that the fact stands.
+- "The sidecar could not be saved" names the reason.
+- Taking over an old lock deletes only bantamkit's own temp files, no other `.tmp` file in the folder.
+- A server killed while it took a job's lock no longer blocks that job for 30 seconds.
+
+#### MCP server
+
+- Python: checking an answer against a schema no longer opens an address or a file that the schema names. Only
+  references into the schema itself are followed, as on Node.
+- A check that takes more than 1.6 million steps, and a work plan that holds tasks back 2.5 million times, are refused with one
+  sentence instead of keeping the server busy. The steps are counted as they are taken, the same on both packages.
+- Node: a schema keyword such as `toString` or `constructor` is an unknown keyword, and no longer an error.
+- Python: a slow pattern in one call no longer costs another call its answer, and the process that searches
+  patterns ends with its server.
+- A `config.yaml` beside a memory store is read up to 1,048,576 bytes. A larger one is refused with its size.
+- Python: the server's log on stderr no longer holds text from a call's arguments.
+
+### Removed
+
+- The five `shiftwork_*` tools, both packages. A call by an old name now gets the unknown-tool answer.
+  - `shiftwork_draft`: call `workflow_draft`.
+  - `shiftwork_plan`: call `workflow_plan`.
+  - `shiftwork_clock_in`: call `workflow_next`.
+  - `shiftwork_clock_out`: call `workflow_complete`.
+  - `shiftwork_status`: call `workflow_status`.
+- An old checkpoint still converts: `workflow_draft {"from": "<file>"}` (add `"write": true` to write
+  the job).
+
 ## [1.0.0] - 2026-12-27
 
 Short version, with how to update: [release notes](docs/release-notes-1.0.0.md). Compared with 0.40.0;

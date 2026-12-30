@@ -12,7 +12,7 @@ import { noteFound } from './found.js';
 import { cleanJob, driveOf, openToWrite, removalPlan, type Cleaner, type WritableJob } from './next.js';
 import { budgetView, lookAhead, refusalOf } from './plan.js';
 import { declare, rightsOf } from './rights.js';
-import { StoreError, withJob } from './store.js';
+import { repoOf, StoreError, withJob } from './store.js';
 import {
   accountingOf,
   driveUnit,
@@ -117,7 +117,7 @@ function followUp(unit: ToolUnit, from: string, reviewed: string[]): NewDriveUni
 }
 
 /** The record of the run: the completion, then the follow-ups and what the unit reports beside its lessons. */
-function record(before: DriveWorkflow, engine: Engine, repo: string, item: WorkItem, input: CompleteInput, notes: string[]): DriveWorkflow {
+function record(before: DriveWorkflow, engine: Engine, path: string, item: WorkItem, input: CompleteInput, notes: string[]): DriveWorkflow {
   const { handoff } = input;
   const role = item.role!;
   const lessons = handoff.lessons ?? [];
@@ -145,7 +145,7 @@ function record(before: DriveWorkflow, engine: Engine, repo: string, item: WorkI
     const reviewed = (Object.hasOwn(units, item.id) ? units[item.id]!.reviews : undefined) ?? [];
     const more = engine.run(state, 'add', { units: added.map((u) => followUp(u, item.id, reviewed)) });
     warnings.push(...more.warnings);
-    state = noteFound(state, more.state);
+    state = noteFound(state, more.state, repoOf(path));
   }
   const { nothing } = handoff;
   if (nothing !== undefined && !(Array.isArray(nothing) && nothing.every((n) => typeof n === 'string' && n.trim() !== '')))
@@ -162,7 +162,7 @@ function record(before: DriveWorkflow, engine: Engine, repo: string, item: WorkI
     state = told.state;
   }
   for (const w of warnings) notes.push(noteOf(w));
-  const note = added.length === 0 ? '' : declare(before, state, repo, { units: [], root: false });
+  const note = added.length === 0 ? '' : declare(before, state, path, { units: [], root: false });
   if (note !== '') notes.push(note);
   return state;
 }
@@ -180,7 +180,7 @@ function cleanAfter(open: WritableJob, facts: DriveFacts, cleaner: Cleaner, now:
     withJob(open.path, (text) => {
       const engine = openEngine({ ...facts, now: now ?? new Date().toISOString() });
       const state = parseState(text, open.path);
-      const cleaned = cleanJob(state, engine, open.repo, cleaner);
+      const cleaned = cleanJob(state, engine, open.path, cleaner);
       const changed = cleaned.state === state ? null : serialize(cleaned.state);
       last.push(cleaned.state);
       sweep = cleaned.sweep;
@@ -224,7 +224,7 @@ export function workflowComplete(input: CompleteInput, measure: MeasureTree, cle
         const said = missing[missing.length - 1]!;
         throw new StoreError(said.includes('; ') ? said : `${said}; see that it is a git repository with a commit, then call again`);
       }
-      const after = record(before, engine, repo, item, input, notes);
+      const after = record(before, engine, path, item, input, notes);
       states.push(before, after);
       engines.push(engine);
       return serialize(after);
@@ -234,7 +234,7 @@ export function workflowComplete(input: CompleteInput, measure: MeasureTree, cle
     const engine = engines[0]!;
     const cleaned =
       removalPlan(after, engine).length === 0
-        ? { removed: [], kept: [], state: undefined, sweep: rightsOf(after, repo).held }
+        ? { removed: [], kept: [], state: undefined, sweep: rightsOf(after, path).held }
         : cleanAfter(open, facts, cleaner, now, notes);
     if (root !== undefined && cleaned.sweep) cleaner.sweepTrash(root);
     const last = cleaned.state ?? after;

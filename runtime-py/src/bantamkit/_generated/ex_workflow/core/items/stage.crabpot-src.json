@@ -1,5 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"a0c0fe4f2b325db164a0fb1eaeba7620b5f0d0bfb47743ffdc627c72d3a125de","functions":[
-{"qualname":"stage_of","line":36,"text":null,"name":"stageOf","length":2},
-{"qualname":"next_stage_of","line":52,"text":null,"name":"nextStageOf","length":2},
-{"qualname":"is_terminal_stage","line":65,"text":null,"name":"isTerminalStage","length":2}
-]}

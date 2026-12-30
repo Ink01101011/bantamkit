@@ -95,7 +95,7 @@ const repoPack = join(dirname(packageRoot), 'assets');
  * pack that grows or shrinks moves `assets_digest` and therefore `build_id`, and that
  * must be a deliberate edit here rather than a silent one.
  */
-const EXPECTED_ASSET_FILES = 106; // AMENDED J105-BA7: +6, assets/tools/workflow_{draft,plan,next,complete,status,change}.json. BEFORE: AMENDED #292 (reply-native): +4, assets/langs/{core-fixed,core-latest,ja,th}.md
+const EXPECTED_ASSET_FILES = 101; // AMENDED #403: -5, the assets of the removed tools. BEFORE: AMENDED J105-BA7: +6, assets/tools/workflow_{draft,plan,next,complete,status,change}.json. BEFORE: AMENDED #292 (reply-native): +4, assets/langs/{core-fixed,core-latest,ja,th}.md
 
 function walk(dir) {
   const out = new Map();
@@ -157,7 +157,7 @@ test('every packed asset is byte-identical to the repository pack', () => {
     bytes += readFileSync(abs).length;
   }
   // The size of the pack on purpose: a change of an asset shows up here. The reasons are in git log.
-  assert.equal(bytes, 305333);
+  assert.equal(bytes, 301607);
 });
 
 /**
@@ -284,7 +284,7 @@ test('the tarball carries the licence text package.json declares', () => {
  * that lives only in the other side's suite is a gate the person making the mistake
  * never runs.
  *
- * `__version__` is authoritative and `package.json` follows — the ruling is in
+ * `package.json` holds the number and `__version__` follows — the ruling is in
  * `docs/release-npm.md` under "Version agreement". Nothing compared these two strings
  * before this node; the only cross-reference in the repository was prose, and that prose
  * named a symbol (`runtime_py.__version__`) that does not exist.
@@ -327,7 +327,7 @@ test('the two version declarations agree', () => {
     why,
     null,
     'the two runtimes declare different versions, so a client reading one cannot tell ' +
-      `which half answered it (${why}). \`__version__\` is authoritative — see docs/release-npm.md.`,
+      `which half answered it (${why}). package.json holds the number: run tools/crabpot/build-python.py again. See docs/release-npm.md.`,
   );
 });
 

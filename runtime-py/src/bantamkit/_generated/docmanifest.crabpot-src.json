@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"986f79af4a3005cff2f86c273ed5382ee775a7e4de5c28818e9f010b0d4c179f","functions":[
-{"qualname":"manifest_entries","line":30,"text":null,"name":"manifestEntries","length":2},
-{"qualname":"package_entries","line":37,"text":null,"name":"packageEntries","length":2},
-{"qualname":"render_manifest","line":46,"text":null,"name":"renderManifest","length":1},
-{"qualname":"document_no_rows","line":59,"text":null,"name":"documentNoRows","length":2}
-]}

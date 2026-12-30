@@ -25,8 +25,9 @@
 import * as fs from '../osfs.js';
 import * as path from 'node:path';
 
-import { LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
-import { pyPow } from '../pysem.js';
+import { readRegular } from '../regularfile.js';
+import { KeptRows, LogSegment, ROTATE_BYTES, type Row } from '../storage/logsegment.js';
+import { pyHalved } from '../pysem.js';
 import { pyPathSha256, pyRealpath } from './pyfs.js';
 
 export const USAGE_HALF_LIFE_DAYS = 14.0;
@@ -177,6 +178,9 @@ function valid(e: unknown): e is UsageEvent {
   return true;
 }
 
+/** The events every ledger of this process has read, by file: a read parses the new lines only. */
+const KEPT = new KeptRows((rows) => rows.filter((e) => valid(e)));
+
 function weightsOf(events: UsageEvent[], now: string): Map<string, number> {
   const tNow = mustParse(now);
   const w = new Map<string, number>();
@@ -191,8 +195,8 @@ function weightsOf(events: UsageEvent[], now: string): Map<string, number> {
     if (!folded && kind !== 'recall_hit' && kind !== 'body_read' && kind !== 'seed') continue;
     const ts = e.ts;
     if (ts !== heldTs || folded !== heldFolded) {
-      const age = (tNow - parseTs(ts)) / 1000 / 86400.0;
-      decay = pyPow(0.5, (folded ? age : Math.max(0.0, age)) / USAGE_HALF_LIFE_DAYS);
+      const age = tNow - parseTs(ts);
+      decay = pyHalved(!folded && age < 0 ? 0 : age, USAGE_HALF_LIFE_DAYS);
       heldTs = ts;
       heldFolded = folded;
     }
@@ -252,6 +256,9 @@ export class UsageLedger {
   private readonly foldLines: number;
   private readonly lockWaitMs: number;
   private readonly rotateBytes: number;
+  /** What `keywordsCopy` answers from, and that read's `skipped`; `null` until asked. */
+  private saved: Map<string, unknown[]> | null = null;
+  private savedSkipped = 0;
 
   constructor(home: string, storeRoot: string, options: UsageLedgerOptions = {}) {
     this.path = path.join(home, '.bantamkit', 'usage', `${storeId(storeRoot)}.jsonl`);
@@ -267,13 +274,12 @@ export class UsageLedger {
 
   // ------------------------------------------------------------------------- reading
 
-  /** Every valid event, rotated segments first; `skipped` counts the rest. */
+  /** Every valid event, rotated segments first; `skipped` counts the rest. Shared: never changed. */
   private events(): UsageEvent[] {
     const seg = this.segment();
-    const rows = seg.read();
-    const out = rows.filter((e): e is Row & UsageEvent => valid(e));
-    this.skipped = seg.skipped + rows.length - out.length;
-    return out;
+    const rows = seg.read(KEPT) as Array<Row & UsageEvent>;
+    this.skipped = seg.skipped;
+    return rows;
   }
 
   /** `Σ 0.5 ** (age_days / USAGE_HALF_LIFE_DAYS)` over use events, plus folded weights. */
@@ -298,13 +304,24 @@ export class UsageLedger {
     return [events.length + this.skipped, this.skipped];
   }
 
+  /**
+   * The keywords of `fact`'s latest `save` event that holds an array, or `null`. The log is read
+   * once for all facts, so another process's later save is not seen here (`repair` re-reads the
+   * fact under its lock). This ledger's own keyword append or fold drops what was read.
+   */
   keywordsCopy(fact: string): string[] | null {
-    let found: string[] | null = null;
-    for (const e of this.events()) {
-      if (e.fact !== fact || e.kind !== 'save') continue;
-      if (Array.isArray(e.keywords)) found = e.keywords.filter((k): k is string => typeof k === 'string');
+    let saved = this.saved;
+    if (saved === null) {
+      saved = new Map<string, unknown[]>();
+      for (const e of this.events()) {
+        if (e.kind === 'save' && Array.isArray(e.keywords)) saved.set(e.fact, e.keywords);
+      }
+      this.saved = saved;
+      this.savedSkipped = this.skipped;
     }
-    return found;
+    this.skipped = this.savedSkipped;
+    const found = saved.get(fact);
+    return found === undefined ? null : found.filter((k): k is string => typeof k === 'string');
   }
 
   // ------------------------------------------------------------------------- writing
@@ -316,7 +333,10 @@ export class UsageLedger {
    */
   append(fact: string, kind: UsageKind, ts: string, keywords?: readonly string[] | null): boolean {
     const obj: Record<string, unknown> = { ts, fact, kind };
-    if (keywords !== undefined && keywords !== null) obj.keywords = [...keywords];
+    if (keywords !== undefined && keywords !== null) {
+      obj.keywords = [...keywords];
+      this.saved = null;
+    }
     return this.appendRows([obj], ts);
   }
 
@@ -333,7 +353,7 @@ export class UsageLedger {
     }
     let lines = 0;
     try {
-      lines = countNewlines(fs.readFileSync(this.path));
+      lines = countNewlines(readRegular(this.path));
     } catch {
       /* unreadable right after the write: no fold this time */
     }
@@ -360,6 +380,7 @@ export class UsageLedger {
 
   /** `LogSegment.foldLines` over the whole live file, with this ledger's reducer. */
   private foldInto(seg: LogSegment, now: string): void {
+    this.saved = null; // a fold keeps the latest save line only, with or without keywords
     seg.foldLines(null, (pairs) => reduceUsage(pairs, now));
   }
 }

@@ -1,7 +1,8 @@
 name: crabpot inputs
 description: >-
   What tools/crabpot/regen.py needs to write the generated modules again: the pinned package
-  sources (CRABPOT_SOURCES) and the published compiler (CRABPOT_BIN). Needs python and node on PATH.
+  sources (CRABPOT_SOURCES) and the published compiler (CRABPOT_BIN). Needs python and
+  node on PATH.
 
 runs:
   using: composite
@@ -10,6 +11,7 @@ runs:
     # repository's (#375): their npm packages hold none. tools/crabpot/provision.sh takes them at
     # the commits pin.json names; ex-workflow is also built there, so its clone needs its
     # dependencies. regen.py (test_crabpot_fresh.py, the `crabpot` suites) reads CRABPOT_SOURCES.
+    # octopick is built and packed there too (`=fetch` installs what its build needs).
     - name: Provide the pinned package sources
       shell: bash
       run: |
@@ -18,15 +20,16 @@ runs:
         git -C "$RUNNER_TEMP/ex-workflow" -c core.autocrlf=false checkout --quiet "$(pin rev)"
         (cd "$RUNNER_TEMP/ex-workflow" && corepack enable && pnpm install --frozen-lockfile --ignore-scripts)
         CRABPOT_PYTHON=python tools/crabpot/provision.sh --cache "$RUNNER_TEMP/offline" \
-          --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch
+          --source "ex-workflow=$RUNNER_TEMP/ex-workflow" --source ex-flow=fetch --source exsorted=fetch \
+          --source octopick=fetch
         echo "CRABPOT_SOURCES=$RUNNER_TEMP/offline/sources" >> "$GITHUB_ENV"
     # The compiler as npm has it, by version (pin.json) and by hash: no Rust toolchain is needed. The
     # tests run under a HOME of their own, where rustup would find no toolchain.
     - name: Install the compiler
       shell: bash
       env:
-        # @crabpot/cli-linux-x64 1.0.0. A new version in pin.json needs its own hash here.
-        INTEGRITY: sha512-Fq78vSd7ZKYPKussjJNjtCcmgi8qOhu9wPIP7UGzbAaTXcTX3jhb8L5ieueUIgYZjy9GwQijL84o8qdz5yEUzg==
+        # @crabpot/cli-linux-x64 1.1.0. A new version in pin.json needs its own hash here.
+        INTEGRITY: sha512-v5nJ4WwTneJuPMsGchmZLjMER8Y4tXmAeOAWu12Xy3RypePqbiW2JWOplANJabywvg9IilFYsuIeTlZAn01+Xg==
       run: |
         version=$(python -c 'import json; print(json.load(open("tools/crabpot/pin.json"))["version"])')
         mkdir "$RUNNER_TEMP/crabpot"

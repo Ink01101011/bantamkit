@@ -16,7 +16,6 @@ import zlib from 'node:zlib';
 
 const T = await import('../dist/storage/tiers.js');
 const { Memory } = await import('../dist/memory/component.js');
-const { FAMILIES, SHARDS } = await import('../dist/storage/index.js');
 
 const OURS = { matcher: '', hooks: [{ type: 'command', command: 'x --hook', bantamkit: 'hook' }] };
 const THEIRS = { matcher: '', hooks: [{ type: 'command', command: 'notify-send hi' }] };
@@ -122,9 +121,11 @@ test('the index line is persisted with the bytes on disk', () =>
     const [line, ...rest] = T.indexLines(mem);
     assert.deepEqual(rest, []);
     const idx = mem.store.index();
-    const files = [idx.path];
-    for (const f of FAMILIES) for (let i = 0; i < SHARDS; i += 1) files.push(idx.shardPath(f, i));
-    const held = files.reduce((s, p) => s + (fs.existsSync(p) ? fs.statSync(p).size : 0), 0);
+    // every file of the index that is there: the head, the postings parts and the documents parts
+    const own = path.basename(idx.path).slice(0, -'head'.length);
+    const files = fs.readdirSync(path.dirname(idx.path)).filter((n) => n.startsWith(own));
+    assert.equal(files.length, 1 + 16 + 1);
+    const held = files.reduce((s, n) => s + fs.statSync(path.join(path.dirname(idx.path), n)).size, 0);
     assert.ok(held > 0);
     assert.equal(line, `index facts project: 1 doc, ${held} bytes, persisted`);
   }));

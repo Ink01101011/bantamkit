@@ -164,11 +164,14 @@ function failed(failure: FailureKind, cause: unknown): HttpAnswer {
 const BACKSLASH = '\uE000';
 const BACKSLASH_ESCAPED = /%EE%80%80/g;
 
-/** A request on a kept connection that the server had closed: not one byte of an answer came. */
+/**
+ * A request on a kept connection that the server had closed: not one byte of an answer came. Without
+ * `came` Node ended the request before it was sent.
+ */
 class StaleConnection extends Error {}
 
 function isStale(req: ClientRequest, came: Incoming | null, error: Error): boolean {
-  return req.reusedSocket && came?.received === 0 && failureKind(error) === 'lost';
+  return req.reusedSocket && (came === null || came.received === 0) && failureKind(error) === 'lost';
 }
 
 /** The URL, or null for one this runtime cannot read (its error would quote it, password and all). */

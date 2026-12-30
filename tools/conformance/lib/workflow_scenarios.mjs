@@ -347,24 +347,10 @@ function lockLost(run, bed) {
   say('next', { state: J }, 'started');
 }
 
-/** What the MCP layer does before a tool runs: the old names, and arguments of the wrong shape. */
+/** What the MCP layer does before a tool runs: it refuses arguments of the wrong shape. */
 function server(run) {
   const { say } = writer(run);
   const through = (tool, args, text) => say(tool, args, ['error', text], { via: 'server' });
-  for (const [name, now] of [
-    ['clock_in', 'workflow_next'],
-    ['clock_out', 'workflow_complete'],
-    ['plan', 'workflow_plan'],
-    ['status', 'workflow_status'],
-    ['draft', 'workflow_draft'],
-  ])
-    run({
-      do: 'call',
-      tool: `shiftwork_${name}`,
-      args: { checkpoint: 'x', anything: [1] },
-      via: 'server',
-      want: ['error', `shiftwork_${name} is now ${now}; convert an open checkpoint once with `],
-    });
   through('plan', {}, 'correct that, then call again');
   through('next', { state: J, max: 'two' }, 'max: ');
   through('next', { state: J, max: null, units: 'A' }, 'units: ');
@@ -528,6 +514,116 @@ function whoSaidIt(run) {
   );
 }
 
+/** What must stay on the disk, and what no file of a repository may do to a call. */
+function guarded(run, bed) {
+  const { say, put, link, rm } = writer(run);
+  const at = (name) => join(bed, 'work', name);
+  const names = (paths) => ({ units: { A: { workspace: paths.map(([path, kind]) => ({ path, kind })) } } });
+  open(say, { workspace_root: join(bed, 'work') }, [
+    { id: 'A', title: 'a', workspace: [{ path: at('log'), kind: 'evidence' }, { path: at('tmp'), kind: 'temp' }] },
+    { id: 'B', title: 'b', depends_on: ['A'] },
+  ]);
+  put('work/old/photo', 'mine');
+  say('change', change('update', names([[at('log2'), 'evidence']])), 'changed');
+  say('change', change('update', names([[at('log'), 'evidence'], [at('tmp'), 'temp']])), 'changed');
+  say('next', { state: J }, 'started');
+  put('work/log/run.txt', 'evidence');
+  put('work/tmp/f', 'x');
+  put('work/late/f', 'x');
+  // evidence keeps its name once the unit has run
+  say('change', change('update', names([[at('log'), 'temp']])), ['error', `unit A has run, and ${at('log')} is its evidence; nothing was changed`]);
+  say('change', change('update', names([[at('tmp'), 'temp']])), ['error', 'is its evidence']);
+  // named after the start: what was made after it is the unit's, what is older is not
+  const all = [[at('log'), 'evidence'], [at('tmp'), 'temp'], [at('late'), 'temp'], [at('old'), 'temp']];
+  say('change', change('update', names(all)), 'changed');
+  say('complete', end('A'), ['recorded', `"kept":[{"unit":"A","path":"${at('old')}","reason":"was there when the job named it, and nothing shows`]);
+  say('change', change('cleanup', { paths: [at('old')] }), ['changed', '"removed":[]']);
+
+  // another file with the id of the job has no part in its rights
+  put('repo/.workflow/jobs/k.json', readFileSync(join(bed, 'repo', J), 'utf8'));
+  say('next', { state: '.workflow/jobs/k.json' }, ['error', 'says that it is job j, whose file is']);
+  rm('repo/.workflow/jobs/k.json');
+
+  // what is no lock is named at once, and never read to its end
+  for (const to of ['/dev/zero', '.', 'nowhere']) {
+    link(LOCK, to);
+    say('change', change('agree', { text: 't' }), ['error', 'is not a lock of bantamkit; nothing was written; move that file away']);
+    rm(LOCK);
+  }
+  put(LOCK, `1\n${'h'.repeat(600)}`);
+  say('change', change('agree', { text: 't' }), ['error', 'is not a lock of bantamkit']);
+  rm(LOCK);
+
+  // a job file from elsewhere, whose root is a folder of a person: a name in the call does not help
+  const text = readFileSync(join(bed, 'repo', J), 'utf8');
+  put('mine/a/photo', 'mine');
+  put('repo/.workflow/jobs/s.json', text.replaceAll(join(bed, 'work'), join(bed, 'mine')).replaceAll('/old', '/a').replace('"id":"j"', '"id":"s"').replaceAll('"id":"j"', '"id":"s"'));
+  const shipped = { state: '.workflow/jobs/s.json', op: 'cleanup', args: { paths: [join(bed, 'mine', 'a')] } };
+  say('change', shipped, ['changed', `"kept":[{"unit":"A","path":"${join(bed, 'mine', 'a')}","reason":"this machine has no record that a call here declared it, and the workspace_root holds`]);
+
+  // nor do jobs that signed on there
+  put('mine/.workflow-jobs/.gitignore', '*');
+  say('change', shipped, ['changed', 'and the workspace_root holds']);
+
+  // half a surrogate pair cannot be sent, so it is refused before anything is written
+  put(`repo/${J}`, text.replace('"goal":"g"', '"goal":"\\ud83d"'));
+  say('next', { state: J }, ['error', 'it holds a lone surrogate, which is not text; nothing was changed']);
+  put(`repo/${J}`, text.replace('"goal":"g"', '"goal":"\\ud83d\\ude00 \\\\ud83d"'));
+  say('next', { state: J }, 'started');
+}
+
+/** Folders that no unit made, however they are named: they stay. */
+function notMade(run, bed) {
+  const { say, put, move } = writer(run);
+  const at = (name) => join(bed, 'repo', name);
+  put('repo/.gitignore', '.workflow/\n*.ign\n');
+  put('repo/app/data.ign', 'mine');
+  put('repo/app/letter', 'mine');
+  put('repo/older/f', 'mine');
+  const workspace = [['app', 'worktree'], ['app/data.ign', 'temp'], ['early', 'temp'], ['made', 'temp'], ['moved', 'temp'], ['.bantamkit', 'temp']].map(([path, kind]) => ({ path: at(path), kind }));
+  open(say, { workspace_root: join(bed, 'repo') }, [{ id: 'A', title: 'a', workspace }, { id: 'B', title: 'b', depends_on: ['A'] }]);
+  put('repo/early/f', 'x');
+  say('next', { state: J }, 'started');
+  put('repo/made/f', 'x');
+  move('repo/older', 'repo/moved');
+  put('repo/.bantamkit/memory/f', 'mine');
+  say('complete', end('A'), ['recorded', `"removed":[{"unit":"A","path":"${at('early')}"`, `"path":"${at('moved')}","reason":"nothing shows that it was made after the job named it`]);
+  say('change', change('cleanup', {}), ['changed', 'lies in a .bantamkit folder']);
+  say('change', change('cleanup', { paths: [at('app/data.ign')] }), ['changed', '"removed":[]']);
+}
+
+/** A job file from elsewhere asks for what another job of this machine named, but did not make. */
+function strangers(run, bed) {
+  const { say, put, move } = writer(run);
+  const w = join(bed, 'repo', 'w');
+  open(say, { workspace_root: w }, [{ id: 'A', title: 'a', workspace: [{ path: `${w}/x`, kind: 'temp' }] }, { id: 'B', title: 'b', depends_on: ['A'] }]);
+  say('next', { state: J }, 'started');
+  say('complete', end('A'), 'recorded');
+  const text = readFileSync(join(bed, 'repo', J), 'utf8');
+  const ask = (root, path) => {
+    const job = JSON.parse(text);
+    job.ext.drive.job.workspace_root = root;
+    job.ext.drive.units.A.workspace[0].path = path;
+    delete job.ext.drive.cleanup;
+    put(`repo/${J}`, JSON.stringify(job));
+    say('change', change('cleanup', { paths: [path] }), ['changed', '"removed":[]', `and the workspace_root holds ${root}/`]);
+  };
+  const helper = (id, root, path, kind) => {
+    open(say, { id, workspace_root: root }, [{ id: 'A', title: 'a', workspace: [{ path, kind }] }]);
+    say('next', { state: `.workflow/jobs/${id}.json` }, 'started');
+  };
+  const one = join(bed, 'work', 'one');
+  put('work/one/wt/.git', 'gitdir: /none');
+  put('work/one/wt/data', 'mine');
+  helper('one', one, `${one}/wt`, 'worktree');
+  ask(one, `${one}/wt/data`);
+  const two = join(bed, 'work', 'two');
+  put('older/f', 'mine');
+  helper('two', two, `${two}/Taxes`, 'temp');
+  move('older', 'work/two/Taxes');
+  ask(two, `${two}/Taxes`);
+}
+
 /** A `.workflow` that is a link: one that leads out of the project is read and not written. */
 function linked(run, bed) {
   const { say, put, link } = writer(run);
@@ -569,6 +665,9 @@ export const SCENARIOS = {
   ops,
   refusals,
   'lock-lost': lockLost,
+  guarded,
+  'not-made': notMade,
+  strangers,
   server,
   'budget-and-review': budgetAndReview,
   'saved-another-way': savedAnotherWay,

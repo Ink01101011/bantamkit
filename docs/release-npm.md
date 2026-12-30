@@ -11,7 +11,7 @@ what the package *is*, see [`runtime-ts/README.md`](../runtime-ts/README.md).
 
 ```
 name      bantamkit-mcp
-version   1.0.0           (runtime-ts/package.json)
+version   1.1.0           (runtime-ts/package.json)
 type      module            (ESM)
 license   MIT               LICENSE vendored from the repository root at prepack
 engines   node >= 20        raised from 18 by 856bc128: 18 is a floor the conformance suite cannot keep
@@ -20,10 +20,11 @@ bin       bantamkit-mcp     -> dist/cli.js        the MCP server, what a host la
 files     dist, assets      plus README.md, LICENSE and package.json, which npm packs
                             unconditionally
 deps      @modelcontextprotocol/sdk  pinned exactly 1.32.2
-          ex-workflow                pinned exactly 1.5.1
+          ex-workflow                pinned exactly 1.5.3
+          octopick                   pinned exactly 1.0.0
 ```
 
-Two runtime dependencies, each pinned exactly. `devDependencies` do not ship.
+Three runtime dependencies, each pinned exactly. `devDependencies` do not ship.
 
 `files` is an allow-list: `src/`, `test/`, `tsconfig.json` and everything under `tools/` stay
 out of the tarball. That is what makes "no Python at runtime" true — the conformance harness
@@ -33,12 +34,45 @@ shells out to CPython, and it is not in the package.
 
 1. **crabpot and `crabpot-runtime`**: from crabpot's repository, at the commit and hashes
    `tools/crabpot/pin.json` names.
-2. **ex-workflow**, at the version `runtime-ts/package.json` pins (1.5.1; on npm): the Node package
+2. **ex-workflow**, at the version `runtime-ts/package.json` pins (1.5.3; on npm): the Node package
    installs it from there.
-3. **bantamkit**, with the script below.
+3. **Octopick** 1.0.0, before bantamkit, and that very tarball: `package-lock.json` holds the
+   integrity of its bytes, so publish the file the lock was written from
+   (`npm publish octopick-1.0.0.tgz`), not a new pack.
+4. **bantamkit**, with the script below.
 
-The script checks the first: phase 0 refuses, `--dry-run` too, until `crabpot-runtime` on PyPI is
-the pinned runtime. It does not ask about ex-workflow; `npm view ex-workflow@1.5.1 version` does.
+The script checks the first three. Phase 0 refuses until `crabpot-runtime` on PyPI is the pinned
+runtime, and until `ex-workflow` and `octopick` on npm have the `npm_integrity` that
+`tools/crabpot/pin.json` names. A user's npm has no lock of ours and takes whatever stands under those
+names, so a version number alone proves nothing.
+
+Publish Octopick from the tested file and compare by hand:
+
+```bash
+echo "sha512-$(openssl dgst -sha512 -binary octopick-1.0.0.tgz | base64)"   # is npm_integrity in pin.json
+npm publish octopick-1.0.0.tgz --access public
+npm view octopick@1.0.0 dist.integrity                                      # the same value again
+```
+
+If npm answers another value, stop: somebody else's package stands under the name, or another file was
+published. If the values are equal, publish bantamkit with the script.
+
+Before Octopick is on npm, `publish.sh --dry-run` names it as open, runs the other checks and ends with
+exit 3. Set `BANTAMKIT_OCTOPICK_TARBALL=/path/to/octopick-1.0.0.tgz` and it also does the two steps that
+install the npm tarball.
+
+### Writing the lock for Octopick before it is on npm
+
+Any change of Octopick after the lock was written: pack and write the lock again. The pin in
+`tools/crabpot/pin.json`, its `npm_integrity` included, and the commit in `THIRD_PARTY_NOTICES.txt`
+move with it.
+
+1. `tools/crabpot/provision.sh --source octopick=<local clone>` packs the pinned commit.
+2. Do not `npm install <tarball>`: it writes a `file:` path. Run a registry on `127.0.0.1` that
+   answers `/octopick` with `dist.tarball` = `https://registry.npmjs.org/octopick/-/octopick-<version>.tgz`
+   and the tarball's `integrity` and `shasum`, and sends every other request on to npm.
+3. In `runtime-ts`: `npm install --save-exact --package-lock-only --registry http://127.0.0.1:<port> octopick@<version>`.
+   The lock holds the public address and no local one.
 
 ## The asset pack has to be vendored first
 
@@ -48,7 +82,7 @@ there is no `force-include`, so `assets/` must physically exist under `runtime-t
 the tarball is built.
 
 `scripts/sync-assets.mjs` does this and is wired to `prepack`, so `npm pack` and
-`npm publish` both trigger it. It is the Node counterpart of `runtime-py/hatch_build.py` and
+`npm publish` both trigger it. It is the Node counterpart of `tools/python-package/hatch_build.py` and
 carries the same two rules:
 
 1. **Locate, don't hardcode.** Prefer `../assets` (the checkout) over a populated local
@@ -157,7 +191,7 @@ semver one. Phase 0 maps the first onto the second before it compares them:
   `package-lock.json` version fields, the npm registry URL, the tarball name, the post-publish
   install, and the tag the summary prints (`v0.37.0-beta.1`).
 - **PyPI-side sites keep the PEP 440 spelling.** That means the registry URL, the wheel and
-  sdist names, and the `runtime-py/README.md` wheelhouse pin (`bantamkit[mcp]==0.37.0b1`). A
+  sdist names, and the `tools/python-package/README.md` wheelhouse pin (`bantamkit[mcp]==0.37.0b1`). A
   semver spelling in that pin is refused.
 - **A version the mapping does not recognise is left alone** (`.devN`, `.postN`, anything
   else). The version-site check then refuses it, so a guess never goes through.
@@ -203,7 +237,10 @@ Then check, in order:
 - [ ] **`npm whoami`** is the account you intend to publish from.
 - [ ] **The registry holds what you expect.** `npm view bantamkit-mcp version` answers the last
       release, not the version you are about to publish.
-- [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.1 version`.
+- [ ] **`ex-workflow` is on npm** at the pinned version: `npm view ex-workflow@1.5.3 dist.integrity`
+      is its `npm_integrity` in `tools/crabpot/pin.json`.
+- [ ] **`octopick` is on npm**, from the tested tarball: `npm view octopick@1.0.0 dist.integrity` is its
+      `npm_integrity` in `tools/crabpot/pin.json`.
 
 ## Publishing
 
@@ -254,13 +291,14 @@ npx -y bantamkit-mcp@<version> --help
 
 This was an open question and it is now decided. Read this before you bump anything.
 
-**`runtime-py/src/bantamkit/__init__.py`'s `__version__` is authoritative.
-`runtime-ts/package.json`'s `version` follows it.** They are one number with two
-declarations, never two numbers that happen to match.
+**`runtime-ts/package.json`'s `version` is where the number is written.**
+`tools/crabpot/build-python.py` writes it, in PyPI's spelling, into `__version__` of
+`runtime-py/src/bantamkit/__init__.py`, which is build output: do not edit it there. They are one
+number with two declarations, never two numbers that happen to match.
 
 *(The paragraph replaced here named the Python declaration `runtime_py.__version__`. There
 is no such symbol and there never was — the module is `bantamkit`, the file is
-`runtime-py/src/bantamkit/__init__.py`. That is the calibre of check prose gets, and the
+`tools/python-package/src/bantamkit/__init__.py`. That is the calibre of check prose gets, and the
 reason the rest of this section is a gate rather than a paragraph.)*
 
 **Why one number.** `build_identity` reports a version alongside a digest of the code
@@ -271,15 +309,10 @@ runtimes sharing one memory store and reporting two different versions is the sa
 the other runtime's clothes — a client cannot tell which half it is talking to, and the field
 that was supposed to disambiguate is the one that differs.
 
-**Why Python is the authoritative half.** It is the declaration `pyproject.toml` names as
-its `dynamic` version source, so it is already the single source for the wheel's metadata and
-for what the running MCP server advertises. `package.json`'s copy is a second statement of
-it, and the second statement is the one that follows.
-
-**What it costs.** Every Python release forces an npm release, including ones that change no
-TypeScript. That is the price of the identity, and it is now paid deliberately. Independent
-versioning was the alternative; it was rejected because it buys a few skipped publishes at
-the cost of the one number that says which build you are running.
+**Why `package.json` holds it.** The Python package is built from the TypeScript package, so the
+build can copy the number and nobody writes it twice. `pyproject.toml` names the built
+`__init__.py` as its `dynamic` version source, so the wheel's metadata and what the running MCP
+server advertises come from the same number.
 
 **A prerelease has two spellings of the one number** (user ruling 2026-10-15).
 PyPI requires PEP 440 and npm requires semver, so `__version__ = "0.37.0b1"` is followed by
@@ -289,12 +322,11 @@ two declarations after that mapping, and a stable version must still be byte-ide
 runtime reports its own registry's spelling; see `docs/porting.md`, "a prerelease version's
 spelling".
 
-**When they disagree.** The suite goes red before anything is published — no judgement call,
-no "which one did we mean". Bring `package.json` to `__version__`, not the reverse.
+**When they disagree.** The suite goes red before anything is published. `runtime-py/` is then
+stale: run `python3 tools/crabpot/build-python.py` again.
 
-**Who notices.** Two nodes, one in each suite, because whoever bumps `package.json` runs
-`npm test` and whoever bumps `__version__` runs pytest — a gate living only in the other
-side's suite is a gate the person making the mistake never runs:
+**Who notices.** Two nodes, one in each suite, so that either side's test run sees a stale
+build:
 
 | runs under | node |
 |---|---|

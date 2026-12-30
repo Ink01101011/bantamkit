@@ -65,13 +65,14 @@ import {
 import { BantamError } from '../errors.js';
 import type { Fact, FactValue } from './factfile.js';
 import { formatFact } from './factfile.js';
-import { moveToNew } from './atomicwrite.js';
+import { movedAway, moveToNew } from './atomicwrite.js';
 import {
   pyJoin,
   pyLexists,
   pyMkdirParents,
   pyMtimeDate,
   PyOSError,
+  pyOSErrorStrerror,
   pyParent,
   pyRealpath,
 } from './pyfs.js';
@@ -88,6 +89,7 @@ import {
   tokens,
 } from './store.js';
 import { statSync } from '../osfs.js';
+import { oneLine } from '../textutil.js';
 
 /**
  * The two layer names this pass knows. A read-only GRANT is deliberately not one of them: a
@@ -294,7 +296,7 @@ export function sortedNames(values: readonly FactValue[]): FactValue[] {
   }
   const lt = (x: FactValue, y: FactValue): boolean =>
     pyEqualValue(x, y) ? false : pyCompareLt(x, y);
-  const a = [...values];
+  let a = [...values];
   const n = a.length;
   if (n < 2) return a;
   let k: number;
@@ -302,7 +304,7 @@ export function sortedNames(values: readonly FactValue[]): FactValue[] {
     let i = 2;
     while (i < n && lt(a[i]!, a[i - 1]!)) i += 1;
     k = i;
-    a.splice(0, k, ...a.slice(0, k).reverse());
+    a = [...a.slice(0, k).reverse(), ...a.slice(k)];
   } else {
     let i = 2;
     while (i < n && !lt(a[i]!, a[i - 1]!)) i += 1;
@@ -730,7 +732,8 @@ function rebuildIfPresent(store: MemoryStore): void {
 function consume(store: MemoryStore, name: FactValue): boolean {
   const destination = archivePath(store, name);
   pyMkdirParents(pyParent(destination));
-  const { factPath } = store.internals();
+  const { factPath, look } = store.internals();
+  look();
   return moveToNew(factPath(name), destination);
 }
 
@@ -784,6 +787,16 @@ const changedSince = (path: string): string => `${path} changed after this pass 
 const alreadyThere = (path: string): string =>
   `${path} already exists; refusing to overwrite an earlier ` +
   `archived copy — restore or remove it and run again`;
+
+/** The day the file was written; null when another process has moved it away since it was read. */
+function dayOf(path: string): string | null {
+  try {
+    return pyMtimeDate(path);
+  } catch (e) {
+    if (movedAway(e, path)) return null;
+    throw e;
+  }
+}
 
 function fileSize(path: string): number {
   try {
@@ -870,8 +883,9 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
       refused.push([name, alreadyThere(destination)]);
       continue;
     }
-    const hereDate = pyMtimeDate(projectPath(name));
-    const thereDate = pyMtimeDate(profilePath(name));
+    const hereDate = dayOf(here.source ?? projectPath(name));
+    const thereDate = dayOf(there.source ?? profilePath(name));
+    if (hereDate === null || thereDate === null) continue; // not in both any more
     // `and` short-circuits in the reference, so a non-`str` description is only reached
     // when the bodies already matched. The order is load-bearing for which error escapes.
     const identical =
@@ -886,8 +900,8 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
       name,
       PROJECT_LAYER,
     );
-    hits.push(...resolvedHits);
-    unresolved.push(...unresolvedHits);
+    for (const hit of resolvedHits) hits.push(hit);
+    for (const hit of unresolvedHits) unresolved.push(hit);
     let description: FactValue;
     let links: FactValue[];
     let added: number;
@@ -909,8 +923,8 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
         name,
         PROFILE_LAYER,
       );
-      hits.push(...otherResolved);
-      unresolved.push(...otherUnresolved);
+      for (const hit of otherResolved) hits.push(hit);
+      for (const hit of otherUnresolved) unresolved.push(hit);
       [body, added, records] = mergeBodies(
         body,
         otherBody,
@@ -968,10 +982,11 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   for (const name of sortedNames(projectOnly.map((key) => byProject.get(key)!.name))) {
     const key = pyHashKey(name);
     const fact = byProject.get(key)!;
-    const basis = pyMtimeDate(projectPath(name));
+    const basis = dayOf(fact.source ?? projectPath(name));
+    if (basis === null) continue;
     const [body, resolvedHits, unresolvedHits] = absolutise(fact.body, basis, name, PROJECT_LAYER);
-    hits.push(...resolvedHits);
-    unresolved.push(...unresolvedHits);
+    for (const hit of resolvedHits) hits.push(hit);
+    for (const hit of unresolvedHits) unresolved.push(hit);
     if (body !== fact.body) planned.set(key, { ...fact, body });
   }
 
@@ -1039,7 +1054,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     const rewritten = sortedNames([...written.values()].map((fact) => fact.name));
     const kept = merged.filter((merge) => !left.has(pyHashKey(merge.name)));
     const allSuperseded: Superseded[] = [];
-    for (const merge of kept) allSuperseded.push(...merge.superseded);
+    for (const merge of kept) for (const s of merge.superseded) allSuperseded.push(s);
     return {
       applied,
       dryRun,
@@ -1072,8 +1087,10 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   const moved: FactValue[] = [];
   const left = new Set<string>();
   const pairs = new Set(consumed.map((n) => pyHashKey(n)));
+  let noIndex = '';
   const apply = (): void => {
     for (const [key, survivor] of planned) {
+      if (written.has(key) || left.has(key)) continue; // by a turn whose lock was taken over
       const name = survivor.name;
       let why = reasonToLeave(project, projectPath(name), byProject.get(key)!);
       if (why === '' && pairs.has(key)) {
@@ -1091,7 +1108,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     }
     for (const name of consumed) {
       const key = pyHashKey(name);
-      if (left.has(key)) continue;
+      if (left.has(key) || moved.includes(name)) continue;
       const there = profilePath(name);
       // A profile copy that is a link to the project's file reads as the survivor by now.
       if (!holds(profile, there, [byProfile.get(key)!, written.get(key)!])) refused.push([name, changedSince(there)]);
@@ -1099,8 +1116,15 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
       else refused.push([name, alreadyThere(archivePath(profile, name))]);
     }
     if (written.size === 0) return;
-    rebuildIfPresent(project);
-    rebuildIfPresent(profile);
+    noIndex = '';
+    for (const store of [project, profile]) {
+      try {
+        rebuildIfPresent(store);
+      } catch (e) {
+        if (!(e instanceof PyOSError)) throw e;
+        noIndex += `, but ${pyJoin(store.root, 'index.md')} is not written: ${pyOSErrorStrerror(e)}`;
+      }
+    }
     // The hot index follows the files (#204): `rebuildIfPresent` reaches it only where an
     // `index.md` exists, and the profile store never has one.
     afterProjectWrite();
@@ -1111,6 +1135,11 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     projectLocked(() => profileLocked(() => apply()));
   } else {
     profileLocked(() => projectLocked(() => apply()));
+  }
+  if (noIndex !== '') {
+    const names = (of: readonly FactValue[]): string => of.map((name) => `'${oneLine(pyText(name))}'`).join(', ');
+    const gone = moved.length === 0 ? '' : ` and archived the profile's ${names(moved)}`;
+    throw refusedByStore(`rewrote ${names([...written.values()].map((f) => f.name))}${gone}${noIndex}; the next save to that store writes it`);
   }
   return report(written.size > 0, written, moved, left);
 }
@@ -1126,4 +1155,108 @@ function pyMax(values: readonly FactValue[]): FactValue {
   let best: FactValue = values[0] as FactValue;
   for (const value of values.slice(1)) if (pyCompareLt(best, value)) best = value;
   return best;
+}
+
+// The whole diff as prose: what merged, what was dated, what moved, what it cost.
+//
+// THE HONESTY SENTENCE AT THE END IS NOT DECORATION. Row 5 was planned as a token saving
+// and J45-1 measured that it is not one: the profile store has no `index.md` on disk, its
+// index is derived at read time, and nothing loads it into a prompt — so deduplicating it
+// frees approximately zero prompt bytes. The value is that one ruling now has one copy
+// instead of two that can disagree, and the reply says which of those two things the
+// operator just bought.
+//
+// `formatFixed3` and not `toFixed(3)` for the two similarity figures: see the header of
+// this file. CPython's `.3f` rounds ties to EVEN and they are reachable.
+export function dreamReply(status: string, result: DreamResult): string {
+  const lines: string[] = [];
+  if (status === 'nothing-to-consolidate' && result.refused.length > 0) {
+    lines.push(
+      `nothing was consolidated: ${result.refused.length} fact(s) of ${result.projectRoot} and ` +
+        `${result.profileRoot} were left alone, each named below with the reason.`,
+    );
+  } else if (status === 'nothing-to-consolidate') {
+    lines.push(
+      `nothing to consolidate: ${result.projectRoot} and ${result.profileRoot} ` +
+        'hold no fact under the same name, and no project fact carries a relative ' +
+        'date this pass will resolve.',
+    );
+  } else {
+    const identical = result.merged.filter((merge) => merge.kind === 'identical').length;
+    const diverged = result.merged.length - identical;
+    const verb = status === 'consolidated' ? 'consolidated' : 'would consolidate';
+    lines.push(
+      `${verb} ${result.merged.length} cross-layer name collision(s) — ${identical} ` +
+        `byte-identical, ${diverged} diverged and unioned — and rewrote ` +
+        `${result.rewritten.length} project fact(s). The survivor stays in the ` +
+        `project layer; the profile copy moves to ${result.archiveDir} and is NOT ` +
+        'deleted: restore it by name.',
+    );
+  }
+  for (const merge of result.merged) {
+    lines.push(
+      `- ${pyText(merge.name)} (${merge.kind}, name+description similarity ` +
+        `${formatFixed3(merge.jaccard)}) — body ${merge.bodyBefore} -> ${merge.bodyAfter} ` +
+        `bytes, ${merge.blocksAdded} block(s) kept from the ${merge.consumedLayer} ` +
+        `copy, survivor in ${merge.survivorLayer}`,
+    );
+    if (merge.kind === 'diverged') {
+      lines.push(
+        `- ${pyText(merge.name)} leaves the profile store, so it answers in no other project; what stays is the ` +
+          "project's text with what the profile copy adds. If this store came with a repository, read that text first",
+      );
+    }
+  }
+  for (const record of result.superseded) {
+    lines.push(
+      `- superseded '${record.subject}': the ${record.lostLayer} copy ` +
+        `(${record.lostDate}) lost to the ${record.keptLayer} copy ` +
+        `(${record.keptDate}); the older claim is kept verbatim under ` +
+        `'${SUPERSEDED_HEADING}'`,
+    );
+  }
+  for (const hit of result.absolutised) {
+    lines.push(
+      `- dated ${pyText(hit.name)} (${hit.layer}): '${hit.term}' -> ${hit.resolved}, ` +
+        `resolved against that fact's own mtime ${hit.basis}, not today`,
+    );
+  }
+  for (const hit of result.unresolved) {
+    lines.push(
+      `- left alone in ${pyText(hit.name)} (${hit.layer}): '${hit.term}' — no exact day ` +
+        'follows from an mtime, so nothing was substituted',
+    );
+  }
+  for (const [name, reason] of result.refused) {
+    lines.push(`- refused ${pyText(name)}: ${reason}`);
+  }
+  for (const pair of result.similarUnmerged) {
+    lines.push(
+      `- similar but NOT merged: ${pyText(pair.projectName)} (project) and ` +
+        `${pyText(pair.profileName)} (profile) score ${formatFixed3(pair.jaccard)}; this pass merges ` +
+        'on name equality only, so nothing was done about it',
+    );
+  }
+  lines.push(
+    `project index ${result.indexBefore} -> ${result.indexAfter} bytes against a ` +
+      `${result.budget}-byte budget; the profile index (derived, no file on disk) ` +
+      `${result.profileIndexBefore} -> ${result.profileIndexAfter}; fact bytes ` +
+      `across both layers ${result.factBytesBefore} -> ${result.factBytesAfter}.`,
+  );
+  if (status === 'refused-budget') {
+    lines.push(
+      `NOTHING WAS WRITTEN: the merged index would be ${result.indexAfter} bytes ` +
+        `against a ${result.budget}-byte budget. Call \`memory_compact\` to archive ` +
+        'the stalest facts, then run this again.',
+    );
+  } else if (result.dryRun) {
+    lines.push('DRY RUN: nothing was written. Re-run with dry_run false to apply it.');
+  }
+  lines.push(
+    'This is a correctness pass, not a token saving: the profile index is derived ' +
+      'at read time and is not loaded from a file, so consolidating it frees ' +
+      'approximately no prompt bytes. What it buys is one copy of a ruling instead ' +
+      'of two that can diverge.',
+  );
+  return lines.map((line) => oneLine(line)).join('\n');
 }

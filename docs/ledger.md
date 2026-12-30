@@ -220,7 +220,7 @@ the record, and zeroing the score turn 1 red each.
 # The ledger reaches the surface — `token_ledger`, on both runtimes
 
     mcp: token_ledger(root, model?, prices?)     -> one JSON document
-    runtime-py/src/bantamkit/tokenledger.py      read / Ledger.as_json
+    tools/python-package/src/bantamkit/tokenledger.py      read / Ledger.as_json
     runtime-ts/src/tokenledger.ts                read / asJson
     tools/ledger/fixtures/token-ledger/          the frozen corpus both gates read
 
@@ -390,7 +390,8 @@ The suite was checked by mutation, seven mutants, each killed:
 | **the walk sort removed in BOTH runtimes** | **2 — and they are the two `walk:` differential cases, for the reason below** |
 
 `.venv/bin/python -m pytest runtime-py/tests/test_tokenledger.py -q` (30 nodes) and
-`cd runtime-ts && npm test -- tokenledger` (31) are the in-runtime halves, so a mutation is
+`cd runtime-ts && npm test -- tokenledger` (31) are the in-runtime halves (the Python one after
+`python3 tools/crabpot/build-python.py`), so a mutation is
 visible without the other language on PATH.
 
 **The last row is the one to read carefully, and it is a limit rather than a success.** That
@@ -417,7 +418,7 @@ comparator would actively break it — which is what the first row measures.
     assets/pricing/default.json          the shipped table: NO rates, deliberately
     $BANTAMKIT_PRICES                    the operator's own table, which wins when set
 
-    runtime-py/src/bantamkit/pricing.py  load_price_table / price_tokens / format_micros
+    tools/python-package/src/bantamkit/pricing.py  load_price_table / price_tokens / format_micros
     runtime-ts/src/pricing.ts            loadPriceTable / priceTokens / formatMicros
 
 `docs/roadmap-agent-stack.md` AS-1(b). Everything above this heading counts tokens and calls;
@@ -511,7 +512,8 @@ a crude one, and it is recorded here rather than in the table because it does no
 what the two rows above do.
 
 `.venv/bin/python -m pytest runtime-py/tests/test_pricing.py -q` and
-`cd runtime-ts && npm test -- pricing` are the in-runtime halves, so a mutation is visible
+`cd runtime-ts && npm test -- pricing` are the in-runtime halves (the Python one after
+`python3 tools/crabpot/build-python.py`), so a mutation is visible
 without the other language on PATH.
 
 **Nothing is surfaced yet.** No CLI flag, no MCP tool, no `bantamkit_status` field: that is

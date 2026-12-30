@@ -19,6 +19,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -127,12 +129,13 @@ fn answer(runtime: &str, adapters: &str, code: &str, name: &str) -> String {
 #[test]
 fn j94_5_rules_answer_like_node() {
     let code = compiled().code;
+    let calls = common::by_row_name(&code);
     for lowered in [
         "realpath_sync_native(path_join(dir, p))",
         "realpath_sync(path_join(dir, p))",
         "readdir_sync(path_join(dir, \"list\"), {\"withFileTypes\": True})",
     ] {
-        assert!(code.contains(lowered), "`{lowered}` missing in:\n{code}");
+        assert!(calls.contains(lowered), "`{lowered}` missing in:\n{code}");
     }
     let adapters = crabpot_bantamkit::adapters_module("._crabpot_runtime");
     assert_eq!(
@@ -168,19 +171,19 @@ fn j94_5_each_piece_goes_red_under_a_mutation() {
     let code = compiled().code;
     let adapters = crabpot_bantamkit::adapters_module("._crabpot_runtime");
     // The rule bound to the JS walk instead of realpath(3) (`cross` answers differently).
-    let walked = code.replace(
-        "realpath_sync_native(path_join(dir, p))",
-        "realpath_sync(path_join(dir, p))",
-    );
+    let join = common::local(&code, "path_join");
+    let call = |row: &str| format!("{}({join}(dir, p))", common::local(&code, row));
+    let walked = code.replace(&call("realpath_sync_native"), &call("realpath_sync"));
     assert_ne!(walked, code, "ns.f.g: the mutation site moved");
+    let got = answer(
+        crabpot::runtime_single(),
+        &adapters,
+        &walked,
+        "j94-5-mutant-rule",
+    );
+    assert!(!got.starts_with("raised: "), "ns.f.g: the mutant {got}");
     assert_ne!(
-        answer(
-            crabpot::runtime_single(),
-            &adapters,
-            &walked,
-            "j94-5-mutant-rule"
-        ),
-        want,
+        got, want,
         "ns.f.g bound to the JS walk: the mutant answered as Node does"
     );
     for (what, from, to) in [

@@ -9,11 +9,12 @@ import * as fs from '../osfs.js';
 
 import { BantamError } from '../errors.js';
 import { cmpCodepoint, pyStrip } from '../pysem.js';
+import { isSkillFileError, parseSkill, readState, validate } from '../lazymodules.js';
 import { frame } from '../replynative.js';
 import { tokenizeLabel } from '../skilllabel.js';
-import { parseSkill, readState, SKILL_FILE, SkillFileError, skillsRoot, validate } from '../skillfile.js';
+import { SKILL_FILE, skillsRoot } from '../skillpaths.js';
 import { DUPLICATE } from '../storage/hotindex.js';
-import type { Fact } from './factfile.js';
+import { MAX_FACT_BYTES, type Fact } from './factfile.js';
 import { asPyOSError, pyDecodeUtf8, pyHome, pyIsFile, pyJoin, pyName, pyParent, pyRealpath } from './pyfs.js';
 import { poolOf, type Pool, type SkippedFact } from './store.js';
 import { oneLine } from '../textutil.js';
@@ -80,7 +81,7 @@ export function promotedNames(home: string): ReadonlySet<string> {
   try {
     skills = readState(home).skills;
   } catch (e) {
-    if (e instanceof SkillFileError || (e !== null && typeof e === 'object' && 'code' in e)) return EMPTY;
+    if (isSkillFileError(e) || (e !== null && typeof e === 'object' && 'code' in e)) return EMPTY;
     throw e;
   }
   const out = new Set<string>();
@@ -181,6 +182,17 @@ export class SkillStore {
   /** One `SKILL.md` as a `Fact`; throws `BantamError` with the `malformed skill` sentence. */
   private read(p: string): Fact {
     let raw: Buffer;
+    let size = 0;
+    try {
+      size = fs.statSync(p).size;
+    } catch {
+      /* the read below says so */
+    }
+    if (size > MAX_FACT_BYTES) {
+      throw new BantamError(
+        oneLine(`malformed skill ${p}: SKILL.md has ${size} bytes, and at most ${MAX_FACT_BYTES} are read: move text into other files beside it`),
+      );
+    }
     try {
       raw = fs.readFileSync(p);
     } catch {
@@ -196,7 +208,7 @@ export class SkillStore {
     try {
       doc = parseSkill(text);
     } catch (e) {
-      if (e instanceof SkillFileError) throw new BantamError(oneLine(`malformed skill ${p}: ${e.message}`));
+      if (isSkillFileError(e)) throw new BantamError(oneLine(`malformed skill ${p}: ${e.message}`));
       throw e;
     }
     const broken = validate(doc, pyName(pyParent(p)));

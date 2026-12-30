@@ -9,6 +9,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn python() -> String {
     std::env::var("CRABPOT_PYTHON").unwrap_or_else(|_| "python3".to_string())
 }
@@ -94,10 +96,9 @@ fn g3_constructs_answer_like_node() {
     assert!(code.contains("COUNTER: _JsAny = 0\n"), "{code}");
     assert!(code.contains("    global COUNTER\n"), "{code}");
     assert!(code.contains("def named(type_, len_):"), "{code}");
-    assert!(
-        code.contains("i = _js_num(i + 1)") || code.contains("i = _js_inc(i)"),
-        "{code}"
-    );
+    // `x++` under a bound stays exact, so it is Python's own `+`; `--x` keeps the double test.
+    assert!(code.contains("        i = i + 1\n"), "{code}");
+    assert!(code.contains("        i = _js_num(i - 1)\n"), "{code}");
     assert!(
         code.contains("_js_m_charCodeAt(")
             && code.contains("_js_m_match(")
@@ -181,9 +182,23 @@ fn g3_modules_compile_together() {
         "runtime-ts/src/memory/pyyaml.ts",
         "runtime-ts/src/memory/factfile.ts",
         "runtime-ts/src/memory/store.ts",
+        // The ranking of a pooled recall.
+        "runtime-ts/src/memory/sparserank.ts",
+        // `sparserank` calls the sides through a structural type; their class decides how.
+        "runtime-ts/src/memory/queries.ts",
+        "runtime-ts/src/memory/queryrows.ts",
+        // The facts one store has parsed, held between two reads.
+        "runtime-ts/src/memory/factmemo.ts",
         // J90-2 (#316 G4): the store imports the compiled lock and hot index; J90-3 the cold index.
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
+        // The hot index as rows: its class, its head, its postings parts, its patch.
+        "runtime-ts/src/storage/rowindex.ts",
+        "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowparts.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -195,6 +210,12 @@ fn g3_modules_compile_together() {
         "runtime-ts/src/jsondepth.ts",
         // J103-U4: `BantamError` is the compiled `errors` module's class.
         "runtime-ts/src/errors.ts",
+        // The store writes one line through `oneLine`; the indexes replace a file through
+        // `replaceFile`.
+        "runtime-ts/src/textutil.ts",
+        "runtime-ts/src/storage/tempfile.ts",
+        // `rowpatch` calls a `parse` through a structural type; the class with a longer one decides how.
+        "runtime-ts/src/pdflex.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -213,19 +234,29 @@ fn g3_modules_compile_together() {
     let modules = crabpot::compile_modules(&pairs, &options)
         .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
     let code = |stem: &str| -> &str { &modules.iter().find(|m| m.py_module == stem).unwrap().code };
-    assert!(code("usage").contains("from .logsegment import ROTATE_BYTES, LogSegment\n"));
+    assert!(code("usage").contains("from .logsegment import ROTATE_BYTES, KeptRows, LogSegment\n"));
     // J90-P2: `createHash(..).update(.., 'utf8').digest('hex')` is one adapter call.
-    assert!(code("usage").contains("hash_hex(\"sha256\", "));
-    assert!(code("usage").contains("py_pow(0.5, "));
+    // The helpers of the hot index hash that way; the usage ledger hashes a store's real path.
+    assert!(common::by_row_name(code("indexdoc")).contains("hash_hex(\"sha256\", "));
+    assert!(
+        common::by_row_name(code("usage")).contains("py_path_sha256(py_realpath(store_root))"),
+        "{}",
+        code("usage")
+    );
+    assert!(code("usage").contains("py_halved("));
+    let generated = common::built_package().join("bantamkit/_generated");
     for module in &modules {
-        let committed = root
-            .join("runtime-py/src/bantamkit/_generated")
-            .join(format!("{}.py", module.py_module));
+        let built = generated.join(format!("{}.py", module.py_module));
         assert_eq!(
-            std::fs::read_to_string(&committed).unwrap(),
+            std::fs::read_to_string(&built).unwrap_or_else(|err| panic!(
+                "{}: {err}; {}",
+                built.display(),
+                common::BUILD
+            )),
             module.code,
-            "{} is not what this compile writes",
-            committed.display()
+            "{} is not what this compile writes; if it is older than the TypeScript, {}",
+            built.display(),
+            common::BUILD
         );
     }
 }

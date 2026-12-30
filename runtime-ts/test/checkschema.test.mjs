@@ -493,3 +493,14 @@ test('the CRT and the Win32 API are two error paths, and open() takes the second
   assert.equal(pyfs.scandirIsNotADirectory('ENOTDIR', () => true), false);
   assert.equal(pyfs.scandirIsNotADirectory('EACCES', () => true), false);
 });
+
+test('a list may hold more faults, and an object more keys, than one call takes arguments', () => {
+  const str = (v) => ({ t: 'str', v });
+  const dict = (o) => ({ t: 'dict', v: new Map(Object.entries(o)) });
+  const n = 200_000;
+  const list = { t: 'list', v: Array.from({ length: n }, () => str('x')) };
+  assert.match(pyjsonschema.validate(list, dict({ items: dict({ type: str('integer') }) })).message, /^'x' is not of type 'integer'/);
+  const keys = dict(Object.fromEntries(Array.from({ length: 140_000 }, (_, i) => [`k${i}`, str('x')])));
+  const known = dict({ additionalProperties: dict({ type: str('string') }) });
+  assert.equal(pyjsonschema.validate(keys, dict({ allOf: { t: 'list', v: [known] }, unevaluatedProperties: { t: 'bool', v: false } })), null);
+});

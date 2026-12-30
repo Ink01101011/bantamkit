@@ -179,9 +179,9 @@ export class NativeStore {
     const idx = this.indexed();
     if (idx === null) return null;
     if (skipped !== undefined) for (const s of skippedOf(idx)) skipped.push(s);
-    if (!idx.names().has(name)) return null;
     const file = idx.fileOf(name);
-    const hit = file === null ? null : this.named(file, name);
+    if (file === null) return null;
+    const hit = this.named(file, name);
     if (hit !== null) return hit;
     return this.candidates().find((f) => f.name === name) ?? null;
   }

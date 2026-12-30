@@ -23,9 +23,9 @@ entry, because what a server still answers then is what it asks (#316).
 
 WHY IT IS LOCK-STEP. `MCPServer` dispatches each request as its own task, so a pipelined
 batch is answered CONCURRENTLY and out of order — measured: a `memory_recall` sent after a
-`memory_save` was answered from the store as it stood BEFORE the save, and a
-`shiftwork_status` sent after a `clock_out` reported the pre-clock-out cursor. That is real
-server behaviour and not a defect, but it is not comparable behaviour: the port's handlers
+`memory_save` was answered from the store as it stood BEFORE the save, and a status call sent
+after the call that advanced a job reported the state from before it. That is real server
+behaviour and not a defect, but it is not comparable behaviour: the port's handlers
 are synchronous and would have serialised what the reference interleaved, so the suite would
 be measuring scheduling, not bytes. One request at a time, each awaited, is the only shape in
 which the two answers are about the same state.

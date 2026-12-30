@@ -267,10 +267,10 @@ def pyyaml_only():
     exactly, so the `before` arm answers what runtime-py answered before the switch (0.40.x), and
     the suite can hold each move to its ruling: #315's two classes, and R5's (J103-B1).
 
-    The generated store keeps what it read of a file beside its text for as long as the process
-    runs; that is emptied on both sides, so no arm is answered with what the other parser read.
+    The generated fact memo keeps what was read of a file beside its text for as long as the
+    process runs; that is emptied on both sides, so no arm is answered with what the other parser read.
     """
-    kept = importlib.import_module("bantamkit._generated.store")._READ
+    kept = importlib.import_module("bantamkit._generated.factmemo")._READ
     _js_m_clear(kept)
     saved = store_module.load_frontmatter, store_module.fact_text
     saved_codec = factcodec.load_frontmatter, factcodec.fact_text

@@ -1,15 +1,16 @@
 {
   "url": "https://github.com/Ink01101011/crabpot",
-  "rev": "5114e271a6dc8958d75f621439c7a8f6bd12798a",
-  "version": "1.0.0",
-  "runtime_sha256": "d9ad807e02d7c60b2a3a02ae0b52e5af94783c1150e34abe5e8b9ebd671a0f1c",
-  "wheel_source_date_epoch": 1798269025,
-  "wheel_sha256": "606eb32a309b4eedb7fe3637f591bc5de81cd09df7e4a1c650a640f463392b36",
+  "rev": "eeb719aaf9b0569449358f4347d5ee63d1009daa",
+  "version": "1.1.0",
+  "runtime_sha256": "71962938053557562b1985c0e71dfc64f40475bb3196aa511bcfba6b013b5164",
+  "wheel_source_date_epoch": 1798539149,
+  "wheel_sha256": "ca11a8b7d3af78462124b9f0ef0a5c05f1cd46e68ff91208fee9efb233963364",
   "packages": {
     "ex-workflow": {
       "url": "https://github.com/Ink01101011/ex-workflow",
-      "rev": "7c1bafdf5e35878d585a58bbe3ddf6d600705205",
-      "sha256": "ff7d7aef4481ff12e7f5d6c72277e51a745ebdf5dca01620e45740da8d36b256"
+      "rev": "4f4b3071a6f11a8446f9086bef5f05da1d15a184",
+      "sha256": "c3e1687017b1be24343201e6de51d219f23aafba57a95c7464519d582820efb8",
+      "npm_integrity": "sha512-P3JhhFdTRvigQiwe1xYV8ID2ptDKVo6g8nlhBIIwK/yLMPseuOtEBZmw1dxX7fycknFaAOMAB6ebMKO2m1Xazw=="
     },
     "ex-flow": {
       "url": "https://github.com/Ink01101011/ex-flow",
@@ -20,6 +21,12 @@
       "url": "https://github.com/Ink01101011/exsorted",
       "rev": "a32224305b41141693f9c8cbc55a02b53d0534bc",
       "sha256": "80f9d0d41f2c734da9dc44f79ad672eca5b24fca7eeb4dec39fdcf7e150bb06e"
+    },
+    "octopick": {
+      "url": "https://github.com/Ink01101011/octopick",
+      "rev": "affd8940f9775f5161990cfea3dda1c7d9ac774e",
+      "sha256": "91085099c45788b0cc948cfd0157da3e0f67aa17c5e72634c28ca4b424f44aa6",
+      "npm_integrity": "sha512-QUkYVceuEeg9hQBGJWfQT0QjRmoQdAIASQpnXjHkuuMOEWxZdW8gVWcFCzOAIF5M0eTFc6eOOXooKSRJRYKZpA=="
     }
   }
 }

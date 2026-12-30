@@ -892,3 +892,34 @@ test("the map over this repository's python package finds its own modules", () =
   assert.ok(result.listingBytes <= DEFAULT_BUDGET);
   assert.ok(result.damping > 0.0 && result.iterations === ITERATIONS);
 });
+
+test('a line of many comments is stripped in one pass, as if made anew after each', () => {
+  const plain = (line, python) => {
+    let s = line;
+    for (;;) {
+      const at = python ? s.search(/'''|"""/) : s.indexOf('/*');
+      if (at < 0) break;
+      const size = python ? 3 : 2;
+      const end = s.indexOf(python ? s.slice(at, at + 3) : '*/', at + size);
+      s = end < 0 ? s.slice(0, at) : `${s.slice(0, at)} ${s.slice(end + size)}`;
+    }
+    const tail = s.indexOf(python ? '#' : '//');
+    return tail < 0 ? s : s.slice(0, tail);
+  };
+  let seed = 3;
+  const below = (n) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed >>> 8) % n;
+  };
+  for (const [language, pieces] of [['python', ["'''", '"""', "'", '"', 'a', ' ', '#']], ['ecma', ['/*', '*/', '/', '*', 'a', ' ', '//']]]) {
+    for (let i = 0; i < 20_000; i += 1) {
+      const line = Array.from({ length: below(12) }, () => pieces[below(pieces.length)]).join('');
+      assert.deepEqual(stripNoncode(line, language), [plain(line, language === 'python')], JSON.stringify(line));
+    }
+  }
+  const start = Date.now();
+  for (const [unit, language] of [['/**/', 'ecma'], ["''''''", 'python'], ['""""""', 'python']]) {
+    assert.ok(stripNoncode(unit.repeat(500_000), language)[0] === ' '.repeat(500_000), unit);
+  }
+  assert.ok(Date.now() - start < 10_000, `${Date.now() - start} ms`);
+});

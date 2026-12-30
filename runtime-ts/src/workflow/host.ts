@@ -223,6 +223,23 @@ export function fileId(p: string): string | null {
   }
 }
 
+/**
+ * Is it certain that what stands there was made after `at`, in ms? Not for a birth time of whole seconds: a
+ * coarse clock, or a time that somebody set. `null`: this disk of Linux gives none. Elsewhere a missing one
+ * looks like a time that was set, so the answer is `false`.
+ */
+export function bornAfter(p: string, at: number): boolean | null {
+  try {
+    const born = fs.lstatSync(p, { bigint: true }).birthtimeNs;
+    // where Node cannot ask for the birth it answers a later time, here too: `/proc` has none
+    if (LINUX && (born === 0n || fs.statSync('/proc', { bigint: true }).birthtimeNs !== 0n)) return null;
+    const ms = Number(born / 1_000_000n);
+    return born % 1_000_000_000n !== 0n && ms > at && ms <= Date.now();
+  } catch {
+    return false;
+  }
+}
+
 export function deviceOf(p: string): string | null {
   try {
     return String(fs.lstatSync(p, { bigint: true }).dev);
@@ -366,6 +383,8 @@ export interface Contents {
   bytes: number;
   /** The first folder with a name of `STATE`, or `''`. */
   state: string;
+  /** The folders `.bantamkit`: facts, which a user may have put into git. */
+  memories: string[];
   /** Folders with a `.git` file: worktrees and submodules, whose repository is elsewhere. */
   worktrees: string[];
   /** Folders that hold a repository themselves. */
@@ -383,7 +402,7 @@ export function totalMemory(): number {
 const STATE = ['.workflow', '.shiftwork', '.workflow-jobs'];
 
 export function lookInto(p: string): Contents | null {
-  const seen: Contents = { bytes: 0, state: '', worktrees: [], repos: [], mount: '' };
+  const seen: Contents = { bytes: 0, state: '', memories: [], worktrees: [], repos: [], mount: '' };
   try {
     const top = fs.lstatSync(p, { bigint: true });
     if (!top.isDirectory()) {
@@ -400,6 +419,7 @@ export function lookInto(p: string): Contents | null {
         const s = fs.lstatSync(full, { bigint: true });
         const low = name.toLowerCase();
         if (!inGit && seen.state === '' && STATE.includes(low)) seen.state = full;
+        if (!inGit && low === '.bantamkit') seen.memories.push(full);
         if (!inGit && low === '.git') (s.isDirectory() ? seen.repos : seen.worktrees).push(at);
         if (!s.isDirectory()) {
           seen.bytes += Number(s.size);
@@ -431,22 +451,62 @@ function withoutState(folder: string, out: string): string[] | null {
   return records.filter((l) => !l.startsWith(state));
 }
 
+/** git reads no more than this of a file that it was told not to look at. */
+const HASH_MAX_BYTES = 64_000_000;
+
+/** Is it a file that git may read, and no link, pipe or device in the place of one? */
+function hashable(p: string): boolean {
+  try {
+    const s = fs.lstatSync(p);
+    return s.isFile() && s.size <= HASH_MAX_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+/** Those of the files whose content is not that of the index: the rows of `ls-files -v -s`, without the tag. What cannot be read safely counts. */
+function rewritten(top: string, rows: string[]): string[] | null {
+  const nameIn = (l: string): string => l.slice(l.indexOf('\t') + 1);
+  const files: string[] = [];
+  const out: string[] = [];
+  for (const l of rows) {
+    if (hashable(`${top}/${nameIn(l)}`)) files.push(l);
+    else out.push(nameIn(l));
+  }
+  for (let at = 0; at < files.length; at += 500) {
+    const part = files.slice(at, at + 500);
+    const r = git(top, ['hash-object', '--', ...part.map(nameIn)]);
+    if (r === null) return null;
+    const now = r.out.split('\n');
+    // one that is gone meanwhile ends the command
+    for (const [i, l] of part.entries()) if (r.code !== 0 || l.slice(7, l.indexOf(' ', 7)) !== now[i]) out.push(nameIn(l));
+  }
+  return out;
+}
+
 /**
- * The submodules that `spec` finds from `folder` and whose own files differ from their commit, by
- * their paths from the top folder. git would start itself in each under the submodule's own
+ * What `git status` does not say. First the files that the index tells git not to look at
+ * (`assume-unchanged`, `skip-worktree`) and that differ from it; one that a sparse checkout left out does
+ * not. Then the submodules that `spec` finds from `folder` and whose own files differ from their commit.
+ * All by their paths from the top folder. git would start itself in each under the submodule's own
  * configuration, so each is asked here, and those below it.
  */
-function changedSubmodules(folder: string, options: string[], spec: string, untracked: string): string[] | null {
-  const files = git(folder, [...options, 'ls-files', '-s', '-z', '--full-name', '--', spec]);
+function changedUnseen(folder: string, options: string[], spec: string, untracked: string): string[] | null {
+  const files = git(folder, [...options, 'ls-files', '-v', '-s', '-z', '--full-name', '--', spec]);
   if (files === null || files.code !== 0) return null;
-  const links = files.out.split('\0').filter((l) => l.startsWith('160000 '));
-  if (links.length === 0) return [];
+  const rows = files.out.split('\0');
+  const links = rows.filter((l) => l.startsWith('160000 ', 2));
+  const unseen = rows.filter((l) => /^[a-zS] (?!160000)/.test(l));
+  if (links.length === 0 && unseen.length === 0) return [];
   const place = gitPlace(folder);
   if (place === null || place.top === '') return null;
-  const changed: string[] = [];
+  const top = place.top;
+  const there = unseen.filter((l) => !/^s/i.test(l) || pathKind(`${top}/${l.slice(l.indexOf('\t') + 1)}`) !== 'missing');
+  const changed = rewritten(top, there.map((l) => l.slice(2)));
+  if (changed === null) return null;
   // one with a conflict is listed more than once
   for (const name of new Set(links.map((l) => l.slice(l.indexOf('\t') + 1)))) {
-    const below = `${place.top}/${name}`;
+    const below = `${top}/${name}`;
     // not checked out
     if (pathKind(`${below}/.git`) === 'missing') continue;
     // through a link it is another folder
@@ -455,7 +515,7 @@ function changedSubmodules(folder: string, options: string[], spec: string, untr
       continue;
     }
     const s = git(below, ['status', '--porcelain', '-z', untracked, '--ignore-submodules=dirty']);
-    const deeper = changedSubmodules(below, [], ':/', untracked);
+    const deeper = changedUnseen(below, [], ':/', untracked);
     if (s === null || s.code !== 0 || deeper === null) return null;
     if (s.out !== '' || deeper.length > 0) changed.push(name);
   }
@@ -473,7 +533,7 @@ export function treeOf(folder: string): { tree: string; clean: boolean } | null 
   const s = git(folder, ['status', '--porcelain', '-z', untracked, '--ignore-submodules=dirty']);
   if (s === null || s.code !== 0) return null;
   const changes = withoutState(folder, s.out);
-  const below = changedSubmodules(folder, [], ':/', untracked);
+  const below = changedUnseen(folder, [], ':/', untracked);
   if (changes === null || below === null) return null;
   return { tree: head.out.trim(), clean: changes.length === 0 && below.length === 0 };
 }
@@ -494,7 +554,7 @@ export function changedFiles(p: string, untracked: boolean): string[] | null {
   if (noFiles(folder, r)) return [];
   if (r.code !== 0) return null;
   const found = r.out.split('\0').filter((l) => l !== '').map((l) => l.slice(3));
-  const below = changedSubmodules(folder, options, spec, mode);
+  const below = changedUnseen(folder, options, spec, mode);
   return below === null ? null : [...found, ...below.filter((name) => !found.includes(name))];
 }
 
@@ -548,11 +608,20 @@ export function gitPlace(folder: string): GitPlace | null {
 /**
  * Is the work of the worktree in `into` (`HEAD`, or `refs/heads/<name>`) of the repo? Either its HEAD
  * is in the history, or merging it once more would change nothing: a squash or rebase merge. The
- * second counts only on a branch, which keeps the commits when the worktree goes.
+ * second counts only on a branch, which keeps the commits when the worktree goes. The branch that the
+ * worktree has checked out is no other place: nothing is merged there.
  */
 export function isMerged(repo: string, worktree: string, into: string): boolean | null {
   const head = git(worktree, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   if (head === null || head.code !== 0) return null;
+  if (into !== 'HEAD') {
+    // the name of a branch, not one of git's other ways to name a commit
+    const named = git(repo, ['show-ref', '--verify', '--quiet', into]);
+    if (named === null || named.code !== 0) return null;
+    const own = git(worktree, ['symbolic-ref', '--quiet', 'HEAD']);
+    if (own === null || own.code > 1) return null;
+    if (own.out.trim() === into) return false;
+  }
   const r = git(repo, ['merge-base', '--is-ancestor', head.out.trim(), into]);
   if (r === null || r.code > 1) return null;
   if (r.code === 0) return true;
@@ -565,11 +634,12 @@ export function isMerged(repo: string, worktree: string, into: string): boolean 
   return merged === null ? null : merged !== '' && merged === tree.out.trim();
 }
 
-/** The text of a regular file; anything else is refused, and nothing waits for a pipe (`regularfile.ts`). */
+/** The text of a regular file up to 1 MB; anything else is refused, and nothing waits for a pipe (`regularfile.ts`). */
 function readFile(p: string): string {
   const fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0));
   try {
-    if (!fs.fstatSync(fd).isFile()) throw new Error('Not a regular file');
+    const s = fs.fstatSync(fd);
+    if (!s.isFile() || s.size > 1_000_000) throw new Error('Not a regular file, or too large');
     return fs.readFileSync(fd, 'utf8');
   } finally {
     fs.closeSync(fd);

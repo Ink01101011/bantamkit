@@ -1,4 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"0a82cc17b914e29fbf53f170eb709333065779a7844c5ef069f832350b8c49dd","functions":[
-{"qualname":"shlex_join","line":26,"text":null,"name":"shlexJoin","length":1},
-{"qualname":"_shlex_quote","line":33,"text":null,"name":"shlexQuote","length":1}
-]}

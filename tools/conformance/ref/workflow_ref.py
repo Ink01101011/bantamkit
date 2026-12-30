@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
@@ -46,8 +47,6 @@ def _call(step: dict) -> str:
     if step.get("via") == "server":
         if "raw" in step:
             args = json.loads(step["raw"])
-        if name in workflowtools.RENAMED_TOOLS:
-            return _js_json_stringify(workflowtools.renamed_answer(name))
         try:
             return _js_json_stringify(workflowtools.run_workflow_tool(name, args, now))
         except Exception as error:  # noqa: BLE001 - a tool never raises: kept as the answer, so the case is red
@@ -95,7 +94,13 @@ def _listing(bed: Path) -> str:
     return "\n".join(rel + body for rel, body in sorted(out))
 
 
-def _step(bed: Path, step: dict) -> list[str]:
+def _next_tick() -> None:
+    """`nextTick` in `lib/workflow_bed.mjs`: the clock of new files on Linux is a little behind."""
+    if sys.platform.startswith("linux"):
+        time.sleep(0.02)
+
+
+def _step(bed: Path, step: dict, after_call: bool) -> list[str]:
     if step["do"] == "call":
         answer = _call(step)
     else:
@@ -103,9 +108,13 @@ def _step(bed: Path, step: dict) -> list[str]:
         if step["do"] == "rm":
             target.unlink(missing_ok=True)
         else:
+            if after_call:
+                _next_tick()
             target.parent.mkdir(parents=True, exist_ok=True)
             if step["do"] == "link":
                 target.symlink_to(step["to"])
+            elif step["do"] == "move":
+                (bed / step["from"]).rename(target)
             else:
                 target.write_bytes(step["text"].encode("utf-8") if "text" in step else bytes(step["bytes"]))
         answer = ""
@@ -123,7 +132,9 @@ def main() -> None:
         (bed / "repo").mkdir(parents=True)
         (bed / "work").mkdir()
         os.chdir(bed / "repo")
-        results.append([_step(bed, step) for step in steps])
+        results.append(
+            [_step(bed, step, i > 0 and steps[i - 1]["do"] == "call") for i, step in enumerate(steps)]
+        )
     json.dump({"results": results}, sys.stdout)
 
 

@@ -966,9 +966,10 @@ export async function run() {
     notes.push(`clause (d) skipped: no offline sources of ${absent.join(', ')} (tools/crabpot/provision.sh puts them there)`);
     if (!['', '0', 'false'].includes(asked)) push('d/claude-md/offline-sources-are-present', [], absent);
   } else {
+    // Only executable command tokens, not backticked paths like tests/python/ or tools/python-package/.
     const commands = [...repoClaudeMd.matchAll(/`([^`\n]+)`/g)]
       .map((m) => m[1])
-      .filter((c) => /^(?:cd\s|PYTHONPATH=|BANTAMKIT_\w+=|\.?\.?\/?[\w./-]*(?:python3?|node|npm|npx|git|ruff|pytest)\b)/.test(c) && !/[<>]/.test(c));
+      .filter((c) => /^(?:cd\s|PYTHONPATH=|BANTAMKIT_\w+=|\.?\.?\/?[\w./-]*(?:python(?:3(?:\.\d+)?)?|node|npm|npx|git|ruff|pytest)(?=\s|$))/.test(c) && !/[<>]/.test(c));
     const wt = join(root, 'wt');
     const added = spawnSync('git', ['worktree', 'add', '--detach', wt, 'HEAD'], { cwd: repoRoot, encoding: 'utf8' });
     if (added.status !== 0) {

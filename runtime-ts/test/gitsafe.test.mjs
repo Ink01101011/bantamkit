@@ -158,10 +158,13 @@ for (const name of ['a clean filter', 'a filter process', 'a filter with = in it
   });
 }
 
-test('a repository with thousands of filters gets its answer', POSIX, () => {
+// More than 128 KiB of settings, which is what Linux takes in one argument. Not thousands of filters: git needs a
+// second for those, and a question to git ends after two.
+test('a repository with 600 filters of long names gets its answer', POSIX, () => {
   const b = bed();
-  attributes(b.r, '* filter=f=2999\n');
-  const filters = Array.from({ length: 3000 }, (_, i) => `[filter "f=${i}"]\n\tclean = ${b.program}\n`);
+  const name = (i) => `f=${'n'.repeat(200)}${i}`;
+  attributes(b.r, `* filter=${name(599)}\n`);
+  const filters = Array.from({ length: 600 }, (_, i) => `[filter "${name(i)}"]\n\tclean = ${b.program}\n`);
   appendFileSync(join(b.r, '.git', 'config'), filters.join(''));
   assert.deepEqual(ask(b.r), PLAIN);
   assert.equal(existsSync(b.mark), false);

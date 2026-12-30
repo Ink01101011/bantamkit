@@ -3987,10 +3987,10 @@
  },
  "updatecheck::update/index \"0.41.0\"/installer printed \" \\u0085 \"": {
   "py": {
-   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n \nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
   },
   "node": {
-   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n \nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
   }
  },
  "updatecheck::update/index \"0.41.0\"/installer printed \" \\u2028 \"": {
@@ -4012,21 +4012,21 @@
  "updatecheck::update/index \"\\u00850.41.0\"/installer printed \"ok\"": {
   "py": {
    "threw": "UpdateRefused",
-   "message": "the update command exited 0 but did not install 0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not 0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed."
   },
   "node": {
    "threw": "UpdateRefused",
-   "message": "the update command exited 0 but did not install 0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not 0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed."
   }
  },
  "updatecheck::update/index \"\\ufeff0.41.0\"/installer printed \"ok\"": {
   "py": {
    "threw": "UpdateRefused",
-   "message": "the update command exited 0 but did not install ﻿0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not ﻿0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed."
   },
   "node": {
    "threw": "UpdateRefused",
-   "message": "the update command exited 0 but did not install ﻿0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not ﻿0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed."
   }
  },
  "updatecheck::update/index nested 100000 levels": {

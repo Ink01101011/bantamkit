@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"ccd68371c5f86272cc79d85dd65002fbc761d193fda806e39e1df4b912b17083","functions":[
-{"qualname":"new_units_check","line":45,"text":null,"name":"newUnitsCheck","length":1},
-{"qualname":"dropped_among","line":52,"text":null,"name":"droppedAmong","length":1},
-{"qualname":"WAITS_FOR_DROPPED","line":64,"text":null,"name":"WAITS_FOR_DROPPED","length":1},
-{"qualname":"add_units","line":100,"text":null,"name":"addUnits","length":5}
-]}

@@ -13,7 +13,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { lockHostName, pidAlive } from './lockhost.js';
-import { BackOutError, backedOut, backupDir, backupRoot, codeOf, leadsOut, whyOf } from './skillfile.js';
+import { BackOutError, backedOut, backupDir, backupRoot, codeOf, leadsOut, SkillFileError, whyOf } from './skillfile.js';
+import { oneLine } from './textutil.js';
 
 export { BackOutError, backedOut, codeOf, whyOf };
 
@@ -82,8 +83,14 @@ const NOTE_LEFT_MS = 3_600_000;
 const notesDir = (home: string): string => path.join(home, '.bantamkit', 'skill-writes');
 
 /** `body()`, which writes the directory `target` of skill `name` through temp folders beside it, with a
- * note while it runs. Best effort: with no note, a kill leaves its folders to the user. */
-export function noted<T>(home: string, name: string, target: string, body: () => T): T {
+ * note while it runs. Best effort: with no note, a kill leaves its folders to the user.
+ *
+ * `target` may come from the state file, and `body` may remove it whole: what is not
+ * `<top>/skills/<name>` is refused, `top` being `.claude` for a promoted copy alone. */
+export function noted<T>(home: string, name: string, target: string, body: () => T, top = '.bantamkit'): T {
+  if (path.relative(path.dirname(path.dirname(path.dirname(target))), target) !== path.join(top, 'skills', name)) {
+    throw new SkillFileError(oneLine(`${target} is not the folder of the skill ${name}, so it was left as it is`));
+  }
   const dir = notesDir(home);
   const note = path.join(dir, `${name}.${process.pid}`);
   try {

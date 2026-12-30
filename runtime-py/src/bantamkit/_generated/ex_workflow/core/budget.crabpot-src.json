@@ -1,6 +1,0 @@
-{"crabpot_function_sources":1,"source_sha256":"b789bdc4bae05c185fc1f22f355b4289dc22fa0573c58e9d3b003ee33e169fba","functions":[
-{"qualname":"add_spent","line":44,"text":null,"name":"addSpent","length":2},
-{"qualname":"remaining","line":48,"text":null,"name":"remaining","length":2},
-{"qualname":"is_exhausted","line":59,"text":null,"name":"isExhausted","length":2},
-{"qualname":"estimate_tokens","line":63,"text":null,"name":"estimateTokens","length":2}
-]}

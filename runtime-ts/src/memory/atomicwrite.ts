@@ -9,27 +9,37 @@
 import { randomBytes } from 'node:crypto';
 
 import { closeSync, linkSync, lstatSync, openSync, writeSync } from '../osfs.js';
+import { isGone } from '../storage/tempfile.js';
 import { givePermissions } from './indexseams.js';
-import { asPyOSError, PyOSError, pyParents, pyRealpath, pyReplace, pyUnlink } from './pyfs.js';
+import { asPyOSError, pyLexists, PyOSError, pyParents, pyRealpath, pyReplace, pyUnlink } from './pyfs.js';
 
 /**
  * `text` to `path` through `<path>.<pid>.<8 hex>.tmp`, created exclusively with mode 0o666 under
  * the umask, or with exactly the permission bits `mode` when they are given. An error is the `PyOSError` of the step that failed: the open names the temp, a write or
  * a close names no file (`[Errno 27] File too large`), the rename names both.
+ *
+ * `still` and the answer are `replaceFile`'s: asked right before the rename, false leaves the old file, and
+ * so does a temp that who took the lock over has deleted.
  */
-export function pyWriteTextAtomic(path: string, text: string, mode?: number): void {
+export function pyWriteTextAtomic(path: string, text: string, mode?: number, still?: () => boolean): boolean {
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const data = Buffer.from(text, 'utf8');
+  let made = false;
   let landed = false;
   // `finally`, not `catch`: a KeyboardInterrupt on Python removes the temp too
   try {
     writeNew(tmp, data, mode === undefined ? 0o666 : mode & 0o777);
+    made = true;
     if (mode !== undefined) givePermissions(tmp, mode); // what the umask took
+    if (still !== undefined && !still()) return false;
     pyReplace(tmp, path);
     landed = true;
+  } catch (e) {
+    if (still === undefined || !made || !isGone(tmp)) throw e;
   } finally {
     if (!landed) discard(tmp);
   }
+  return landed;
 }
 
 /** `data` to the new file `tmp`, closed. */
@@ -95,6 +105,11 @@ export function moveToNew(source: string, destination: string): boolean {
     return true;
   }
   return moveOverOwn(source, destination);
+}
+
+/** Whether `e` says that nothing is at `path` any more; a link that leads nowhere is still there. */
+export function movedAway(e: unknown, path: string): boolean {
+  return e instanceof PyOSError && e.code === 'ENOENT' && !pyLexists(path);
 }
 
 export function isLink(path: string): boolean {

@@ -55,7 +55,6 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  appendFileSync,
   closeSync,
   fsyncSync,
   lstatSync,
@@ -859,47 +858,7 @@ export function pyWriteText(path: string, text: string): void {
 }
 
 /**
- * `path.open("a", encoding="utf-8").write(text)` — the accounting log's append.
- *
- * The same line ending as `pyWriteText`. One `appendFileSync` is
- * one `open(O_APPEND)/write/close`, which is what CPython's `with` block does, so a line is
- * never interleaved with another process's.
- */
-export function pyAppendText(path: string, text: string): void {
-  try {
-    appendFileSync(path, pyNewlineOut(text), 'utf8');
-  } catch (e) {
-    throw asPyOSError(e, path, undefined, 'crt');
-  }
-}
-
-/**
- * `Path(path).open("x", encoding="utf-8", newline="\n").write(text)` — O_EXCL:
- * a job file's temp (the generated module reaches it through an adapter).
- */
-export function pyWriteTextExclusive(path: string, text: string): void {
-  try {
-    writeFileSync(path, pyNewlineOut(text), { encoding: 'utf8', flag: 'wx' });
-  } catch (e) {
-    throw asPyOSError(e, path, undefined, 'crt');
-  }
-}
-
-/**
- * `Path(path).open("xb").write(text.encode("utf-8"))` — O_EXCL, no newline translation: a drafted
- * brief's or job file's temp.
- */
-export function pyWriteBytesExclusive(path: string, text: string): void {
-  try {
-    writeFileSync(path, Buffer.from(text, 'utf8'), { flag: 'wx' });
-  } catch (e) {
-    throw asPyOSError(e, path, undefined, 'crt');
-  }
-}
-
-/**
- * #351 item 1: `pyWriteTextExclusive` (`durable` false: `pyWriteBytesExclusive`) made durable — the
- * same O_EXCL create and the same bytes, then `os.fsync` of the file before it is closed, so the
+ * #351 item 1: `Path(path).open("x")` and a write of `text` (`newlines` false: its bytes, untranslated), then `os.fsync` of the file before it is closed, so the
  * rename that follows never publishes a name whose blocks a power cut can still lose. Every byte
  * is written or a `PyOSError` is thrown (CPython's buffered writer writes all or raises); a failed
  * fsync is CPython's OSError with no filename, which the caller puts its own path into.
@@ -952,20 +911,6 @@ export function pyFsyncDir(dir: string): boolean {
       /* best effort */
     }
   }
-}
-
-/**
- * `Path(path).read_bytes() == text.encode("utf-8")`: does the file hold exactly these bytes? A read
- * the OS refuses is the `PyOSError` CPython's raises.
- */
-export function pyReadBytesEqual(path: string, text: string): boolean {
-  let data: Buffer;
-  try {
-    data = readFileSync(path);
-  } catch (e) {
-    throw asPyOSError(e, path, undefined, 'crt');
-  }
-  return data.equals(Buffer.from(text, 'utf8'));
 }
 
 // ------------------------------------------------------------------------- path probes
@@ -1866,21 +1811,6 @@ export function pyIsDir(path: string): boolean {
 
 /** `Path.is_file()`, with the same swallow set as `pyIsDir`. */
 export function pyIsFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (e) {
-    if (IGNORED.has((e as NodeFsError)?.code ?? '')) return false;
-    throw asPyOSError(e, path);
-  }
-}
-
-/**
- * J93-4S: `stat.S_ISREG(os.stat(path).st_mode)` over the path AS GIVEN, with `Path.is_file()`'s
- * swallow set (pathlib 3.12's ignored errnos answer `false`, the rest raise). Not `pyIsFile`: its
- * reference parses the string into a `Path` first, which drops a trailing separator, so
- * `F1.md/` would be the file `F1.md`; here the separator reaches the OS, which answers ENOTDIR.
- */
-export function pyStatIsFile(path: string): boolean {
   try {
     return statSync(path).isFile();
   } catch (e) {

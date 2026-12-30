@@ -37,7 +37,7 @@ more than one model before promotion.
 Part of runtime-py is not hand-written. The TypeScript in `runtime-ts/src` is the one source
 for these modules, and crabpot (a Rust compiler built on oxc, in its own repository, pinned by
 `tools/crabpot/pin.json`; that repository documents the subset it accepts) compiles them into
-`runtime-py/src/bantamkit/_generated/`, where they are committed. The JS-semantics support they
+`runtime-py/src/bantamkit/_generated/`. The build writes that folder; Git does not hold it. The JS-semantics support they
 import is the installed package `crabpot_runtime`:
 
 | generated module | TypeScript source | layer | Python shim (the public name) |
@@ -48,10 +48,13 @@ import is the installed package `crabpot_runtime`:
 | `pricing.py`, `tokenledger.py` | `pricing.ts`, `tokenledger.ts` | 1 — Core (token accounting) | `bantamkit/<name>.py` |
 | `logsegment.py` | `storage/logsegment.ts` | 1 — Core | `bantamkit/storage/logsegment.py` |
 | `lock.py`, `hotindex.py`, `nativefact.py`, `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names; `storage/appendseams.ts` (an append that takes no link) and `regularfile.ts` (a read that takes regular files only) are adapter rows | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
+| `indexdoc.py`, `indexhead.py`, `rowparts.py`, `rowpatch.py`, `rowindex.py` | `storage/*.ts`, same names: the hot index as rows (the shared document and hashes, the head, a postings part, build and patch, the index itself; `docs/storage.md`, *The hot index*) | 1 — Core (the storage layer) | none: `bantamkit/storage/hotindex.py` is the front |
+| `factmemo.py`, `queryrows.py`, `sparserank.py` | `memory/*.ts`, same names: the facts already parsed, the saved queries over a pool's rows, and the ranking of only the rows that can score | 1 — Core | none: the generated store and component import them |
 | `index.py` | `storage/index.ts` (the re-export table) | 1 — Core | none: `bantamkit/storage/__init__.py` stays the hand-written package file over the shims |
 | `eventlog.py` | `eventlog.ts` | 5 — Composition | `bantamkit/eventlog.py` |
 | `workflow/` | `workflow/*.ts` without `host.ts` (the store and lock, the call into ex-workflow, one file per tool, the migration from Shiftwork); `host.ts` is the only file that asks the operating system, and is an adapter row | 5 — Composition | none: `mcpserver.py` calls it |
 | `ex_workflow/`, `ex_flow/`, `exsorted/` | the TypeScript of the three packages `tools/crabpot/pin.json` pins (`docs/porting.md`, *Packages*) | 2 — Contract (the rules of a job) | none |
+| `octopick/` | the TypeScript of the search package `tools/crabpot/pin.json` pins (`docs/porting.md`, *Packages*) | 1 — Core | none |
 | `workflowread.py` | `workflowread.ts`: what the hook, Retention and the skill miner read from a job file; it imports neither `workflow/` nor ex-workflow | 1 — Core | none |
 | `contract.py`, `contractdoc.py`, `contractrender.py` | `contract.ts`, `contractdoc.ts`, `contractrender.ts` | 2 — Contract | `bantamkit/contract.py` |
 | `jsondepth.py`, `schemacheck.py` | `jsondepth.ts`, `schemacheck.ts` | 1 — Core | none: the generated readers and `mcpserver.py` import them |
@@ -92,7 +95,7 @@ boundary. Two seams keep it there:
   `crabpot_runtime`.
 
 **The compiled build.** 64 of the generated modules (those directly in `_generated/`, without the adapters) can also be compiled with mypyc
-(`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`, `tools/release/build-wheels.sh`); PyPI carries
+(`BANTAMKIT_MYPYC=1` in `tools/python-package/hatch_build.py`, `tools/release/build-wheels.sh`); PyPI carries
 the pure wheel only. `_crabpot_adapters.py` stays interpreted. Compiling moves no
 layer and changes no answer: the conformance suites run against both builds
 ([Install → The wheel and the compiled build](install.md#the-wheel-and-the-compiled-build)).

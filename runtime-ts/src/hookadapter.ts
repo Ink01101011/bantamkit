@@ -67,29 +67,29 @@ import {
   type NativeExport,
   type SkippedFact,
 } from './hooknative.js';
+import { hasLedger, type Ledger, readLedger, readWholeLedger, resetLedger, seenIn, updateLedger } from './hookledger.js';
 import { message } from './hookmessage.js';
 import { pyExpanduser, pyIsAbsolute, pyRealpath } from './memory/pyfs.js';
 import { renameSync } from './osfs.js';
 import { contextWeight } from './memory/retrieval.js';
-import { exclusive } from './storage/lock.js';
+import { exclusive, removeStaleTemps } from './storage/lock.js';
 import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
 import { dropGitAnswers, keepGitAnswers } from './gitsafe.js';
 import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
-import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
-import { maybeSpawn } from './storage/retention.js';
+import { appendLine, LogSegment, rewriteHeld, ROTATE_BYTES } from './storage/logsegment.js';
 import { replaceFile } from './storage/tempfile.js';
-import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
+import { changed, loadTurn, saveTurn, snapshot, snapshotOf } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
-import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
-import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
+import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus, type Repo } from './touch/repo.js';
 import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
-import { readRegular } from './regularfile.js';
-import { olderHooks, updateSignal, type UpdateSignal } from './updatesignal.js';
+import { openRegular, readRegular, readSmall, readTranscript } from './regularfile.js';
+import { loadGraph, maybeSpawn, olderHooks, updateSignal } from './lazymodules.js';
+import type { UpdateSignal } from './updatesignal.js';
 import { oneLine, shownText } from './textutil.js';
 /** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
 export { nativeMemoryDir } from './hooknative.js';
@@ -179,15 +179,14 @@ const CHECKPOINT_LINE_MAX = 600; // one checkpoint line: an absolute path, a cur
  * per event and this module is handed whatever arrives — including, on a malformed line,
  * nothing at all. Narrowing happens in the arm that needs the field, never here.
  */
-/** J95-7: fields named like a compiled class's METHOD (`facts`, `index`, `weights`, `count`, `at`,
- * `store`) are read through a binding: crabpot takes `x.count` for the method of that name (J86-R,
+/** J95-7: fields named like a compiled class's METHOD (`facts`, `index`, `weights`, `at`,
+ * `store`) are read through a binding: crabpot takes `x.index` for the method of that name (J86-R,
  * J94-5's `labelOf`); the same own-property read. */
 /** `fs.constants.R_OK` (4 wherever Node runs, as `access(2)` defines it), spelled out as hooknative does. */
 const R_OK = 4;
 const FACTS = 'facts';
 const INDEX = 'index';
 const WEIGHTS = 'weights';
-const COUNT = 'count';
 const AT = 'at';
 const STORE = 'store';
 
@@ -222,6 +221,8 @@ export interface HookHost {
   viaEnabled?: () => boolean;
   /** stdout, the environment and the children (`hookchildren.ts`). Every entry that dispatches hands it in. */
   platform?: HookPlatform;
+  /** Starts the repository's `workStatus`; `endTurn` gets its answer. Without it git is waited for. */
+  startStatus?: (repo: Repo) => void;
 }
 
 /**
@@ -235,7 +236,7 @@ export interface HookRun {
   readonly sessionLine: (home: string) => string | null;
   readonly randomBytes: (size: number) => Buffer;
   readonly viaEnabled: () => boolean;
-  /** Absent only in a run that just logs (`logHookFailure`). */
+  /** Absent only in a run that just logs. */
   readonly platform: HookPlatform | undefined;
   readonly home: string;
   readonly state: string;
@@ -244,6 +245,11 @@ export interface HookRun {
   readonly dreamState: string;
   /** The scope whose entry pinned the store this process binds, for the log. */
   storeScope: string | null;
+  readonly startStatus: ((repo: Repo) => void) | undefined;
+  /** Ends a turn whose `workStatus` was started, with its answer. */
+  endTurn?: (out: string | null) => void;
+  /** What is left of this process's wait for the ledger lock, in ms; absent before the first wait. */
+  ledgerWaitMs?: number;
 }
 
 export function newRun(host: HookHost = {}): HookRun {
@@ -260,6 +266,7 @@ export function newRun(host: HookHost = {}): HookRun {
     randomBytes: host.randomBytes ?? randomBytes,
     viaEnabled: host.viaEnabled ?? viaEnabled,
     platform: host.platform,
+    startStatus: host.startStatus,
   };
 }
 
@@ -317,130 +324,6 @@ function capLines(text: string, max: number): string {
     size += n;
   }
   return out.join('\n');
-}
-
-// ------------------------------------------------------------------- the ledger
-
-interface ReadRecord {
-  sig: string;
-  at: string;
-  count: number;
-  refused: boolean;
-  transcript?: string;
-  file?: string;
-}
-
-interface Ledger {
-  reads: Record<string, ReadRecord>;
-  /** Per context (`transcript_path`, else `session_id`): fact name -> ISO stamp it was injected at. */
-  injected?: Record<string, Record<string, string>>;
-  saved?: number;
-  stopNudged?: boolean;
-  /** #292: per context, reply-native part -> ISO stamp it was injected at. */
-  replyNative?: Record<string, Record<string, string>>;
-  /** J103-B7: the grants-refusal notice this session was last shown, so a prompt repeats none. */
-  grantsNotice?: string;
-}
-
-/**
- * The fact names this CONTEXT has already been shown, `name -> ISO stamp` (job64, J64-2).
- *
- * Lives under `ledger.injected[<transcript>]`, beside `reads`, so it inherits the ledger's
- * reset points: `PostCompact` and `SessionStart source=compact` unlink the file, which is
- * exactly when the model's window has been rebuilt and a name it was shown is gone again.
- * The context key is the same one `reads` uses — `transcript_path` when the host sends it,
- * `session_id` otherwise — because a subagent shares the parent's `session_id` (J64-0, Q3
- * step 11) and therefore this FILE, while its window has never held what the parent was
- * shown. A missing or malformed entry is "nothing seen", never an exception, for the reason
- * `readLedger` gives. Both lookups here answer for OWN keys only (job64, J64-8): the objects
- * are plain, read back from JSON, and keyed by user data, so a bare `[key]` read would hand
- * back `Object.prototype`'s members for a key that happens to be one of its names.
- */
-function injectedSeen(ledger: Ledger, transcript: string): Record<string, string> {
-  const everyone = ledger.injected;
-  if (!everyone || typeof everyone !== 'object' || Array.isArray(everyone)) return {};
-  const mine = Object.hasOwn(everyone, transcript) ? everyone[transcript] : undefined;
-  return mine && typeof mine === 'object' && !Array.isArray(mine) ? mine : {};
-}
-
-function ledgerPath(run: HookRun, sessionId: string | undefined): string {
-  return path.join(run.state, `ledger-${String(sessionId || 'nosession').replace(/[^\w-]/g, '_')}.json`);
-}
-
-function readLedger(run: HookRun, sessionId: string | undefined): Ledger {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(ledgerPath(run, sessionId), 'utf8')) as Ledger;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { reads: {} };
-    if (!parsed.reads || typeof parsed.reads !== 'object' || Array.isArray(parsed.reads)) parsed.reads = {};
-    return parsed;
-  } catch {
-    return { reads: {} };
-  }
-}
-
-/**
- * Temp-and-rename, never a bare `writeFileSync` (job65, J65-4, #167): a reader that lands
- * between a whole-file truncate and its write sees an empty ledger, which `readLedger` reads
- * as "nothing seen". The rename is atomic on both platforms; the name carries the pid and a
- * random part, and the temp is created EXCLUSIVELY (#250 class, #297): a planted file or symlink
- * at that name is refused, never followed or truncated.
- */
-function writeLedger(run: HookRun, sessionId: string | undefined, ledger: Ledger): void {
-  fs.mkdirSync(run.state, { recursive: true });
-  const file = ledgerPath(run, sessionId);
-  const tmp = `${file}.${process.pid}.${run.randomBytes(4).toString('hex')}.tmp`;
-  const fd = fs.openSync(tmp, 'wx'); // throws before anything of ours exists at `tmp`
-  try {
-    try {
-      fs.writeFileSync(fd, JSON.stringify(ledger)); // loops to the end; a bare writeSync may stop short
-    } finally {
-      fs.closeSync(fd);
-    }
-    renameSync(tmp, file);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmp); // ours: created above
-    } catch {
-      /* already gone */
-    }
-    throw err;
-  }
-}
-
-/** How long a writer waits for the ledger lock before going ahead without it. */
-const LEDGER_LOCK_WAIT_MS = 2000;
-/** A lock file older than this was left by a hook process that died holding it. */
-const LEDGER_LOCK_STALE_MS = 10_000;
-/** The poll between two attempts at the lock. */
-const LEDGER_LOCK_POLL_MS = 5;
-
-/**
- * One read-modify-write of the session ledger, under a lock (job65, J65-4, #167).
- *
- * THE RACE THIS CLOSES IS MEASURED, not supposed: the host fires one hook PROCESS per tool
- * call and a parallel tool block fires them at once, so twenty Reads in one block are twenty
- * processes each doing read → add one entry → write the whole file, and the last writer wins.
- * Measured at 64ae11d over 20 distinct files: 6 of 20 entries survived on this side, 16 of 20
- * on the reference (`.shiftwork/notes-job65/J65-4.md`). An atomic write alone cannot close it
- * — the lost entries are lost between the read and the write, not inside the write — so the
- * whole read-modify-write runs under `<ledger>.lock`, taken with `O_EXCL` (the one primitive
- * both platforms and both runtimes share without a dependency). A lock older than
- * `LEDGER_LOCK_STALE_MS` is a dead holder's and is removed; a writer that cannot take the
- * lock within `LEDGER_LOCK_WAIT_MS` goes ahead unlocked, because a hook that fails the tool
- * call over its own cache is worse than a lost entry. `update` returns whether the ledger
- * changed; nothing is written when it did not.
- */
-function updateLedger(run: HookRun, sessionId: string | undefined, update: (ledger: Ledger) => boolean): void {
-  fs.mkdirSync(run.state, { recursive: true });
-  // `storage/lock`'s `exclusive` since #204 (J69-4): the same loop, lifted, with these values.
-  exclusive(
-    ledgerPath(run, sessionId),
-    () => {
-      const ledger = readLedger(run, sessionId);
-      if (update(ledger)) writeLedger(run, sessionId, ledger);
-    },
-    { waitMs: LEDGER_LOCK_WAIT_MS, staleMs: LEDGER_LOCK_STALE_MS, pollMs: LEDGER_LOCK_POLL_MS },
-  );
 }
 
 // The rule a capped session block keeps facts by, in the words the block, the log and
@@ -581,9 +464,7 @@ function firstShowing(run: HookRun, sessionId: string | undefined, notice: strin
   try {
     updateLedger(run, sessionId, (ledger) => {
       first = ledger.grantsNotice !== notice;
-      if (!first) return false;
-      ledger.grantsNotice = notice;
-      return true;
+      return first ? { op: 'grants', notice } : null;
     });
   } catch {
     first = true;
@@ -697,11 +578,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   let ctx = parts.join('\n\n');
   if (input.source === 'compact') {
     // context was just rebuilt: earlier reads are gone, so the read ledger must not refuse them
-    try {
-      fs.unlinkSync(ledgerPath(run, input.session_id));
-    } catch {
-      /* none */
-    }
+    resetLedger(run, input.session_id);
   } else if (input.source === 'clear') {
     // `/clear` empties the window the way a compaction does, and the host MAY keep the
     // `session_id` across it (the real log cannot settle this: 4 kept, 12 changed, 15 unknown
@@ -711,16 +588,12 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     // seen-set: whether a re-read after `/clear` should still be refused is the read ledger's
     // own question, and `resume` restores the window, so it resets nothing. No ledger is
     // created when none exists (job64, J64-2).
-    const ledger = readLedger(run, input.session_id);
-    let dropped = false;
-    for (const key of ['injected', 'replyNative'] as const) {
-      if (key in ledger) {
-        delete ledger[key];
-        dropped = true;
-      }
+    if (hasLedger(run, input.session_id)) {
+      updateLedger(run, input.session_id, (ledger) => ('injected' in ledger || 'replyNative' in ledger ? { op: 'clear' } : null));
     }
-    if (dropped) writeLedger(run, input.session_id, ledger);
   }
+  // Temps of the ledger files that a killed hook left: nothing else ever takes them away.
+  removeStaleTemps(run.state, (base) => base.startsWith('ledger-') && base.endsWith('.json'));
   // #292 mode 3: after the ledger reset, outside SESSION_INJECT_MAX.
   const [reply, replyRec] = replyNativeSession(run, input);
   if (reply) ctx = ctx ? `${ctx}\n\n${reply}` : reply;
@@ -893,10 +766,23 @@ function scoreHeader(head: string, queryTokens: Set<string>): ScoredHeader | nul
  * too, it sits in the same home directory) at the cost of digests that stop matching across
  * machines. So: stable, unsalted, and documented rather than dressed up.
  */
+/** `[...text].length`, a part at a time, so that a long text is never held as a list. */
+function codePoints(text: string): number {
+  let n = 0;
+  for (let at = 0; at < text.length; ) {
+    let end = at + PROMPT_READ_CHARS;
+    const next = end < text.length ? text.charCodeAt(end) : 0;
+    if (next >= 0xdc00 && next <= 0xdfff) end += 1; // the second half of a character
+    n += [...text.slice(at, end)].length;
+    at = end;
+  }
+  return n;
+}
+
 function promptFingerprint(prompt: string): { sha256: string; chars: number; bytes: number } {
   return {
     sha256: createHash('sha256').update(prompt, 'utf8').digest('hex'),
-    chars: [...prompt].length, // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
+    chars: codePoints(prompt), // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
     bytes: Buffer.byteLength(prompt),
   };
 }
@@ -943,7 +829,7 @@ export function previousPrompt(transcript: string, current: string): string {
     if (!transcript) return '';
     let raw: Buffer;
     let start: number;
-    const fd = fs.openSync(transcript, 'r');
+    const fd = openRegular(transcript);
     try {
       const size = fs.fstatSync(fd).size;
       start = Math.max(0, size - TAIL_BYTES);
@@ -1059,20 +945,10 @@ function replyInject(run: HookRun, input: HookInput, m: ReplyMode, lang: string,
   let planned: ReplyPlan | null = null;
   try {
     updateLedger(run, input.session_id, (ledger) => {
-      const everyone =
-        ledger.replyNative && typeof ledger.replyNative === 'object' && !Array.isArray(ledger.replyNative) ? ledger.replyNative : {};
-      // OWN keys only, and an own-property write: a transcript key of `__proto__` must read and
-      // write a ledger entry like any other, not Object.prototype (g1 F2, as job64 J64-8).
-      const own = fresh || !Object.hasOwn(everyone, transcript) ? null : everyone[transcript];
-      const seen: Record<string, string> = own && typeof own === 'object' && !Array.isArray(own) ? own : {};
-      const p = plan(m, lang, Object.keys(seen));
+      const p = plan(m, lang, fresh ? [] : Object.keys(seenIn(ledger, 'replyNative', transcript)));
       planned = p;
-      if (p.parts.length === 0) return false;
-      const at = new Date().toISOString();
-      for (const part of p.parts) seen[part] = at;
-      assignOwn(everyone, Object.fromEntries([[transcript, seen]])); // an own data property, `__proto__` a key like any other
-      ledger.replyNative = everyone;
-      return true;
+      if (p.parts.length === 0) return null;
+      return { op: 'seen', field: 'replyNative', transcript, names: [...p.parts], at: new Date().toISOString(), fresh };
     });
   } catch {
     /* fall through */
@@ -1143,7 +1019,52 @@ function userPromptSubmit(run: HookRun, input: HookInput): void {
   if (parts.length) emit(run, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 }
 
-function recallContext(run: HookRun, input: HookInput, prompt: string): string | null {
+/** Which picked headers a context has not been shown, and the block that shows them. */
+interface Shown {
+  fresh: string[];
+  suppressed: string[];
+  ctx: string;
+  injected: ScoredHeader[];
+}
+
+function unseen(heads: string[], seen: Record<string, string>, queryTokens: Set<string>): Shown {
+  const fresh: string[] = [];
+  const suppressed: string[] = [];
+  for (const line of heads) {
+    const name = RECALL_HEADER.exec(line)?.[2] ?? '';
+    // OWN keys only (job64, J64-8). `seen` is a plain object read back from JSON, and `in`
+    // walks `Object.prototype` — so `name in seen` was true for a fact named `constructor`
+    // (the one prototype key `NAME_RE` admits) on a context that had been shown nothing, and
+    // the port withheld it on the first prompt while the reference injected it.
+    if (Object.hasOwn(seen, name)) suppressed.push(name);
+    else fresh.push(line);
+  }
+  if (fresh.length === 0) return { fresh, suppressed, ctx: '', injected: [] };
+  const ctx = capLines(
+    `[bantamkit recall — memories that match this prompt; call mcp__bantamkit__memory_recall with {"query":"<name>"} for the body]\n${fresh.join('\n')}`,
+    PROMPT_INJECT_MAX,
+  );
+  // `injected` is read back off `ctx`, NOT off `heads`. The byte cap drops whole lines, so a
+  // header that `recallOutcome` picked need not have left the process — and roadmap #6 asks
+  // "was an INJECTED name later used", a question a name the model never saw would poison.
+  // `hits` keeps its old meaning (headers picked, pre-cap) so the 487 records written before
+  // this change stay comparable; `dropped` is the difference the old shape could not show,
+  // counted over the unseen headers only, so that `hits == injected + dropped + suppressed`
+  // on every record. The names remembered are these too: one the cap cut never reached the
+  // window and must be eligible next time.
+  const injected = ctx
+    .split('\n')
+    .map((l) => scoreHeader(l, queryTokens))
+    .filter((x): x is ScoredHeader => x !== null);
+  return { fresh, suppressed, ctx, injected };
+}
+
+/** What recall reads of a prompt, in characters: a longer one is a pasted file. */
+const PROMPT_READ_CHARS = 1024 * 1024;
+
+function recallContext(run: HookRun, input: HookInput, asked: string): string | null {
+  // cut twice: `pyCut` makes a list of all it is given, and no character is more than two units
+  const prompt = asked.length > PROMPT_READ_CHARS ? pyCut(asked.slice(0, 2 * PROMPT_READ_CHARS), PROMPT_READ_CHARS) : asked;
   if (prompt.length < PROMPT_MIN_CHARS || prompt.startsWith('/')) {
     log(run, { event: 'UserPromptSubmit', action: 'skip', reason: 'short-or-command' });
     return null;
@@ -1196,19 +1117,16 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
   // says nothing rather than walking down the ranking on every repeat. The seen-set is the
   // session ledger's, so it is forgotten exactly when the window is (compaction, `/clear`).
   const transcript = String(input.transcript_path || input.session_id || '');
-  const ledger = readLedger(run, input.session_id);
-  const seen = injectedSeen(ledger, transcript);
-  const fresh: string[] = [];
-  const suppressed: string[] = [];
-  for (const line of heads) {
-    const name = RECALL_HEADER.exec(line)?.[2] ?? '';
-    // OWN keys only (job64, J64-8). `seen` is a plain object read back from JSON, and `in`
-    // walks `Object.prototype` — so `name in seen` was true for a fact named `constructor`
-    // (the one prototype key `NAME_RE` admits) on a context that had been shown nothing, and
-    // the port withheld it on the first prompt while the reference injected it.
-    if (Object.hasOwn(seen, name)) suppressed.push(name);
-    else fresh.push(line);
-  }
+  // Decided on the ledger the names are then written to: two prompts at once show a name once.
+  const queryTokens = tokens(prompt);
+  let shown: Shown = { fresh: [], suppressed: [], ctx: '', injected: [] };
+  updateLedger(run, input.session_id, (ledger) => {
+    shown = unseen(heads, seenIn(ledger, 'injected', transcript), queryTokens);
+    if (shown.fresh.length === 0) return null;
+    const names = shown.injected.map((x) => x.name);
+    return { op: 'seen', field: 'injected', transcript, names, at: new Date().toISOString(), fresh: false };
+  });
+  const { fresh, suppressed, ctx, injected } = shown;
   if (fresh.length === 0) {
     // Everything picked was already in the window. Nothing is emitted, and the record says
     // WHY with the names, so an audit can count what dedupe withheld.
@@ -1218,35 +1136,12 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
       hits: heads.length,
       source: o.source,
       session: input.session_id ?? null,
-      prompt: promptFingerprint(prompt),
+      prompt: promptFingerprint(asked),
       suppressed,
       ...degraded,
     });
     return null;
   }
-  const ctx = capLines(
-    `[bantamkit recall — memories that match this prompt; call mcp__bantamkit__memory_recall with {"query":"<name>"} for the body]\n${fresh.join('\n')}`,
-    PROMPT_INJECT_MAX,
-  );
-  // `injected` is read back off `ctx`, NOT off `heads`. The byte cap drops whole lines, so a
-  // header that `recallOutcome` picked need not have left the process — and roadmap #6 asks
-  // "was an INJECTED name later used", a question a name the model never saw would poison.
-  // `hits` keeps its old meaning (headers picked, pre-cap) so the 487 records written before
-  // this change stay comparable; `dropped` is the difference the old shape could not show,
-  // counted over the unseen headers only, so that `hits == injected + dropped + suppressed`
-  // on every record.
-  const queryTokens = tokens(prompt);
-  const injected = ctx
-    .split('\n')
-    .map((l) => scoreHeader(l, queryTokens))
-    .filter((x): x is ScoredHeader => x !== null);
-  // Remembered AFTER the cap, off `injected`: a name the cap cut never reached the window and
-  // must be eligible next time.
-  const at = new Date().toISOString();
-  for (const x of injected) seen[x.name] = at;
-  if (!ledger.injected || typeof ledger.injected !== 'object' || Array.isArray(ledger.injected)) ledger.injected = {};
-  ledger.injected[transcript] = seen;
-  writeLedger(run, input.session_id, ledger);
   log(run, {
     event: 'UserPromptSubmit',
     action: 'inject',
@@ -1256,7 +1151,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
     // The join key. Without it an injection record cannot be matched to the transcript that
     // says what the model did next, which is why the 487 pre-existing records answer nothing.
     session: input.session_id ?? null,
-    prompt: promptFingerprint(prompt),
+    prompt: promptFingerprint(asked),
     injected,
     dropped: fresh.length - injected.length,
     suppressed,
@@ -1282,7 +1177,7 @@ function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext |
     const seq = currentSeq(run.state, session);
     const paths = window(new TouchLog(run.home, repo.id).tail(session, seq - TOUCH_WINDOW), seq);
     if (paths.length === 0) return null;
-    const graph = new TouchGraph(run.home, repo).load(m.layerStores());
+    const graph = loadGraph(run.home, repo, m.layerStores());
     if (graph === null) return null;
     return { weights: contextWeights(graph, paths, utcNow()), strongWindow: paths, graph };
   } catch {
@@ -1343,31 +1238,17 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
     action: 'record',
     refusedAt: '',
   };
-  // The whole read-modify-write under the ledger lock (#167); the decision is emitted after.
+  // Decided on the ledger the record is then written to (#167); the decision is emitted after.
   updateLedger(run, input.session_id, (ledger) => {
     const prev = ledger.reads[key];
-    if (prev && prev.sig === sig) {
-      prev[COUNT] = prev[COUNT] + 1;
-      if (!prev.refused) {
-        prev.refused = true;
-        decision.action = 'refuse';
-        decision.refusedAt = prev[AT];
-      } else {
-        decision.action = 'allow-after-refuse-or-change'; // refused once already; every later repeat goes through
-      }
-      return true;
-    }
-    ledger.reads[key] = {
-      sig,
-      at: new Date().toISOString(),
-      count: (prev ? prev[COUNT] : 0) + 1,
-      refused: false,
-      transcript,
-      file,
-    };
+    const same = !!prev && prev.sig === sig;
     decision.action = prev ? 'allow-after-refuse-or-change' : 'record';
-    return true;
-  });
+    if (same && !prev.refused) { // refused once only; every later repeat goes through
+      decision.action = 'refuse';
+      decision.refusedAt = prev[AT];
+    }
+    return { op: 'read', key, sig, at: new Date().toISOString(), transcript, file, refused: same };
+  }, key);
   if (decision.action === 'refuse') {
     const reason = `bantamkit filegraph: ${oneLine(file)}${offset != null ? ` (offset ${offset}${limit != null ? `, limit ${limit}` : ''})` : ''} was already read in this context at ${decision.refusedAt} and is unchanged on disk (same mtime and size). Use the content from that earlier read. If you genuinely need it again, repeat the exact same call — this refusal fires only once per unchanged file.`;
     log(run, { event: 'PreToolUse', action: 'refuse', file, size: st.size });
@@ -1397,21 +1278,38 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
 // Folded in from tool-metrics' `hooks/scripts/log_event.py`; the field names are that file's,
 // so an events.jsonl written by either program reads in either.
 /**
- * UserPromptSubmit opens a turn (#200, E5): one `git status` snapshot at the current seq. Port
- * of `_turn_open`: before the short-prompt / slash-command skip; outside a repo or when git
- * fails nothing is written. Never throws, never emits.
+ * UserPromptSubmit opens a turn (#200, E5): one `git status` snapshot at the current seq, before the
+ * short-prompt / slash-command skip; outside a repo or when git fails nothing is written. Never
+ * throws, never emits.
+ *
+ * With `run.startStatus` the shell ends it (`run.endTurn`). Until then the old turn file stays: after a
+ * kill Stop names this turn's edits, and maybe some from before the prompt, but loses none. A
+ * repository with this hook's own files in it is asked before they are written.
  */
 function turnOpen(run: HookRun, input: HookInput): void {
+  const miss = (): void => log(run, { event: 'UserPromptSubmit', touch: 'miss' });
   try {
     const repo = findRepo(String(input.cwd || process.cwd()));
     if (repo === null) return;
-    const snap = snapshot(repo);
-    if (snap !== null) {
-      const session = String(input.session_id || '');
-      saveTurn(run.state, session, snap, currentSeq(run.state, session));
+    const session = String(input.session_id || '');
+    const seq = currentSeq(run.state, session);
+    if (run.startStatus === undefined || relPath(repo, run.state) !== null) {
+      const snap = snapshot(repo);
+      if (snap !== null) saveTurn(run.state, session, snap, seq);
+      return;
     }
+    const asked = Date.now();
+    run.endTurn = (out) => {
+      try {
+        const snap = snapshotOf(repo, out);
+        if (snap !== null) saveTurn(run.state, session, snap, seq, asked);
+      } catch {
+        miss();
+      }
+    };
+    run.startStatus(repo);
   } catch {
-    log(run, { event: 'UserPromptSubmit', touch: 'miss' });
+    miss();
   }
 }
 
@@ -1521,8 +1419,8 @@ function appendUsageEvent(run: HookRun, input: HookInput): void {
   const file = path.join(dir, 'events.jsonl');
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(record)}\n`);
-    pruneUsageEvents(run, file);
+    const size = appendLine(file, JSON.stringify(record));
+    if (size > EVENTS_MAX_BYTES) pruneUsageEvents(run, file, size);
   } catch {
     /* the log is a convenience; never fail a tool call over it */
   }
@@ -1542,15 +1440,7 @@ function appendUsageEvent(run: HookRun, input: HookInput): void {
 // DIRECTORY ENTRIES, never file contents.
 const EVENTS_MAX_BYTES = 4_000_000;
 
-function pruneUsageEvents(run: HookRun, file: string): void {
-  let size = 0;
-  try {
-    size = fs.statSync(file).size;
-  } catch {
-    return;
-  }
-  if (size <= EVENTS_MAX_BYTES) return;
-
+function pruneUsageEvents(run: HookRun, file: string, size: number): void {
   const projects = path.join(run.home, '.claude', 'projects');
   const onDisk = new Set<string>();
   const walk = (dir: string): void => {
@@ -1577,8 +1467,25 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     return;
   }
 
+  // Another hook that prunes now does this one's work too: the lock is not waited for. A line that comes
+  // meanwhile is taken over by `rewriteHeld`, or written again by its own `appendLine`.
+  let kept = 0;
+  const body = (data: Buffer): Buffer | null => {
+    if (data.length <= EVENTS_MAX_BYTES) return null;
+    const lines = eventsToKeep(data.toString('utf8'), onDisk);
+    kept = lines.length;
+    return Buffer.from(lines.length ? `${lines.join('\n')}\n` : '', 'utf8');
+  };
+  const target = nativeRealpath(file); // a log that is a link stays one
+  if (exclusive(file, (held, still) => held && rewriteHeld(target, body, undefined, undefined, still), { waitMs: 1 })) {
+    log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept });
+  }
+}
+
+/** The lines of the log whose session has no transcript in `onDisk`, and those nobody can judge. */
+function eventsToKeep(text: string, onDisk: ReadonlySet<string>): string[] {
   const kept: string[] = [];
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let record: { session?: unknown } | null;
     try {
@@ -1589,8 +1496,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     }
     if (!record?.session || !onDisk.has(String(record.session))) kept.push(line);
   }
-  replaceFile(file, kept.length ? `${kept.join('\n')}\n` : '');
-  log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept: kept.length });
+  return kept;
 }
 
 // ---------------------------------------------- the server's actual --index-budget
@@ -1652,9 +1558,9 @@ function pruneUsageEvents(run: HookRun, file: string): void {
 // them, because the pending state (in neither list) is not resolvable from the file and the
 // disabled state has not been reproduced end to end from a live host. Registered in
 // `docs/roadmap-toolbox.md` rather than half-implemented.
-function readJsonSafe(file: string): Record<string, unknown> {
+function readJsonSafe(file: string, most?: number): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(readRegular(file).toString('utf8')) as unknown;
+    const parsed = JSON.parse((most === undefined ? readSmall(file) : readRegular(file, most)).toString('utf8')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
@@ -1667,7 +1573,7 @@ function readJsonSafe(file: string): Record<string, unknown> {
 function writeJsonSafe(file: string, value: unknown): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(value));
+    replaceFile(file, JSON.stringify(value));
   } catch {
     /* the gate degrades to "always fires", which is safe and merely not free */
   }
@@ -1678,6 +1584,9 @@ function writeJsonSafe(file: string, value: unknown): void {
  * Below it a compaction would leave next to nothing in the index.
  */
 const PROJECT_BUDGET_LEAST = 1000;
+
+/** The most of a project's `.mcp.json` that is read; one of a few KB is long. */
+const PROJECT_FILE_BYTES = 1024 * 1024;
 
 /** Whether `store` is really in the folder of the session, which a project's `.mcp.json` speaks for. */
 function inProject(store: string, cwd: string): boolean {
@@ -1741,7 +1650,7 @@ function configuredIndexBudget(
 function winningRegistration(run: HookRun, cwd: string): Registration {
   const repo = path.resolve(cwd);
   const claudeJson = readJsonSafe(path.join(run.home, '.claude.json'));
-  const mcpJson = readJsonSafe(path.join(repo, '.mcp.json'));
+  const mcpJson = readJsonSafe(path.join(repo, '.mcp.json'), PROJECT_FILE_BYTES);
   const dig = (root: Record<string, unknown>, keys: readonly string[]): unknown => {
     let node: unknown = root;
     for (const key of keys) {
@@ -1848,9 +1757,7 @@ function applyRegistrationStorePin(run: HookRun, cwd: string): void {
 
 // ---------------------------------------------- PostToolUse memory_save → compact
 function postSave(run: HookRun, input: HookInput): void {
-  const ledger = readLedger(run, input.session_id);
-  ledger.saved = (ledger.saved || 0) + 1;
-  writeLedger(run, input.session_id, ledger);
+  updateLedger(run, input.session_id, () => ({ op: 'saved' }));
   const cwd = input.cwd || process.cwd();
   const configured = configuredIndexBudget(run, cwd);
   const m = Memory.layered(cwd, configured.budget !== undefined ? { indexBudget: configured.budget } : {});
@@ -2105,9 +2012,12 @@ function openWorkflowJob(cwd: string): JobScan | null {
   return { winner, scanned: read, bytes, skipped: candidates.length - read };
 }
 
+/** A unit's title after its status; a file may hold anything there, and only a text is one. */
+const titled = (title: unknown): string => (typeof title === 'string' && title ? ` — ${title}` : '');
+
 /** The line that names an open workflow job and its open units. */
 function jobLine(file: string, view: JobView): string {
-  const units = openUnits(view).map((u) => `${u.id} (${u.status})${u.title ? ` — ${u.title}` : ''}`);
+  const units = openUnits(view).map((u) => `${u.id} (${u.status})${titled(u.title)}`);
   const open = units.length ? `open units: ${units.join('; ')}` : 'every unit is done or dropped, not closed yet';
   return `${capBytes(oneLine(`Open workflow job: ${file}, job ${view.id}, ${open}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the running units.`;
 }
@@ -2140,7 +2050,7 @@ function transcriptFiles(ledger: Ledger, transcript: string | undefined): string
 }
 
 function preCompact(run: HookRun, input: HookInput): void {
-  const ledger = readLedger(run, input.session_id);
+  const ledger = readWholeLedger(run, input.session_id);
   const mine = transcriptFiles(ledger, input.transcript_path || input.session_id);
   const files = mine.slice(0, PRECOMPACT_FILES_MAX);
 
@@ -2168,10 +2078,10 @@ function preCompact(run: HookRun, input: HookInput): void {
     // The cursor names THE next unit; the schema keeps it at `plan.cursor`, never top level.
     const unit = cp.units.find((u) => u.id === cp.cursor);
     const at = unit
-      ? `unit ${unit.id} (${unit.status})${unit.title ? ` — ${unit.title}` : ''}`
+      ? `unit ${unit.id} (${unit.status})${titled(unit.title)}`
       : `unit ${cp.cursor}, which is not present in plan.units`;
     fixed.push(
-      `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to clock in.`,
+      `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to start.`,
     );
   }
   if (wf) fixed.push(jobLine(wf.file, wf.view));
@@ -2214,11 +2124,7 @@ function preCompact(run: HookRun, input: HookInput): void {
 
 // ------------------------------------------------------------------- PostCompact
 function postCompact(run: HookRun, input: HookInput): void {
-  try {
-    fs.unlinkSync(ledgerPath(run, input.session_id));
-  } catch {
-    /* none */
-  }
+  resetLedger(run, input.session_id);
   log(run, { event: 'PostCompact', action: 'ledger-reset' });
 }
 
@@ -2366,7 +2272,7 @@ function storeFingerprint(roots: readonly string[]): string {
     for (const n of names) {
       let data: Buffer;
       try {
-        data = readRegular(path.join(root, 'facts', n));
+        data = readSmall(path.join(root, 'facts', n));
       } catch {
         continue;
       }
@@ -2563,7 +2469,7 @@ function mirrorName(value: unknown): string | null {
 function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
   const raw: string[] = [];
   const listed = meta['links'];
-  if (Array.isArray(listed)) raw.push(...listed.map((x) => pyText(x)));
+  if (Array.isArray(listed)) for (const x of listed) raw.push(pyText(x));
   for (const whole of body.match(WIKILINK) ?? []) raw.push(whole.slice(2, -2)); // group 1 of `[[…]]`
   const out: string[] = [];
   for (const item of raw) {
@@ -2625,7 +2531,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   let text: string;
   try {
     // Python's text mode: `\r\n` and a lone `\r` read as `\n` (J74-4, a CRLF file).
-    text = readRegular(fp).toString('utf8').replace(/\r\n?/g, '\n');
+    text = readSmall(fp).toString('utf8').replace(/\r\n?/g, '\n');
   } catch {
     skip('frontmatter');
     return;
@@ -2679,9 +2585,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
     log(run, { action: 'mirror-refused', ...base, name, reason: message(e) });
     return;
   }
-  const ledger = readLedger(run, input.session_id);
-  ledger.saved = (ledger.saved || 0) + 1;
-  writeLedger(run, input.session_id, ledger);
+  updateLedger(run, input.session_id, () => ({ op: 'saved' }));
   const action = result.status === 'saved' ? 'mirrored' : 'mirror-duplicate';
   compactIfNeeded(run, input, cwd, m, { action, file: fp, name, nativeBranch: native.branch });
 }
@@ -2690,13 +2594,14 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
 // The experience collector. Once per session, when the session did real work and nothing
 // durable was written, hand the turn back with one instruction. The host's `type:prompt`
 // hook could judge this with a model call; a grep over the transcript is free.
+
 function stop(run: HookRun, input: HookInput): void {
   if (input.stop_hook_active) return;
   const ledger = readLedger(run, input.session_id);
   if (ledger.stopNudged) return;
   let text = '';
   try {
-    text = fs.readFileSync(String(input.transcript_path ?? ''), 'utf8');
+    text = readTranscript(String(input.transcript_path ?? '')).toString('utf8');
   } catch {
     return;
   }
@@ -2706,8 +2611,18 @@ function stop(run: HookRun, input: HookInput): void {
     log(run, { event: 'Stop', action: 'pass', toolUses, saved });
     return;
   }
-  ledger.stopNudged = true;
-  writeLedger(run, input.session_id, ledger);
+  // Asked again where it is written: a save or another Stop may have come while the transcript was read.
+  const last = { nudged: false, saved: false };
+  updateLedger(run, input.session_id, (now) => {
+    last.nudged = !!now.stopNudged;
+    last.saved = (now.saved || 0) > 0;
+    return last.nudged || last.saved ? null : { op: 'nudged' };
+  });
+  if (last.nudged) return;
+  if (last.saved) {
+    log(run, { event: 'Stop', action: 'pass', toolUses, saved: true });
+    return;
+  }
   log(run, { event: 'Stop', action: 'nudge', toolUses });
   emit(run, {
     decision: 'block',
@@ -2797,16 +2712,5 @@ function runArm(run: HookRun, input: HookInput, proposeLine: (home: string) => s
   }
 }
 
-/** The sync core whole: `hookInput` then `dispatchHook`, for a shell that loads `proposeLine` itself. */
-export function runHookText(raw: string, platform: HookPlatform, proposeLine: (home: string) => string | null): void {
-  const run = newRun({ platform });
-  const input = hookInput(run, raw);
-  if (input !== null) dispatchHook(run, input, proposeLine);
-}
-
-// The async shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`.
-
-/** The `catch` half of the contract, so `cli.ts` states it in one line. */
-export function logHookFailure(e: unknown): void {
-  log(newRun(), { event: 'error', error: String((e instanceof Error && e.stack) || e) });
-}
+// The shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`; what fails
+// past it is `hookfailure.ts`'s line.

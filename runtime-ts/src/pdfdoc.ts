@@ -36,16 +36,18 @@ import { pyRepr } from './pysem.js';
 const OBJECT = /(?<![0-9])([0-9]{1,10})[\x00\t\r\n\x0c ]+[0-9]{1,5}[\x00\t\r\n\x0c ]+obj\b/g;
 const TRAILER = /trailer[\x00\t\r\n\x0c ]*(?=<<)/g;
 const HEADER = /%PDF-([0-9]+\.[0-9]+)/;
-/** `stream` after a dictionary, white space and comments before it, and its line end. */
-const STREAM = /^(?:[\x00\t\n\x0c\r ]|%[^\r\n]*[\r\n])*stream(?:\r\n|\n|\r)?/;
-/** A piece of text that ends before it says whether `STREAM` matches. */
-const UNDECIDED =
-  /^(?:[\x00\t\n\x0c\r ]|%[^\r\n]*[\r\n])*(?:%[^\r\n]*|s|st|str|stre|strea)?$/;
-const AFTER_DICT = 16;
+const NOT_SPACE = /[^\x00\t\n\x0c\r ]/g;
+const LINE_END = /[\r\n]/g;
+/**
+ * White space and whole comments, some at a time: V8 gives up on a pattern that repeats a group a few
+ * million times (`RangeError`). A long line of a comment is no match, and is searched for its end.
+ */
+const COMMENTS = /(?:[\x00\t\n\x0c\r ]{1,1000}|%[^\r\n]{0,1000}[\r\n]){1,4096}/y;
 /** `endstream` where `/Length` says the data stops. */
 const AT_END = /^[\x00\t\r\n\x0c ]*endstream/;
 const SPACES = /[\t\n\x0b\x0c\r ]+/g;
-const INT = /^[\t\n\x0b\x0c\r ]*[+-]?[0-9]+(?:_[0-9]+)*[\t\n\x0b\x0c\r ]*$/;
+/** Of a text without `__`. */
+const INT = /^[\t\n\x0b\x0c\r ]*[+-]?[0-9](?:[0-9_]*[0-9])?[\t\n\x0b\x0c\r ]*$/;
 
 const DEEPEST_REF = 32;
 /** Levels of the page tree that are read; what hangs below them is counted. */
@@ -73,7 +75,7 @@ function integer(value: PdfValue): number | null {
 
 /** `int(text)`; `null` where the reference has a `ValueError`. */
 function readInteger(text: string): number | null {
-  if (!INT.test(text)) return null;
+  if (text.includes('__') || !INT.test(text)) return null;
   return Number(text.includes('_') ? text.replaceAll('_', '') : text);
 }
 
@@ -139,6 +141,11 @@ export class PdfDocument {
   private readonly undecoded = new Map<number, Error>();
   private readonly lexer: PdfLexer;
   private known: PdfDict[] | null = null;
+  /** The line of a comment looked at last, and the run of white space and whole comments. */
+  private lineFrom = 0;
+  private lineEnd = 0;
+  private runFrom = 0;
+  private runEnd = -1;
 
   constructor(private readonly raw: Uint8Array) {
     this.lexer = new PdfLexer(raw, null, this.budget);
@@ -180,18 +187,46 @@ export class PdfDocument {
   private dataStart(end: number): number {
     const text = this.lexer.text;
     if (text.startsWith('\nendobj', end)) return -1;
-    let size = AFTER_DICT;
-    let near = text.slice(end, end + size);
-    while (near.length === size && UNDECIDED.test(near)) {
-      this.budget.read(size);
-      size *= 16;
-      near = text.slice(end, end + size);
+    const at = this.afterComments(end);
+    if (!text.startsWith('stream', at)) return -1;
+    const start = at + 6;
+    if (text.startsWith('\r\n', start)) return start + 2;
+    return text.startsWith('\n', start) || text.startsWith('\r', start) ? start + 1 : start;
+  }
+
+  /**
+   * Where the text goes on after the white space and the comments at `from`; its length when it ends in
+   * them. Objects can stand inside a comment, all of one line or in lines that one long run of comments
+   * follows. So a line and a run are walked once, and whoever comes into them later goes to their end.
+   */
+  private afterComments(from: number): number {
+    const text = this.lexer.text;
+    NOT_SPACE.lastIndex = from;
+    const next = NOT_SPACE.exec(text);
+    if (next === null) return text.length;
+    if (next[0] !== '%') return next.index;
+    if (next.index < this.lineFrom || next.index >= this.lineEnd) {
+      this.lineFrom = next.index;
+      this.lineEnd = this.lineEndAfter(next.index);
     }
-    const found = STREAM.exec(near);
-    if (found === null) return -1;
-    const start = end + found[0].length;
-    // The piece may end between the two bytes of a line end.
-    return text.startsWith('\r\n', start - 1) ? start + 1 : start;
+    let at = this.lineEnd;
+    if (at >= this.runFrom && at <= this.runEnd) return this.runEnd;
+    this.runFrom = at;
+    for (;;) {
+      COMMENTS.lastIndex = at;
+      if (COMMENTS.test(text)) at = COMMENTS.lastIndex;
+      else if (text.startsWith('%', at)) at = this.lineEndAfter(at);
+      else break;
+    }
+    this.runEnd = at;
+    return at;
+  }
+
+  /** Just past the end of the line that `at` is in. */
+  private lineEndAfter(at: number): number {
+    LINE_END.lastIndex = at;
+    const end = LINE_END.exec(this.lexer.text);
+    return end === null ? this.lexer.text.length : end.index + 1;
   }
 
   /**
@@ -351,7 +386,7 @@ export class PdfDocument {
     const colors = this.setting(parm, 'Colors', 1);
     const bpc = this.setting(parm, 'BitsPerComponent', 8);
     const columns = this.setting(parm, 'Columns', 1);
-    if (predictor === 2) return tiffPredictor(out, colors, bpc, columns);
+    if (predictor === 2) return tiffPredictor(out, colors, bpc, columns, this.budget);
     return pngPredictor(out, colors, bpc, columns, this.budget);
   }
 

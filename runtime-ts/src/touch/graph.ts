@@ -65,18 +65,24 @@ export function buildStrong(
   top: string,
 ): Map<string, Edge[]> {
   const out = new Map<string, Edge[]>();
+  const seen = new Map<string, Set<string>>(); // the pairs of each bucket, as one text
   for (const refs of layerRefs) {
     const sorted = entriesOf(refs).sort(([a], [b]) => cmpCodepoint(a, b));
     for (const [name, raws] of sorted) {
       for (const raw of raws) {
         const hit = resolveRef(raw, files, ren, top);
         if (hit === null) continue;
-        let bucket = out.get(hit[0]);
-        if (bucket === undefined) {
-          bucket = [];
-          out.set(hit[0], bucket);
+        const symbol = hit[1] ?? ''; // never the empty text itself
+        const pair = `${symbol.length}:${symbol}${name}`;
+        let pairs = seen.get(hit[0]);
+        if (pairs === undefined) {
+          pairs = new Set();
+          seen.set(hit[0], pairs);
+          out.set(hit[0], []);
         }
-        if (!bucket.some(([n, s]) => n === name && s === hit[1])) bucket.push([name, hit[1]]);
+        if (pairs.has(pair)) continue;
+        pairs.add(pair);
+        out.get(hit[0])!.push([name, hit[1]]);
       }
     }
   }
@@ -86,9 +92,55 @@ export function buildStrong(
 /** An ordinal as `JSON.parse` reads it: any integral number (the reference's `_seq`). */
 const seqOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) ? v : null);
 
+/** A session of at most this many uses is paired by reading all of them: an index costs more. */
+const SCAN_USES = 32;
+
+type Seen = [number, Row];
+type Near = (low: number, high: number) => Seen[];
+
+/**
+ * The uses with `low <= seq <= high`, as the rows come (the order facts and paths enter the maps
+ * in), found by binary search. `null` when an ordinal of the session is no safe integer: the
+ * bounds would round, so the caller reads every use.
+ */
+function rangeOf(touches: readonly Seen[], uses: readonly Seen[]): Near | null {
+  for (const [seq, t] of touches) {
+    const frm = t['via'] === 'bash-turn' ? seqOf(t['from']) : null;
+    if (!Number.isSafeInteger(seq) || (frm !== null && !Number.isSafeInteger(frm))) return null;
+  }
+  const count = uses.length;
+  const order: number[] = [];
+  let inOrder = true;
+  let last = -Infinity;
+  for (const [seq] of uses) {
+    if (!Number.isSafeInteger(seq)) return null;
+    if (seq < last) inOrder = false;
+    last = seq;
+    order.push(order.length);
+  }
+  if (!inOrder) order.sort((a, b) => uses[a]![0] - uses[b]![0]);
+  const sorted: number[] = [];
+  for (const i of order) sorted.push(uses[i]![0]);
+  return (low, high) => {
+    let first = 0;
+    let end = count;
+    while (first < end) {
+      const mid = Math.floor((first + end) / 2);
+      if (sorted[mid]! < low) first = mid + 1;
+      else end = mid;
+    }
+    while (end < count && sorted[end]! <= high) end++;
+    const at = order.slice(first, end);
+    if (!inOrder) at.sort((a, b) => a - b);
+    const hits: Seen[] = [];
+    for (const i of at) hits.push(uses[i]!);
+    return hits;
+  };
+}
+
 /** `path -> fact -> [ts, ...]`, the newest `WEAK_TS_MAX` distinct use timestamps, ascending. */
 export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[]>> {
-  const bySession = new Map<string, [Array<[number, Row]>, Array<[number, Row]>]>();
+  const bySession = new Map<string, [Seen[], Seen[]]>();
   for (const r of rows) {
     const s = r['session'];
     const seq = seqOf(r['seq']);
@@ -103,16 +155,22 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
   }
   const out = new Map<string, Map<string, string[]>>();
   for (const [touches, uses] of bySession.values()) {
+    const near = uses.length > SCAN_USES ? rangeOf(touches, uses) : null;
     for (const [tseq, t] of touches) {
       const frm = seqOf(t['from']);
       const turn = t['via'] === 'bash-turn' && frm !== null;
-      for (const [useq, u] of uses) {
+      const some =
+        near === null ? uses : near(turn ? frm! + 1 : tseq - WEAK_SPAN, turn ? tseq : tseq + WEAK_SPAN);
+      let facts: Map<string, string[]> | undefined; // of this touch's path, once a use pairs
+      for (const [useq, u] of some) {
         const hit = turn ? frm! < useq && useq <= tseq : Math.abs(useq - tseq) <= WEAK_SPAN;
         if (!hit) continue;
-        let facts = out.get(t['path'] as string);
         if (facts === undefined) {
-          facts = new Map();
-          out.set(t['path'] as string, facts);
+          facts = out.get(t['path'] as string);
+          if (facts === undefined) {
+            facts = new Map();
+            out.set(t['path'] as string, facts);
+          }
         }
         let list = facts.get(u['fact'] as string);
         if (list === undefined) {
@@ -124,7 +182,9 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
     }
   }
   for (const facts of out.values()) {
-    for (const [f, list] of facts) facts.set(f, [...new Set(list)].sort(cmpCodepoint).slice(-WEAK_TS_MAX));
+    for (const [f, list] of facts) {
+      if (list.length > 1) facts.set(f, [...new Set(list)].sort(cmpCodepoint).slice(-WEAK_TS_MAX));
+    }
   }
   return out;
 }
@@ -265,6 +325,6 @@ export class TouchGraph {
 
   private write(text: string): void {
     fs.mkdirSync(path.dirname(this.path), { recursive: true });
-    exclusive(this.path, () => replaceFile(this.path, `${text}\n`));
+    exclusive(this.path, (_held, still) => replaceFile(this.path, `${text}\n`, undefined, undefined, still));
   }
 }

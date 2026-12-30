@@ -109,11 +109,11 @@ test('createJob: a file that appears while it waits for the lock is kept', (t) =
   // Mutation: drop the second `refuseExisting`, the one under the lock.
   const repo = fresh(t);
   const path = jobPath(repo, 'job1');
-  const { openSync } = fsMod;
+  const { linkSync } = fsMod;
   const restore = swap({
-    openSync: (p, ...rest) => {
-      if (String(p).endsWith('.lock')) writeFileSync(path, 'theirs');
-      return openSync(p, ...rest);
+    linkSync: (from, to) => {
+      if (String(to).endsWith('.lock')) writeFileSync(path, 'theirs');
+      return linkSync(from, to);
     },
   });
   try {
