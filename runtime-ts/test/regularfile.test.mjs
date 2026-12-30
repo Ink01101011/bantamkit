@@ -177,5 +177,5 @@ test('a config, a settings file, a skill and a transcript of gigabytes are not r
   assert.deepEqual(ledger.omissions.map((o) => o.subject), ['undecodable-file']);
   big(join(at.repo, '.bantamkit', 'config.yaml'));
   const said = inChild(at, 'memory/layers.js', `try { m.loadGrants(${JSON.stringify(join(at.repo, '.bantamkit', 'memory'))}); return ''; } catch (e) { return e.message; }`);
-  assert.match(said, /^invalid memory config .*: the file has 3000000000 bytes, and at most 65536 are read$/);
+  assert.match(said, /^invalid memory config .*: the file has 3000000000 bytes, and at most 1048576 are read$/);
 });
