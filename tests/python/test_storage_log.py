@@ -590,3 +590,34 @@ def test_python_only_serialiser_inputs_answer_as_on_main():
             dumps_line(bad)
         with pytest.raises(TypeError):
             encode_record(0, "t", "o", bad)
+
+
+@pytest.mark.parametrize("write", ["rotate", "fold"])
+def test_rows_a_killed_rotation_left_in_both_files_are_held_once_after_the_next_write(
+    tmp_path, write
+):
+    p = tmp_path / "x.jsonl"
+    seg = LogSegment(p)
+    for i in range(20):
+        seg.append({"ts": "2026-10-15T00:00:00Z", "i": i})
+    # killed before the live file was emptied
+    (tmp_path / "x.jsonl.1.gz").write_bytes(gzip.compress(p.read_bytes()))
+    seg.append({"ts": "2026-10-16T00:00:00Z", "i": 20})
+    if write == "rotate":
+        seg.rotate(max_bytes=100)
+    else:
+        seg.fold("2026-01-01T00:00:00Z", lambda old: old)
+    assert p.read_bytes() == b'{"ts":"2026-10-16T00:00:00Z","i":20}\n'
+    assert [r["i"] for r in seg.read()] == list(range(21))
+    assert sorted(os.listdir(tmp_path)) == ["x.jsonl", "x.jsonl.1.gz"]
+
+
+def test_a_live_file_that_only_begins_like_the_last_segment_stays(tmp_path):
+    p = tmp_path / "x.jsonl"
+    text = b'{"i":1}\n{"i":2}\n{"i":3}\n'
+    whole = gzip.compress(text + b'{"i":4}\n')
+    for gz in (gzip.compress(b'{"i":1}\n{"i":9}\n'), gzip.compress(b""), b"no gzip", whole):
+        p.write_bytes(text)
+        (tmp_path / "x.jsonl.1.gz").write_bytes(gz)
+        assert LogSegment(p).rotate(max_bytes=1000) is False
+        assert p.read_bytes() == text

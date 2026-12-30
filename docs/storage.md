@@ -233,7 +233,8 @@ directory) gives the lock up at once instead of waiting 2 s on every save and re
 The hook log and the
 usage ledger rotate once an append leaves the live file past 1,000,000 bytes: the live file is
 gzipped whole into `<name>.1.gz` (then `.2.gz`, ...) and a fresh live file starts. Nothing is
-dropped by rotation. To read a log whole, read the segments in number order, then the live
+dropped by rotation. A rotation killed before it emptied the live file leaves the rows in both; the
+next rotation or fold drops them from the live file. To read a log whole, read the segments in number order, then the live
 file:
 
 ```sh

@@ -150,6 +150,13 @@ function readFrom(p: string, offset: number): Buffer {
   }
 }
 
+/** How much a gzip file says it holds, in its last four bytes. */
+export function unpackedSize(packed: Uint8Array): number {
+  let size = 0;
+  for (let i = 1; i <= 4; i += 1) size = size * 256 + packed[packed.length - i]!;
+  return size;
+}
+
 function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -498,12 +505,30 @@ export class LogSegment {
     this.foldWith(olderThan, (old) => Buffer.from(reducer(old).map((l) => `${l}\n`).join(''), 'utf8'));
   }
 
+  /** The live file without what the last segment holds: a rotation that was killed had written it there. */
+  private unrotated(data: Buffer): Buffer {
+    const last = this.segments().at(-1);
+    if (last === undefined) return data;
+    try {
+      const packed = readRegular(last);
+      const size = unpackedSize(packed);
+      if (size === 0 || size > data.length || size > SEGMENT_MAX_BYTES) return data;
+      return zlib.gunzipSync(packed, { maxOutputLength: size }).equals(data.subarray(0, size)) ? data.subarray(size) : data;
+    } catch {
+      return data; // it does not read: it proves nothing
+    }
+  }
+
   /** `rewriteHeld` under this log's lock; `false`, untouched, when the lock is not held. */
   private rewrite(build: (data: Buffer) => Buffer | null): boolean {
+    const once = (data: Buffer): Buffer | null => {
+      const live = this.unrotated(data);
+      return build(live) ?? (live.length < data.length ? live : null);
+    };
     return this.lock(
       this.path,
       (held, still) =>
-        held && rewriteHeld(this.path, build, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS, still),
+        held && rewriteHeld(this.path, once, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS, still),
       this.lockOptions,
     );
   }

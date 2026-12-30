@@ -492,3 +492,33 @@ test('a short write renames nothing over the log, and an append answers false (J
   assert.equal(bytes(p).length, data.length + 10);
   assert.deepEqual(readdirSync(d), ['x.jsonl']);
 });
+
+test('rows that a killed rotation left in both files are held once after the next write of the log', () => {
+  const next = {
+    rotate: (seg) => seg.rotate(100),
+    fold: (seg) => seg.fold('2026-01-01T00:00:00Z', (old) => old),
+  };
+  for (const [name, write] of Object.entries(next)) {
+    const d = tmp();
+    const p = join(d, 'x.jsonl');
+    const seg = new LogSegment(p);
+    for (let i = 0; i < 20; i += 1) seg.append({ ts: '2026-10-15T00:00:00Z', i });
+    writeFileSync(`${p}.1.gz`, gzipSync(bytes(p))); // killed before the live file was emptied
+    seg.append({ ts: '2026-10-16T00:00:00Z', i: 20 });
+    write(seg);
+    assert.equal(bytes(p).toString(), '{"ts":"2026-10-16T00:00:00Z","i":20}\n', name);
+    assert.deepEqual(seg.read().map((r) => r.i), Array.from({ length: 21 }, (_, i) => i), name);
+    assert.deepEqual(readdirSync(d).sort(), ['x.jsonl', 'x.jsonl.1.gz'], name);
+  }
+});
+
+test('a live file that only begins like the last segment, or a segment that does not read, stays', () => {
+  const p = join(tmp(), 'x.jsonl');
+  const text = '{"i":1}\n{"i":2}\n{"i":3}\n';
+  for (const gz of [gzipSync('{"i":1}\n{"i":9}\n'), gzipSync(''), Buffer.from('no gzip'), gzipSync(`${text}{"i":4}\n`)]) {
+    writeFileSync(p, text);
+    writeFileSync(`${p}.1.gz`, gz);
+    assert.equal(new LogSegment(p).rotate(1000), false);
+    assert.equal(bytes(p).toString(), text);
+  }
+});

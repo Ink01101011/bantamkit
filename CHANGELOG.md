@@ -187,6 +187,8 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   (`docs/storage.md`, *Who holds a lock*).
 - A lock file dated in the future, left from before the clock was set back, no longer makes each save wait two seconds.
 - `memory_queries` says, as `memory_save` does, when it wrote without the lock because another process kept it.
+- A log whose rotation was killed half way no longer keeps its rows twice, in the live file and in the packed one: the
+  next rotation or fold takes them out of the live file.
 
 #### MCP server
 
