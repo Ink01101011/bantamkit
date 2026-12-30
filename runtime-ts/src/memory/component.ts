@@ -780,7 +780,15 @@ export class Memory {
           status: 'duplicate',
         };
       }
-      result = this.store.save(type, normalized, description, body, normalizedLinks, keywords ?? [], outcome, status);
+      try {
+        result = this.store.save(type, normalized, description, body, normalizedLinks, keywords ?? [], outcome, status);
+      } catch (e) {
+        const { unindexed } = this.store.internals();
+        const kept = unindexed();
+        if (kept === null) throw e;
+        result = kept.saved;
+        noIndex = ` (index.md not written: ${kept.why}; the next save writes it)`;
+      }
     } catch (e) {
       if (e instanceof MemoryValidationError) {
         return { reply: `error: ${e.message}`, status: 'refused-validation' };
@@ -801,11 +809,7 @@ export class Memory {
           status: 'refused-budget',
         };
       }
-      const { unindexed } = this.store.internals();
-      const kept = unindexed();
-      if (kept === null) throw e;
-      result = kept.saved;
-      noIndex = ` (index.md not written: ${kept.why}; the next save writes it)`;
+      throw e;
     }
     // A fact file the save could not read is named, as recall names it (#120 ruling).
     const note = skippedNote(
