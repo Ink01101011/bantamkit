@@ -72,6 +72,7 @@ import {
   pyMkdirParents,
   pyMtimeDate,
   PyOSError,
+  pyOSErrorStrerror,
   pyParent,
   pyRealpath,
 } from './pyfs.js';
@@ -1086,6 +1087,7 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   const moved: FactValue[] = [];
   const left = new Set<string>();
   const pairs = new Set(consumed.map((n) => pyHashKey(n)));
+  let noIndex = '';
   const apply = (): void => {
     for (const [key, survivor] of planned) {
       if (written.has(key) || left.has(key)) continue; // by a turn whose lock was taken over
@@ -1114,8 +1116,15 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
       else refused.push([name, alreadyThere(archivePath(profile, name))]);
     }
     if (written.size === 0) return;
-    rebuildIfPresent(project);
-    rebuildIfPresent(profile);
+    noIndex = '';
+    for (const store of [project, profile]) {
+      try {
+        rebuildIfPresent(store);
+      } catch (e) {
+        if (!(e instanceof PyOSError)) throw e;
+        noIndex += `, but ${pyJoin(store.root, 'index.md')} is not written: ${pyOSErrorStrerror(e)}`;
+      }
+    }
     // The hot index follows the files (#204): `rebuildIfPresent` reaches it only where an
     // `index.md` exists, and the profile store never has one.
     afterProjectWrite();
@@ -1126,6 +1135,11 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
     projectLocked(() => profileLocked(() => apply()));
   } else {
     profileLocked(() => projectLocked(() => apply()));
+  }
+  if (noIndex !== '') {
+    const names = (of: readonly FactValue[]): string => of.map((name) => `'${oneLine(pyText(name))}'`).join(', ');
+    const gone = moved.length === 0 ? '' : ` and archived the profile's ${names(moved)}`;
+    throw refusedByStore(`rewrote ${names([...written.values()].map((f) => f.name))}${gone}${noIndex}; the next save to that store writes it`);
   }
   return report(written.size > 0, written, moved, left);
 }

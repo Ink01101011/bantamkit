@@ -196,7 +196,9 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - Several servers that save the same fact while a killed server's lock lies there wait for it once, not at each new try,
   and none of them is refused for it.
 - A save, `archive`, `restore` or `compact` that could not write `index.md` because others kept taking its lock says what
-  it has saved or moved. A save over the budget that could not be taken back says that the fact stands.
+  it has saved or moved, and so do `memory_compact` and `memory_dream` when the disk refuses
+  `index.md`. A save over the budget that could not be taken back says that the fact stands.
+- "The sidecar could not be saved" names the reason.
 - Taking over an old lock deletes only bantamkit's own temp files, no other `.tmp` file in the folder.
 - A server killed while it took a job's lock no longer blocks that job for 30 seconds.
 

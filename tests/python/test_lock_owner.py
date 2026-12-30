@@ -366,3 +366,41 @@ def test_a_save_over_the_budget_that_changes_nothing_is_only_over_the_budget(tmp
     MemoryStore(tmp_path).save("project", "one", "walnut kettle", "x")
     with pytest.raises(MemoryBudgetExceeded):
         MemoryStore(tmp_path, index_budget=9).save("project", "one", "walnut kettle", "x")
+
+
+def block_index(root):
+    """`index.md` as a folder: no file can take its place."""
+    (root / "index.md").unlink()
+    (root / "index.md").mkdir()
+
+
+def test_a_compact_that_cannot_write_the_index_names_what_it_has_archived(tmp_path):
+    for name in ("ant", "bee", "cat"):
+        MemoryStore(tmp_path).save("project", name, f"{name} walnut", "x")
+    block_index(tmp_path)
+    store = MemoryStore(tmp_path, index_budget=80)
+    said = r"^archived 'ant', but index\.md is not written: [^:]+; the next save writes it$"
+    with pytest.raises(MemoryValidationError, match=said):
+        store.compact(0)
+    assert store.archived() == ["ant"]
+    with pytest.raises(OSError):  # nothing was moved: the bare error, as before
+        store.compact(0)
+    (tmp_path / "index.md").rmdir()
+    assert list(store.compact(0).archived) == []
+    assert lines(tmp_path) == ["bee", "cat"]
+
+
+def test_a_dream_that_cannot_write_the_index_names_what_it_has_changed(tmp_path):
+    here, there = tmp_path / "here", tmp_path / "there"
+    MemoryStore(here).save("project", "one", "walnut kettle", "here")
+    MemoryStore(there).save("project", "one", "walnut kettle", "there")
+    (there / "index.md").unlink()
+    block_index(here)
+    with pytest.raises(MemoryValidationError) as e:
+        dream(MemoryStore(here), MemoryStore(there), dry_run=False)
+    assert str(e.value).startswith(
+        "rewrote 'one' and archived the profile's 'one', "
+        f"but {here / 'index.md'} is not written: "
+    )
+    assert str(e.value).endswith("; the next save to that store writes it")
+    assert MemoryStore(there).archived() == ["one"]

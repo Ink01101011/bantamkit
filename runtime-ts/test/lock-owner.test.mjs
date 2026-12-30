@@ -419,3 +419,38 @@ test('a save sees a fact of its name that came after it had listed the facts', (
   assert.equal(store.save('project', 'two', 'copper wire', 'mine').status, 'saved');
   assert.equal(bodyOf(join(root, 'facts', 'two.md')), 'mine');
 });
+
+/** `index.md` as a folder: no file can take its place. */
+function blockIndex(root) {
+  fs.rmSync(join(root, 'index.md'));
+  fs.mkdirSync(join(root, 'index.md'));
+}
+
+test('a compact that cannot write index.md names what it has archived', (t) => {
+  const root = folder(t);
+  for (const name of ['ant', 'bee', 'cat']) new MemoryStore(root).save('project', name, `${name} walnut`, 'x');
+  blockIndex(root);
+  const store = new MemoryStore(root, { indexBudget: 80 });
+  assert.throws(() => store.compact(0), {
+    name: 'MemoryValidationError',
+    message: /^archived 'ant', but index\.md is not written: [^:]+; the next save writes it$/,
+  });
+  assert.deepEqual(store.archived(), ['ant']);
+  assert.throws(() => store.compact(0), /^\w+: \[Errno 21\]/); // nothing was moved: the bare error, as before
+  fs.rmdirSync(join(root, 'index.md'));
+  assert.equal(store.compact(0).archived.length, 0);
+  assert.deepEqual(lines(root), ['bee', 'cat']);
+});
+
+test('a dream that cannot write index.md names what it has changed', (t) => {
+  const [here, there] = [folder(t), folder(t)];
+  new MemoryStore(here).save('project', 'one', 'walnut kettle', 'here');
+  new MemoryStore(there).save('project', 'one', 'walnut kettle', 'there');
+  fs.rmSync(join(there, 'index.md'));
+  blockIndex(here);
+  assert.throws(() => dream(new MemoryStore(here), new MemoryStore(there), false), (e) => {
+    assert.ok(e.message.startsWith(`rewrote 'one' and archived the profile's 'one', but ${join(here, 'index.md')} is not written: `), e.message);
+    return e.message.endsWith('; the next save to that store writes it');
+  });
+  assert.deepEqual(new MemoryStore(there).archived(), ['one']);
+});

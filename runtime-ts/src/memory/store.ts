@@ -2643,7 +2643,6 @@ export class MemoryStore {
         // carries. `lint` names the mismatch.
         const path = fact.source ?? this.factPath(fact.name);
         this.look();
-        this.stands = 'facts are archived';
         moved.add(fact); // its line is taken off `size` once, whoever moved it
         const bytes = sizes.get(fact)!;
         size -= bytes;
@@ -2661,8 +2660,14 @@ export class MemoryStore {
           lastRecalled: fact.last_recalled ?? null,
           created: fact.created ?? null,
         });
+        this.stands = `archived ${archived.map((one) => `'${oneLine(pyText(one.name))}'`).join(', ')}`;
       }
-      this.rebuildIndex();
+      try {
+        this.rebuildIndex();
+      } catch (e) {
+        if (!(e instanceof PyOSError) || archived.length === 0) throw e;
+        throw refusedByStore(`${this.stands}, but index.md is not written: ${pyOSErrorStrerror(e)}; the next save writes it`);
+      }
     });
     return {
       archived,
