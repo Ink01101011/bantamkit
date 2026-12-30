@@ -814,17 +814,18 @@ class BigIntStats(Stats):
 
     _js_name = "BigIntStats"
     _js_own = frozenset(
-        {"size", "mtimeMs", "mtimeNs", "ino", "isDirectory", "isFile", "isSymbolicLink"}
+        {"size", "mtimeMs", "mtimeNs", "dev", "ino", "isDirectory", "isFile", "isSymbolicLink"}
     )
 
     def __init__(self, st, *_):
-        # J90-P7B: the five fields stored one by one (no keyword dict built per stat).
+        # J90-P7B: the fields stored one by one (no keyword dict built per stat).
         ns = st.st_mtime_ns
         fields = self.__dict__
         fields["_js_st"] = st
         fields["size"] = _JsBigInt(st.st_size)
         fields["mtimeNs"] = _JsBigInt(ns)
         fields["mtimeMs"] = _JsBigInt(ns // 1_000_000)
+        fields["dev"] = _JsBigInt(st.st_dev)
         fields["ino"] = _JsBigInt(st.st_ino)
 
 
