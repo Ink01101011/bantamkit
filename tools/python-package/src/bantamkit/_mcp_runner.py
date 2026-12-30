@@ -10,8 +10,12 @@ under them is not needed to list the tools.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import contextlib
+from collections import deque
+from collections.abc import AsyncIterator, Callable
 from typing import Any
+
+import anyio
 
 from ._generated._crabpot_adapters import PyUnicodeDecodeError, _tagged, _untagged
 from ._generated.toolrun import MCP_TOOLS, answer_tool
@@ -19,6 +23,111 @@ from .eventlog import EventLog
 from .memory import Memory
 
 __all__ = ["MCP_TOOLS", "answer", "tool_host"]
+
+#: What a tool does to a store that another call may be using: the store, and whether it writes.
+#: `memory_recall` notes a use, which no other call reads, so it counts as a reader. A tool that is
+#: not here touches neither store and waits for nobody.
+_USES = {
+    "memory_save": ("memory", True),
+    "memory_compact": ("memory", True),
+    "memory_dream": ("memory", True),
+    "memory_queries": ("memory", True),
+    "memory_recall": ("memory", False),
+    "bantamkit_status": ("memory", False),
+    "workflow_draft": ("jobs", True),
+    "workflow_next": ("jobs", True),
+    "workflow_complete": ("jobs", True),
+    "workflow_change": ("jobs", True),
+    "workflow_plan": ("jobs", False),
+    "workflow_status": ("jobs", False),
+}
+
+
+class _Waiter:
+    __slots__ = ("gone", "go", "writes")
+
+    def __init__(self, writes: bool) -> None:
+        self.writes = writes
+        self.go = anyio.Event()
+        self.gone = False
+
+
+class _Line:
+    """The calls that use one store: any number of readers at once, or one writer. A call never
+    passes one that came before it and is in its way."""
+
+    def __init__(self) -> None:
+        self._readers = 0
+        self._writer = False
+        self._waiting: deque[_Waiter] = deque()
+
+    async def enter(self, writes: bool) -> None:
+        if not self._waiting and self._free(writes):
+            self._take(writes)
+            return
+        waiter = _Waiter(writes)
+        self._waiting.append(waiter)
+        try:
+            await waiter.go.wait()
+        except BaseException:  # the call was cancelled
+            if waiter.go.is_set():
+                self.leave(writes)
+            else:
+                waiter.gone = True
+                self._next()
+            raise
+
+    def leave(self, writes: bool) -> None:
+        if writes:
+            self._writer = False
+        else:
+            self._readers -= 1
+        self._next()
+
+    def _free(self, writes: bool) -> bool:
+        return not self._writer and not (writes and self._readers)
+
+    def _take(self, writes: bool) -> None:
+        if writes:
+            self._writer = True
+        else:
+            self._readers += 1
+
+    def _next(self) -> None:
+        while self._waiting:
+            first = self._waiting[0]
+            if not first.gone:
+                if not self._free(first.writes):
+                    return
+                self._take(first.writes)
+                first.go.set()
+            self._waiting.popleft()
+
+
+class Turns:
+    """The calls of one server on one store, carried out in the order they came.
+
+    Each call runs in a worker thread of its own, so without this a save could land after a later
+    save of the same name, and an acknowledged body was lost. Node runs one call after the other.
+    Used on the event loop only, which starts the calls in the order of their lines.
+    """
+
+    def __init__(self) -> None:
+        self._lines = {"memory": _Line(), "jobs": _Line()}
+
+    @contextlib.asynccontextmanager
+    async def turn(self, name: str) -> AsyncIterator[None]:
+        """Hold the place of a call of the tool `name`."""
+        if name not in _USES:
+            yield
+            return
+        store, writes = _USES[name]
+        line = self._lines[store]
+        await line.enter(writes)
+        try:
+            yield
+        finally:
+            line.leave(writes)
 
 
 def _type_name(exc: BaseException) -> str:

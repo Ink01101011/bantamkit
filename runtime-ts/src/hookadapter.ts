@@ -87,7 +87,7 @@ import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus, type Repo } fro
 import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
-import { openRegular, readRegular } from './regularfile.js';
+import { openRegular, readRegular, readSmall, readTranscript } from './regularfile.js';
 import { loadGraph, maybeSpawn, olderHooks, updateSignal } from './lazymodules.js';
 import type { UpdateSignal } from './updatesignal.js';
 import { oneLine, shownText } from './textutil.js';
@@ -1558,9 +1558,9 @@ function eventsToKeep(text: string, onDisk: ReadonlySet<string>): string[] {
 // them, because the pending state (in neither list) is not resolvable from the file and the
 // disabled state has not been reproduced end to end from a live host. Registered in
 // `docs/roadmap-toolbox.md` rather than half-implemented.
-function readJsonSafe(file: string, most: number = Infinity): Record<string, unknown> {
+function readJsonSafe(file: string, most?: number): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(readRegular(file, most).toString('utf8')) as unknown;
+    const parsed = JSON.parse((most === undefined ? readSmall(file) : readRegular(file, most)).toString('utf8')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
@@ -2272,7 +2272,7 @@ function storeFingerprint(roots: readonly string[]): string {
     for (const n of names) {
       let data: Buffer;
       try {
-        data = readRegular(path.join(root, 'facts', n));
+        data = readSmall(path.join(root, 'facts', n));
       } catch {
         continue;
       }
@@ -2531,7 +2531,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   let text: string;
   try {
     // Python's text mode: `\r\n` and a lone `\r` read as `\n` (J74-4, a CRLF file).
-    text = readRegular(fp).toString('utf8').replace(/\r\n?/g, '\n');
+    text = readSmall(fp).toString('utf8').replace(/\r\n?/g, '\n');
   } catch {
     skip('frontmatter');
     return;
@@ -2594,8 +2594,6 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
 // The experience collector. Once per session, when the session did real work and nothing
 // durable was written, hand the turn back with one instruction. The host's `type:prompt`
 // hook could judge this with a model call; a grep over the transcript is free.
-/** The longest text Node holds: a longer transcript was never judged there. */
-const TRANSCRIPT_MAX_BYTES = 512 * 1024 * 1024;
 
 function stop(run: HookRun, input: HookInput): void {
   if (input.stop_hook_active) return;
@@ -2603,7 +2601,7 @@ function stop(run: HookRun, input: HookInput): void {
   if (ledger.stopNudged) return;
   let text = '';
   try {
-    text = readRegular(String(input.transcript_path ?? ''), TRANSCRIPT_MAX_BYTES).toString('utf8');
+    text = readTranscript(String(input.transcript_path ?? '')).toString('utf8');
   } catch {
     return;
   }

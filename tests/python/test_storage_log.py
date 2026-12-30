@@ -428,7 +428,8 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     trace.clear()
     (tmp_path / "adir").mkdir()
     (tmp_path / "adir" / "f").write_bytes(b"y")
-    (tmp_path / "adir").chmod(0o755)  # whatever the umask is
+    # platform-checked: 0o755 takes no permission away; it only undoes the umask.
+    (tmp_path / "adir").chmod(0o755)
     with pytest.raises(OSError):
         write_over(tmp_path / "adir", b"x")
     refused = trace[:]

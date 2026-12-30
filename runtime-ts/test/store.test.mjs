@@ -1925,3 +1925,50 @@ test('a fact read again is the file as it is now, and nobody shares its lists', 
   }
   rmSync(root, { recursive: true, force: true });
 });
+
+const TWIN = '---\nname: alpha\ndescription: written by hand\ntype: project\n---\n\nthe other alpha\n';
+
+test('restore names the live file that holds the name already, and moves nothing', () => {
+  const root = fresh();
+  const s = store(root);
+  s.save('project', 'alpha', 'the first', 'body');
+  s.archive('alpha');
+  writeFileSync(join(root, 'facts', 'q.md'), TWIN);
+  assert.throws(() => s.restore('alpha'), (e) => e instanceof MemoryValidationError && /fact 'alpha' is already live in facts\/q\.md; refusing/.test(e.message));
+  assert.deepEqual([readdirSync(join(root, 'facts')), readdirSync(join(root, 'archive'))], [['q.md'], ['alpha.md']]);
+  rmSync(join(root, 'facts', 'q.md'));
+  s.restore('alpha');
+  assert.deepEqual(readdirSync(join(root, 'facts')), ['alpha.md']);
+});
+
+test('a fact that another process moved away since the listing is not there; a link to nowhere is an error', () => {
+  const root = fresh();
+  const s = store(root);
+  for (const name of ['alpha', 'bravo']) s.save('project', name, `about ${name}`, 'body');
+  const listed = s.factPaths();
+  s.factPaths = () => [...listed];
+  rmSync(join(root, 'facts', 'alpha.md'));
+  s.lint();
+  assert.equal(s.indexText().includes('alpha'), false);
+  assert.deepEqual(s.compact(0).archived, []);
+  symlinkSync('nowhere', join(root, 'facts', 'alpha.md'));
+  assert.throws(() => s.lint(), /alpha\.md/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('compact goes on when a fact leaves while it moves the others', () => {
+  const root = fresh();
+  const s = store(root, { indexBudget: 400 });
+  for (const name of ['alpha', 'bravo', 'delta', 'fjord']) s.save('project', name, `${name} ${`${name}x`.repeat(10)}`, 'body');
+  assert.equal(readdirSync(join(root, 'facts')).length, 4);
+  const order = s.byEviction.bind(s);
+  s.byEviction = (...given) => {
+    const facts = order(...given);
+    rmSync(facts[0].source);
+    return facts;
+  };
+  const { archived } = s.compact(400);
+  assert.equal(archived.length, 1);
+  assert.equal(readdirSync(join(root, 'facts')).length, 2);
+  rmSync(root, { recursive: true, force: true });
+});

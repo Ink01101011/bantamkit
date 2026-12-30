@@ -72,6 +72,8 @@ All notable changes to bantamkit are recorded here. The format follows
 - The update command that is shown quotes a path with `$`, a backquote or a quote in it, so a shell
   takes it as it is.
 - Undoing a skill, or removing one, refuses a folder that is not the skill's own.
+- A `SKILL.md` of more than 64 MB, and a transcript of more than 512 MB, counts as unreadable and is not
+  read into memory.
 - An answer of a model with a number of more than 4,300 digits is refused with the same words on both
   runtimes.
 
@@ -123,6 +125,16 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 
 #### Memory
 
+- In Python, calls that one client sends without waiting for the answers are carried out in the order they
+  came when they use the same store. A save could land after a later save of the same name, so an
+  acknowledged text was lost. Node did this already; reads still run side by side.
+- The server stops taking requests while a client leaves more than 64 MB of answers unread, and goes on
+  when it reads. Its memory grew without a limit before. If that client closes its side and never reads,
+  the server ends after ten seconds, and calls that it had not started are not carried out.
+- `restore` refuses a name that a live fact in another file holds already, and names that file. It made a
+  second fact of that name before.
+- A fact that another process archives while the store is read is left out; `memory_dream`, `memory_compact`
+  and the other tools failed with "No such file or directory" before.
 - A save never replaces a file under `facts/` that holds another fact; it is refused and says which file.
 - `memory` commands that archive a fact move the file it was read from, and a merge that cannot archive
   every original writes nothing.
@@ -175,6 +187,18 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   (`docs/storage.md`, *Who holds a lock*).
 - A lock file dated in the future, left from before the clock was set back, no longer makes each save wait two seconds.
 - `memory_queries` says, as `memory_save` does, when it wrote without the lock because another process kept it.
+
+#### MCP server
+
+- Python: checking an answer against a schema no longer opens an address or a file that the schema names. Only
+  references into the schema itself are followed, as on Node.
+- A check that takes more than 1.6 million steps, and a work plan that holds tasks back 2.5 million times, are refused with one
+  sentence instead of keeping the server busy. The steps are counted as they are taken, the same on both packages.
+- Node: a schema keyword such as `toString` or `constructor` is an unknown keyword, and no longer an error.
+- Python: a slow pattern in one call no longer costs another call its answer, and the process that searches
+  patterns ends with its server.
+- A `config.yaml` beside a memory store is read up to 65,536 bytes. A larger one is refused with its size.
+- Python: the server's log on stderr no longer holds text from a call's arguments.
 
 ### Removed
 

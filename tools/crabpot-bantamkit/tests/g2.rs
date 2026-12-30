@@ -239,6 +239,8 @@ fn g2_modules_compile_together() {
         "runtime-ts/src/tokenledger.ts",
         // J90-2 (#316 G4): the lock is compiled now, not an adapter.
         "runtime-ts/src/storage/lock.ts",
+        // The log segment takes the mode of a new file from here.
+        "runtime-ts/src/storage/tempfile.ts",
         // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
         "runtime-ts/src/assets.ts",
         // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).

@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import { isOsError } from './oserror.js';
 import { cmpCodepoint } from './pysem.js';
 import { pyDecodeUtf8 } from './memory/pyfs.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
 import {
   bundle,
   bundleJson,
@@ -621,7 +621,7 @@ const removeFirst = (parts: readonly string[], target: string): string =>
 /** The text of the SKILL.md the host agent staged at `p`; null when it cannot be read as UTF-8. */
 function stagedText(p: string): string | null {
   try {
-    return pyDecodeUtf8(readRegular(p));
+    return pyDecodeUtf8(readSmall(p));
   } catch {
     return null;
   }

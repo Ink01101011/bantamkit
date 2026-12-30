@@ -90,7 +90,7 @@ def test_a_record_that_is_a_pipe_or_too_large_is_unreadable_and_nobody_waits(tmp
     )
     done = subprocess.run(
         [sys.executable, "-P", "-c", code], env={**os.environ, "HOME": str(tmp_path)},
-        capture_output=True, text=True, timeout=30, check=False,
+        capture_output=True, encoding="utf-8", timeout=30, check=False,
     )
     assert (done.returncode, done.stdout) == (0, "unreadable False\n"), done.stderr
     record.unlink()
@@ -112,7 +112,8 @@ def test_a_shell_reads_the_path_of_the_update_command_and_no_more(monkeypatch):
         assert shlex.split(updatecheck.update_command())[0] == path
         shown = updatecheck.update_command().split(" -E ")[0].split(" -P ")[0]
         done = subprocess.run(
-            ["/bin/sh", "-c", f"printf %s {shown}"], capture_output=True, text=True, check=False
+            ["/bin/sh", "-c", f"printf %s {shown}"],
+            capture_output=True, encoding="utf-8", check=False,
         )
         assert (done.returncode, done.stdout) == (0, path)
 
@@ -124,7 +125,7 @@ def _sdist(mark: Path) -> bytes:
         "be.py": f"open({str(mark)!r}, 'w').close()\n",
     }
     raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+    with tarfile.open(None, "w:gz", raw) as tar:
         for name, text in files.items():
             info = tarfile.TarInfo(f"bantamkit-9.9.9/{name}")
             info.size = len(text)

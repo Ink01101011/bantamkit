@@ -59,7 +59,7 @@ import {
   triggersStep,
 } from './skillinstallcore.js';
 import { TRIGGERS_TOP } from './memory/skills.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
 import { PROMOTE_DAYS, promoteStep } from './skillpromote.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { auditEnabled, parseNow } from './storage/retention.js';
@@ -201,7 +201,7 @@ function decode(data: Uint8Array): string | null {
 
 function readText(p: string): string | null {
   try {
-    return decode(readRegular(p));
+    return decode(readSmall(p));
   } catch {
     return null;
   }

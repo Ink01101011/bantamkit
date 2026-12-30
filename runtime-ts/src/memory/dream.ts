@@ -65,7 +65,7 @@ import {
 import { BantamError } from '../errors.js';
 import type { Fact, FactValue } from './factfile.js';
 import { formatFact } from './factfile.js';
-import { moveToNew } from './atomicwrite.js';
+import { movedAway, moveToNew } from './atomicwrite.js';
 import {
   pyJoin,
   pyLexists,
@@ -787,6 +787,16 @@ const alreadyThere = (path: string): string =>
   `${path} already exists; refusing to overwrite an earlier ` +
   `archived copy — restore or remove it and run again`;
 
+/** The day the file was written; null when another process has moved it away since it was read. */
+function dayOf(path: string): string | null {
+  try {
+    return pyMtimeDate(path);
+  } catch (e) {
+    if (movedAway(e, path)) return null;
+    throw e;
+  }
+}
+
 function fileSize(path: string): number {
   try {
     return statSync(path).size;
@@ -872,8 +882,9 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
       refused.push([name, alreadyThere(destination)]);
       continue;
     }
-    const hereDate = pyMtimeDate(here.source ?? projectPath(name));
-    const thereDate = pyMtimeDate(there.source ?? profilePath(name));
+    const hereDate = dayOf(here.source ?? projectPath(name));
+    const thereDate = dayOf(there.source ?? profilePath(name));
+    if (hereDate === null || thereDate === null) continue; // not in both any more
     // `and` short-circuits in the reference, so a non-`str` description is only reached
     // when the bodies already matched. The order is load-bearing for which error escapes.
     const identical =
@@ -970,7 +981,8 @@ export function dream(project: MemoryStore, profile: MemoryStore, dryRun = true)
   for (const name of sortedNames(projectOnly.map((key) => byProject.get(key)!.name))) {
     const key = pyHashKey(name);
     const fact = byProject.get(key)!;
-    const basis = pyMtimeDate(fact.source ?? projectPath(name));
+    const basis = dayOf(fact.source ?? projectPath(name));
+    if (basis === null) continue;
     const [body, resolvedHits, unresolvedHits] = absolutise(fact.body, basis, name, PROJECT_LAYER);
     for (const hit of resolvedHits) hits.push(hit);
     for (const hit of unresolvedHits) unresolved.push(hit);

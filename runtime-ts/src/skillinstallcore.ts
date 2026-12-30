@@ -41,7 +41,7 @@ import { render } from './skillfile.js';
 import { tokenizeV2 } from './memory/retrieval.js';
 import { TRIGGERS_ENV, TRIGGERS_KEY } from './memory/skills.js';
 import { renameSync } from './osfs.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
 import { TUNE_KINDS, TUNE_NARROW, TUNE_WIDEN, draftsLog, gate, improve, improveBundle, logLine } from './skilldraftcore.js';
 import type { Bundle, ChainLink } from './skilldraftcore.js';
 import { REJECT_FACTOR, STEP_SHARE, ngrams } from './skillminecore.js';
@@ -570,7 +570,7 @@ export function undo(name: string, home: string): string {
   let restoredVersion: number | null = null;
   if (isFile(path.join(target, SKILL_FILE))) {
     try {
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(path.join(target, SKILL_FILE)));
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readSmall(path.join(target, SKILL_FILE)));
       const metadata = parseSkill(text).metadata;
       const stored = metadata[HASH_KEY];
       const rawVersion = metadata["bantamkit-version"];
@@ -673,7 +673,7 @@ export function liveText(entry: Rec): [string, Buffer] | null {
   if (typeof entry['path'] !== 'string') return null;
   const target = entry['path'];
   try {
-    return [target, readRegular(path.join(target, SKILL_FILE))];
+    return [target, readSmall(path.join(target, SKILL_FILE))];
   } catch {
     return null;
   }
@@ -1031,7 +1031,7 @@ export function judgeStep(state: Rec, home: string, now: string): string[] {
     const [target, raw] = live;
     let restored: string;
     try {
-      const old = UTF8.decode(readRegular(path.join(target, HISTORY_DIR, `v${f}.md`)));
+      const old = UTF8.decode(readSmall(path.join(target, HISTORY_DIR, `v${f}.md`)));
       restored = stamp(old, {});
       const files = dirFiles(target);
       files[`${HISTORY_DIR}/v${n}.md`] = raw;

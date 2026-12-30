@@ -82,7 +82,7 @@ import {
 } from './retrieval.js';
 import { inParts, type Part, sparseRanking } from './sparserank.js';
 import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
-import { moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
+import { movedAway, moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
 import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
 import { entryMode, errorAt } from './indexseams.js';
 import { dropTemps, exclusive, LOCK_TURNS } from '../storage/lock.js';
@@ -2599,10 +2599,15 @@ export class MemoryStore {
         // carries. `lint` names the mismatch.
         const path = fact.source ?? this.factPath(fact.name);
         this.look();
-        this.moveToArchive(path);
-        moved.add(fact);
+        moved.add(fact); // its line is taken off `size` once, whoever moved it
         const bytes = sizes.get(fact)!;
         size -= bytes;
+        try {
+          this.moveToArchive(path);
+        } catch (e) {
+          if (movedAway(e, path)) continue; // by another process, since it was read
+          throw e;
+        }
         archived.push({
           name: fact.name,
           type: fact.type,
@@ -2984,7 +2989,13 @@ export class MemoryStore {
           `facts/${name}.md already exists but cannot be read as a fact; refusing to restore over it`,
         );
       }
-      this.facts(); // parse BEFORE the move, not after it
+      // parse BEFORE the move, not after it
+      const holder = this.facts().find((fact) => pyText(fact.name) === name);
+      if (!moved && holder !== undefined) {
+        throw refusedByStore(
+          `fact '${name}' is already live in facts/${basename(holder.source ?? destination)}; refusing to restore a second one from archive`,
+        );
+      }
       pyMkdirParents(facts);
       if (!moved) {
         this.look();
@@ -3340,14 +3351,12 @@ export class MemoryStore {
   private facts(findings?: string[], skipped?: SkippedFact[]): Fact[] {
     const out: Fact[] = [];
     for (const path of this.factPaths()) {
-      if (skipped === undefined) {
-        out.push(this.readFact(path, findings));
-        continue;
-      }
       try {
         out.push(this.readFact(path, findings));
       } catch (e) {
-        if (!(e instanceof BantamError || e instanceof PyOSError)) throw e;
+        // Another process archived it since the listing: it is not there, as for `HotIndex.listing`.
+        if (movedAway(e, path)) continue;
+        if (skipped === undefined || !(e instanceof BantamError || e instanceof PyOSError)) throw e;
         skipped.push({ file: basename(path), reason: oneLine(e instanceof PyOSError ? pyOSErrorText(e) : e.message) });
       }
     }

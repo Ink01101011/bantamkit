@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, linkSync, lstatSync, openSync, writeSync } from '../osfs.js';
 import { isGone } from '../storage/tempfile.js';
 import { givePermissions } from './indexseams.js';
-import { asPyOSError, PyOSError, pyParents, pyRealpath, pyReplace, pyUnlink } from './pyfs.js';
+import { asPyOSError, pyLexists, PyOSError, pyParents, pyRealpath, pyReplace, pyUnlink } from './pyfs.js';
 
 /**
  * `text` to `path` through `<path>.<pid>.<8 hex>.tmp`, created exclusively with mode 0o666 under
@@ -105,6 +105,11 @@ export function moveToNew(source: string, destination: string): boolean {
     return true;
   }
   return moveOverOwn(source, destination);
+}
+
+/** Whether `e` says that nothing is at `path` any more; a link that leads nowhere is still there. */
+export function movedAway(e: unknown, path: string): boolean {
+  return e instanceof PyOSError && e.code === 'ENOENT' && !pyLexists(path);
 }
 
 export function isLink(path: string): boolean {
