@@ -197,14 +197,16 @@ GUARD_MODES = tuple(criticrun.GUARD_MODES)
 #      (`--rubric a=/tmp/gone.yaml`): it may succeed once the world changes.
 #   3  measured, WITH violations. Every artifact is written; the status says the guard fired,
 #      never that the run failed. A violating cell (`nav-prod-port`) has to stay measurable.
-#   4  measured, but the `--summary` file could not be written; the table is still printed.
-#      Outranks 3, whose promise that every artifact is written is then false.
-#      `--violations-exit-zero` opts out of 3 alone.
+#   4  measured, but an artifact could not be written: today the
+#      `--summary` file. The measurement completed and the table is still printed;
+#      what is missing is that file. Outranks 3, whose promise that every artifact is written is
+#      then false. `--violations-exit-zero` opts out of 3 alone.
 #   5  measured, but the report could not be rendered: writing it to stdout failed for a
 #      reason other than the reader going away (fd 1 read-only or closed, a full device, a
-#      codec that cannot encode the table's U+2014 and U+00A7). Outranks 4, whose promise
-#      that the table is printed is then false. `--violations-exit-zero` does not suppress
-#      it. Unlike a gone reader, here the report was wanted and is lost.
+#      codec that cannot encode the table's U+2014 and U+00A7). Outranks 4: 4's promise,
+#      in its own sentence above, is "the table is still printed", and that is then false.
+#      `--violations-exit-zero` does not suppress it. Unlike a gone reader, here the report was
+#      wanted and is lost.
 #
 # 130 is SIGINT and 143 is SIGTERM.
 #
