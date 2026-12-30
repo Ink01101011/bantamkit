@@ -34,7 +34,7 @@ import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyRstripChars, pyStrip, pyS
 import { wellFormed } from './memory/factfile.js';
 import { frame } from './replynative.js';
 import { tokenizeLabel } from './skilllabel.js';
-import { exclusive } from './storage/lock.js';
+import { inTurns } from './storage/lock.js';
 import { HOST_CLAUDE_CODE, jsonlFiles } from './skillhost.js';
 import { parseTs } from './memory/usage.js';
 import { activeDrafter, defaultChain, draft, endpointConfig } from './skilldraftcore.js';
@@ -1099,10 +1099,14 @@ export function readProposals(home: string): ProposalsDoc | null {
 
 /** Temp-then-rename under the storage lock; the path written. */
 export function writeProposals(home: string, doc: ProposalsDoc): string {
-  const file = proposalsPath(home);
-  const data = proposalsBytes(doc);
+  return writeState(proposalsPath(home), proposalsBytes(doc));
+}
+
+function writeState(file: string, data: Buffer): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  exclusive(file, (_held, still) => replaceFile(file, data, PRIVATE, undefined, still));
+  if (!inTurns(file, ({ still }) => replaceFile(file, data, PRIVATE, undefined, still))) {
+    throw new ProposalsError(`${path.basename(file)} was not written: its lock was taken over again and again`);
+  }
   return file;
 }
 
@@ -1654,11 +1658,7 @@ export class MinerCache {
 
   /** Temp-then-rename under the storage lock. */
   save(): string {
-    const file = this.path;
-    const data = proposalsBytes(this.doc());
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    exclusive(file, (_held, still) => replaceFile(file, data, PRIVATE, undefined, still));
-    return file;
+    return writeState(this.path, proposalsBytes(this.doc()));
   }
 }
 
