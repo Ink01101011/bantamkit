@@ -673,8 +673,8 @@ const STAMPS = [
   'junk', '', '2999-01-01t00:00:00z', '2999-02-30T00:00:00Z', '2999-01-01T24:00:00Z', '2999-01-01T00:00:00.000Z', ' 2999-01-01T00:00:00Z',
   '2999-13-01T00:00:00Z', '2000-01-01T00:00:00Z', '2999-01-01T00:00:00Z',
 ];
-/** Only the last is a stamp, and one to come: 1.0.0 too waits for the ten minutes after it. */
-const STAMP_ANSWERS = [...Array(9).fill(['patched', 'beta edited in place']), ['fresh', 'beta alpha words, stale? no']];
+/** Only the last is a stamp of this format, and one to come: the clock was set back. 1.0.0 trusted it until ten minutes past it. */
+const STAMP_ANSWERS = Array(STAMPS.length).fill(['patched', 'beta edited in place']);
 
 /** A rebuild's answer is the true one; else what was made of the text; of a raise, its class. */
 const runAnswer = (v) => {
@@ -732,7 +732,7 @@ export function j90Cases(section, { py, nd, dirs }) {
     same('a postings run that names a free row, under a right print', py.free, nd.free);
     lit('a postings run that names a free row is never answered: the index is rebuilt', FREE_ANSWERS, py.free, nd.free);
     same('a full_at that is no stamp, an old one and one to come: the fast refresh after an edit in place', py.stamps, nd.stamps);
-    lit('a full_at that is no stamp makes the next fast refresh a full one', STAMP_ANSWERS, py.stamps, nd.stamps);
+    lit('a full_at that is no stamp, is old or is to come makes the next fast refresh a full one', STAMP_ANSWERS, py.stamps, nd.stamps);
     same('a value no fact gives, in the head or in a document\'s row, under right prints: a look, then a save', py.values, nd.values);
     lit('a value no fact gives is never answered from nor written on: the index is rebuilt', VALUE_ANSWERS, py.values, nd.values);
     same('hotindex constants', py.units.constants, nd.units.constants);
