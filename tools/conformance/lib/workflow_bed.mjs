@@ -35,6 +35,14 @@ export function writer(run) {
   };
 }
 
+/**
+ * Linux stamps a new file with the clock of its last timer tick, up to 10 ms behind `Date.now()`, so a file made
+ * right after the call that names it looks no newer. `_next_tick` in `ref/workflow_ref.py` is the same.
+ */
+function nextTick() {
+  if (process.platform === 'linux') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
+
 /** The time of the step at `index` of its scenario: one second apart, so no two are the same. */
 const timeOf = (index) => new Date(Date.UTC(2026, 11, 25, 10) + index * 1000).toISOString();
 
@@ -139,6 +147,7 @@ export async function runBed(ctx, bedName, scripts) {
           if (step.do === 'rm') {
             rmSync(target, { force: true });
           } else {
+            if (steps.at(-1)?.do === 'call') nextTick();
             mkdirSync(dirname(target), { recursive: true });
             if (step.do === 'link') symlinkSync(step.to, target);
             else if (step.do === 'move') renameSync(join(bed, step.from), target);

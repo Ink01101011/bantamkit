@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
@@ -93,7 +94,13 @@ def _listing(bed: Path) -> str:
     return "\n".join(rel + body for rel, body in sorted(out))
 
 
-def _step(bed: Path, step: dict) -> list[str]:
+def _next_tick() -> None:
+    """`nextTick` in `lib/workflow_bed.mjs`: the clock of new files on Linux is a little behind."""
+    if sys.platform.startswith("linux"):
+        time.sleep(0.02)
+
+
+def _step(bed: Path, step: dict, after_call: bool) -> list[str]:
     if step["do"] == "call":
         answer = _call(step)
     else:
@@ -101,6 +108,8 @@ def _step(bed: Path, step: dict) -> list[str]:
         if step["do"] == "rm":
             target.unlink(missing_ok=True)
         else:
+            if after_call:
+                _next_tick()
             target.parent.mkdir(parents=True, exist_ok=True)
             if step["do"] == "link":
                 target.symlink_to(step["to"])
@@ -123,7 +132,9 @@ def main() -> None:
         (bed / "repo").mkdir(parents=True)
         (bed / "work").mkdir()
         os.chdir(bed / "repo")
-        results.append([_step(bed, step) for step in steps])
+        results.append(
+            [_step(bed, step, i > 0 and steps[i - 1]["do"] == "call") for i, step in enumerate(steps)]
+        )
     json.dump({"results": results}, sys.stdout)
 
 
