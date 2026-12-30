@@ -583,6 +583,8 @@ export interface StoreInternals {
   archiveFirst(names: readonly string[]): number;
   /** Whether the last write ran without the store's lock: another held it for the whole wait. */
   unlocked(): boolean;
+  /** Of a save that threw: the fact it saved all the same, and why `index.md` was not written. */
+  unindexed(): { saved: SaveResult; why: string } | null;
   /** The archived files that hold a fact of this name under another file name. */
   alsoArchived(name: string): string[];
 }
@@ -1436,6 +1438,8 @@ export class MemoryStore {
   /** What the running save has read of `facts/`; null outside a save. */
   private saveReads: SaveReads | null = null;
   private wroteUnlocked = false;
+  /** `internals().unindexed`, of the last save. */
+  private noIndex: { saved: SaveResult; why: string } | null = null;
   /** `exclusive`'s look while the store's lock is held. */
   private still: () => boolean = () => true;
   /** What a save over the budget has still to take back, and the answer of one that wants only its index. */
@@ -1647,6 +1651,7 @@ export class MemoryStore {
     dupExempt: readonly string[],
     instead: () => boolean = () => false,
   ): SaveResult {
+    this.noIndex = null;
     this.ensureDirs();
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
       throw refusedByStore(
@@ -1688,7 +1693,14 @@ export class MemoryStore {
         this.takeBack();
         this.landed ??= this.saveLocked(type, name, description, body, links, keywords, outcome, status, dupExempt);
         const saved = this.landed;
-        if (saved.status === 'saved' && !instead()) this.rebuildIndex(true);
+        if (saved.status === 'saved' && !instead()) {
+          try {
+            this.rebuildIndex(true);
+          } catch (e) {
+            if (e instanceof PyOSError) this.noIndex = { saved, why: pyOSErrorStrerror(e) };
+            throw e;
+          }
+        }
         return saved;
       } finally {
         this.saveReads = null;
@@ -3081,6 +3093,7 @@ export class MemoryStore {
       locked: (body) => this.locked(body),
       archiveFirst: (names) => this.archiveFirst(names),
       unlocked: () => this.wroteUnlocked,
+      unindexed: () => this.noIndex,
       alsoArchived: (name) => this.alsoArchived(name),
     };
   }

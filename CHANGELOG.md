@@ -144,6 +144,8 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   `notSearched`; [how to go on](docs/storage.md#the-cold-tier).
 - A finished job whose files are larger than 16 MB together stays where it is; `retention.json` names it.
 - A clock that was set back no longer delays when hand-edited facts are seen.
+- A save that wrote the fact but not `index.md` answers `saved`, and says why the index was not written. It answered
+  with the bare error before, as if nothing had been saved. The next save writes the index.
 - A save that had to write without the store's lock says so.
 - New log files are readable by their owner alone; an existing file keeps its mode.
 - A pipe or a device under the name of a saved-queries or usage file no longer makes a command wait.

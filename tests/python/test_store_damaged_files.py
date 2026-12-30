@@ -9,6 +9,7 @@ import gzip
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -346,3 +347,18 @@ def test_ordinary_archives_are_all_found_by_the_first_call(repo):
     assert len(generated.search_jobs(root, "needle", home, left)) == retention.SEARCH_MAX
     assert left == []
     assert len(generated.search_jobs(root, "number59", home)) == 1
+
+
+def test_a_save_whose_index_cannot_be_written_says_that_the_fact_is_saved(tmp_path):
+    memory = Memory(tmp_path)
+    index = tmp_path / "index.md"
+    index.mkdir()
+    reply = memory.save("project", "kettle", "walnut kettle", "on the stove")
+    said = r"saved 'kettle' \(index\.md not written: [^\n;]+; the next save writes it\)"
+    assert re.fullmatch(said, reply), reply
+    assert "on the stove" in memory.recall("kettle")
+    with pytest.raises(OSError):
+        memory.store.save("project", "kettle", "walnut kettle", "gone")
+    index.rmdir()
+    assert memory.save("project", "kettle", "walnut kettle", "on the shelf") == "saved 'kettle'"
+    assert "kettle" in index.read_text(encoding="utf-8")

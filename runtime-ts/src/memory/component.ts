@@ -765,6 +765,7 @@ export class Memory {
     const normalized = normalizeName(name);
     const normalizedLinks = (links ?? []).map((link) => normalizeName(link));
     let result;
+    let noIndex = '';
     try {
       if (queries !== null) checkQueries(queries);
       // A SPELLING IS NOT A NAME (job65/#156): a name that had to be bent never lands ON
@@ -800,7 +801,11 @@ export class Memory {
           status: 'refused-budget',
         };
       }
-      throw e;
+      const { unindexed } = this.store.internals();
+      const kept = unindexed();
+      if (kept === null) throw e;
+      result = kept.saved;
+      noIndex = ` (index.md not written: ${kept.why}; the next save writes it)`;
     }
     // A fact file the save could not read is named, as recall names it (#120 ruling).
     const note = skippedNote(
@@ -836,7 +841,7 @@ export class Memory {
     }
     const { unlocked } = this.store.internals();
     const waited = unlocked() ? withoutLock(pyJoin(this.store.root, 'store')) : busy !== '' ? withoutLock(busy) : '';
-    return { reply: `saved '${result.name}'${note}${tail}${waited}`, status: 'saved' };
+    return { reply: `saved '${result.name}'${note}${noIndex}${tail}${waited}`, status: 'saved' };
   }
 
   /**

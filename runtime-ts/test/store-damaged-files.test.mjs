@@ -374,3 +374,18 @@ test('ordinary archives are all found by the first call, and nothing is left', (
   assert.deepEqual(left, []);
   assert.equal(retention.searchJobs(root, 'number59', home).length, 1);
 });
+
+test('a save whose index.md cannot be written says that the fact is saved', (t) => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'bk-noindex-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const memory = new Memory(root);
+  fs.mkdirSync(join(root, 'index.md'));
+  const reply = memory.save('project', 'kettle', 'walnut kettle', 'on the stove', null, null, ['where is the kettle']);
+  assert.match(reply, /^saved 'kettle' \(index\.md not written: [^\n;]+; the next save writes it\)$/);
+  assert.match(memory.recall('kettle'), /on the stove/);
+  assert.equal(memory.queriesWrite([{ name: 'kettle', queries: ['x y'] }]).remaining, 0);
+  assert.throws(() => memory.store.save('project', 'kettle', 'walnut kettle', 'gone'), (e) => e.code === 'EISDIR' || e.code === 'EPERM');
+  fs.rmSync(join(root, 'index.md'), { recursive: true });
+  assert.equal(memory.save('project', 'kettle', 'walnut kettle', 'on the shelf'), "saved 'kettle'");
+  assert.match(fs.readFileSync(join(root, 'index.md'), 'utf8'), /kettle/);
+});
