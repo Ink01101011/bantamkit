@@ -57,6 +57,10 @@ All notable changes to bantamkit are recorded here. The format follows
   [hooks](docs/hooks.md#how-the-session-ledger-is-written). (#389)
 - Shortening `~/.claude/tool-metrics/events.jsonl` no longer loses events that other hooks write
   meanwhile.
+- The npm package's model client no longer loses about one request in a hundred to `connection lost`
+  behind an HTTPS proxy on Node 22.24, 24.24 and 26.15. These versions take the first bytes of a new
+  tunnel for a leftover of an old one ([nodejs/node#68144](https://github.com/nodejs/node/issues/68144)).
+  A kept connection that they end before the request is sent is now replaced by a new one.
 
 ### Security
 

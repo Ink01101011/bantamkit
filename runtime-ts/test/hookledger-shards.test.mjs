@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -175,6 +175,22 @@ function hold(file) {
   return { free: () => rmSync(`${file}.lock`) };
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The Node hook, which writes the file `mark` when it first touches `lock`. */
+function tellsWhenAt(bed, lock, mark) {
+  const preload = join(bed.root, 'at-the-lock.mjs');
+  writeFileSync(preload, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+    const { writeFileSync } = fs; let told = false;
+    for (const name of ['openSync', 'writeFileSync', 'linkSync', 'lstatSync', 'statSync', 'readFileSync']) {
+      const real = fs[name];
+      fs[name] = (...args) => {
+        if (!told && args.some((arg) => String(arg).endsWith(${JSON.stringify(basename(lock))}))) { told = true; writeFileSync(${JSON.stringify(mark)}, ''); }
+        return real(...args);
+      };
+    }
+    syncBuiltinESMExports();`);
+  return [process.execPath, '--import', pathToFileURL(preload).href, ...NODE.slice(1)];
+}
 
 /**
  * What 1.0.0 does with the ledger. Without a tree of it: a Read that finds its record unchanged and not
@@ -407,9 +423,14 @@ describe('the read ledger in shards', { concurrency: 4 }, () => {
       seed(bed, 'f', 200);
       await hook(bed, readOf(bed, 'x')); // recorded: a second look at the old shard would refuse it
       const key = keyOf(bed, 'x');
-      const lock = hold(beside(bed, shardOf(key)));
-      const waiting = hook(bed, readOf(bed, 'x'));
-      await pause(PYTHON ? 600 : 300); // it has read the ledger by now and waits; its wait is 2 s
+      const shard = beside(bed, shardOf(key));
+      const lock = hold(shard);
+      const at = join(bed.root, 'at-the-lock');
+      const waiting = hook(bed, readOf(bed, 'x'), PYTHON ? HOOK : tellsWhenAt(bed, `${shard}.lock`, at));
+      // it has read the ledger once it is at the lock; its wait there is 2 s
+      if (PYTHON) await pause(600);
+      else for (let i = 0; i < 1500 && !existsSync(at); i++) await pause(20);
+      if (!PYTHON) assert.ok(existsSync(at), 'the hook came to the lock');
       const epoch = '"0123456789abcdef"';
       const gen = 'f'.repeat(16);
       if (compacted) writeFileSync(beside(bed, 'epoch'), epoch);

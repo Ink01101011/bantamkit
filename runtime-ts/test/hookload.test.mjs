@@ -6,6 +6,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import * as nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -82,8 +83,9 @@ for (const [event, more] of [
   });
 }
 
-// An older Node cannot `require` an ES module: `lazymodules.ts` loads them all there.
-const LAZY = { skip: process.features.require_module ? false : 'this Node loads every module at the start' };
+// An older Node cannot `require` an ES module: `lazymodules.ts` loads them all there. Node 20 can, unseen by the
+// hooks above: what is loaded late does not show there.
+const LAZY = { skip: process.features.require_module && nodeModule.registerHooks ? false : 'this Node loads every module at the start, or does not show the late ones' };
 
 test('the parser of a skill file is not loaded where no skill is', LAZY, () => {
   none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, ['skillfile.js']);

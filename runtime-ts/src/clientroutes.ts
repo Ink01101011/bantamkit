@@ -175,6 +175,23 @@ function expireIdle(socket: Duplex): void {
 
 type Connected = (error: Error | null, stream: Duplex) => void;
 
+/**
+ * Hands a new TLS stream over a connected tunnel to its request. Node 22.24, 24.24 and 26.15 end a
+ * request whose socket holds unread bytes as `socket hang up` (nodejs/node#68144): right for a kept
+ * connection, but what a new one holds is the server's side of the handshake, or a session ticket after
+ * it. The look is hidden until the request has the stream (Node takes it in the next tick, queued by
+ * `hand`), and is back before the connection is ever used again.
+ */
+function handNew(stream: Duplex, hand: () => void): void {
+  const handle = (stream as Duplex & { _handle?: { hasPendingRead?: unknown } | null })._handle;
+  if (typeof handle?.hasPendingRead !== 'function') return hand();
+  handle.hasPendingRead = () => false;
+  hand();
+  process.nextTick(() => {
+    delete handle.hasPendingRead;
+  });
+}
+
 /** `host:port` with an IPv6 host in brackets. */
 function hostPort(host: string, port: number): string {
   return `${isIPv6(host) ? `[${host}]` : host}:${port}`;
@@ -285,7 +302,8 @@ function openWire(): Wire {
         clearTimeout(late);
         socket.setTimeout(0);
         if (head.length > 0) socket.unshift(head);
-        done(null, tls.connect({ ...(options as ConnectionOptions), socket }));
+        const stream = tls.connect({ ...(options as ConnectionOptions), socket });
+        handNew(stream, () => done(null, stream));
       });
       ask.end();
       return undefined;

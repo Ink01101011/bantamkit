@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -167,6 +168,7 @@ def _run(calls, state, folder, monkeypatch, python_takes):
             seen.append((name, answer, file.read_bytes() if file.is_file() else None))
             # made once the job names it: a path that was there before is kept
             if args.get("write") and not temp.exists():
+                time.sleep(0.02)  # the clock of new files on Linux is up to 10 ms behind
                 temp.mkdir()
                 (temp / "left.txt").write_text("left over", encoding="utf-8")
         seen.append(("the temp folder", json.dumps({"result": temp.exists()}), None))
