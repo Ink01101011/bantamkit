@@ -39,7 +39,7 @@ import { readRegular } from '../regularfile.js';
 import { ColdIndex, ColdIndexError } from './coldindex.js';
 import { INDEX_DIR_ENV, daysFromCivil, dumpIndex, type IndexDoc } from './hotindex.js';
 import { exclusive, removeStaleTemps } from './lock.js';
-import { LogSegment, type Row } from './logsegment.js';
+import { LogSegment, type Row, unpackedSize } from './logsegment.js';
 import { retentionFs } from './retentionfs.js';
 import { spawnRetentionChild } from './retentionspawn.js';
 import { lstatStamp } from './statstamp.js';
@@ -391,8 +391,7 @@ function gunzip(p: string, most: number = ARCHIVE_MAX_BYTES): Buffer | null {
     if (fs.statSync(p).size > 2 * Math.max(most, ARCHIVE_MAX_BYTES)) return null;
     const data = readRegular(p);
     if (data.length < 18) return null; // no gzip file is shorter
-    let size = 0;
-    for (let i = 1; i <= 4; i += 1) size = size * 256 + data[data.length - i]!;
+    const size = unpackedSize(data);
     if (size > most) return null;
     return zlib.gunzipSync(data, { maxOutputLength: Math.max(size, 1) });
   } catch {
@@ -532,18 +531,10 @@ function archiveJobs(root: string, nowNs: bigint, report: RetentionReport): numb
       continue;
     }
     const archive = path.join(sw, 'archive', `${job}.json.gz`);
-    const got = archiveFiles(root, path.join(sw, name), files, archive, false, report);
+    const dirs = job === 'checkpoint' ? [] : [path.join(sw, `briefs-${job}`), path.join(sw, `notes-${job}`)];
+    const got = archiveFiles(root, path.join(sw, name), files, archive, dirs, report);
     if (got === null) continue;
     added += 1;
-    if (job !== 'checkpoint') {
-      for (const d of [path.join(sw, `briefs-${job}`), path.join(sw, `notes-${job}`)]) {
-        try {
-          if (fs.lstatSync(d).isDirectory()) removeEmptyDirs(d);
-        } catch {
-          /* absent */
-        }
-      }
-    }
     if (got) report.archived.push(archive);
   }
   return added;
@@ -557,16 +548,31 @@ function finished(data: Uint8Array, workflow: boolean): boolean {
   return view !== null && view.finished;
 }
 
+/** Does the archive's text `data` hold each entry of `bundle` as it is? */
+function holdsAll(data: Buffer, bundle: Map<string, unknown>): boolean {
+  let kept: unknown;
+  try {
+    kept = loadJson(data);
+  } catch {
+    return false;
+  }
+  if (!isObj(kept)) return false;
+  const same = new Map<string, unknown>();
+  for (const r of bundle.keys()) if (Object.hasOwn(kept, r)) same.set(r, kept[r]);
+  return bundleBytes(same).equals(bundleBytes(bundle));
+}
+
 /**
- * Bundle `files` into `archive`, verify it, then delete them. `main` is the job's own file among
- * them. False when an original could not be deleted, null when nothing was: the reason is in the report.
+ * Bundle `files` into `archive`, verify it, then delete them and the empty folders of `dirs`. `main` is
+ * the job's own file among them, and goes last: a later run finds the rest of the job by it, and an
+ * archive that holds all that is left is this job's. `dirs` is null for a workflow job. False when an original could not be deleted, null when nothing was: the reason is in the report.
  */
 function archiveFiles(
   root: string,
   main: string,
   files: string[],
   archive: string,
-  workflow: boolean,
+  dirs: string[] | null,
   report: RetentionReport,
 ): boolean | null {
   const raw = new Map<string, Buffer>();
@@ -590,12 +596,14 @@ function archiveFiles(
     exists = false;
   }
   let wrote: boolean;
+  let whole = dataOut;
   if (exists) {
-    const back = gunzip(archive, dataOut.length);
-    if (back === null || !back.equals(dataOut)) {
+    const back = gunzip(archive);
+    if (back === null || !(back.equals(dataOut) || holdsAll(back, bundle))) {
       report.refused.push({ path: archive, reason: 'archive exists and differs' });
       return null;
     }
+    whole = back;
     wrote = false;
   } else {
     try {
@@ -607,8 +615,8 @@ function archiveFiles(
     wrote = true;
   }
   // VERIFY, THEN DELETE: the archive read back and hashed, every original read back.
-  const back = gunzip(archive, dataOut.length);
-  if (back === null || sha(back) !== sha(dataOut)) {
+  const back = gunzip(archive, whole.length);
+  if (back === null || sha(back) !== sha(whole)) {
     report.refused.push({ path: archive, reason: 'archive did not verify' });
     return null;
   }
@@ -620,20 +628,23 @@ function archiveFiles(
       break;
     }
   }
-  if (changed || !finished(raw.get(rel(root, main))!, workflow)) {
+  if (changed || !finished(raw.get(rel(root, main))!, dirs === null)) {
     if (wrote) fs.rmSync(archive, { force: true });
     report.refused.push({ path: main, reason: 'changed since bundled' });
     return null;
   }
   let deleted = true;
-  for (const p of files) {
+  const remove = (p: string): void => {
     try {
       fs.unlinkSync(p);
     } catch {
       deleted = false;
       report.refused.push({ path: p, reason: 'delete failed' });
     }
-  }
+  };
+  for (const p of files) if (p !== main) remove(p);
+  for (const d of dirs ?? []) if (plainDir(d)) removeEmptyDirs(d);
+  if (deleted) remove(main);
   return deleted;
 }
 
@@ -671,7 +682,7 @@ function archiveWorkflowJobs(root: string, nowNs: bigint, report: RetentionRepor
       continue; // unreadable: never touched
     }
     const archive = path.join(archDir, `${id}.json.gz`);
-    const got = archiveFiles(root, file, [file], archive, true, report);
+    const got = archiveFiles(root, file, [file], archive, null, report);
     if (got === null) continue;
     if (got) report.archived.push(archive);
     added += 1;

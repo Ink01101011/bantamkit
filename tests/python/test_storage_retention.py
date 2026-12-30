@@ -659,3 +659,29 @@ def test_jobs_go_into_no_archive_that_is_a_link(bed):
     assert list(out.iterdir()) == [stale]
     refused = {"path": str(archive), "reason": "archive is a link"}
     assert refused in report["refused"]
+
+
+def test_a_run_killed_between_two_deletions_leaves_a_job_that_the_next_run_finishes(
+    bed, monkeypatch
+):
+    states: list[Path] = []
+    with monkeypatch.context() as m:
+        for name in ("unlink", "remove"):
+            real = getattr(os, name)
+
+            def drop(p, *args, _real=real, **kw):
+                _real(p, *args, **kw)
+                if "closed8" in os.fspath(p) and not os.fspath(p).endswith(".tmp"):
+                    states.append(bed / f"killed-{len(states)}")
+                    shutil.copytree(bed / "a", states[-1])
+
+            m.setattr(os, name, drop)
+        _run(bed)
+    assert len(states) == 5
+    whole = (bed / "a/.shiftwork/archive/closed8.json.gz").read_bytes()
+    for root in states:
+        report = retention.run_retention(bed / "home", [root], NOW)
+        left = [n for n in os.listdir(root / ".shiftwork") if "closed8" in n]
+        assert left == [], root
+        assert [Path(r["path"]).name for r in report["refused"]] == ["clash.json.gz"]
+        assert (root / ".shiftwork/archive/closed8.json.gz").read_bytes() == whole

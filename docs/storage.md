@@ -303,8 +303,13 @@ and lists the job under `refused` in `retention.json`:
 3. Every original is read again and still has the bytes that were bundled (a live session may
    have written one since), and the checkpoint is still closed.
 
+The checkpoint is deleted last, and only when every other file of the job is gone. A run that was killed
+in between, or could not delete a file, is finished by a later one: it finds the checkpoint, and an
+archive that holds all that is left of the job with the same bytes.
+
 An open job, a checkpoint that does not parse (a BOM, a `NaN`, broken JSON), an empty plan, and
-an existing archive of the same name with different content are never touched. A job whose files are
+an existing archive of the same name that lacks a file of the job, or has other content for it, are never
+touched. A job whose files are
 larger than 16 MB together stays too, under `refused`.
 
 ### What it will do to a repository
