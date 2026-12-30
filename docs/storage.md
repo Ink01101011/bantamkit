@@ -181,9 +181,12 @@ it sees any outside edit. When no 1.0.0 is left you may delete its files by hand
 runs again would rebuild them.
 
 **Coarse-mtime filesystems.** `fast` trusts the directory mtime. On a filesystem whose mtime
-resolution is a second or more (HFS+, FAT/exFAT), a second write in the same second as the
-index's last refresh is not seen by `fast`, only by the next `full` refresh (at most 600 s
-later). APFS, ext4 and NTFS have sub-microsecond mtimes and are not affected. This was left as
+resolution is a second or more (HFS+), a second write in the same second as the index's last refresh
+is not seen by `fast`, only by the next `full` refresh (at most 600 s later). That can be a save of
+your own: on HFS+ a recall in the same second as a save may miss it, while its exact name is found.
+APFS, ext4 and NTFS have sub-microsecond mtimes and are not affected. On macOS exFAT and FAT32 were
+not affected either: a save was found 50 ms after another write. Elsewhere they may be as coarse as
+HFS+. This was left as
 is (J69-3 open item 2, J69-8): the stale window is bounded and the files still decide every
 exact-name lookup.
 
