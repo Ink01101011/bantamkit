@@ -55,7 +55,9 @@ operator rarely needs it; it exists so a run can be isolated.
 is already there keeps its mode. Logs and fact files get the usual mode of your umask.
 
 **Lock files.** `<file>.lock` next to an index or a log, `store.lock` in a store and
-`update-check.json.lock` appear while something writes and are removed after.
+`update-check.json.lock` appear while something writes and are removed after. A job's lock is made whole
+through a hard link. On a disk without hard links a process killed between making it and writing it
+leaves an empty lock, and calls on that job are refused for about 30 seconds.
 
 **Who holds a lock.** Up to 1.0.0 a storage lock was an empty file, so a holder that stood still for
 a while (a stopped process, a sleeping computer) could not see that it had lost it. The steps now:
@@ -89,10 +91,13 @@ an empty lock, deletes whatever lock is there at its release, and neither looks 
 1.0.0 process that was paused can still undo a write of 1.1.0 if its temp is newer than the takeover,
 and one of 1.1.0 paused in that moment a write of 1.0.0. And only the facts, the likely-prompt
 queries and the session ledger follow every step. A log is rewritten only by the holder of its lock,
-but appended to with or without it: an append does not ask who holds the lock. It looks afterwards
-whether another file took the log's place, and writes a line that is missing there again. The proposals and the cache of the skills begin again when the lock was
-lost, but do not compare what they read. An index, which can be built again, and the state files of
-the update check and Retention have only the owner.
+but appended to with or without it. The log of tool calls (`events.jsonl`) is looked at after an append:
+if another file took its place, a line that is missing there is written again. The other logs do not
+look: a process that stood still for more than 10 s between opening the log and writing its line loses that
+line if the log was rewritten meanwhile. (After a fold, a line that was counted and one that was lost
+look the same; written again, a recall would count twice.) The proposals and the cache of the skills
+begin again when the lock was lost, but do not compare what they read. An index, which can be built
+again, and the state files of the update check and Retention have only the owner.
 
 ## Capability tiers (S2)
 
