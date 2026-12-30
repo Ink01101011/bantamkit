@@ -333,7 +333,11 @@ def test_save_survives_an_unwritable_sidecar(tmp_path, home):
     m = Memory(tmp_path / "proj")
     o = m.save_outcome("project", "a-fact", "d", "b", queries=["q"])
     assert o.status == "saved"
-    assert o.reply == "saved 'a-fact' (queries not written: the sidecar could not be saved)"
+    way = home / ".bantamkit" / "queries"
+    assert o.reply == (
+        "saved 'a-fact' (queries not written: the sidecar could not be saved: "
+        f"[Errno 17] File exists: '{way}')"
+    )
     assert (m.store.root / "facts" / "a-fact.md").exists()
 
 
@@ -390,7 +394,8 @@ def test_queries_write_failure_is_s9(tmp_path, home):
     (home / ".bantamkit" / "queries").write_text("a file", encoding="utf-8")
     assert m.queries_write([{"name": "lint-rules", "queries": ["x"]}]) == {
         "result": "error",
-        "reason": "the sidecar could not be saved",
+        "reason": "the sidecar could not be saved: "
+        f"[Errno 17] File exists: '{home / '.bantamkit' / 'queries'}'",
     }
 
 

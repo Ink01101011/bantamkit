@@ -36,7 +36,7 @@ import {
   resolveProjectStore,
   type StoreBinding,
 } from './layers.js';
-import { pyHome, pyIsDir, pyJoin, pyName, pyParent, pyRealpath, pyResolve, PyOSError, PyUnicodeDecodeError } from './pyfs.js';
+import { pyHome, pyIsDir, pyJoin, pyName, pyOSErrorText, pyParent, pyRealpath, pyResolve, PyOSError, PyUnicodeDecodeError } from './pyfs.js';
 import { homedir } from 'node:os';
 import { NATIVE_LAYER, NativeStore } from './native.js';
 import { fireOn, isSkillStore, type Offer, SKILL_LAYER, SkillStore, skillRoots, triggersEnabled } from './skills.js';
@@ -114,6 +114,10 @@ function contextWeights(context: TouchContext): ReadonlyMap<string, number> {
   const { weights } = context;
   return weights;
 }
+
+/** `WRITE_FAILED` with its reason. */
+const writeFailed = (e: unknown): string =>
+  oneLine(`${WRITE_FAILED}: ${e instanceof PyOSError ? pyOSErrorText(e) : (e as Error).message}`);
 
 /** A failure the save's best-effort sidecar write absorbs: the reference's `(BantamError, OSError, UnicodeError)`. */
 const sidecarFailure = (e: unknown): boolean =>
@@ -840,7 +844,7 @@ export class Memory {
         if (!writeEntries(side, new Map([[saved, queries.length > 0 ? [[...queries], sha] as const : null]]))) busy = side;
       } catch (e) {
         if (!sidecarFailure(e)) throw e;
-        tail = ` (queries not written: ${WRITE_FAILED})`;
+        tail = ` (queries not written: ${writeFailed(e)})`;
       }
     }
     const { unlocked } = this.store.internals();
@@ -1496,7 +1500,7 @@ export class Memory {
         if (!writeEntries(side, entries)) note = pyStrip(withoutLock(side));
       } catch (e) {
         if (!(e instanceof SidecarWriteError || e instanceof PyOSError)) throw e;
-        return refused(WRITE_FAILED);
+        return refused(writeFailed(e));
       }
     }
     const remaining = this.missingOf(this.namedFacts()).length;

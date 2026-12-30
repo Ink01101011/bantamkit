@@ -78,11 +78,14 @@ const CONSTANTS = {
 const S1 = (n) => `queries: at most 8 per fact, got ${n}`;
 const S2 = (i, n) => `queries: each at most 200 characters; query ${i} has ${n}`;
 const S3 = 'queries must be a list of strings';
-const S4 = ' (queries not written: the sidecar could not be saved)';
+// The reason names a path in the side's own home, which `<HOME>` stands for.
+const inTheWay = "[Errno 17] File exists: '<HOME>/.bantamkit/queries'";
+const noHome = (value, home) => JSON.parse(JSON.stringify(value).split(home).join('<HOME>'));
+const S4 = ` (queries not written: the sidecar could not be saved: ${inTheWay})`;
 const S5 = (i) => `facts[${i}] must be an object with a name and queries`;
 const S6 = (i, layer, labels) => `facts[${i}]: no layer named '${layer}'; layers are ${labels}`;
 const S7 = (i, n, where) => `facts[${i}]: no fact named '${n}' in ${where}`;
-const S9 = 'the sidecar could not be saved';
+const S9 = `the sidecar could not be saved: ${inTheWay}`;
 const S10 = (n, m) => `queries: ${n} of ${m} facts`;
 const S11 = 'queries: unavailable';
 
@@ -1125,13 +1128,15 @@ export async function run(ctx) {
     const wstore = join(dir, 'wstore');
     mkdirSync(join(wstore, 'facts'), { recursive: true });
     const pw = py(ctx, sideEnv(dir, 'py', join(dir, 'wf-home-py')), { op: 'save', store: wstore, calls: WF });
+    const pwSaid = noHome(sv(pw.out[0]), join(dir, 'wf-home-py'));
     const pwFacts = readdirNames(join(wstore, 'facts'));
     rmSync(join(wstore, 'facts'), { recursive: true, force: true });
     mkdirSync(join(wstore, 'facts'), { recursive: true });
     const nw = nodeSave(sideEnv(dir, 'node', join(dir, 'wf-home-node')), { store: wstore, calls: WF });
+    const nwSaid = noHome(sv(nw.out[0]), join(dir, 'wf-home-node'));
     const nwFacts = readdirNames(join(wstore, 'facts'));
-    cases.push({ name: 'save/write-fails: reply and status — python against node', kind: 'json', expected: sv(pw.out[0]), actual: sv(nw.out[0]) });
-    cases.push(...literalCases(sv(pw.out[0]).reply.endsWith(S4) && pw.out[0].status === 'saved', sv(nw.out[0]).reply.endsWith(S4) && nw.out[0].status === 'saved', 'save/write-fails: LITERAL the reply ends with S4 and the save stands', true));
+    cases.push({ name: 'save/write-fails: reply and status — python against node', kind: 'json', expected: pwSaid, actual: nwSaid });
+    cases.push(...literalCases(pwSaid.reply.endsWith(S4) && pw.out[0].status === 'saved', nwSaid.reply.endsWith(S4) && nw.out[0].status === 'saved', 'save/write-fails: LITERAL the reply ends with S4 and the save stands', true));
     cases.push(...literalCases(pwFacts, nwFacts, 'save/write-fails: LITERAL the fact is on disk', ['write-fails.md']));
   }
 
@@ -1233,8 +1238,8 @@ export async function run(ctx) {
     const s9 = mixedBed(join(root, 'mq-s9'), { sidecars: false });
     for (const side of ['py', 'node']) write(join(s9.homes[side], '.bantamkit', 'queries'), 'in the way');
     const s9req = { op: 'queries', project: s9.project, profile: s9.profile, native: s9.native, calls: [{ do: 'write', facts: [good] }] };
-    const p9 = py(ctx, sideEnv(s9.root, 'py', s9.homes.py), s9req).out[0];
-    const n9 = nodeQueries(sideEnv(s9.root, 'node', s9.homes.node), s9req).out[0];
+    const p9 = noHome(py(ctx, sideEnv(s9.root, 'py', s9.homes.py), s9req).out[0], s9.homes.py);
+    const n9 = noHome(nodeQueries(sideEnv(s9.root, 'node', s9.homes.node), s9req).out[0], s9.homes.node);
     cases.push(...literalCases(p9, n9, 'memory_queries/refusals: LITERAL S9 when the sidecar cannot be written', { result: 'error', reason: S9 }));
   }
 
