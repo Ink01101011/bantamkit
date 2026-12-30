@@ -6,6 +6,7 @@ What changes for someone who uses 1.0.0, and how to update. Every change: [CHANG
 
 - **Recall and save are faster on a large memory store.** The answers are the same.
 - **The hooks no longer lose records** when many of them run at the same time.
+- **Safer with files that you did not write**, and with processes that are killed or stand still.
 - **The five `shiftwork_*` tools are gone.** Use the `workflow_*` tools.
 - **Your facts do not change.** The files of the store stay as they are.
 
@@ -57,6 +58,28 @@ Several hook processes can run at once, for example when an agent reads many fil
 writes its change to a file of its own, and the next hook adds it. A few rare cases remain:
 [what stays possible](hooks.md#how-the-session-ledger-is-written).
 
+## Safer
+
+Before this release every part was attacked on purpose: updates, documents, workflow jobs, the memory
+store, search, hooks, the MCP server, and processes killed or paused in the middle of a write. What a
+user may notice:
+
+- **A paused process no longer undoes a save of another one**, for example after the computer slept.
+- **Deleting is stricter.** The workflow tools delete a path only if it was made after the job named
+  it, or after its unit first started. Anything older stays, and `kept` says so. A job that was begun with 1.0.0
+  can therefore leave folders that you delete yourself.
+- **The Python server no longer opens an address or a file that a JSON schema names.**
+- **`--update` in Python installs wheels only**, so no code of a package runs to answer it.
+- **`--install-hooks` and `--remove-hooks` leave your own hooks alone** when they only look like ours.
+- **Answers say what is on the disk.** A save that wrote the fact but not `index.md` says so.
+- **Very large input has limits**, and an answer that names them: a fact or a skill of more than 4 MB is
+  skipped, a `config.yaml` of more than 1 MB is refused, and so is a schema check of more than 1.6 million steps.
+
+The whole list is under *Security* in the [CHANGELOG](../CHANGELOG.md).
+
+**Do not leave 1.0.0 and 1.1.0 running on the same store for long.** They read each other's facts, but a
+1.0.0 that stood still can still undo a save. Update every place that starts bantamkit, then restart the hosts.
+
 ## New index files
 
 The search index has a new format, with new file names in `~/.bantamkit/index/` (or in
@@ -98,7 +121,7 @@ The `workflow_*` tools did not have these faults: their answers and your job fil
 ## What does not change
 
 - Your facts and their files, the store layout, the layers and the use history.
-- The other tools and their answers.
+- The other tools and their answers, but for the cases under [Safer](#safer).
 - Python 3.11 or later, Node 20 or later.
 - Windows is still not tested. If something fails there, open an issue or send a pull request.
 
