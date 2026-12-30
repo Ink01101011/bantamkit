@@ -12,6 +12,8 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
+import { nextTick } from './_clock.mjs';
+
 const load = (name) => import(new URL(`../dist/workflow/${name}.js`, import.meta.url));
 const { cleanUp, sweepTrash } = await load('cleanup');
 const { workflowChange } = await load('change');
@@ -64,11 +66,13 @@ function open(w, units, root, id) {
   const out = draft(w, units, root, id);
   assert.equal(out.result, 'written', JSON.stringify(out));
   assert.deepEqual(out.notes, []);
+  nextTick();
   return out.state;
 }
 const next = (state) => {
   const out = workflowNext({ state }, measure, real);
   assert.notEqual(out.result, 'error', out.reason);
+  nextTick();
   return out;
 };
 const finish = (state, id = 'A', handoff = {}) => {
@@ -332,12 +336,13 @@ test('what a unit names after its start goes only when it was made after the sta
   // started once more: the first start counts
   assert.equal(change(state, 'release', { unit: 'A', reason: 'r' }).result, 'changed');
   assert.equal(next(state).result, 'started');
-  // a time that somebody set has whole seconds
+  // on macOS that sets the birth time too, to whole seconds; on Linux nobody can set it
   utimesSync(`${w.ws}/set`, 1, 1);
+  const [gone, stay] = process.platform === 'darwin' ? [['made'], ['older', 'moved', 'set']] : [['made', 'set'], ['older', 'moved']];
   assert.equal(change(state, 'update', names(['older', 'made', 'moved', 'set'].map((n) => `${w.ws}/${n}`))).result, 'changed');
   const out = finish(state);
-  assert.deepEqual(out.removed.map((r) => r.path), [`${w.ws}/made`]);
-  assert.deepEqual(out.kept, ['older', 'moved', 'set'].map((n) => ({ unit: 'A', path: `${w.ws}/${n}`, reason: DOUBT })));
+  assert.deepEqual(out.removed.map((r) => r.path), gone.map((n) => `${w.ws}/${n}`));
+  assert.deepEqual(out.kept, stay.map((n) => ({ unit: 'A', path: `${w.ws}/${n}`, reason: DOUBT })));
   assert.deepEqual(change(state, 'cleanup', { paths: [`${w.ws}/older`] }).removed, []);
   // nor may they hold the job open
   next(state);
@@ -379,6 +384,7 @@ test('a path that was missing when it was named goes when it was made after that
   git(w.repo, 'worktree', 'add', '-q', '-b', 'front', `${w.ws}/front`);
   put(`${w.ws}/never/f`);
   workflowNext({ state, units: ['A'] }, measure, real);
+  nextTick();
   put(`${w.ws}/made/f`);
   renameSync(`${w.top}/usb`, `${w.ws}/moved`);
   git(w.repo, 'worktree', 'move', `${w.top}/wt`, `${w.ws}/wt`);

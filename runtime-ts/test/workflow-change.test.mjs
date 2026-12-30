@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { nextTick } from './_clock.mjs';
+
 import { complete, next } from 'ex-workflow';
 
 import { workflowChange } from '../dist/workflow/change.js';
@@ -48,6 +50,7 @@ function open(t, units = UNITS, job = {}) {
     measure,
   );
   assert.equal(out.result, 'written', JSON.stringify(out));
+  nextTick();
   return join(repo, STATE);
 }
 const load = (path) => parseState(readJob(path), path);
