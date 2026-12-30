@@ -285,7 +285,7 @@ Every time you have to open the source to know the next call, that text is wrong
 A job is `<repo>/.workflow/jobs/<id>.json`; add `.workflow/` to `.gitignore`. Both runtimes write the
 same bytes. A writer holds `<file>.lock`, waits up to 5 s for another, and replaces the file with a
 synced temporary one, so a reader sees the old or the new file, never a part. A dead holder's lock is
-taken over. What is no lock of bantamkit under that name (a folder, a link to a device, a longer file) is
+taken over at once; one with no name in it, which only a disk without hard links can leave, after 30 s. What is no lock of bantamkit under that name (a folder, a link to a device, a longer file) is
 never read to its end; the answer names it, so move it away.
 
 The rights of a job belong to the file named by its id. A copy under another name gets none.

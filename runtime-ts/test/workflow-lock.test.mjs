@@ -38,28 +38,20 @@ const locked = /is locked by /;
 
 test('a lock whose line cannot be written is removed, and nothing is written', (t) => {
   const { path, folder } = job(t);
-  const lock = `${path}.lock`;
-  const { fstatSync, statSync, writeSync } = fsMod;
-  const inoOf = (p) => {
-    try {
-      return statSync(p).ino;
-    } catch {
-      return null;
-    }
+  const refuse = (code, syscall) => () => {
+    throw Object.assign(new Error(code), { code, errno: -28, syscall });
   };
-  const restore = swap({
-    writeSync: (fd, ...rest) => {
-      if (fstatSync(fd).ino === inoOf(lock)) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC', errno: -28, syscall: 'write' });
-      return writeSync(fd, ...rest);
-    },
-  });
-  try {
-    assert.throws(() => write(path), /nothing was written/);
-  } finally {
-    restore();
+  const full = { writeSync: refuse('ENOSPC', 'write') };
+  for (const patch of [full, { ...full, linkSync: refuse('EPERM', 'link') }]) {
+    const restore = swap(patch);
+    try {
+      assert.throws(() => write(path), /job1\.json\.lock could not be made; nothing was written/);
+    } finally {
+      restore();
+    }
+    assert.equal(readJob(path), 'before');
+    assert.deepEqual(readdirSync(folder), ['job1.json']);
   }
-  assert.equal(readJob(path), 'before');
-  assert.deepEqual(readdirSync(folder), ['job1.json']);
   write(path);
   assert.equal(readJob(path), 'after');
 });
@@ -179,4 +171,43 @@ test("only a dead or old writer's temp of this job is swept", (t) => {
   const left = readdirSync(folder);
   for (const [name, kept] of Object.entries(names)) assert.equal(left.includes(name), kept, name);
   assert.ok(left.includes(`job1.json.${dead}.0badc0dd.tmp`), 'a folder is left');
+});
+
+test('a lock is never there without its line, and a disk without hard links has one all the same', (t) => {
+  const { path, folder } = job(t);
+  const lock = `${path}.lock`;
+  const { existsSync, linkSync, statSync, writeSync } = fsMod;
+  let writes = 0;
+  let empty = 0;
+  const looking = {
+    writeSync: (...args) => {
+      writes += 1;
+      if (existsSync(lock) && statSync(lock).size === 0) empty += 1; // killed here, it would stay so
+      return writeSync(...args);
+    },
+  };
+  const links = [];
+  const run = (more) => {
+    const restore = swap({ ...looking, ...more });
+    try {
+      return withJob(path, () => {
+        links.push(readFileSync(lock, 'utf8').split('\n')[0]);
+        return 'after';
+      });
+    } finally {
+      restore();
+    }
+  };
+  run({});
+  assert.ok(writes > 0);
+  assert.equal(empty, 0);
+  run({
+    linkSync: () => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM', errno: -1, syscall: 'link' });
+    },
+  });
+  assert.equal(empty, 1);
+  assert.equal(fsMod.linkSync, linkSync);
+  assert.deepEqual(links, [`${process.pid}`, `${process.pid}`]);
+  assert.deepEqual(readdirSync(folder), ['job1.json']);
 });

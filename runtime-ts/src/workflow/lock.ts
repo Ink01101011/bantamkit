@@ -3,7 +3,7 @@
  * "checkpoint" and "clock-out"; `store.ts` turns the sentences into its own.
  */
 import { randomBytes } from 'node:crypto';
-import { closeSync, lstatSync, openSync, readdirSync, readSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, linkSync, lstatSync, openSync, readdirSync, readSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { beatStart, beatStop, lockHostName, pidAlive } from '../lockhost.js';
 import type { PyValue } from '../pyjson.js';
@@ -67,11 +67,10 @@ export function acquireLock(lock: string, waitMs: number, staleMs: number): { he
   // J90-1F reason); staleness stays on the wall clock, compared with a file's mtime.
   const deadline = performance.now() + waitMs;
   for (;;) {
-    let fd: number;
-    try {
-      fd = openSync(lock, 'wx', 0o644);
-    } catch (e) {
-      if ((e as { code?: string })?.code !== 'EEXIST') return { held: null, refusal: null };
+    const content = lockContent();
+    const made = makeLock(lock, content);
+    if (made === 'refused') return { held: null, refusal: null };
+    if (made === 'taken') {
       // J101-X (item 3 of J101-R): a file that is not a lock (`yarn.lock` beside a checkpoint
       // named `yarn`) is never taken over or removed: it is the user's, and no holder will free it.
       const there = lockSeen(lock);
@@ -90,15 +89,7 @@ export function acquireLock(lock: string, waitMs: number, staleMs: number): { he
     // and the call is refused, nothing written, instead of going on unlocked, where a writer that
     // does hold the lock would be unprotected. A full disk refuses the lock's create itself
     // (measured on a full HFS+ volume), which still goes on to the write's own ENOSPC sentence.
-    const content = lockContent();
-    if (!writeLockFile(fd, content)) {
-      try {
-        unlinkSync(lock);
-      } catch {
-        /* gone already: nothing to remove */
-      }
-      return { held: null, refusal: errorResult(`checkpoint lock unwritable, nothing written: ${lock}`) };
-    }
+    if (made === 'unwritten') return { held: null, refusal: errorResult(`checkpoint lock unwritable, nothing written: ${lock}`) };
     // #351 item 4: the heartbeat. A clock-out longer than the stale window lost its lock to the
     // first waiter that judged it by its mtime; the holder now sets that mtime to now every third
     // of the window, from a thread of its own, until it releases the lock.
@@ -166,11 +157,9 @@ function stealIfStale(lock: string, staleMs: number): boolean {
   const seen = lockSeen(lock);
   if (seen === null || !lockIsStale(seen, staleMs)) return false;
   const marker = `${lock}.steal`;
-  let fd: number;
-  try {
-    fd = openSync(marker, 'wx', 0o644);
-  } catch (e) {
-    if ((e as { code?: string })?.code === 'EEXIST') {
+  const made = makeLock(marker, lockContent());
+  if (made !== 'made') {
+    if (made === 'taken') {
       const other = lockSeen(marker);
       if (other !== null && lockIsStale(other, staleMs)) {
         try {
@@ -184,12 +173,10 @@ function stealIfStale(lock: string, staleMs: number): boolean {
   }
   let stolen = false;
   try {
-    if (writeLockFile(fd, lockContent())) {
-      const now = lockSeen(lock);
-      if (now !== null && now.stamp === seen.stamp && now.body === seen.body) {
-        unlinkSync(lock);
-        stolen = true;
-      }
+    const now = lockSeen(lock);
+    if (now !== null && now.stamp === seen.stamp && now.body === seen.body) {
+      unlinkSync(lock);
+      stolen = true;
     }
   } catch {
     stolen = false;
@@ -374,6 +361,53 @@ export function sweepLeftovers(real: string, lock: string, staleMs: number): voi
     } catch {
       /* cleared by another */
     }
+  }
+}
+
+function drop(file: string): void {
+  try {
+    unlinkSync(file);
+  } catch {
+    /* gone already: nothing to remove */
+  }
+}
+
+/** A new file `file` with `content` in it, or why there is none. */
+function newFile(file: string, content: string): 'made' | 'taken' | 'refused' | 'unwritten' {
+  let fd: number;
+  try {
+    fd = openSync(file, 'wx', 0o644);
+  } catch (e) {
+    return (e as { code?: string })?.code === 'EEXIST' ? 'taken' : 'refused';
+  }
+  if (writeLockFile(fd, content)) return 'made';
+  drop(file);
+  return 'unwritten';
+}
+
+/**
+ * `newFile` for a lock, which appears with its text in it: a temp of the name `sweepLeftovers` looks for,
+ * then a second name for it. A process killed in between leaves no lock without a holder's name. A disk
+ * that knows no second names gets the lock first and its text after it.
+ */
+function makeLock(lock: string, content: string): 'made' | 'taken' | 'refused' | 'unwritten' {
+  try {
+    lstatSync(lock);
+    return 'taken';
+  } catch {
+    /* nothing there, or it cannot be asked: the next step says which */
+  }
+  const temp = `${lock.replace(/\.lock(\.steal)?$/, '')}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  const made = newFile(temp, content);
+  if (made !== 'made') return made;
+  try {
+    linkSync(temp, lock);
+    return 'made';
+  } catch (e) {
+    const { code } = e as { code?: string };
+    return code === 'EEXIST' || code === 'ENOENT' ? 'taken' : newFile(lock, content); // ENOENT: the temp was swept
+  } finally {
+    drop(temp);
   }
 }
 

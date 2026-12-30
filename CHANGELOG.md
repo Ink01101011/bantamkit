@@ -189,6 +189,7 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
 - `memory_queries` says, as `memory_save` does, when it wrote without the lock because another process kept it.
 - A log whose rotation was killed half way no longer keeps its rows twice, in the live file and in the packed one: the
   next rotation or fold takes them out of the live file.
+- A server killed while it took a job's lock no longer blocks that job for 30 seconds.
 
 #### MCP server
 

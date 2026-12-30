@@ -125,3 +125,29 @@ def test_the_sync_is_plain_fsync_off_darwin(job, monkeypatch):
     calls = _sync_calls(monkeypatch)
     assert _block(job)["result"] == "changed"
     assert set(calls) == {"fsync"}
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_a_lock_is_never_there_without_its_line_where_the_disk_has_hard_links(
+    job, monkeypatch, links
+):
+    lock = Path(f"{job}.lock")
+    seen = {"writes": 0, "empty": 0}
+    real_write = os.write
+
+    def write(fd, data):
+        seen["writes"] += 1
+        if lock.exists() and lock.stat().st_size == 0:
+            seen["empty"] += 1  # killed here, it would stay so
+        return real_write(fd, data)
+
+    def no_link(*args, **kw):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "write", write)
+    if not links:
+        monkeypatch.setattr(os, "link", no_link)
+    assert _block(job)["result"] == "changed"
+    assert seen["writes"] > 0
+    assert seen["empty"] == (0 if links else 1)
+    assert os.listdir(job.parent) == ["job1.json"]
