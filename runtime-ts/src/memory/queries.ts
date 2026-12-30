@@ -23,7 +23,7 @@ import { dumpJson, encodeBasestringAscii, parseJson, type PyValue } from '../pyj
 import { cmpCodepoint } from '../pysem.js';
 import { readRegular } from '../regularfile.js';
 import { INDEX_DIR_ENV, sha16 } from '../storage/hotindex.js';
-import { dropTemps, exclusive, LOCK_TURNS } from '../storage/lock.js';
+import { dropTemps, inTurns, type Turn } from '../storage/lock.js';
 import { bytesOf, holds, replaceFile } from '../storage/tempfile.js';
 import { asPyOSError, pyDecodeUtf8, PyOSError, pyOSErrorText } from './pyfs.js';
 import { stripNospace, tokenizeV2 } from './retrieval.js';
@@ -435,7 +435,7 @@ type Entries = ReadonlyMap<string, readonly [readonly string[], string] | null>;
 /**
  * Merge `entries` into the sidecar under its lock; `null` removes a name. A malformed sidecar
  * is replaced. Throws `SidecarWriteError` when the sidecar cannot be written, and leaves no tmp
- * file behind. Whether the lock was held: false when another kept it for the whole wait.
+ * file behind. False when it was written without the lock, which another kept for the whole wait.
  */
 export function writeEntries(p: string, entries: Entries): boolean {
   try {
@@ -443,19 +443,17 @@ export function writeEntries(p: string, entries: Entries): boolean {
   } catch (e) {
     throw writeFailed(e, path.dirname(p));
   }
-  let held = false;
-  for (let turn = 0; turn < LOCK_TURNS; turn += 1) {
-    const landed = exclusive(p, (mine, still) => {
-      held = mine;
-      return mergeInto(p, entries, mine, still);
-    });
-    if (landed) return held;
-  }
+  let waited = false;
+  const landed = inTurns(p, (turn) => {
+    waited = turn.waited;
+    return mergeInto(p, entries, turn);
+  });
+  if (landed) return !waited;
   throw new SidecarWriteError(`${p}.lock was taken over again and again`);
 }
 
 /** One turn of `writeEntries`; false when another writer came between the read and the rename. */
-function mergeInto(p: string, entries: Entries, held: boolean, still: () => boolean): boolean {
+function mergeInto(p: string, entries: Entries, turn: Turn): boolean {
   const was = bytesOf(p);
   const doc: Dict = docOf(p) ?? new Map<string, PyValue>([
     ['v', { t: 'int', v: BigInt(SIDECAR_VERSION) }],
@@ -484,11 +482,11 @@ function mergeInto(p: string, entries: Entries, held: boolean, still: () => bool
   const bad = loneSurrogate(text);
   if (bad !== null) throw new SidecarWriteError(`'utf-8' codec can't encode character ${bad}`);
   try {
-    if (!replaceFile(p, text, undefined, undefined, () => still() && holds(p, was))) return false;
+    if (!replaceFile(p, text, undefined, undefined, () => turn.still() && holds(p, was))) return false;
   } catch (e) {
     throw writeFailed(e, p);
   }
-  if (held) return true;
+  if (turn.held || turn.last) return true;
   dropTemps(p);
   return holds(p, Buffer.from(text, 'utf8'));
 }

@@ -85,7 +85,7 @@ import { parseTs, seedTs, storeId, UsageLedger } from './usage.js';
 import { movedAway, moveToNew, pyWriteTextAtomic } from './atomicwrite.js';
 import { copyFact, getRead, putRead, type SaveReads } from './factmemo.js';
 import { entryMode, errorAt } from './indexseams.js';
-import { dropTemps, exclusive, LOCK_TURNS } from '../storage/lock.js';
+import { dropTemps, inTurns, type Turn } from '../storage/lock.js';
 import { lstatStamp } from '../storage/statstamp.js';
 import {
   asPyOSError,
@@ -581,7 +581,7 @@ export interface StoreInternals {
   afterWrite(): void;
   locked<T>(body: () => T): T;
   archiveFirst(names: readonly string[]): number;
-  /** Whether the last write ran without the store's lock: another held it for the whole wait. */
+  /** Whether the last write ran without the store's lock, which another held for the whole wait. */
   unlocked(): boolean;
   /** Of a save that threw: the fact it saved all the same, and why `index.md` was not written. */
   unindexed(): { saved: SaveResult; why: string } | null;
@@ -1437,7 +1437,8 @@ export class MemoryStore {
   private indexSeen: number | null = null;
   /** What the running save has read of `facts/`; null outside a save. */
   private saveReads: SaveReads | null = null;
-  private wroteUnlocked = false;
+  /** The turn that runs, or ran last. */
+  private turn: Turn = { held: true, still: () => true, waited: false, last: false };
   /** `internals().unindexed`, of the last save. */
   private noIndex: { saved: SaveResult; why: string } | null = null;
   /** `exclusive`'s look while the store's lock is held. */
@@ -3092,7 +3093,7 @@ export class MemoryStore {
       afterWrite: () => this.afterWrite(),
       locked: (body) => this.locked(body),
       archiveFirst: (names) => this.archiveFirst(names),
-      unlocked: () => this.wroteUnlocked,
+      unlocked: () => this.turn.waited,
       unindexed: () => this.noIndex,
       alsoArchived: (name) => this.alsoArchived(name),
     };
@@ -3114,29 +3115,22 @@ export class MemoryStore {
   /** `locked` for a caller whose `ensureDirs` has just checked the store's place. */
   private lockedInPlace<T>(body: () => T): T {
     const guarded = [pyJoin(this.root, 'facts', '*'), pyJoin(this.root, 'index.md')];
-    const turn = (): T =>
-      exclusive(
-        pyJoin(this.root, 'store'),
-        (held, still) => {
-          this.wroteUnlocked = !held;
-          this.still = still;
-          return body();
-        },
-        { guarded },
-      );
-    try {
-      for (let left = LOCK_TURNS - 1; left > 0; left -= 1) {
-        try {
-          return turn();
-        } catch (e) {
-          if (!(e instanceof LockLost) || e.root !== this.root) throw e;
-          this.indexSeen = null;
-        }
+    const done: T[] = [];
+    const once = (turn: Turn): boolean => {
+      this.turn = turn;
+      this.still = turn.still;
+      try {
+        done.push(body());
+        return true;
+      } catch (e) {
+        if (!(e instanceof LockLost) || e.root !== this.root) throw e;
+        this.indexSeen = null;
+        return false;
       }
-      return turn();
-    } catch (e) {
-      if (!(e instanceof LockLost) || e.root !== this.root) throw e;
-      throw refusedByStore(`${e.message} again and again, so the write was given up; try it once more`);
+    };
+    try {
+      if (inTurns(pyJoin(this.root, 'store'), once, { guarded })) return done[0]!;
+      throw refusedByStore(`${new LockLost(this.root).message} again and again, so the write was given up; try it once more`);
     } finally {
       this.indexSeen = null;
       this.still = () => true;
@@ -3587,7 +3581,7 @@ export class MemoryStore {
     const path = this.factPath(fact.name);
     const text = formatFact(fact);
     let landed = pyWriteTextAtomic(path, text, undefined, () => this.still() && unchanged());
-    if (landed && this.wroteUnlocked) {
+    if (landed && !this.turn.held && !this.turn.last) {
       dropTemps(path);
       landed = textIs(path, text);
     }
@@ -3605,7 +3599,7 @@ export class MemoryStore {
    * the old text whole, and a second name of the old file (a hard link) keeps it. A link stays a
    * link, and the file it leads to is the one replaced. An error names `index.md`, not the temp.
    */
-  private rebuildIndex(tolerant = false): void {
+  private rebuildIndex(tolerant = false, again = 2): void {
     const text = this.indexTextOf(tolerant);
     const index = pyJoin(this.root, 'index.md');
     let file = index;
@@ -3618,6 +3612,11 @@ export class MemoryStore {
       if (!pyWriteTextAtomic(file, text, mode < 0 ? undefined : mode & 0o7777, this.still)) throw new LockLost(this.root);
     } catch (e) {
       throw e instanceof PyOSError ? errorAt(e, index) : e;
+    }
+    // Without the lock another's fact may have come since `text` was made, and its index before this one.
+    if (!this.turn.held && again > 0 && this.indexTextOf(tolerant) !== text) {
+      this.rebuildIndex(tolerant, again - 1);
+      return;
     }
     // Every writer of a fact file ends here (save, its rollback, compact, archive, restore),
     // so this is where the hot index follows the files (#204).

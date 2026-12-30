@@ -21,8 +21,11 @@ import { statStamp } from './statstamp.js';
 
 export const LOCK_WAIT_MS = 2000;
 export const LOCK_STALE_MS = 10_000;
-/** How often a write is begun again under a new lock when another took the lock over meanwhile. */
-export const LOCK_TURNS = 3;
+/** How long a write is begun again after its first turn failed, and how many last turns follow. */
+const AGAIN_MS = 1000;
+const LAST_TURNS = 3;
+/** The longest pause between two turns: writers that disturbed each other do not come back together. */
+const PAUSE_MS = 20;
 export const LOCK_POLL_MS = 5;
 const REFUSED = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EDQUOT', 'EIO']);
 
@@ -62,6 +65,12 @@ export function acquireLock(
   // The wait is measured on a monotonic clock, as the reference's `time.monotonic()`: a wall
   // clock stepped back would hold a waiter far past `waitMs`, one stepped forward would give up
   // at once (J90-1F). Staleness stays on the wall clock: it is compared with a file's mtime.
+  const own = take(lock, waitMs, staleMs, pollMs, guarded);
+  return own ?? '';
+}
+
+/** `acquireLock`; null when no lock could be made, so nobody was waited for. */
+function take(lock: string, waitMs: number, staleMs: number, pollMs: number, guarded: readonly string[]): string | null {
   const deadline = performance.now() + waitMs;
   const own = `${process.pid} ${randomBytes(4).toString('hex')}`;
   while (performance.now() < deadline) {
@@ -72,7 +81,7 @@ export function acquireLock(
       // Paused in between, the stamp may be another's: without one the text decides.
       return `${own} ${Math.abs(Date.now() - began) < staleMs ? stamp : ''}`;
     } catch (e) {
-      if (refused(lock, e)) break;
+      if (refused(lock, e)) return null;
       try {
         if (Math.abs(Date.now() - fs.statSync(lock).mtimeMs) > staleMs) {
           return `${own} ${takeOver(lock, own, guarded)}`;
@@ -80,10 +89,14 @@ export function acquireLock(
       } catch {
         /* the holder released it between the open and the stat: go round again */
       }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pollMs);
+      pause(pollMs);
     }
   }
   return '';
+}
+
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /** The new file `p` with the owner's text; none is left when the text cannot be written. */
@@ -167,21 +180,66 @@ export function releaseLock(lock: string, own: string): void {
 
 /**
  * `body` under `<target>.lock`. It is told whether the lock is held, and is given the look to take right
- * before a rename: false when the lock was held and is another's by now.
+ * before a rename: false when the lock was held and is another's by now. `waited`: it is not held because
+ * another kept it, and not because none could be made.
  */
-export function exclusive<T>(target: string, body: (held: boolean, still: () => boolean) => T, options: ExclusiveOptions = {}): T {
+export function exclusive<T>(
+  target: string,
+  body: (held: boolean, still: () => boolean, waited: boolean) => T,
+  options: ExclusiveOptions = {},
+): T {
   const lock = `${target}.lock`;
-  const own = acquireLock(
+  const got = take(
     lock,
     options.waitMs ?? LOCK_WAIT_MS,
     options.staleMs ?? LOCK_STALE_MS,
     options.pollMs ?? LOCK_POLL_MS,
     options.guarded ?? [],
   );
+  const own = got ?? '';
   try {
-    return body(own !== '', () => own === '' || ownsLock(lock, own));
+    return body(own !== '', () => own === '' || ownsLock(lock, own), got === '');
   } finally {
     releaseLock(lock, own);
+  }
+}
+
+/** One turn of a write, as `inTurns` starts it. */
+export interface Turn {
+  held: boolean;
+  still: () => boolean;
+  /** Another kept the lock for the whole wait of this write. */
+  waited: boolean;
+  /** Take the text that is there for the read one and do not look after the rename: 1.0.0's write. */
+  last: boolean;
+}
+
+/**
+ * `turn` under the lock of `target`, begun again until it answers that its write stands. The lock is waited
+ * for once in all; the later turns only try it. After a second they are the last ones. False: none did.
+ */
+export function inTurns(target: string, turn: (t: Turn) => boolean, options: ExclusiveOptions = {}): boolean {
+  let left = options.waitMs ?? LOCK_WAIT_MS;
+  let waited = false;
+  let until = Infinity;
+  let last = 0;
+  for (;;) {
+    const from = performance.now();
+    const waitMs = Math.max(left, options.pollMs ?? LOCK_POLL_MS);
+    const stands = exclusive(
+      target,
+      (held, still, kept) => {
+        left -= performance.now() - from;
+        waited = waited || kept;
+        return turn({ held, still, waited: waited && !held, last: last > 0 });
+      },
+      { ...options, waitMs },
+    );
+    if (stands || last === LAST_TURNS) return stands;
+    const now = performance.now();
+    until = Math.min(until, now + AGAIN_MS);
+    if (now >= until) last += 1;
+    pause(Math.random() * PAUSE_MS);
   }
 }
 
