@@ -193,6 +193,11 @@ The workflow tools, both packages ([what is deleted](docs/workflow.md#what-is-de
   next rotation or fold takes them out of the live file.
 - The archiving of a finished Shiftwork job goes on where it was killed. Its checkpoint is deleted last; before, the
   briefs and notes that were left stayed for ever.
+- Several servers that save the same fact while a killed server's lock lies there wait for it once, not at each new try,
+  and none of them is refused for it.
+- A save, `archive`, `restore` or `compact` that could not write `index.md` because others kept taking its lock says what
+  it has saved or moved. A save over the budget that could not be taken back says that the fact stands.
+- Taking over an old lock deletes only bantamkit's own temp files, no other `.tmp` file in the folder.
 - A server killed while it took a job's lock no longer blocks that job for 30 seconds.
 
 #### MCP server

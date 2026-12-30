@@ -64,13 +64,22 @@ a while (a stopped process, a sleeping computer) could not see that it had lost 
    somebody's, never one's own.
 2. *Take over.* A lock whose time is more than 10 s from the clock, behind it or ahead, is replaced
    by a rename of one's own. Then, before anything is read, the temp files of what the lock guards
-   are deleted, so the rename of the former holder finds nothing.
+   are deleted, so the rename of the former holder finds nothing. Only regular files with a name
+   our writers give go: `<file>.<pid>.<8 hex>.tmp`, in `facts/` `<fact>.md.<pid>.<8 hex>.tmp`.
 3. *Write.* Read the file, write the temp, look: the lock is one's own and the file still what was
-   read. Then rename. Otherwise begin again under a new lock, three times at most.
-4. *Without the lock* (the 2 s wait ran out): the same, and after the rename delete the other temps
-   of the file and look whether one's own text stands. Only then is the write answered.
-5. *Take back* (a save over the budget) only while the file still is what this save wrote.
+   read. Then rename. Otherwise, after a random pause of up to 20 ms, begin again. The 2 s wait for
+   the lock is spent once per write; the later turns only try it. They go on for a second, then
+   come three last ones.
+4. *Without the lock* (the wait ran out): the same, and after the rename delete the other temps
+   of the file and look whether one's own text stands; `index.md` is made again if a fact came in
+   between. A last turn does not look after the rename: that is the write of 1.0.0, which is not
+   refused, and which another writer without the lock can undo.
+5. *Take back* (a save over the budget) while the file still is what this save wrote, five times at
+   most. If it stays, the answer says so.
 6. *Release* only one's own lock.
+
+A write that is given up after all its turns says what it has done by then: a fact that is saved or
+archived while `index.md` is not written yet. The next save writes it.
 
 A holder that was paused undoes no write of a 1.1.0 process that took its lock over. Three things
 stay open. Between the look and what follows it lies a moment, a few hundredths of a millisecond:
@@ -79,8 +88,11 @@ there a writer without the lock can come in, and before a move (`archive`, `comp
 an empty lock, deletes whatever lock is there at its release, and neither looks nor deletes temps: a
 1.0.0 process that was paused can still undo a write of 1.1.0 if its temp is newer than the takeover,
 and one of 1.1.0 paused in that moment a write of 1.0.0. And only the facts, the likely-prompt
-queries, the session ledger and the logs follow every step; an index, which can be built again, and
-the state files of the skills, the update check and Retention have only the owner.
+queries and the session ledger follow every step. A log is rewritten only by the holder of its lock,
+but appended to with or without it: an append does not ask who holds the lock. It looks afterwards
+whether another file took the log's place, and writes a line that is missing there again. The proposals and the cache of the skills begin again when the lock was
+lost, but do not compare what they read. An index, which can be built again, and the state files of
+the update check and Retention have only the owner.
 
 ## Capability tiers (S2)
 
