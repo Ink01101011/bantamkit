@@ -1,6 +1,6 @@
 {
   "name": "bantamkit-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Persistent memory for coding agents: an MCP server for Claude Code, Claude Desktop, Cursor and VS Code Copilot. Layered project memory, Claude Code hooks, JSON Schema validation, token ledger and workflow tools. Pure Node; install once with npx, run offline.",
   "keywords": [
     "mcp",
@@ -67,6 +67,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "ex-workflow": "1.5.1"
+    "ex-workflow": "1.5.3",
+    "octopick": "1.0.0"
   }
 }

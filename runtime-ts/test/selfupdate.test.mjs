@@ -304,6 +304,7 @@ test('an installer that failed refuses and hands back what the command said', as
     update('0.29.0', REGISTRY, {
       fetch: stubFetch('0.30.0'),
       installer: recordingInstaller(7, 'npm ERR! code EACCES'),
+      installedVersion: landed('0.29.0'),
       environment: ENV,
     }),
   );
@@ -1067,6 +1068,9 @@ test('an installer that exits 0 and leaves no readable manifest is the same refu
   const root = room();
   mkdirSync(join(root, 'node_modules', PACKAGE), { recursive: true });
   writeFileSync(join(root, 'node_modules', PACKAGE, 'package.json'), JSON.stringify({ name: PACKAGE, version: '0.30.0' }), 'utf8');
+  assert.equal(readInstalledVersion({ root, global: false }), null, 'without dist/cli.js there is no install');
+  mkdirSync(join(root, 'node_modules', PACKAGE, 'dist'));
+  writeFileSync(join(root, 'node_modules', PACKAGE, 'dist', 'cli.js'), '');
   assert.equal(readInstalledVersion({ root, global: false }), '0.30.0');
   const report = await update('0.29.0', REGISTRY, { fetch: stubFetch('0.30.0'), installer: recordingInstaller(), environment: { root, global: false } });
   assert.ok(report.includes('updated bantamkit-mcp from 0.29.0 to 0.30.0.'), report);

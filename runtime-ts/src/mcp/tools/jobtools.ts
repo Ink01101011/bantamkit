@@ -12,7 +12,7 @@ import { fromJs, reprValue, toJs, type PyValue } from '../../pyjson.js';
 import { schemaFailure } from '../../pyjsonschema.js';
 import { prepareSchema } from '../../schemacheck.js';
 import { noteWork } from '../../skillminecore.js';
-import { searchArchived, searchJobs } from '../../storage/retention.js';
+import { SEARCH_MAX, searchArchived, searchJobs } from '../../storage/retention.js';
 import type { workflowChange } from '../../workflow/change.js';
 import type { cleanUp, sweepTrash } from '../../workflow/cleanup.js';
 import type { workflowComplete } from '../../workflow/complete.js';
@@ -56,11 +56,12 @@ function status(input: Input, port: WorkflowPort): object {
   const search = input['search'] as string | undefined;
   if (search === undefined || answer.result !== 'status') return answer;
   const state = input['state'] as string | undefined;
+  const left: string[] = [];
   const matches =
     state === undefined
-      ? searchJobs(port.absoluteOf((input['repo'] as string | undefined) ?? '.'), search, homedir())
-      : searchArchived(port.absoluteOf(state), search, homedir());
-  return { ...answer, matches };
+      ? searchJobs(port.absoluteOf((input['repo'] as string | undefined) ?? '.'), search, homedir(), left)
+      : searchArchived(port.absoluteOf(state), search, homedir(), left);
+  return left.length === 0 ? { ...answer, matches } : { ...answer, matches, notSearched: left.slice(0, SEARCH_MAX) };
 }
 
 /** `workflow_complete`, and a line on this machine for the skill miner: this work was done here. */

@@ -370,7 +370,7 @@ test('a read-only directory fails fast (208 item 7)', { skip: process.platform =
 
 // #316 G2 (J88-2): the crash-safe write's order, which `test_storage_log.py`'s
 // `test_write_over_and_rotate_write_temp_then_rename` pins for the generated Python: the body is
-// written to a fresh `<target>.<pid>.<hex>.tmp` opened `wx` with mode 0o666, closed, then renamed
+// written to a fresh `<target>.<pid>.<hex>.tmp` opened `wx` with the mode of the target (0600 for a new one), closed, then renamed
 // over the target; a refused rename removes the temp and nothing else changes. Neither side fsyncs.
 test('write_over and rotate write a temp then rename it (J88-2, #316 G2)', async () => {
   const { writeOver } = await import('../dist/storage/index.js');
@@ -426,15 +426,18 @@ test('write_over and rotate write a temp then rename it (J88-2, #316 G2)', async
     const wrote = trace.splice(0);
     mkdirSync(join(d, 'adir'));
     writeFileSync(join(d, 'adir', 'f'), 'y');
+    // platform-checked: 0o755 takes no permission away; it only undoes the umask.
+    chmodSync(join(d, 'adir'), 0o755);
     assert.throws(() => writeOver(join(d, 'adir'), Buffer.from('x')));
     const refused = trace.splice(0);
     writeFileSync(p, '{"ts":"a"}\n'.repeat(4));
+    chmodSync(p, 0o644);
     assert.equal(new LogSegment(p).rotate(1), true);
     const rotated = trace.filter((t) => t.includes('tmp') || t.startsWith('fsync') || t.startsWith('fdatasync'));
-    assert.deepEqual(wrote, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp w.bin']);
-    assert.deepEqual(refused, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp adir', 'rm tmp']);
+    assert.deepEqual(wrote, ['open tmp wx 384', 'write tmp', 'close tmp', 'rename tmp w.bin']);
+    assert.deepEqual(refused, ['open tmp wx 493', 'write tmp', 'close tmp', 'rename tmp adir', 'rm tmp']);
     // J88-RF F1: the emptied live file is no bytes, so no write(2), as Python's buffered write
-    assert.deepEqual(rotated, ['open tmp wx 438', 'write tmp', 'close tmp', 'rename tmp x.jsonl.1.gz', 'open tmp wx 438', 'close tmp', 'rename tmp x.jsonl']);
+    assert.deepEqual(rotated, ['open tmp wx 420', 'write tmp', 'close tmp', 'rename tmp x.jsonl.1.gz', 'open tmp wx 420', 'close tmp', 'rename tmp x.jsonl']);
   } finally {
     Object.assign(fs, real);
     syncBuiltinESMExports();
@@ -488,4 +491,34 @@ test('a short write renames nothing over the log, and an append answers false (J
   assert.deepEqual(bytes(p).subarray(0, data.length), data);
   assert.equal(bytes(p).length, data.length + 10);
   assert.deepEqual(readdirSync(d), ['x.jsonl']);
+});
+
+test('rows that a killed rotation left in both files are held once after the next write of the log', () => {
+  const next = {
+    rotate: (seg) => seg.rotate(100),
+    fold: (seg) => seg.fold('2026-01-01T00:00:00Z', (old) => old),
+  };
+  for (const [name, write] of Object.entries(next)) {
+    const d = tmp();
+    const p = join(d, 'x.jsonl');
+    const seg = new LogSegment(p);
+    for (let i = 0; i < 20; i += 1) seg.append({ ts: '2026-10-15T00:00:00Z', i });
+    writeFileSync(`${p}.1.gz`, gzipSync(bytes(p))); // killed before the live file was emptied
+    seg.append({ ts: '2026-10-16T00:00:00Z', i: 20 });
+    write(seg);
+    assert.equal(bytes(p).toString(), '{"ts":"2026-10-16T00:00:00Z","i":20}\n', name);
+    assert.deepEqual(seg.read().map((r) => r.i), Array.from({ length: 21 }, (_, i) => i), name);
+    assert.deepEqual(readdirSync(d).sort(), ['x.jsonl', 'x.jsonl.1.gz'], name);
+  }
+});
+
+test('a live file that only begins like the last segment, or a segment that does not read, stays', () => {
+  const p = join(tmp(), 'x.jsonl');
+  const text = '{"i":1}\n{"i":2}\n{"i":3}\n';
+  for (const gz of [gzipSync('{"i":1}\n{"i":9}\n'), gzipSync(''), Buffer.from('no gzip'), gzipSync(`${text}{"i":4}\n`)]) {
+    writeFileSync(p, text);
+    writeFileSync(`${p}.1.gz`, gz);
+    assert.equal(new LogSegment(p).rotate(1000), false);
+    assert.equal(bytes(p).toString(), text);
+  }
 });

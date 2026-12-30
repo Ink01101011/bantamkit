@@ -48,6 +48,7 @@ from crabpot_runtime import (
 from bantamkit._generated import _crabpot_adapters as _adapters
 from bantamkit._generated import atomicwrite as _atomicwrite
 from bantamkit._generated import factfile as _factfile
+from bantamkit._generated import sparserank as _sparserank
 from bantamkit._generated import store as _g
 from bantamkit.client import BantamError  # noqa: F401  (callers import it from here)
 
@@ -112,6 +113,9 @@ __all__ = [
 
 # A sorted TUPLE, the generated value as it is (J103-B3, J102-C row 12), as Node's readonly
 # array. It was a set, iterated in an order that moved with PYTHONHASHSEED.
+# Here a row picked out costs several times a row scored in the plain loop, unlike on Node.
+_sparserank.MAX_SHARE = 0.2
+
 VALID_TYPES = tuple(_g.VALID_TYPES)
 VALID_OUTCOMES = tuple(_g.VALID_OUTCOMES)
 VALID_STATUSES = tuple(_g.VALID_STATUSES)
@@ -349,7 +353,7 @@ class Pool:
         self, usage: dict[str, float], context: Mapping[str, float] | None = None
     ) -> list[float]:
         """`retrieval.weight` per row (store.ts's `poolWeights`)."""
-        out = _g._pool_weights(_pool_in(self), _read_map(usage), _read_map(context))
+        out = _g.pool_weights(_pool_in(self), _read_map(usage), _read_map(context))
         return [float(w) for w in out]
 
 
@@ -449,7 +453,14 @@ def _pool_in(pool: Pool, facts: bool = True) -> dict[str, Any]:
 
 def _pool_out(g: Any, known: Mapping[int, Fact] | None = None) -> Pool:
     """store.ts's `Pool` as a `Pool`; a fact `known` holds (by the id of its held dict) is that
-    same `Fact` object."""
+    same `Fact` object. The rows of an index stand in no order and some are free, which this class
+    cannot say: they are put in name order first, without the free ones."""
+    ordered = _g.in_name_order(g)
+    if ordered is not g:
+        # The runs are held for the next pool. A term nobody holds has none, as in the index,
+        # except in a pool that facts were taken out of.
+        whole = g.get("order") is not None
+        g = {**ordered, "segs": [[t, s[:]] for t, s in ordered["segs"] if s or not whole]}
     facts = g["facts"]
     if facts is not None:
         facts = [

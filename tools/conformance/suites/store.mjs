@@ -1957,7 +1957,16 @@ async function runIn(ctx, home) {
           };
         }
         cases.push({ name: `J89-1F a ${sc === 'index' ? 'save whose index.md' : 'budget rollback whose fact'} write is cut short — answer and tree`, kind: 'json', expected: cut.py, actual: cut.node });
-        const want = { said: 'OSError: [Errno 27] File too large', index_unchanged: true, fact_whole: true, temps: 0 };
+        // A rollback that the disk refuses leaves the new fact, so the answer says that it stands and
+        // `index.md` lists it. The bare OSError of before did not say so.
+        const want = sc === 'index'
+          ? { said: 'OSError: [Errno 27] File too large', index_unchanged: true, fact_whole: true, temps: 0 }
+          : {
+              said: "MemoryValidationError: memory index is 639 bytes, budget is 85: compact the store or tersen descriptions. Fact 'roll' was written all the same and could not be taken back: File too large",
+              index_unchanged: false,
+              fact_whole: true,
+              temps: 0,
+            };
         for (const side of ['py', 'node']) {
           const { said: got, index_unchanged: same, fact_whole: whole, temps: t } = cut[side];
           cases.push({ name: `LITERAL: J89-1F ${side}: a ${sc === 'index' ? 'cut-short index.md write leaves the old index.md' : 'cut-short rollback leaves a whole fact, never a prefix'}`, kind: 'json', expected: want, actual: { said: got, index_unchanged: same, fact_whole: whole, temps: t } });

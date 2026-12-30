@@ -21,6 +21,8 @@
         "runtime-ts/src/memory/store.ts",
         "runtime-ts/src/memory/native.ts",
         "runtime-ts/src/memory/queries.ts",
+        "runtime-ts/src/memory/queryrows.ts",
+        "runtime-ts/src/memory/sparserank.ts",
         "runtime-ts/src/memory/layers.ts",
         "runtime-ts/src/memory/dreamre.ts",
         "runtime-ts/src/memory/dream.ts",
@@ -29,7 +31,12 @@
         "runtime-ts/src/memory/command.ts",
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/tempfile.ts",
+        "runtime-ts/src/storage/indexdoc.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        "runtime-ts/src/storage/rowparts.ts",
+        "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
+        "runtime-ts/src/storage/rowindex.ts",
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/memory/grantconfig.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -39,6 +46,7 @@
         "runtime-ts/src/storage/tiers.ts",
         "runtime-ts/src/storage/index.ts",
         "runtime-ts/src/skilllabel.ts",
+        "runtime-ts/src/skillpaths.ts",
         "runtime-ts/src/skillfile.ts",
         "runtime-ts/src/skillhost.ts",
         "runtime-ts/src/unicodetables.ts",
@@ -196,6 +204,7 @@
         "ex-workflow/core/event-index.ts",
         "ex-workflow/core/gate-escalation.ts",
         "ex-workflow/core/gates.ts",
+        "ex-workflow/core/input.ts",
         "ex-workflow/core/items/answer.ts",
         "ex-workflow/core/items/blockers.ts",
         "ex-workflow/core/items/charge.ts",
@@ -203,6 +212,7 @@
         "ex-workflow/core/items/dependents.ts",
         "ex-workflow/core/items/drop.ts",
         "ex-workflow/core/items/evidence.ts",
+        "ex-workflow/core/items/field-types.ts",
         "ex-workflow/core/items/move.ts",
         "ex-workflow/core/items/open-ends.ts",
         "ex-workflow/core/items/record.ts",
@@ -311,6 +321,21 @@
         "exsorted/utils/keyCache.ts",
         "exsorted/utils/keySelector.ts",
         "exsorted/utils/separateNegative.ts"
+      ]
+    },
+    {
+      "package_root": "runtime-ts/src",
+      "packages": {
+        "octopick": "src"
+      },
+      "sources": [
+        "octopick/delta.ts",
+        "octopick/index.ts",
+        "octopick/postings.ts",
+        "octopick/project.ts",
+        "octopick/route.ts",
+        "octopick/rows.ts",
+        "octopick/types.ts"
       ]
     }
   ]

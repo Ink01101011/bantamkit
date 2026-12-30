@@ -7,10 +7,10 @@ import { realpathSync } from 'node:fs';
 import {
   bantamkitReadUnknownPart,
   documentError,
-  documentManifest,
   documentOffsetPastEnd,
   documentPage,
 } from '../../contractrender.js';
+import { documentNoRows, renderManifest } from '../../docmanifest.js';
 import {
   DEFAULT_ROW_LIMIT,
   DocumentReadError,
@@ -131,18 +131,7 @@ function bantamkitRead(args: ToolArgs, host: ToolHost): Decision {
   }
   const detail: Record<string, DetailValue> = { kind: doc.kind, parts: doc.parts.length };
   if (part === null) {
-    const reply = documentManifest(
-      doc.parts.map((p) => ({
-        document: path,
-        kind: doc.kind,
-        index: p.index,
-        part: p.name,
-        row_count: p.rowCount,
-        rows: p.rows,
-        omissions: p.omissions.map((o) => o.asDict()),
-      })),
-      doc.omissions.length ? [{ document: path, omissions: doc.omissions.map((o) => o.asDict()) }] : [],
-    );
+    const reply = renderManifest([[path, doc]]);
     detail['rows'] = doc.parts.reduce((sum, p) => sum + p.rowCount, 0);
     detail['bytes'] = doc.textBytes;
     return worded(reply, 'manifest', detail);
@@ -156,7 +145,7 @@ function bantamkitRead(args: ToolArgs, host: ToolHost): Decision {
     return worded(reply, 'refused-unknown-part', detail);
   }
   if (target.rowCount === 0) {
-    return worded(documentError(`"${target.name}" in ${path} has no rows`), 'refused-offset', detail);
+    return worded(documentNoRows(target.name, path), 'refused-offset', detail);
   }
   if (start >= target.rowCount) {
     return worded(documentOffsetPastEnd(target.name, start, target.rowCount), 'refused-offset', detail);

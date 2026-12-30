@@ -365,3 +365,25 @@ for (const [name, options] of [['append', {}], ['append and fold', { foldLines: 
     assert.ok(sizes.size > 20, `the log changed under the reader: ${sizes.size}`);
   });
 }
+
+test('one recall makes one ledger, whichever way it takes', () => {
+  const root = join(tmp(), 'store');
+  mkdirSync(join(root, 'facts'), { recursive: true });
+  // An old stamp and no keywords: the hit is written to the log and the fact is repaired.
+  const text = "---\nname: walnut-oil\ndescription: walnut\ntype: project\ncreated: '2026-01-01'\nlast_recalled: '2026-01-02'\nlinks: []\n---\n\nbody\n";
+  let made = 0;
+  const makeLedger = (home, store) => {
+    made += 1;
+    return new UsageLedger(home, store);
+  };
+  for (const query of ['walnut', 'walnut-oil']) {
+    writeFileSync(join(root, 'facts', 'walnut-oil.md'), text);
+    const m = new Memory(root, { today: () => '2026-10-15', now: () => NOW, factories: { makeLedger } });
+    for (const times of [1, 2]) {
+      made = 0;
+      assert.equal(m.recallOutcome(query, 2, 0, true).returned, 1);
+      assert.equal(made, 1, `${query}, recall ${times}`);
+    }
+    assert.equal(m.repaired, 1);
+  }
+});

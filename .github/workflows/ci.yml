@@ -76,6 +76,14 @@ jobs:
       # The exact files on PyPI, by hash: the runtime the generated modules are compiled with.
       - name: Install crabpot-runtime
         run: pip install --require-hashes -r tools/crabpot/crabpot-runtime.pin.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: runtime-ts/package-lock.json
+      # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
+      - name: Provide what the generated modules are written from
+        uses: ./.github/actions/crabpot-inputs
       # THE NODE BUILD, in the PYTHON job, for one reason that is worth the setup time:
       # `test_served_tool_count_records.py` asks BOTH launchers for a live `tools/list` and
       # compares them. That is the parity check the whole conformance layer exists for, and
@@ -85,17 +93,9 @@ jobs:
       # Skipping the test when the build is absent was the cheaper fix and the wrong one: it
       # would leave the gate green on the only machine where nobody is watching. The `node`
       # job already installs a Python for the mirror-image reason.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: runtime-ts/package-lock.json
       - name: Build the port, for the both-launchers parity test
         run: npm ci && npm run build
         working-directory: runtime-ts
-      # The compiler and the package sources of `tools/crabpot/regen.py` (CRABPOT_BIN, CRABPOT_SOURCES).
-      - name: Provide what the generated modules are written from
-        uses: ./.github/actions/crabpot-inputs
       - name: Generate Python package from source
         run: |
           test -z "$(git ls-files runtime-py)"

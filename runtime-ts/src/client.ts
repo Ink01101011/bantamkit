@@ -29,7 +29,7 @@ import {
 import { pyAdd, pyBool, pyEq, pyGet, pyItem, pyIter, pyJsonDumps, pyLen, pyStr } from './contractseams.js';
 import { BantamError } from './errors.js';
 import { pyIsDict } from './evalseams.js';
-import { holdsTooManyValues, nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH, tooManyValues } from './jsondepth.js';
+import { holdsLongNumber, holdsTooManyValues, longNumber, nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH, tooManyValues } from './jsondepth.js';
 import { pyCut, pyRepr } from './pysem.js';
 import { oneLine } from './textutil.js';
 
@@ -460,6 +460,7 @@ export class OpenAICompatible implements ModelClient {
         if (holdsTooManyValues(answer.text)) throw new BantamError(tooManyValues('chat response'));
         // Past `PARSE_JSON_DEPTH` the answer is refused before it is parsed (#316 J103-AY, M6).
         if (nestedDeeperThan(answer.text, PARSE_JSON_DEPTH)) throw new BantamError(nestedTooDeeply('chat response'));
+        if (holdsLongNumber(answer.text)) throw new BantamError(longNumber('chat response'));
         return parseResponse(answer.content, this.context_window, this.api_key);
       }
       // No wait after the last attempt: nothing follows it but the refusal.
@@ -494,6 +495,9 @@ function parseToolCall(call: unknown, key: unknown): ToolCall {
     }
     if (typeof raw === 'string' && holdsTooManyValues(raw)) {
       throw new BantamError(tooManyValues(`tool call '${withoutKey(pyStr(name), key)}'`));
+    }
+    if (typeof raw === 'string' && holdsLongNumber(raw)) {
+      throw new BantamError(longNumber(`tool call '${withoutKey(pyStr(name), key)}'`));
     }
     const read = wireArguments(raw);
     if (read.error !== null) {

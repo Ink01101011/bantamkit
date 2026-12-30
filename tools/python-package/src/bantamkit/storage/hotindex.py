@@ -1,9 +1,11 @@
-"""The hot index: a head plus sharded postings per source, derived from the files (#204, S1/S3).
+"""The hot index: what a recall reads of one source, derived from its files (#204, S1/S3).
 
 **Generated, not hand-written (#316 G4, J90-2).** Every rule is `bantamkit/_generated/hotindex.py`,
 compiled from `runtime-ts/src/storage/hotindex.ts` by crabpot (`docs/porting.md`, *Generated
-modules*); the TypeScript is the documentation of the layout (the head's two lines, the run-length
-postings, the sixteen shards per family, when a refresh is fresh, patched or rebuilt). This module
+modules*), with `rowindex`, `indexhead`, `rowparts` and `rowpatch` beside it; the TypeScript is the
+documentation of the layout (the head, the sixteen postings parts, the documents in parts of 128
+rows, when a refresh is fresh, patched or rebuilt). A document keeps its ROW while it is there and a
+row whose name is `""` is free, so `cols()` and `segments()` speak of rows, in no order. This module
 is the SHIM: `HotIndex` keeps the Python surface it had (snake_case methods, `Path` attributes,
 dicts where the generated class answers Maps, `parse_file`'s `(doc, reason)` pair, `ValueError`
 for an unknown kind or mode), converted at every crossing; the module's functions and constants
@@ -29,9 +31,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from crabpot_runtime import _JsError, _JsMap
+from crabpot_runtime import _JsMap
 
 from bantamkit._generated import hotindex as _g
+from bantamkit._generated import indexhead as _head
+from bantamkit._generated.rowparts import CODE_KEYWORDS, CODE_NAME
 
 from .. import stdlib312 as _stdlib312
 
@@ -64,9 +68,24 @@ SHARDS = _g.SHARDS
 # non-empty. Honoured by both runtimes; the test runners and the conformance harness set it.
 INDEX_DIR_ENV = _g.INDEX_DIR_ENV
 FAMILIES = tuple(_g.FAMILIES)
-HEAD_KEYS = tuple(_g.HEAD_KEYS)
-TAIL_KEYS = tuple(_g.TAIL_KEYS)
-SEG = _g.SEG
+# What `head_text` reads: the state of an index, its kind and its source. Nothing stands in a second
+# half any more.
+HEAD_KEYS = (
+    "apart",
+    "blocks",
+    "cols",
+    "dir_mtime_ns",
+    "full_at",
+    "kind",
+    "lens_total",
+    "loose",
+    "posts",
+    "skipped",
+    "source",
+)
+TAIL_KEYS: tuple[str, ...] = ()
+# One run of a term's segments: its first row, how many rows, and the counts packed in one number.
+SEG = 3
 DUPLICATE = _g.DUPLICATE
 
 Kind = Literal["facts", "native"]
@@ -89,21 +108,41 @@ def dumps(obj: Any) -> str:
 
 
 def head_text(data: dict[str, Any]) -> str:
-    """The head's bytes: `HEAD_KEYS` on the first line, `TAIL_KEYS` on the second, one object."""
-    return _g.head_text(data)
+    """The head's text, from a dict of `HEAD_KEYS`."""
+    state = {**data, "skipped": _JsMap([[k, v] for k, v in data["skipped"].items()])}
+    return _head.head_text(state, data["kind"], data["source"])
 
 
 def decode(names: list[str], seg: Any) -> list[list[Any]]:
-    """A term's segments as `[name, field, tf]` rows, name order then field order."""
-    try:
-        return _g.decode_segments(list(names), seg)
-    except _JsError as e:
-        raise ValueError(str(e)) from None
+    """A term's segments as `[name, field, tf]` rows, in the order of `names`, then of the field."""
+    if (
+        not isinstance(seg, list)
+        or len(seg) % SEG
+        or not all(isinstance(x, int) and not isinstance(x, bool) for x in seg)
+    ):
+        raise ValueError("malformed postings")
+    out: list[list[Any]] = []
+    for start, count, code in zip(seg[::SEG], seg[1::SEG], seg[2::SEG], strict=True):
+        if count < 1 or start < 0 or start + count > len(names) or code < 0:
+            raise ValueError("malformed postings")
+        keywords, low = divmod(code, int(CODE_KEYWORDS))
+        name, description = divmod(low, int(CODE_NAME))
+        counts = (("name", name), ("description", description), ("keywords", keywords))
+        for row in range(start, start + count):
+            out.extend([names[row], field, tf] for field, tf in counts if tf)
+    return out
 
 
 def encode(rows: list[tuple[int, int, int, int]]) -> list[int]:
-    """`(id, tf_name, tf_description, tf_keywords)` rows, ids ascending, as segments."""
-    return _g.encode_segments([list(r) for r in rows])
+    """`(row, tf_name, tf_description, tf_keywords)`, rows ascending, as segments."""
+    out: list[int] = []
+    for row, name, description, keywords in rows:
+        code = keywords * int(CODE_KEYWORDS) + name * int(CODE_NAME) + description
+        if out and out[-3] + out[-2] == row and out[-1] == code:
+            out[-2] += 1
+        else:
+            out += [row, 1, code]
+    return out
 
 
 @contextmanager
@@ -155,6 +194,7 @@ class HotIndex:
         )
         object.__setattr__(self._js, "_bk_shim", self)
         self._names: tuple[Any, Any] | None = None
+        self._persisted: bool | None = None
 
     @classmethod
     def _of(cls, core: Any) -> HotIndex:
@@ -166,6 +206,7 @@ class HotIndex:
         shim = cls.__new__(cls)
         shim._js = core
         shim._names = None
+        shim._persisted = None
         object.__setattr__(core, "_bk_shim", shim)
         return shim
 
@@ -197,11 +238,12 @@ class HotIndex:
 
     @property
     def persisted(self) -> bool:
-        return bool(self._js.persisted)
+        """False when the index is held in memory alone; what is set here holds until a refresh."""
+        return bool(self._js.persisted) if self._persisted is None else self._persisted
 
     @persisted.setter
     def persisted(self, value: bool) -> None:
-        self._js.persisted = bool(value)
+        self._persisted = bool(value)
 
     # --------------------------------------------------------------------- reads
 
@@ -209,7 +251,7 @@ class HotIndex:
         return _dict(self._js.docs())
 
     def names(self) -> Any:
-        """The doc names, from the head's first line: a membership test that reads no doc."""
+        """The doc names, from the head: a membership test that reads no doc."""
         ids = self._js.names()
         if self._names is None or self._names[0] is not ids:
             self._names = (ids, _dict(ids))
@@ -273,13 +315,18 @@ class HotIndex:
     def invalidate(self) -> None:
         self._js.invalidate()
         self._names = None
+        self._persisted = None
 
     def shard_path(self, family: str, i: int) -> Path:
+        """The file of postings part `i`. There is no other family: `ValueError`."""
+        if family not in FAMILIES:
+            raise ValueError(f"no such family: {family!r}")
         return Path(self._js.shardPath(family, i))
 
     def _loaded(self) -> dict[str, Any]:
-        """The held head as the generated index holds it (a test reads its `shards`)."""
-        return self._js.loaded()
+        """The held head as the generated index holds it (a test reads its `posts`)."""
+        self._js.docCount()
+        return self._js.rows.held()
 
     # ------------------------------------------------------------------- refresh
 
@@ -293,6 +340,7 @@ class HotIndex:
         # retention pass instead (9-11 ms there against 2-4); the collector's total over the bench
         # and the sum of its paths were the same or worse (docs/porting.md, *after J90-PF2*). The
         # JSON parses inside a refresh still run with it off, as 9c6bc181's did (`_js_json_parse`).
+        self._persisted = None
         return self._js.refresh(mode)
 
     def parse_file(

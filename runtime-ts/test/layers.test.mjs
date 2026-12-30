@@ -397,6 +397,7 @@ test('a config that is wrong is surfaced, never silently dropped', () => {
   invalid('just a scalar\n', 'expected a mapping');
   invalid('extra_stores: 3\n', 'extra_stores must be a list of paths');
   invalid('extra_stores:\n- 3\n', 'extra_stores must be a list of paths');
+  invalid(`#${'x'.repeat(1_048_576)}`, 'the file has 1048577 bytes, and at most 1048576 are read');
 
   writeFileSync(config, 'extra_stores:\n- ./nope\n');
   assert.throws(() => loadGrants(store), (e) =>

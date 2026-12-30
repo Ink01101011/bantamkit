@@ -1,8 +1,9 @@
 // The read side: lookup by exact name and recall of a rare, medium, broad, missing and Thai query, on a new store
-// object and on a reused one, with and without the usage stamp; a mixed workload; memory_recall over MCP and the
+// object and on a reused one, with and without the usage stamp; a mixed workload, through the store and through
+// `Memory`; recall by file; memory_recall over MCP and the
 // prompt hook as whole processes. A new store object still shares the module, so it is not a new process.
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
@@ -99,6 +100,71 @@ const mixedRow = (reused) => ({
     };
   },
 });
+
+/** A profile layer of a few facts beside the bed's project store: what a user's own habits add. */
+function writeProfile(bed) {
+  const dir = join(bed.home, '.bantamkit', 'memory', 'facts');
+  mkdirSync(dir, { recursive: true });
+  for (let i = 0; i < 10; i++) {
+    writeFileSync(join(dir, `profile-habit-${i}.md`), `---\nname: profile-habit-${i}\ndescription: habit ${i} topic${i} service${i}\n` +
+      "type: user\ncreated: '2026-08-01'\nlast_recalled: null\nlinks: []\nkeywords: [habit]\n---\n\nkeep it\n");
+  }
+}
+
+// The same shares through `Memory`, as memory_recall asks: the layers, the saved queries, the walk by name and the
+// count of each layer's facts are all in it.
+const memoryRow = (reused) => ({
+  name: `mixed_memory_${reused ? 'reused' : 'new'}`,
+  issue: '398',
+  async setup(ctx) {
+    await ready(ctx);
+    writeQueries(ctx.bed, 0.27);
+    writeProfile(ctx.bed);
+    const { Memory } = await ctx.load('memory/component.js');
+    const make = () => Memory.layered(ctx.bed.project, { indexBudget: ctx.bed.indexBudget });
+    const held = make();
+    held.recallOutcome('store', null, 0, false); // the profile layer's index is built before a timed call
+    if (held.queriesCoverage()[0] === 0) throw new Error('the saved queries are not those of this store');
+    const kind = (i) => MIX[i % MIX.length];
+    return {
+      run(i) {
+        return (reused ? held : make()).recallOutcome(QUERIES[kind(i)](ctx.bed, i), null, 0, false);
+      },
+      after(i, got) {
+        const want = { exact: got.lookup === 'hit', exactmiss: got.lookup === 'miss', miss: got.returned === 0 };
+        if (got.layers !== 2 || !(want[kind(i)] ?? got.returned > 0)) throw new Error(`${kind(i)} call ${i}: ${got.status} ${got.lookup}`);
+      },
+    };
+  },
+});
+
+const LINKED = 20;
+/** `memory_recall` with `file` on a tracked file that some facts name, the graph built before the timed calls. */
+const relatedRow = {
+  name: 'related',
+  issue: '398',
+  async setup(ctx) {
+    ctx.bed.names.forEach((name, i) => {
+      if (i % 4) return;
+      const file = join(ctx.bed.store, 'facts', `${name}.md`);
+      writeFileSync(file, readFileSync(file, 'utf8').replace(/^(description: .*)$/m, `$1 src/read-${(i / 4) % LINKED}.ts`));
+    });
+    await ready(ctx);
+    const git = (...args) => execFileSync('git', ['-c', 'user.email=b@b', '-c', 'user.name=b', '-c', 'commit.gpgsign=false',
+      '-C', ctx.bed.project, ...args], { stdio: 'pipe', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
+    git('add', 'src');
+    git('commit', '-qm', 'the files of the bench');
+    const { Memory } = await ctx.load('memory/component.js');
+    const mem = Memory.layered(ctx.bed.project, { indexBudget: ctx.bed.indexBudget });
+    mem.recallFile('read-0.ts');
+    return {
+      run: (i) => mem.recallFile(`read-${i % LINKED}.ts`),
+      after(i, got) {
+        if (got.status !== 'answered') throw new Error(`related call ${i}: ${got.reply.slice(0, 200)}`);
+      },
+    };
+  },
+};
 
 /** A server of the arm's tree in the bed's project, and one JSON-RPC request at a time. */
 function serve({ bed, tree }) {
@@ -197,6 +263,6 @@ for (const stamped of [false, true]) {
 }
 // The share of facts with saved queries: about a quarter in the largest store in daily use.
 export default [
-  ...rows, mixedRow(false), mixedRow(true),
+  ...rows, mixedRow(false), mixedRow(true), memoryRow(false), memoryRow(true), relatedRow,
   mcpRow(true, 0), mcpRow(false, 0), mcpRow(true, 0.27), mcpRow(false, 0.27), hookRow(0), hookRow(0.27),
 ];

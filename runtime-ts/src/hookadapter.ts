@@ -77,20 +77,19 @@ import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.
 import { dropGitAnswers, keepGitAnswers } from './gitsafe.js';
 import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
-import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
-import { maybeSpawn } from './storage/retention.js';
+import { appendLine, LogSegment, rewriteHeld, ROTATE_BYTES } from './storage/logsegment.js';
 import { replaceFile } from './storage/tempfile.js';
-import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
+import { changed, loadTurn, saveTurn, snapshot, snapshotOf } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
-import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
-import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus } from './touch/repo.js';
+import { findRepo, git, gitOnPath, lsFiles, relPath, workStatus, type Repo } from './touch/repo.js';
 import { JOBS_DIR, jobView, openUnits, WORKFLOW_DIR, type JobView } from './workflowread.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
 import { compactChild, dreamChild, type HookPlatform } from './hookchildren.js';
-import { readRegular } from './regularfile.js';
-import { olderHooks, updateSignal, type UpdateSignal } from './updatesignal.js';
+import { openRegular, readRegular, readSmall, readTranscript } from './regularfile.js';
+import { loadGraph, maybeSpawn, olderHooks, updateSignal } from './lazymodules.js';
+import type { UpdateSignal } from './updatesignal.js';
 import { oneLine, shownText } from './textutil.js';
 /** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
 export { nativeMemoryDir } from './hooknative.js';
@@ -222,6 +221,8 @@ export interface HookHost {
   viaEnabled?: () => boolean;
   /** stdout, the environment and the children (`hookchildren.ts`). Every entry that dispatches hands it in. */
   platform?: HookPlatform;
+  /** Starts the repository's `workStatus`; `endTurn` gets its answer. Without it git is waited for. */
+  startStatus?: (repo: Repo) => void;
 }
 
 /**
@@ -235,7 +236,7 @@ export interface HookRun {
   readonly sessionLine: (home: string) => string | null;
   readonly randomBytes: (size: number) => Buffer;
   readonly viaEnabled: () => boolean;
-  /** Absent only in a run that just logs (`logHookFailure`). */
+  /** Absent only in a run that just logs. */
   readonly platform: HookPlatform | undefined;
   readonly home: string;
   readonly state: string;
@@ -244,6 +245,9 @@ export interface HookRun {
   readonly dreamState: string;
   /** The scope whose entry pinned the store this process binds, for the log. */
   storeScope: string | null;
+  readonly startStatus: ((repo: Repo) => void) | undefined;
+  /** Ends a turn whose `workStatus` was started, with its answer. */
+  endTurn?: (out: string | null) => void;
   /** What is left of this process's wait for the ledger lock, in ms; absent before the first wait. */
   ledgerWaitMs?: number;
 }
@@ -262,6 +266,7 @@ export function newRun(host: HookHost = {}): HookRun {
     randomBytes: host.randomBytes ?? randomBytes,
     viaEnabled: host.viaEnabled ?? viaEnabled,
     platform: host.platform,
+    startStatus: host.startStatus,
   };
 }
 
@@ -761,10 +766,23 @@ function scoreHeader(head: string, queryTokens: Set<string>): ScoredHeader | nul
  * too, it sits in the same home directory) at the cost of digests that stop matching across
  * machines. So: stable, unsalted, and documented rather than dressed up.
  */
+/** `[...text].length`, a part at a time, so that a long text is never held as a list. */
+function codePoints(text: string): number {
+  let n = 0;
+  for (let at = 0; at < text.length; ) {
+    let end = at + PROMPT_READ_CHARS;
+    const next = end < text.length ? text.charCodeAt(end) : 0;
+    if (next >= 0xdc00 && next <= 0xdfff) end += 1; // the second half of a character
+    n += [...text.slice(at, end)].length;
+    at = end;
+  }
+  return n;
+}
+
 function promptFingerprint(prompt: string): { sha256: string; chars: number; bytes: number } {
   return {
     sha256: createHash('sha256').update(prompt, 'utf8').digest('hex'),
-    chars: [...prompt].length, // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
+    chars: codePoints(prompt), // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
     bytes: Buffer.byteLength(prompt),
   };
 }
@@ -811,7 +829,7 @@ export function previousPrompt(transcript: string, current: string): string {
     if (!transcript) return '';
     let raw: Buffer;
     let start: number;
-    const fd = fs.openSync(transcript, 'r');
+    const fd = openRegular(transcript);
     try {
       const size = fs.fstatSync(fd).size;
       start = Math.max(0, size - TAIL_BYTES);
@@ -1041,7 +1059,12 @@ function unseen(heads: string[], seen: Record<string, string>, queryTokens: Set<
   return { fresh, suppressed, ctx, injected };
 }
 
-function recallContext(run: HookRun, input: HookInput, prompt: string): string | null {
+/** What recall reads of a prompt, in characters: a longer one is a pasted file. */
+const PROMPT_READ_CHARS = 1024 * 1024;
+
+function recallContext(run: HookRun, input: HookInput, asked: string): string | null {
+  // cut twice: `pyCut` makes a list of all it is given, and no character is more than two units
+  const prompt = asked.length > PROMPT_READ_CHARS ? pyCut(asked.slice(0, 2 * PROMPT_READ_CHARS), PROMPT_READ_CHARS) : asked;
   if (prompt.length < PROMPT_MIN_CHARS || prompt.startsWith('/')) {
     log(run, { event: 'UserPromptSubmit', action: 'skip', reason: 'short-or-command' });
     return null;
@@ -1113,7 +1136,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
       hits: heads.length,
       source: o.source,
       session: input.session_id ?? null,
-      prompt: promptFingerprint(prompt),
+      prompt: promptFingerprint(asked),
       suppressed,
       ...degraded,
     });
@@ -1128,7 +1151,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
     // The join key. Without it an injection record cannot be matched to the transcript that
     // says what the model did next, which is why the 487 pre-existing records answer nothing.
     session: input.session_id ?? null,
-    prompt: promptFingerprint(prompt),
+    prompt: promptFingerprint(asked),
     injected,
     dropped: fresh.length - injected.length,
     suppressed,
@@ -1154,7 +1177,7 @@ function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext |
     const seq = currentSeq(run.state, session);
     const paths = window(new TouchLog(run.home, repo.id).tail(session, seq - TOUCH_WINDOW), seq);
     if (paths.length === 0) return null;
-    const graph = new TouchGraph(run.home, repo).load(m.layerStores());
+    const graph = loadGraph(run.home, repo, m.layerStores());
     if (graph === null) return null;
     return { weights: contextWeights(graph, paths, utcNow()), strongWindow: paths, graph };
   } catch {
@@ -1255,21 +1278,38 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
 // Folded in from tool-metrics' `hooks/scripts/log_event.py`; the field names are that file's,
 // so an events.jsonl written by either program reads in either.
 /**
- * UserPromptSubmit opens a turn (#200, E5): one `git status` snapshot at the current seq. Port
- * of `_turn_open`: before the short-prompt / slash-command skip; outside a repo or when git
- * fails nothing is written. Never throws, never emits.
+ * UserPromptSubmit opens a turn (#200, E5): one `git status` snapshot at the current seq, before the
+ * short-prompt / slash-command skip; outside a repo or when git fails nothing is written. Never
+ * throws, never emits.
+ *
+ * With `run.startStatus` the shell ends it (`run.endTurn`). Until then the old turn file stays: after a
+ * kill Stop names this turn's edits, and maybe some from before the prompt, but loses none. A
+ * repository with this hook's own files in it is asked before they are written.
  */
 function turnOpen(run: HookRun, input: HookInput): void {
+  const miss = (): void => log(run, { event: 'UserPromptSubmit', touch: 'miss' });
   try {
     const repo = findRepo(String(input.cwd || process.cwd()));
     if (repo === null) return;
-    const snap = snapshot(repo);
-    if (snap !== null) {
-      const session = String(input.session_id || '');
-      saveTurn(run.state, session, snap, currentSeq(run.state, session));
+    const session = String(input.session_id || '');
+    const seq = currentSeq(run.state, session);
+    if (run.startStatus === undefined || relPath(repo, run.state) !== null) {
+      const snap = snapshot(repo);
+      if (snap !== null) saveTurn(run.state, session, snap, seq);
+      return;
     }
+    const asked = Date.now();
+    run.endTurn = (out) => {
+      try {
+        const snap = snapshotOf(repo, out);
+        if (snap !== null) saveTurn(run.state, session, snap, seq, asked);
+      } catch {
+        miss();
+      }
+    };
+    run.startStatus(repo);
   } catch {
-    log(run, { event: 'UserPromptSubmit', touch: 'miss' });
+    miss();
   }
 }
 
@@ -1379,8 +1419,8 @@ function appendUsageEvent(run: HookRun, input: HookInput): void {
   const file = path.join(dir, 'events.jsonl');
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(record)}\n`);
-    pruneUsageEvents(run, file);
+    const size = appendLine(file, JSON.stringify(record));
+    if (size > EVENTS_MAX_BYTES) pruneUsageEvents(run, file, size);
   } catch {
     /* the log is a convenience; never fail a tool call over it */
   }
@@ -1400,15 +1440,7 @@ function appendUsageEvent(run: HookRun, input: HookInput): void {
 // DIRECTORY ENTRIES, never file contents.
 const EVENTS_MAX_BYTES = 4_000_000;
 
-function pruneUsageEvents(run: HookRun, file: string): void {
-  let size = 0;
-  try {
-    size = fs.statSync(file).size;
-  } catch {
-    return;
-  }
-  if (size <= EVENTS_MAX_BYTES) return;
-
+function pruneUsageEvents(run: HookRun, file: string, size: number): void {
   const projects = path.join(run.home, '.claude', 'projects');
   const onDisk = new Set<string>();
   const walk = (dir: string): void => {
@@ -1435,8 +1467,25 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     return;
   }
 
+  // Another hook that prunes now does this one's work too: the lock is not waited for. A line that comes
+  // meanwhile is taken over by `rewriteHeld`, or written again by its own `appendLine`.
+  let kept = 0;
+  const body = (data: Buffer): Buffer | null => {
+    if (data.length <= EVENTS_MAX_BYTES) return null;
+    const lines = eventsToKeep(data.toString('utf8'), onDisk);
+    kept = lines.length;
+    return Buffer.from(lines.length ? `${lines.join('\n')}\n` : '', 'utf8');
+  };
+  const target = nativeRealpath(file); // a log that is a link stays one
+  if (exclusive(file, (held, still) => held && rewriteHeld(target, body, undefined, undefined, still), { waitMs: 1 })) {
+    log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept });
+  }
+}
+
+/** The lines of the log whose session has no transcript in `onDisk`, and those nobody can judge. */
+function eventsToKeep(text: string, onDisk: ReadonlySet<string>): string[] {
   const kept: string[] = [];
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let record: { session?: unknown } | null;
     try {
@@ -1447,8 +1496,7 @@ function pruneUsageEvents(run: HookRun, file: string): void {
     }
     if (!record?.session || !onDisk.has(String(record.session))) kept.push(line);
   }
-  replaceFile(file, kept.length ? `${kept.join('\n')}\n` : '');
-  log(run, { event: 'PostToolUse', action: 'prune', before: size, after: fs.statSync(file).size, kept: kept.length });
+  return kept;
 }
 
 // ---------------------------------------------- the server's actual --index-budget
@@ -1510,9 +1558,9 @@ function pruneUsageEvents(run: HookRun, file: string): void {
 // them, because the pending state (in neither list) is not resolvable from the file and the
 // disabled state has not been reproduced end to end from a live host. Registered in
 // `docs/roadmap-toolbox.md` rather than half-implemented.
-function readJsonSafe(file: string): Record<string, unknown> {
+function readJsonSafe(file: string, most?: number): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(readRegular(file).toString('utf8')) as unknown;
+    const parsed = JSON.parse((most === undefined ? readSmall(file) : readRegular(file, most)).toString('utf8')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
@@ -1525,7 +1573,7 @@ function readJsonSafe(file: string): Record<string, unknown> {
 function writeJsonSafe(file: string, value: unknown): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(value));
+    replaceFile(file, JSON.stringify(value));
   } catch {
     /* the gate degrades to "always fires", which is safe and merely not free */
   }
@@ -1536,6 +1584,9 @@ function writeJsonSafe(file: string, value: unknown): void {
  * Below it a compaction would leave next to nothing in the index.
  */
 const PROJECT_BUDGET_LEAST = 1000;
+
+/** The most of a project's `.mcp.json` that is read; one of a few KB is long. */
+const PROJECT_FILE_BYTES = 1024 * 1024;
 
 /** Whether `store` is really in the folder of the session, which a project's `.mcp.json` speaks for. */
 function inProject(store: string, cwd: string): boolean {
@@ -1599,7 +1650,7 @@ function configuredIndexBudget(
 function winningRegistration(run: HookRun, cwd: string): Registration {
   const repo = path.resolve(cwd);
   const claudeJson = readJsonSafe(path.join(run.home, '.claude.json'));
-  const mcpJson = readJsonSafe(path.join(repo, '.mcp.json'));
+  const mcpJson = readJsonSafe(path.join(repo, '.mcp.json'), PROJECT_FILE_BYTES);
   const dig = (root: Record<string, unknown>, keys: readonly string[]): unknown => {
     let node: unknown = root;
     for (const key of keys) {
@@ -1961,9 +2012,12 @@ function openWorkflowJob(cwd: string): JobScan | null {
   return { winner, scanned: read, bytes, skipped: candidates.length - read };
 }
 
+/** A unit's title after its status; a file may hold anything there, and only a text is one. */
+const titled = (title: unknown): string => (typeof title === 'string' && title ? ` — ${title}` : '');
+
 /** The line that names an open workflow job and its open units. */
 function jobLine(file: string, view: JobView): string {
-  const units = openUnits(view).map((u) => `${u.id} (${u.status})${u.title ? ` — ${u.title}` : ''}`);
+  const units = openUnits(view).map((u) => `${u.id} (${u.status})${titled(u.title)}`);
   const open = units.length ? `open units: ${units.join('; ')}` : 'every unit is done or dropped, not closed yet';
   return `${capBytes(oneLine(`Open workflow job: ${file}, job ${view.id}, ${open}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the running units.`;
 }
@@ -2024,7 +2078,7 @@ function preCompact(run: HookRun, input: HookInput): void {
     // The cursor names THE next unit; the schema keeps it at `plan.cursor`, never top level.
     const unit = cp.units.find((u) => u.id === cp.cursor);
     const at = unit
-      ? `unit ${unit.id} (${unit.status})${unit.title ? ` — ${unit.title}` : ''}`
+      ? `unit ${unit.id} (${unit.status})${titled(unit.title)}`
       : `unit ${cp.cursor}, which is not present in plan.units`;
     fixed.push(
       `${capBytes(oneLine(`Open shiftwork checkpoint: ${cp.file}, cursor ${JSON.stringify(cp.cursor)} → ${at}.`), CHECKPOINT_LINE_MAX)} Preserve unit status and the next unit to start.`,
@@ -2218,7 +2272,7 @@ function storeFingerprint(roots: readonly string[]): string {
     for (const n of names) {
       let data: Buffer;
       try {
-        data = readRegular(path.join(root, 'facts', n));
+        data = readSmall(path.join(root, 'facts', n));
       } catch {
         continue;
       }
@@ -2415,7 +2469,7 @@ function mirrorName(value: unknown): string | null {
 function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
   const raw: string[] = [];
   const listed = meta['links'];
-  if (Array.isArray(listed)) raw.push(...listed.map((x) => pyText(x)));
+  if (Array.isArray(listed)) for (const x of listed) raw.push(pyText(x));
   for (const whole of body.match(WIKILINK) ?? []) raw.push(whole.slice(2, -2)); // group 1 of `[[…]]`
   const out: string[] = [];
   for (const item of raw) {
@@ -2477,7 +2531,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   let text: string;
   try {
     // Python's text mode: `\r\n` and a lone `\r` read as `\n` (J74-4, a CRLF file).
-    text = readRegular(fp).toString('utf8').replace(/\r\n?/g, '\n');
+    text = readSmall(fp).toString('utf8').replace(/\r\n?/g, '\n');
   } catch {
     skip('frontmatter');
     return;
@@ -2540,13 +2594,14 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
 // The experience collector. Once per session, when the session did real work and nothing
 // durable was written, hand the turn back with one instruction. The host's `type:prompt`
 // hook could judge this with a model call; a grep over the transcript is free.
+
 function stop(run: HookRun, input: HookInput): void {
   if (input.stop_hook_active) return;
   const ledger = readLedger(run, input.session_id);
   if (ledger.stopNudged) return;
   let text = '';
   try {
-    text = fs.readFileSync(String(input.transcript_path ?? ''), 'utf8');
+    text = readTranscript(String(input.transcript_path ?? '')).toString('utf8');
   } catch {
     return;
   }
@@ -2657,16 +2712,5 @@ function runArm(run: HookRun, input: HookInput, proposeLine: (home: string) => s
   }
 }
 
-/** The sync core whole: `hookInput` then `dispatchHook`, for a shell that loads `proposeLine` itself. */
-export function runHookText(raw: string, platform: HookPlatform, proposeLine: (home: string) => string | null): void {
-  const run = newRun({ platform });
-  const input = hookInput(run, raw);
-  if (input !== null) dispatchHook(run, input, proposeLine);
-}
-
-// The async shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`.
-
-/** The `catch` half of the contract, so `cli.ts` states it in one line. */
-export function logHookFailure(e: unknown): void {
-  log(newRun(), { event: 'error', error: String((e instanceof Error && e.stack) || e) });
-}
+// The shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`; what fails
+// past it is `hookfailure.ts`'s line.

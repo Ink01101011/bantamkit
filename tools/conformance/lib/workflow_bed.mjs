@@ -11,12 +11,12 @@
  *        `raw`, with `via: 'server'`, is the arguments as JSON text, for a number or a key that JS
  *        would change on the way (`1e20`, `5.0`, `-0`, `__proto__`). A server takes its own clock,
  *        so a scenario with such a step is compared with the times masked
- *   { do: 'put', path, text | bytes }, { do: 'link', path, to } and { do: 'rm', path }   the bed is
- *        changed, path below the bed
+ *   { do: 'put', path, text | bytes }, { do: 'link', path, to }, { do: 'move', path, from } and
+ *   { do: 'rm', path }   the bed is changed, path and from below the bed
  *
  * The clock and the facts of the machine are made up, the same on both sides.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -30,6 +30,7 @@ export function writer(run) {
       run({ do: 'call', tool: `workflow_${tool}`, args, ...(want === undefined ? {} : { want: [].concat(want) }), ...more }),
     put: (path, text) => run({ do: 'put', path, text }),
     link: (path, to) => run({ do: 'link', path, to }),
+    move: (from, path) => run({ do: 'move', path, from }),
     rm: (path) => run({ do: 'rm', path }),
   };
 }
@@ -136,10 +137,11 @@ export async function runBed(ctx, bedName, scripts) {
         else {
           const target = join(bed, step.path);
           if (step.do === 'rm') {
-            if (existsSync(target)) unlinkSync(target);
+            rmSync(target, { force: true });
           } else {
             mkdirSync(dirname(target), { recursive: true });
             if (step.do === 'link') symlinkSync(step.to, target);
+            else if (step.do === 'move') renameSync(join(bed, step.from), target);
             else writeFileSync(target, step.text ?? Buffer.from(step.bytes));
           }
         }

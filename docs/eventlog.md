@@ -4,7 +4,7 @@ A JSONL file that records **only the outcomes the MCP host cannot see**. It is o
 an operator turns it on, it never touches stdout or stderr, it never carries an argument
 value, and it is bounded.
 
-This page is the **cross-runtime contract**. `runtime-py/src/bantamkit/eventlog.py` and
+This page is the **cross-runtime contract**. `tools/python-package/src/bantamkit/eventlog.py` and
 its `runtime-ts` counterpart both implement what is written here, and a conformance case
 byte-compares the two files. Record shape, key order, timestamp format, file location and
 rotation rule are all specified below; change them here and in both runtimes, or not at
@@ -335,7 +335,7 @@ The gate, and the mutation that proves it:
 > change the wording of one reply and the record must be **byte-identical**. If the record
 > moves, you classified by string.
 
-`runtime-py/tests/test_eventlog.py::test_the_record_does_not_move_when_the_reply_wording_does`
+`tests/python/test_eventlog.py::test_the_record_does_not_move_when_the_reply_wording_does`
 holds it for both `saved` and `duplicate`, using a second wording that deliberately drops
 every phrase a classifier would key on.
 

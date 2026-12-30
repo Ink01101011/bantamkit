@@ -132,7 +132,7 @@ export interface CleanupJob {
   /** Tells the job from the others of the workspace, in the trash. */
   owner?: string;
   keep: Keep[];
-  /** Why the job has no right to delete the path, or `''`: `rights.ts`, never the job file. */
+  /** Why the job has no right to delete the path, or `''`: `rights.ts`, never the job file. Asked first, and right before the removal. */
   refusal(path: string, kind: string): string;
   /** Asked for each path: before the slow checks, right before its removal, and right after its move. */
   others?: () => Others;
@@ -264,7 +264,8 @@ function checkPlace(host: CleanupHost, job: CleanupJob, ground: Ground, entry: P
     return kept(`is another name of ${real}`);
   }
   for (const part of real.split('/')) {
-    if (part.toLowerCase() === '.git') return kept('lies in a .git folder');
+    const low = part.toLowerCase();
+    if (low === '.git' || low === '.bantamkit') return kept(`lies in a ${low} folder`);
   }
   for (const part of real.slice(ground.root.length + 1).split('/')) {
     const low = part.toLowerCase();
@@ -320,6 +321,12 @@ function checkContents(host: CleanupHost, entry: PlannedPath, real: string, foun
     const reason = `holds the state folder ${found.state}`;
     // jobs whose workspace lies in the path: they sign off when they end
     return nameOf(found.state).toLowerCase() === SIGNED ? unsaved(reason) : kept(reason);
+  }
+  for (const memory of found.memories) {
+    // facts that git holds are safe in a clean worktree; what it ignores is there only
+    const lost = entry.kind === 'worktree' ? host.ignoredIn(real, memory) : memory;
+    if (lost === null) return unsure(`git cannot tell whether a commit holds ${memory}`);
+    if (lost !== '') return kept(`holds the folder ${memory}`);
   }
   for (const w of found.worktrees) {
     if (w === real && entry.kind === 'worktree') continue;
@@ -547,6 +554,8 @@ export function cleanUp(plan: PlannedPath[], job: CleanupJob, host: CleanupHost 
   );
   const ground = groundOf(host, job);
   const staying: string[] = [];
+  // what the job may not delete, but git ignores in a worktree: that goes as a whole, or stays as a whole
+  const inWorktree: WaitingPath[] = [];
   for (const [at, entry] of plan.entries()) {
     const item = entry.item;
     const path = entry.path;
@@ -558,12 +567,22 @@ export function cleanUp(plan: PlannedPath[], job: CleanupJob, host: CleanupHost 
     }
     const stopped = left[at]!;
     const right = refused[at]!;
+    const outer = plan.find((e) => e.kind === 'worktree' && e.item === item && e.path !== path && within(path, e.path));
+    if (right !== '' && outer !== undefined && host.pathKind(path) !== 'missing' && (host.ignoredIn(outer.path, path) ?? '') !== '') {
+      inWorktree.push({ item, path, reason: right });
+      continue;
+    }
     let verdict = right !== '' && host.pathKind(path) !== 'missing' ? kept(right) : stopped === '' ? judge(host, job, ground, entry) : unsure(stopped);
     let last: Others | null = null;
     if (verdict.go && job.others !== undefined) {
       // the checks took their time
       last = job.others();
       verdict = checkOthers(host, ground as Ground, entry, verdict.real, last) ?? verdict;
+    }
+    if (verdict.go) {
+      // something else may have come there since the first time
+      const now = job.refusal(path, entry.kind);
+      if (now !== '') verdict = kept(now);
     }
     if (!verdict.go) {
       if (verdict.outcome === 'gone') {
@@ -593,6 +612,11 @@ export function cleanUp(plan: PlannedPath[], job: CleanupJob, host: CleanupHost 
     if (why === 'busy') waiting.push({ item, path, reason: 'in use by a process' });
     else if (why === CHANGED) waiting.push({ item, path, reason: why });
     else results.push({ item, path, outcome: 'kept', reason: why });
+  }
+  for (const { item, path, reason } of inWorktree) {
+    if (host.pathKind(path) === 'missing') results.push({ item, path, outcome: 'removed', bytes: 0 });
+    else if (job.final === true) results.push({ item, path, outcome: 'kept', reason });
+    else waiting.push({ item, path, reason });
   }
   return { results, waiting };
 }

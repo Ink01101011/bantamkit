@@ -11,6 +11,6 @@ except ModuleNotFoundError as error:
         raise
     raise ModuleNotFoundError(
         "No module named 'crabpot_runtime': bantamkit needs its runtime package; "
-        'run `pip install "crabpot-runtime==1.0.0"`',
+        'run `pip install "crabpot-runtime==1.1.0"`',
         name="crabpot_runtime",
     ) from None

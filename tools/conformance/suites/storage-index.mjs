@@ -1,12 +1,14 @@
 /**
  * storage-index — `HotIndex` (#204, S3/S6; job69 J69-2), Python against Node.
  *
- * THE PROPERTY: over the same source files, the two runtimes write the same index BYTES
- * (`json.dumps(..., ensure_ascii=False, sort_keys=True, separators=(",", ":"))`), read back
- * the same `docs`, `postings`, `df`, `avgdl` and `skipped`, and answer the same refresh
+ * THE PROPERTY: over the same source files, the two runtimes write the same index BYTES (a head,
+ * sixteen parts of postings, the documents in parts of 128 rows; `_Rows` in `ref/storage_ref.py` spells them out), read back the same `docs`, `postings`, `df`, `avgdl` and `skipped`, and answer the same refresh
  * result at every step of a script that builds, refreshes fast, adds a file, edits one IN
  * PLACE (missed by fast, caught by full), lets `full_at` expire, removes the file that won a
- * duplicate name, and corrupts the index four ways. The index lives in `~/.bantamkit/index/`
+ * duplicate name, and corrupts the index. Both runtimes come from one source, so the bytes are also
+ * compared with a THIRD writing of the format, by hand, in `ref/storage_ref.py` (`_Rows`): it says
+ * what every file must hold after a build and after each patch, row numbers and line order included.
+ * The index lives in `~/.bantamkit/index/`
  * and is shared between the runtimes, so a byte one side writes is a byte the other reads.
  *
  * HOW. Each scenario's bed is written twice by this harness, once per side, at two paths,
@@ -14,7 +16,8 @@
  * nanosecond exactly; whole seconds it can). The script's own writes pin their mtimes the
  * same way. Each side runs the script in its own process — `ref/storage_ref.py` against
  * `bantamkit.storage`, `runNode` below against `dist/storage/index.js` — and before anything
- * is compared the bed's path becomes `<bed>` and `full_at` (wall-clock) becomes `<full_at>`.
+ * is compared the bed's path becomes `<bed>` and `full_at` (wall-clock) becomes `<full_at>`. A
+ * print covers those, so `canon` checks every print of a side first and makes it again after.
  *
  * WHAT THE FIXTURES ARE AIMED AT. Thai and an astral emoji written raw; facts named
  * `__proto__` and `constructor`, which an object-keyed port loses; a fact whose name and
@@ -159,9 +162,10 @@ const REFS_LITERAL = {
   r2: ['e.g'], // the plan's own kinds test: `e.g.` ends in `.<letter>`, so it is a raw reference that resolves to nothing
   n: ['src/a.ts', 'b.py#f'],
 };
+/** `[first row, rows, code]` a run; code = description + name * 2^17 + keywords * 2^34. */
 const RUNS_SEGMENTS = [
-  ['release', [0, 2, 0, 1, 0, 2, 1, 0, 1, 1]],
-  ['tag', [0, 1, 0, 1, 0, 2, 1, 0, 1, 0]],
+  ['release', [0, 2, 1, 2, 1, 1 + 2 ** 34]],
+  ['tag', [0, 1, 1, 2, 1, 1]],
 ];
 const LOOSE = [
   FACTS[0],
@@ -209,12 +213,113 @@ const RECALLS = [
 const LOOKUPS = ['a', 'b', '__proto__', 'constructor', 'missing', 'A', 'saved-late'];
 const QUERY_TERMS = ['release', 'ปล', 'ปล่', 'tag', 'missing', '😀', 'constructor', '__proto__'];
 const QUERY_WORDS = ['release', 'tag', 'fixture', 'proto', 'nope', '__proto__', '7', '2026'];
-const STALE_SHARD = '{"fingerprint":"0000000000000000","terms":{"evil":["a"],"release":["evil"]}}';
+/** Lines of the right form that no head names: under their own print they are still not the index's. */
+const STALE_PART = 'evil\t0,1,1\nrelease\t0,1,1\ntag\t0,1,1\n';
+const STALE_BLOCK = '["1",1]\n["a.md","evil","evil","project",[],[],[],[],"1",1,1,1,0]\n';
 
 const write = (rel, text, mtime, dirMtime) => ({ op: 'write', rel, b64: b64(text), mtime, dir_mtime: dirMtime });
 const op = (o, extra = {}) => ({ op: o, ...extra });
 const A_IN_PLACE = FACTS[0][1].replace('release tag', 'renamed words');
 const B_IN_PLACE = FACTS[1][1].replace('links fixture', 'links fixture edited in place');
+
+/** `n` files of one folder in one op, and one stamp of the folder. */
+const bulk = (writes, unlinks, t) => ({
+  op: 'bulk', write: writes.map(([rel, text], k) => [rel, b64(text), t + k]), unlink: unlinks, dir_mtime: t + 1000,
+});
+const typed = (name, description, type, extra = '') => fact(name, description, extra).replace('type: project', `type: ${type}`);
+/** The postings part a term lives in: sha256's first 32 bits mod 16. */
+const partOf = (term) => `p${parseInt(createHash('sha256').update(term).digest('hex').slice(0, 8), 16) % 16}`;
+const at3 = (i) => String(i).padStart(3, '0');
+const manyFile = (i) => `store/facts/m${at3(i)}.md`;
+/** A shared word, one of 40 words, one of its own; every seventh is stale, every tenth has another type. */
+const manyFact = (i, more = '') =>
+  typed(`m${at3(i)}`, `${i % 7 ? '' : 'CLOSED '}shared word${i % 40} own${i}${more}`, i % 10 ? 'project' : 'feedback', i % 3 ? '' : `keywords:\n- kw${i % 5} shared\n`);
+const span = (a, b) => Array.from({ length: b - a }, (_, k) => a + k);
+
+/** #400: what a patch does to rows, lines and types, each step's files against the reference. */
+function rowScenarios() {
+  const store = { dirs: ['store/facts'], source: 'store', kind: 'facts' };
+  const look = (query) => [op('files'), op('docs'), op('query', { terms: query }), op('recall', { query: query.join(' ') })];
+  const patch = (writes, unlinks, t, query) => [bulk(writes, unlinks, t), op('refresh', { mode: 'full' }), ...look(query)];
+  const F = (n, d, type = 'project', extra = '') => [`store/facts/${n}.md`, typed(n, d, type, extra)];
+  return [
+    {
+      ...store,
+      label: 'rows: a free row, a term that is gone, a type that is new',
+      files: [F('a', 'one shared'), F('b', 'two shared only'), F('c', 'three shared', 'user'), F('d', 'SUPERSEDED four')],
+      ops: [
+        op('refresh', { mode: 'fast' }),
+        ...look(['shared']),
+        ...patch([], ['store/facts/b.md', 'store/facts/a.md'], T0 + 1000, ['shared', 'two', 'only']), // two free rows
+        ...patch([F('z', 'five shared', 'newtype')], [], T0 + 2000, ['shared', 'five']), // the lowest one is taken
+        ...patch([F('d', 'four again', 'project', 'keywords:\n- three\n- zed alpha\n')], [], T0 + 3000, ['three', 'zed']),
+        ...patch([F('a', 'one is back'), F('e', 'appended ปล่อย 😀')], ['store/facts/c.md'], T0 + 4000, ['shared', 'back']),
+        // the name moves to another file: its row stays
+        ...patch([['store/facts/other.md', typed('e', 'appended elsewhere', 'project')]], ['store/facts/e.md'], T0 + 5000, ['appended']),
+      ],
+    },
+    {
+      ...store,
+      label: "apart: a fact whose name is '' is kept out of the rows",
+      files: [F('a', 'plain words'), ['store/facts/e.md', typed("''", 'nameless words')], F('g', 'plain too')],
+      ops: [
+        op('refresh', { mode: 'fast' }),
+        ...look(['words', 'nameless']),
+        op('skipped'),
+        ...patch([F('g', 'plain words now')], [], T0 + 1000, ['words', 'nameless']),
+        ...patch([['store/facts/f.md', typed("''", 'a second nameless one')]], [], T0 + 2000, ['words', 'nameless']),
+        op('skipped'),
+        ...patch([], ['store/facts/e.md', 'store/facts/f.md'], T0 + 3000, ['words', 'nameless']),
+      ],
+    },
+    {
+      ...store,
+      label: 'duplicates: the first file holds the name, before and after a patch',
+      files: [F('b', 'the first b'), ['store/facts/c.md', typed('b', 'the second b')], F('d', 'other words')],
+      ops: [
+        op('refresh', { mode: 'fast' }),
+        ...look(['first', 'second']),
+        op('skipped'),
+        ...patch([['store/facts/a.md', typed('b', 'an earlier b')]], [], T0 + 1000, ['first', 'earlier']), // takes the name
+        op('skipped'),
+        ...patch([], ['store/facts/a.md', 'store/facts/b.md'], T0 + 2000, ['first', 'second', 'earlier']),
+        op('skipped'),
+        ...patch([F('d', 'other words moved')], [], T0 + 3000, ['second', 'moved']),
+      ],
+    },
+    {
+      ...store,
+      label: 'many: more than 128 and 256 rows, then over half of them free',
+      files: span(0, 300).map((i) => [manyFile(i), manyFact(i)]),
+      ops: [
+        op('refresh', { mode: 'fast' }),
+        ...look(['word7', 'own299', 'kw0']),
+        ...patch([130, 131, 299].map((i) => [manyFile(i), manyFact(i, ' moved')]), [], T0 + 1000, ['moved', 'word10']),
+        ...patch([], span(100, 140).map(manyFile), T0 + 3000, ['word7', 'own130']),
+        ...patch([[manyFile(400), manyFact(400)], [manyFile(401), manyFact(401)]], [], T0 + 5000, ['word0', 'own401']),
+        ...[0, 1, 2].flatMap((k) => [bulk([], span(140 + 38 * k, 178 + 38 * k).map(manyFile), T0 + 7000 + 2000 * k), op('refresh', { mode: 'full' }), op('files')]),
+        op('docs'),
+        op('recall', { query: 'shared word7' }),
+      ],
+    },
+    {
+      ...store,
+      label: 'damage: one byte changed at every place of the head and of a part',
+      files: [F('a', 'one shared', 'user', 'keywords:\n- ปล่อย\n'), ['store/facts/b.md', typed('bee', 'two shared')], ['store/facts/x.md', 'no fact\n']],
+      ops: [
+        op('refresh', { mode: 'fast' }),
+        op('files'),
+        op('sweep', { part: 'head', query: ['shared', 'two'] }),
+        op('sweep', { part: 'd0', query: ['shared', 'two'] }),
+        op('sweep', { part: partOf('shared'), query: ['shared', 'two'] }),
+        op('reopen'),
+        op('refresh', { mode: 'full' }),
+        op('docs'),
+        op('files'),
+      ],
+    },
+  ];
+}
 
 function scenarios() {
   return [
@@ -226,7 +331,7 @@ function scenarios() {
       kind: 'facts',
       ops: [
         op('refresh', { mode: 'fast' }),
-        op('bytes'),
+        op('files'),
         op('docs'),
         op('postings'),
         op('df'),
@@ -235,6 +340,7 @@ function scenarios() {
         op('refresh', { mode: 'fast' }),
         write('store/facts/h.md', fact('h', 'added by rename'), T0 + 200, T0 + 201),
         op('refresh', { mode: 'fast' }),
+        op('files'),
         op('docs'),
         // in place: the directory mtime is put back, so a fast refresh cannot see it
         write('store/facts/a.md', A_IN_PLACE, T0 + 300, T0 + 201),
@@ -242,7 +348,7 @@ function scenarios() {
         op('postings'),
         op('refresh', { mode: 'full' }),
         op('postings'),
-        op('bytes'),
+        op('files'),
         op('refresh', { mode: 'full' }),
         write('store/facts/b.md', B_IN_PLACE, T0 + 400, T0 + 201),
         op('set', { key: 'full_at', value: '2000-01-01T00:00:00Z' }),
@@ -252,10 +358,10 @@ function scenarios() {
         op('refresh', { mode: 'fast' }),
         op('docs'),
         op('skipped'),
-        op('bytes'),
+        op('files'),
         op('corrupt', { text: '{not json' }),
         op('refresh', { mode: 'fast' }),
-        op('bytes'),
+        op('files'),
         // version 1 is the single-file layout before the head and its shards: never read as a head
         op('set', { key: 'version', value: 1 }),
         op('refresh', { mode: 'fast' }),
@@ -263,31 +369,35 @@ function scenarios() {
         op('refresh', { mode: 'fast' }),
         op('set', { key: 'kind', value: 'native' }),
         op('refresh', { mode: 'fast' }),
-        op('set', { key: 'files', value: { 'x.md': 5 } }),
+        op('set', { key: 'posts', value: { 'x.md': 5 } }),
         op('refresh', { mode: 'fast' }),
-        op('bytes'),
-        // a doc of the wrong shape: the fresh path reads no doc, `docs()` reads them all and rebuilds
-        op('set', { key: 'docs', value: { a: 5, b: { file: 'b.md' } } }),
+        op('files'),
+        // documents the head does not vouch for: the fresh path reads none, `docs()` reads them and rebuilds
+        op('corrupt_part', { part: 'd0', text: '["1",1]\n5\n' }),
         op('refresh', { mode: 'fast' }),
-        op('docs'),
-        op('bytes'),
-        op('shardbytes'),
+        op('reopen'), // the documents held in memory answer for the damaged file
+        op('docs', { index: 'rebuilt' }),
+        op('files'),
         op('query', { terms: QUERY_TERMS }),
         op('query_words', { words: QUERY_WORDS }),
         op('loose'),
-        // a shard the head does not vouch for: its terms are never trusted, the index rebuilds
-        op('corrupt_shard', { family: 'words', i: 'release', text: STALE_SHARD }),
+        // a part of the right form under its own print, but not the one the head names: never trusted
+        op('corrupt_part', { part: 'd0', text: STALE_BLOCK, printed: true }),
         op('reopen'),
-        op('query_words', { words: ['release', 'evil'] }),
-        op('shardbytes'),
-        op('rm_shard', { family: 'postings', i: 'ปล' }),
+        op('query_words', { words: ['fixture', 'evil'], index: 'rebuilt' }),
+        op('files'),
+        op('corrupt_part', { part: partOf('release'), text: STALE_PART, printed: true }),
         op('reopen'),
-        op('postings'),
-        op('shardbytes'),
-        op('corrupt_shard', { family: 'postings', i: 'tag', text: '{not json' }),
+        op('query', { terms: ['release', 'fixture', 'evil'], index: 'rebuilt' }),
+        op('files'),
+        op('rm_part', { part: partOf('ปล') }),
         op('reopen'),
-        op('query', { terms: ['tag'] }),
-        op('shardbytes'),
+        op('postings', { index: 'rebuilt' }),
+        op('files'),
+        op('corrupt_part', { part: partOf('tag'), text: '{not json' }),
+        op('reopen'),
+        op('query', { terms: ['tag'], index: 'rebuilt' }),
+        op('files'),
       ],
     },
     {
@@ -298,20 +408,20 @@ function scenarios() {
       source: 'store',
       kind: 'facts',
       ops: [
-        ...RECALLS.map((r) => op('recall', r)),
+        ...RECALLS.map((r, k) => op('recall', k === 0 ? { ...r, index: 'rebuilt' } : r)),
         ...LOOKUPS.map((name) => op('lookup', { name })),
         op('refresh', { mode: 'fast' }),
-        op('save', { name: 'saved-late', description: 'release lessons written late', keywords: ['ปล่อย'] }),
+        op('save', { name: 'saved-late', description: 'release lessons written late', keywords: ['ปล่อย'], index: 'patched' }),
+        op('files'),
         op('refresh', { mode: 'fast' }),
         op('recall', { query: 'release lessons late' }),
         op('lookup', { name: 'saved-late' }),
         op('query', { terms: ['ปล', 'late'] }),
-        op('stamp_lookup', { name: 'a' }),
+        op('stamp_lookup', { name: 'a', index: 'patched' }),
         op('refresh', { mode: 'fast' }),
         op('recall', { query: 'release tag' }),
-        op('save', { name: 'zz-release-tag', description: 'release tag' }),
-        op('bytes'),
-        op('shardbytes'),
+        op('save', { name: 'zz-release-tag', description: 'release tag', index: 'patched' }),
+        op('files'),
         op('envindex', { query: 'release' }),
       ],
     },
@@ -367,7 +477,7 @@ function scenarios() {
       ops: [
         op('tree'),
         op('refresh', { mode: 'full' }),
-        op('bytes'),
+        op('files'),
         op('docs'),
         op('postings'),
         op('skipped'),
@@ -382,7 +492,7 @@ function scenarios() {
       source: 'store',
       kind: 'facts',
       unwritable: true,
-      ops: [op('refresh', { mode: 'fast' }), op('persisted'), op('docs'), op('bytes'), op('refresh', { mode: 'fast' })],
+      ops: [op('refresh', { mode: 'fast' }), op('persisted'), op('docs'), op('files', { inMemory: true }), op('refresh', { mode: 'fast' })],
     },
     {
       label: 'missing: a store with no facts directory yet',
@@ -392,12 +502,13 @@ function scenarios() {
       kind: 'facts',
       ops: [
         op('refresh', { mode: 'fast' }),
-        op('bytes'),
+        op('files'),
         op('docs'),
         op('avgdl'),
         op('refresh', { mode: 'fast' }),
         write('store/facts/a.md', fact('a', 'first fact'), T0 + 10, T0 + 11),
         op('refresh', { mode: 'fast' }),
+        op('files'),
         op('docs'),
         op('avgdl'),
       ],
@@ -419,27 +530,27 @@ function scenarios() {
       ops: [op('recall', { query: 'tie words' })],
     },
     {
-      // #199, J68-5 (index v4): postings are run-length segments over doc ids, and the head is
-      // one object in two lines, of which a recall parses the first. A second line nobody can
-      // parse is found only by a read that needs it, and that read rebuilds.
-      label: 'v4: segments, and a recall that reads the head\'s first line only',
+      // #199, J68-5: postings are run-length segments over rows, and a recall reads the head and the
+      // parts of its terms. Documents nobody can read are found only by a read that needs them,
+      // and that read rebuilds.
+      label: 'v4: segments, and a recall that reads no document part',
       wallclock: true,
       files: RUNS,
       dirs: ['store/facts'],
       source: 'store',
       kind: 'facts',
       ops: [
-        op('recall', { query: 'release tag' }),
+        op('recall', { query: 'release tag', index: 'rebuilt' }),
         op('segments', { terms: ['release', 'tag', 'ปล', 'missing'] }),
         op('query', { terms: ['release', 'tag'] }),
-        op('bytes'),
-        op('corrupt_tail', { text: 'not json at all' }),
+        op('files'),
+        op('corrupt_part', { part: 'd0', text: 'not json at all' }),
         op('reopen'),
         op('recall', { query: 'release tag' }),
-        op('bytes'),
+        op('raw', { part: 'd0' }),
         op('refresh', { mode: 'fast' }),
-        op('docs'),
-        op('bytes'),
+        op('docs', { index: 'rebuilt' }),
+        op('files'),
       ],
     },
     {
@@ -449,7 +560,7 @@ function scenarios() {
       dirs: ['store/facts'],
       source: 'store',
       kind: 'facts',
-      ops: [op('refresh', { mode: 'fast' }), op('docs'), op('bytes')],
+      ops: [op('refresh', { mode: 'fast' }), op('docs'), op('files')],
     },
     {
       label: 'v5 #200 refs: a native file\'s path references',
@@ -457,7 +568,7 @@ function scenarios() {
       dirs: ['native'],
       source: 'native',
       kind: 'native',
-      ops: [op('refresh', { mode: 'full' }), op('docs'), op('bytes')],
+      ops: [op('refresh', { mode: 'full' }), op('docs'), op('files')],
     },
     {
       label: 'store #212: a lone surrogate in a frontmatter escape is read as U+FFFD',
@@ -467,8 +578,7 @@ function scenarios() {
       kind: 'facts',
       ops: [
         op('refresh', { mode: 'fast' }),
-        op('bytes'),
-        op('shardbytes'),
+        op('files'),
         op('docs'),
         op('recall', { query: 'release notes' }),
         op('recall', { query: 'pair joined' }),
@@ -482,8 +592,9 @@ function scenarios() {
       dirs: ['native'],
       source: 'native',
       kind: 'native',
-      ops: [op('refresh', { mode: 'full' }), op('bytes'), op('docs')],
+      ops: [op('refresh', { mode: 'full' }), op('files'), op('docs')],
     },
+    ...rowScenarios(),
   ];
 }
 
@@ -518,6 +629,34 @@ const cmpCp = (a, b) => {
   return x.length - y.length;
 };
 const pairs = (m) => [...m.keys()].sort(cmpCp).map((k) => [k, m.get(k)]);
+
+const print16 = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+/** A file of the index from what follows its first line. */
+const printed = (body) => `${print16(body)}\n${body}`;
+const stemOf = (hi) => basename(hi.path).slice(0, -'head'.length);
+const partPath = (hi, part) => join(dirname(hi.path), `${stemOf(hi)}${part}`);
+
+/** `[suffix, text]` of every file of the index, its lock and temps left out. */
+function indexFiles(hi) {
+  let names;
+  try {
+    names = readdirSync(dirname(hi.path));
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.startsWith(stemOf(hi)) && !n.endsWith('.lock') && !n.endsWith('.tmp'))
+    .map((n) => [n.slice(stemOf(hi).length), readFileSync(join(dirname(hi.path), n), 'utf8')])
+    .sort((a, b) => cmpCp(a[0], b[0]));
+}
+
+/** Another byte of the same sort: a digit for a digit, a letter for a letter, else a space or `!`. */
+function otherByte(b) {
+  const c = String.fromCharCode(b);
+  if (/[0-9]/.test(c)) return 0x30 + ((b - 0x30 + 1) % 10);
+  if (/[A-Za-z]/.test(c)) return /[zZ]/.test(c) ? b - 1 : b + 1;
+  return c === ' ' ? 0x21 : 0x20;
+}
 
 /** `call(store)` as shipped, then with the index refused (the files), and the eligibility. */
 function both(store, call) {
@@ -594,17 +733,22 @@ function runNode(storage, pyjson, memory, bed) {
       case 'persisted':
         out.push(hi.persisted);
         break;
-      case 'bytes':
-        try {
-          out.push(readFileSync(hi.path).toString('base64'));
-        } catch {
-          out.push(null);
+      case 'bulk':
+        for (const [rel, data, mtime] of o.write) {
+          writeFileSync(join(bed.root, rel), Buffer.from(data, 'base64'));
+          utime(join(bed.root, rel), mtime);
         }
+        for (const rel of o.unlink) unlinkSync(join(bed.root, rel));
+        utime(dirname(join(bed.root, [...o.write.map(([rel]) => rel), ...o.unlink][0])), o.dir_mtime);
+        out.push(null);
+        break;
+      case 'files':
+        out.push({ files: indexFiles(hi) });
         break;
       case 'set': {
-        const data = JSON.parse(readFileSync(hi.path, 'utf8'));
-        data[o.key] = o.value;
-        writeFileSync(hi.path, storage.dumpIndex(data), 'utf8');
+        const lines = readFileSync(hi.path, 'utf8').split('\n');
+        lines[1] = storage.dumpIndex({ ...JSON.parse(lines[1]), [o.key]: o.value });
+        writeFileSync(hi.path, printed(lines.slice(1).join('\n')), 'utf8');
         out.push(null);
         break;
       }
@@ -615,38 +759,12 @@ function runNode(storage, pyjson, memory, bed) {
       case 'tree':
         out.push(tree(bed.root));
         break;
-      case 'shardbytes': {
-        const rows = [];
-        const stem = basename(hi.path, '.json');
-        for (const family of storage.FAMILIES) {
-          for (let i = 0; i < storage.SHARDS; i += 1) {
-            const sp = hi.shardPath(family, i);
-            let text = null;
-            try {
-              text = readFileSync(sp, 'utf8');
-            } catch {
-              /* absent */
-            }
-            rows.push([basename(sp).slice(stem.length), text]);
-          }
-        }
-        out.push(rows);
-        break;
-      }
       case 'query':
         out.push(pairs(hi.query(o.terms)));
         break;
       case 'segments':
         out.push(pairs(hi.segments(o.terms)));
         break;
-      case 'corrupt_tail': {
-        // the head's first line kept, its second replaced: what a torn or hand-mangled tail is
-        const raw = readFileSync(hi.path);
-        const cut = raw.indexOf(0x0a);
-        writeFileSync(hi.path, Buffer.concat([raw.subarray(0, cut + 1), Buffer.from(o.text, 'utf8')]));
-        out.push(null);
-        break;
-      }
       case 'query_words':
         out.push(pairs(hi.queryWords(o.words)));
         break;
@@ -665,14 +783,35 @@ function runNode(storage, pyjson, memory, bed) {
         if (store !== null) store.hot = hi;
         out.push(null);
         break;
-      case 'corrupt_shard':
-        writeFileSync(hi.shardPath(o.family, o.i), o.text, 'utf8');
+      case 'corrupt_part':
+        writeFileSync(partPath(hi, o.part), o.printed ? printed(o.text) : o.text, 'utf8');
         out.push(null);
         break;
-      case 'rm_shard':
-        unlinkSync(hi.shardPath(o.family, o.i));
+      case 'rm_part':
+        unlinkSync(partPath(hi, o.part));
         out.push(null);
         break;
+      case 'raw':
+        out.push(readFileSync(partPath(hi, o.part), 'utf8'));
+        break;
+      case 'sweep': {
+        const p = partPath(hi, o.part);
+        const whole = readFileSync(p);
+        const answers = (x) => JSON.stringify([pairs(x.docs()), pairs(x.query(o.query)), pairs(x.skipped), x.loose]);
+        const right = answers(hi);
+        let rebuilt = 0;
+        let wrong = 0;
+        for (let at = 0; at < whole.length; at += 1) {
+          const bytes = Buffer.from(whole);
+          bytes[at] = otherByte(whole[at]);
+          writeFileSync(p, bytes);
+          const x = new storage.HotIndex(bed.source, bed.kind, bed.home);
+          rebuilt += Number(x.refresh('fast') === 'rebuilt');
+          wrong += Number(answers(x) !== right);
+        }
+        out.push([whole.length - rebuilt, wrong]);
+        break;
+      }
       case 'recall':
         out.push(both(store, (st) => names(st.recall(o.query, o.k ?? null, false, o.min_ratio ?? 0.0))));
         break;
@@ -701,7 +840,7 @@ function runNode(storage, pyjson, memory, bed) {
         } catch {
           /* absent */
         }
-        out.push(dir === null ? null : { files: dir.length, heads: dir.filter((n) => /^[0-9a-f]{16}\.json$/.test(n)).length });
+        out.push(dir === null ? null : { files: dir.length, heads: dir.filter((n) => /^[0-9a-f]{16}\.v6\.head$/.test(n)).length });
         break;
       }
       default:
@@ -733,8 +872,17 @@ const REFRESH_LITERAL = [
   'rebuilt', // version
   'rebuilt', // source
   'rebuilt', // kind
-  'rebuilt', // a files entry of the wrong shape
-  'fresh', // a doc of the wrong shape: nothing on the fresh path reads one
+  'rebuilt', // `posts` of the wrong shape, under a right print
+  'fresh', // a damaged document part: nothing on the fresh path reads one
+];
+/** A refresh's result; of a sweep, the places whose change the refresh did not see, and wrong answers. */
+const ROW_STEPS = [
+  ['rows:', ['rebuilt', 'patched', 'patched', 'patched', 'patched', 'patched']],
+  ['apart:', ['rebuilt', 'rebuilt', 'rebuilt', 'rebuilt']], // no patch while a document is apart
+  ['duplicates:', ['rebuilt', 'patched', 'patched', 'patched']],
+  ['many:', ['rebuilt', 'patched', 'patched', 'patched', 'patched', 'patched', 'rebuilt']], // over half free
+  // every byte of the head is seen at once; a part is met by the read that needs it, never answered
+  ['damage:', ['rebuilt', [0, 0], [249, 0], [30, 0], 'fresh']],
 ];
 const LINKS_LITERAL = ['c', 'release-lessons', 'b', 'spaced'];
 const SHARD_TERMS = ['release', 'ปล', '😀', '', 'a', 'tag', 'loose'];
@@ -780,11 +928,7 @@ async function runIn(ctx) {
   const cases = [];
   const notes = [];
 
-  // A shard op names its shard by a term; the harness resolves it once, for both sides.
-  const all = scenarios().map((s) => ({
-    ...s,
-    ops: s.ops.map((o) => (typeof o.i === 'string' ? { ...o, i: storage.shardOf(o.i), term: o.i } : o)),
-  }));
+  const all = scenarios();
   const beds = { py: [], node: [] };
   const roots = { py: [], node: [] };
   all.forEach((s, i) => {
@@ -900,18 +1044,57 @@ async function runIn(ctx) {
     return t;
   };
   const markJson = (side, i, v) => (v === null || v === undefined ? v : JSON.parse(mark(side, i, JSON.stringify(v))));
-  const markBytes = (side, i, v) =>
-    v === null ? Buffer.from('<no index file>') : Buffer.from(mark(side, i, Buffer.from(v, 'base64').toString('utf8')), 'utf8');
+  /**
+   * The files of one side made comparable. Every print is checked first (a file's own, and the ones
+   * the head names for its parts) and made again over the marked text, so a wrong one shows.
+   */
+  const canon = (side, i, files) => {
+    const was = new Map(files);
+    const now = new Map();
+    const marked = (suffix, change = (t) => t) => {
+      const text = was.get(suffix);
+      const cut = text.indexOf('\n');
+      const body = text.slice(cut + 1);
+      if (text.slice(0, cut) !== print16(body)) return `<not its print> ${text}`;
+      const t = mark(side, i, change(body));
+      return printed(all[i].wallclock ? t.replace(/"\d{19}"/g, '"<mtime>"') : t);
+    };
+    for (const suffix of was.keys()) if (suffix !== 'head') now.set(suffix, marked(suffix));
+    if (was.has('head')) {
+      now.set('head', marked('head', (body) => {
+        const lines = body.split('\n');
+        const head = JSON.parse(lines[0]);
+        const named = (family) => (print, k) => {
+          const part = was.get(`${family}${k}`);
+          return part?.slice(0, 16) === print ? now.get(`${family}${k}`).slice(0, 16) : '<not the part\'s print>';
+        };
+        head.posts = head.posts.map(named('p'));
+        head.blocks = head.blocks.map(named('d'));
+        return [storage.dumpIndex(head), ...lines.slice(1)].join('\n');
+      }));
+    }
+    return [...now].sort((a, b) => cmpCp(a[0], b[0]));
+  };
 
   all.forEach((s, i) => {
     s.ops.forEach((o, j) => {
-      const what = `${o.op}${o.mode ? ` ${o.mode}` : ''}${o.key ? ` ${o.key}` : ''}${o.rel ? ` ${o.rel}` : ''}`;
-      const isBytes = o.op === 'bytes';
+      const what = `${o.op}${o.mode ? ` ${o.mode}` : ''}${o.key ? ` ${o.key}` : ''}${o.rel ? ` ${o.rel}` : ''}${o.part ? ` ${o.part}` : ''}`;
+      const [p, n] = [py.beds[i][j], nd.beds[i][j]];
+      const isFiles = o.op === 'files';
+      const title = `${s.label} — #${String(j).padStart(2, '0')} ${what}`;
       cases.push({
-        name: `${s.label} — #${String(j).padStart(2, '0')} ${what}`,
-        kind: isBytes ? 'bytes' : 'json',
-        expected: isBytes ? markBytes('py', i, py.beds[i][j]) : markJson('py', i, py.beds[i][j]),
-        actual: isBytes ? markBytes('node', i, nd.beds[i][j]) : markJson('node', i, nd.beds[i][j]),
+        name: title,
+        kind: 'json',
+        expected: isFiles ? canon('py', i, p.files) : markJson('py', i, p),
+        actual: isFiles ? canon('node', i, n.files) : markJson('node', i, n),
+      });
+      const want = py.wants[i][j];
+      if (want === null) return;
+      cases.push({
+        name: `${title} — as the reference works it out by hand`,
+        kind: 'json',
+        expected: o.inMemory ? [] : want,
+        actual: isFiles ? p.files.filter(([suffix]) => !p.left.includes(suffix)) : p,
       });
     });
   });
@@ -1025,9 +1208,9 @@ async function runIn(ctx) {
       ],
       actual: [
         sideOf(side).beds[sur][0],
-        sideOf(side).beds[sur][4],
+        sideOf(side).beds[sur][3],
         verdicts(side, sur)[1],
-        sideOf(side).beds[sur][7],
+        sideOf(side).beds[sur][6],
       ],
     });
     const nsur = byLabel('native #212');
@@ -1057,30 +1240,27 @@ async function runIn(ctx) {
     const env = all[clean].ops.findIndex((o) => o.op === 'envindex');
     const got = sideOf(side).beds[clean][env];
     cases.push({
-      name: `LITERAL: INDEX_DIR_ENV moves the head and its 32 shards there — ${label(side)}`,
+      name: `LITERAL: INDEX_DIR_ENV moves the head and its 17 parts there — ${label(side)}`,
       kind: 'json',
-      expected: { files: 33, heads: 1 },
+      expected: { files: 18, heads: 1 },
       actual: got,
     });
-    const shardRows = opsOf(0, ['shardbytes']).map(([, j]) => JSON.stringify(sideOf(side).beds[0][j]));
+    const rows = opsOf(0, ['files']).slice(-5).map(([, j]) => JSON.stringify(canon(side, 0, sideOf(side).beds[0][j].files)));
     cases.push({
-      name: `LITERAL: a stale, missing or corrupt shard is rebuilt to the same bytes — ${label(side)}`,
+      name: `LITERAL: a stale, missing or corrupt part is rebuilt to the same bytes — ${label(side)}`,
       kind: 'json',
-      expected: [true, true, true, 32],
-      actual: [
-        shardRows[1] === shardRows[0],
-        shardRows[2] === shardRows[0],
-        shardRows[3] === shardRows[0],
-        JSON.parse(shardRows[0]).filter(([, t]) => t !== null).length,
-      ],
+      expected: [true, true, true, true, 18],
+      actual: [...rows.slice(1).map((r) => r === rows[0]), JSON.parse(rows[0]).length],
     });
-    const staleAt = all[0].ops.findIndex((o, j) => o.op === 'query_words' && j > all[0].ops.findIndex((x) => x.op === 'corrupt_shard'));
-    const stale = sideOf(side).beds[0][staleAt];
+    const stale = all[0].ops.map((o, j) => [o, j]).filter(([o]) => [...(o.words ?? []), ...(o.terms ?? [])].includes('evil'));
     cases.push({
-      name: `LITERAL: a shard's terms are never trusted past its fingerprint — ${label(side)}`,
+      name: `LITERAL: a part's lines are never trusted past the print the head names — ${label(side)}`,
       kind: 'json',
-      expected: [false, false],
-      actual: [stale.some(([t]) => t === 'evil'), stale.some(([, names]) => names.includes('evil'))],
+      expected: ['query_words', false, true, 'query', false, true],
+      actual: stale.flatMap(([o, j]) => {
+        const got = JSON.stringify(sideOf(side).beds[0][j]);
+        return [o.op, got.includes('evil'), got.includes('fixture')];
+      }),
     });
   }
 
@@ -1101,31 +1281,31 @@ async function runIn(ctx) {
     }
   }
 
-  // ------------------------------------------------ v4: segments and the two-line head
+  // ------------------------------------------------ v4: segments, and what a recall reads
   const v4 = byLabel('v4: segments');
   const at = (op, nth = 0) => all[v4].ops.map((o, j) => [o, j]).filter(([o]) => o.op === op)[nth][1];
   for (const side of ['py', 'node']) {
     const got = sideOf(side).beds[v4];
     cases.push({
-      name: `LITERAL: postings are run-length segments over doc ids, [start, count, tf per field] — ${label(side)}`,
+      name: `LITERAL: postings are run-length segments over rows, [start, count, code] — ${label(side)}`,
       kind: 'json',
       expected: RUNS_SEGMENTS,
       actual: got[at('segments')],
     });
-    const head = (j) => mark(side, v4, Buffer.from(got[j], 'base64').toString('utf8'));
-    const first = head(at('bytes', 0));
+    const files = (nth) => new Map(canon(side, v4, got[at('files', nth)].files));
+    const lines = files(0).get('head').split('\n');
     cases.push({
-      name: `LITERAL: the head is one object in two lines; a recall needs only the first, a docs read rebuilds the second — ${label(side)}`,
+      name: `LITERAL: the head holds no document; a recall needs only it and its terms' parts, a docs read rebuilds the damaged one — ${label(side)}`,
       kind: 'json',
       expected: [true, true, true, true, true, 'fresh', true],
       actual: [
-        first.split('\n').length === 2 && first.startsWith('{"avgdl":') && JSON.parse(first) !== null,
-        first.split('\n')[0].includes('"cols":{') && !first.split('\n')[0].includes('"docs":'),
+        lines.length === 7 && lines[6] === '' && lines[1].startsWith('{"apart":') && lines.slice(1, 6).every((l) => JSON.parse(l) !== null),
+        lines[2] === '["a","b","c","d"]' && !files(0).get('head').includes('release') && files(0).get('d0').includes('release'),
         JSON.stringify(got[at('recall', 1)]) === JSON.stringify(got[at('recall', 0)]) && got[at('recall', 1)].indexed,
         JSON.stringify(got[at('recall', 1)].fast) === JSON.stringify(got[at('recall', 1)].slow) && got[at('recall', 1)].fast.length === 3,
-        head(at('bytes', 1)).endsWith('\nnot json at all'),
+        got[at('raw')] === 'not json at all',
         got[at('refresh')],
-        head(at('bytes', 2)) === first,
+        JSON.stringify([...files(1)]) === JSON.stringify([...files(0)]),
       ],
     });
   }
@@ -1139,15 +1319,28 @@ async function runIn(ctx) {
       const got = sideOf(side).beds[i];
       const docsAt5 = all[i].ops.findIndex((o) => o.op === 'docs');
       for (const [n, doc] of got[docsAt5]) refsOf[n] = doc.refs;
-      const bytesAt = all[i].ops.findIndex((o) => o.op === 'bytes');
-      version = JSON.parse(Buffer.from(got[bytesAt], 'base64').toString('utf8')).version;
+      const filesAt = all[i].ops.findIndex((o) => o.op === 'files');
+      version = JSON.parse(new Map(got[filesAt].files).get('head').split('\n')[1]).version;
     }
     cases.push({
-      name: `LITERAL: #200 refs — docs carry their path references, and the head is version 5 — ${label(side)}`,
+      name: `LITERAL: #200 refs — docs carry their path references, and the head is version 6 — ${label(side)}`,
       kind: 'json',
-      expected: { refs: REFS_LITERAL, version: 5 },
+      expected: { refs: REFS_LITERAL, version: 6 },
       actual: { refs: refsOf, version },
     });
+  }
+
+  // ------------------------------------------------ rows: each step is the one it is there for
+  for (const [prefix, want] of ROW_STEPS) {
+    const i = byLabel(prefix);
+    for (const side of ['py', 'node']) {
+      cases.push({
+        name: `LITERAL: ${prefix} what each refresh did, and what a change of one byte did — ${label(side)}`,
+        kind: 'json',
+        expected: want,
+        actual: opsOf(i, ['refresh', 'sweep']).map(([, j]) => sideOf(side).beds[i][j]),
+      });
+    }
   }
 
   // J90-1 (#316 G4 prep): coverage this suite lacked, and the inputs the hand-written runtimes

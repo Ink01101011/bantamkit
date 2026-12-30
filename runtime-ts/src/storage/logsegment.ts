@@ -36,6 +36,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { openInPlace } from './appendseams.js';
+import { isGone, modeFor, PRIVATE } from './tempfile.js';
 import { LOCK_POLL_MS, LOCK_STALE_MS, exclusive, type ExclusiveOptions } from './lock.js';
 
 export const ROTATE_BYTES = 1_000_000;
@@ -93,21 +94,30 @@ function writeAll(fd: number, data: Buffer): void {
   }
 }
 
-/** `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`; a short write renames nothing. */
-export function writeOver(target: string, data: Buffer): void {
+/**
+ * `data` to `<target>.<pid>.<hex>.tmp`, then renamed over `target`, whose mode it takes; a new file is its
+ * owner's alone. A short write renames nothing, nor does a `still` that answers false right before the rename.
+ */
+export function writeOver(target: string, data: Buffer, still?: () => boolean): boolean {
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const fd = fs.openSync(tmp, 'wx');
+  const fd = fs.openSync(tmp, 'wx', modeFor(target));
   try {
     try {
       writeAll(fd, data);
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, target);
+    if (still === undefined || still()) {
+      fs.renameSync(tmp, target);
+      return true;
+    }
   } catch (e) {
+    if (still !== undefined && isGone(tmp)) return false; // dropped by who took the lock over
     fs.rmSync(tmp, { force: true });
     throw e;
   }
+  fs.rmSync(tmp, { force: true });
+  return false;
 }
 
 /** An unlocked appender's marker, created before it opens the log; `null` when refused. */
@@ -138,6 +148,13 @@ function readFrom(p: string, offset: number): Buffer {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** How much a gzip file says it holds, in its last four bytes. */
+export function unpackedSize(packed: Uint8Array): number {
+  let size = 0;
+  for (let i = 1; i <= 4; i += 1) size = size * 256 + packed[packed.length - i]!;
+  return size;
 }
 
 function sleepMs(ms: number): void {
@@ -183,7 +200,7 @@ function drain(p: string, keep: string, offset: number, staleMs: number, pollMs:
 
 /**
  * Replace the live file by `build(its bytes)`, losing no unlocked appender's line. The CALLER
- * holds the lock; `build` answers `null` for "no rewrite"; `true` when it rewrote. Throws an
+ * holds the lock, and `still` tells whether it does; `build` answers `null` for "no rewrite"; `true` when it rewrote. Throws an
  * `fs` error (no link support, no file, a refused rename): nothing is lost then.
  */
 export function rewriteHeld(
@@ -191,14 +208,15 @@ export function rewriteHeld(
   build: (data: Buffer) => Buffer | null,
   staleMs: number = LOCK_STALE_MS,
   pollMs: number = LOCK_POLL_MS,
+  still?: () => boolean,
 ): boolean {
   const keep = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.keep`;
   fs.linkSync(p, keep);
   try {
-    const data = fs.readFileSync(keep);
+    const data = readRegular(keep);
     const body = build(data);
     if (body === null) return false;
-    writeOver(p, body);
+    if (!writeOver(p, body, still)) return false; // paused, and another holder has rewritten it
     drain(p, keep, data.length, staleMs, pollMs);
     return true;
   } finally {
@@ -207,6 +225,33 @@ export function rewriteHeld(
     } catch {
       /* a link left behind is removed by the next rewrite once stale */
     }
+  }
+}
+
+/** How often `appendLine` writes again after a rewrite came between. */
+const APPEND_TRIES = 20;
+
+/**
+ * `line` to the end of `p` without the lock; the size of the file after it. A `rewriteHeld` may put
+ * another file at `p` between the open and the write. The name then no longer leads to the file that
+ * was written: once the rewriter is done, a line it did not take over is written again. `p` may be a
+ * link, as every log in the home may: somebody keeps it on another disk.
+ */
+export function appendLine(p: string, line: string): number {
+  const data = Buffer.from(`${line}\n`, 'utf8');
+  for (let left = APPEND_TRIES; ; left -= 1) {
+    const fd = fs.openSync(p, 'a+', PRIVATE);
+    let at = 0;
+    let now: fs.Stats;
+    try {
+      at = fs.fstatSync(fd).ino;
+      writeAll(fd, data);
+      now = fs.statSync(p); // while `fd` is open no other file gets this number
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (now.ino === at || left === 0) return now.size;
+    if (exclusive(p, () => fs.readFileSync(p).includes(data))) return now.size;
   }
 }
 
@@ -396,7 +441,7 @@ export class LogSegment {
         (held) => {
           const m = held ? null : mark(this.path);
           try {
-            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+');
+            const fd = inPlace ? openInPlace(this.path) : fs.openSync(this.path, 'a+', PRIVATE);
             try {
               const size = fs.fstatSync(fd).size;
               if (size > 0) {
@@ -429,7 +474,7 @@ export class LogSegment {
 
   private replace(target: string, data: Buffer): void {
     const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    const fd = fs.openSync(tmp, 'wx');
+    const fd = fs.openSync(tmp, 'wx', modeFor(this.path));
     try {
       try {
         writeAll(fd, data);
@@ -460,12 +505,30 @@ export class LogSegment {
     this.foldWith(olderThan, (old) => Buffer.from(reducer(old).map((l) => `${l}\n`).join(''), 'utf8'));
   }
 
+  /** The live file without what the last segment holds: a rotation that was killed had written it there. */
+  private unrotated(data: Buffer): Buffer {
+    const last = this.segments().at(-1);
+    if (last === undefined) return data;
+    try {
+      const packed = readRegular(last);
+      const size = unpackedSize(packed);
+      if (size === 0 || size > data.length || size > SEGMENT_MAX_BYTES) return data;
+      return zlib.gunzipSync(packed, { maxOutputLength: size }).equals(data.subarray(0, size)) ? data.subarray(size) : data;
+    } catch {
+      return data; // it does not read: it proves nothing
+    }
+  }
+
   /** `rewriteHeld` under this log's lock; `false`, untouched, when the lock is not held. */
   private rewrite(build: (data: Buffer) => Buffer | null): boolean {
+    const once = (data: Buffer): Buffer | null => {
+      const live = this.unrotated(data);
+      return build(live) ?? (live.length < data.length ? live : null);
+    };
     return this.lock(
       this.path,
-      (held) =>
-        held && rewriteHeld(this.path, build, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS),
+      (held, still) =>
+        held && rewriteHeld(this.path, once, this.lockOptions.staleMs ?? LOCK_STALE_MS, this.lockOptions.pollMs ?? LOCK_POLL_MS, still),
       this.lockOptions,
     );
   }

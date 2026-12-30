@@ -44,7 +44,7 @@
 // ------------------------------------------------------------------------- str.strip()
 
 import type { PyValue } from './pyjson.js';
-import { isGraphic } from './pyunicode.js';
+import { isGraphic, isJoiningMark, isWordchar } from './pyunicode.js';
 import { NUMBERS } from './unicodetables.js';
 import { PY_DIGIT_CLASS, PY_WORD_CLASS, PY_WS, PY_WS_CLASS, pyCaseless } from './pyclasses.js';
 
@@ -159,15 +159,14 @@ export function pyTruthy(v: PyValue | undefined): boolean {
  * `docread` the same order decides which omission reason is rendered first.
  */
 export function cmpCodepoint(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
-  const n = Math.min(x.length, y.length);
-  for (let i = 0; i < n; i += 1) {
-    const p = x[i]!.codePointAt(0)!;
-    const q = y[i]!.codePointAt(0)!;
-    if (p !== q) return p < q ? -1 : 1;
-  }
-  return x.length - y.length;
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  if (i === n) return a.length - b.length;
+  // A difference in the second half of a pair is one between the whole code points.
+  const pair = i > 0 && (a.charCodeAt(i - 1) & 0xfc00) === 0xd800;
+  if (pair && ((a.charCodeAt(i) & 0xfc00) === 0xdc00 || (b.charCodeAt(i) & 0xfc00) === 0xdc00)) i -= 1;
+  return a.codePointAt(i)! < b.codePointAt(i)! ? -1 : 1;
 }
 
 // ---------------------------------------------------------------------------- repr(str)
@@ -291,37 +290,50 @@ export function pyPow(x: number, y: number): number {
   return Math.pow(x, y);
 }
 
+/** `pyPow(0.5, ms / 1000 / 86400 / days)`: what is left of a use `ms` old. One adapter call in Python. */
+export function pyHalved(ms: number, days: number): number {
+  return Math.pow(0.5, ms / 1000 / 86400.0 / days);
+}
+
+// Characters outside a few ranges Unicode 15.0 has in full: what most text is written in needs no table.
+const RARE = /[^\u0000-\u0377\u03a3-\u052f\u0600-\u070d\u0898-\u0983\u0e01-\u0e3a\u0e3f-\u0e5b\u2000-\u2064\u2100-\u218b\u2190-\u2426\u2460-\u2b73\u3041-\u3096\u3099-\u30ff\u3220-\ua48c\uac00-\ud7a3\uff01-\uffbe\u{1f300}-\u{1f6d7}\u{1f900}-\u{1fa53}]/gu;
+// What is not Latin, Thai or general punctuation, as code units: found in a fifth of the time.
+const GAPPED = /[\u0378-\u0e00\u0e3b-\u0e3e\u0e5c-\u1fff\u2065-\uffff]/;
+const NOT_GRAPHIC = /^[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}]$/u;
+
 /**
- * CPython's `unicodedata.normalize('NFKC', text).lower()`. Node's spelling is
- * `normalize('NFKC').toLowerCase()`; the two agree except where Node's ICU has Unicode data
- * CPython's tables do not yet have (code points CPython leaves unassigned).
+ * CPython 3.12's `unicodedata.normalize('NFKC', text).lower()`, by Unicode 15.0 whatever the engine's own
+ * version is: a character that is newer stays as it is, and the text on its two sides is folded apart, as
+ * an engine that does not know the character does.
  */
 export function pyNfkcLower(text: string): string {
-  return text.normalize('NFKC').toLowerCase();
+  const folded = text.normalize('NFKC').toLowerCase();
+  if (folded === text) return folded; // nothing was folded, no newer character either
+  const rare = GAPPED.test(text) ? text.match(RARE) : null;
+  if (rare === null) return folded;
+  let newer = '';
+  for (const ch of new Set(rare)) if (!isGraphic(ch.codePointAt(0)!) && !NOT_GRAPHIC.test(ch)) newer += ch;
+  if (newer === '') return folded;
+  const pieces = text.split(new RegExp(`([${newer}]+)`, 'u'));
+  return pieces.map((p, k) => (k % 2 === 1 ? p : p.normalize('NFKC').toLowerCase())).join('');
 }
 
 /**
- * A spaced-script word character (one code point): CPython's
- * `unicodedata.category(ch)[0] in 'LNM'`. Also the miner's `tokenizeLabel` (#289). Was
- * `retrieval.ts`'s `WORDCHAR`; the same drift as `pyNfkcLower` (Node's ICU is newer).
+ * A spaced-script word character (one code point): CPython's `unicodedata.category(ch)[0] in 'LNM'`,
+ * by the table of this package (UCD 15.0) and not by the engine, whose Unicode moves with Node: the
+ * index one runtime writes is read by the other. Also the miner's `tokenizeLabel` (#289).
  */
-export const WORDCHAR = /^[\p{L}\p{N}\p{M}]$/u;
-
-/** `WORDCHAR.test(ch)`: CPython's `unicodedata.category(ch)[0] in 'LNM'` for one code point. */
 export function pyWordchar(ch: string): boolean {
-  return WORDCHAR.test(ch);
+  return isWordchar(ch.codePointAt(0)!);
 }
-
-const MARK = /^[\p{Mn}\p{Mc}]$/u;
 
 /**
  * A combining mark (one code point): CPython's `unicodedata.category(ch) in ('Mn', 'Mc')`, the
  * test the miner's `tokenizeLabel` (#289) makes on each character of a no-space run (moved here
- * from `skilllabel.ts` by #316 G6, J94-3, so crabpot's adapter seam maps it); the same drift as
- * `pyNfkcLower`.
+ * from `skilllabel.ts` by #316 G6, J94-3, so crabpot's adapter seam maps it); from the same table.
  */
 export function pyMark(ch: string): boolean {
-  return MARK.test(ch);
+  return isJoiningMark(ch.codePointAt(0)!);
 }
 
 const STARTS_WITH_PY_SPACE = new RegExp(`^${PY_WS_CLASS}`);

@@ -14,7 +14,6 @@ export {
   INDEX_VERSION,
   SHARDS,
   dumpIndex,
-  headText,
   sha16,
   shardOf,
   type Family,

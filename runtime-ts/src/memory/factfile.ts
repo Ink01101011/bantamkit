@@ -86,6 +86,14 @@ export const MAX_FRONTMATTER = 32768;
 /** The most characters (UTF-16 code units) a whole fact file may have, read or written. */
 export const MAX_FACT = 1_048_576;
 
+/** A file of more bytes than this holds more than `MAX_FACT` characters in any UTF-8, so it is not read. */
+export const MAX_FACT_BYTES = 4 * MAX_FACT;
+
+/** `tooLongFact` by the size of the file, before it is read. */
+export function tooLongFile(bytes: number): string | null {
+  return bytes > MAX_FACT_BYTES ? `the file has ${bytes} bytes, and at most ${MAX_FACT} characters are read: shorten it or move it out of facts/` : null;
+}
+
 /** Why a fact file of `text` is not read, or null. */
 export function tooLongFact(text: string): string | null {
   return text.length > MAX_FACT ? `the file has ${text.length} characters, and at most ${MAX_FACT} are read` : null;

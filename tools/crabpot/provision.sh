@@ -5,11 +5,14 @@
 #   (b) the crabpot-runtime wheel into <cache>/wheelhouse.
 # From a clone of a package in pin.json's `packages` (their npm packages hold no TypeScript):
 #   (c) its sources into <cache>/sources/<name>-<rev>, where regen.py reads them;
-#   (d) ex-workflow only, for an install without the network: the package, built with the clone's own
-#       node_modules, into <cache>/npm, for `npm install --no-save` in runtime-ts.
+#   (d) ex-workflow and octopick: the package, built and packed into <cache>/npm. ex-workflow with the clone's
+#       own node_modules, for an install without the network (`npm install --no-save` in runtime-ts).
+#       octopick with them too, or, with =fetch, with what `npm ci` installs (network): it is not on npm, and
+#       runtime-ts's lock holds the integrity of this tarball, so `npm cache add` of it comes before `npm ci`.
+#       This step for octopick goes once the package is on npm.
 # Another rev or another hash is refused. It can be run again.
 # The crates.io dependencies of the host crate must be in the cargo home already.
-# To move a package's pin: write the new rev into pin.json, run this, write the content hash it names into pin.json, run it again, then regen.py.
+# To move a package's pin: write the new rev into pin.json, run this, write the content hash it names into pin.json, run it again, then regen.py. A package on npm also has its npm_integrity there.
 set -euo pipefail
 
 usage="usage: provision.sh [--source <crabpot clone>] [--source <package>=<clone>|fetch]... [--cache <dir>] [--manifest <host crate's Cargo.toml>]
@@ -48,11 +51,12 @@ package_pin() {
 tree_sha() { "$python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import pathlib, regen; print(regen.tree_sha256(pathlib.Path(sys.argv[2])))' "$here" "$1"; }
 
 package() { # <name> <clone or "fetch">
-  local name=$1 clone=$2 url rev want got dest tarball
+  local name=$1 clone=$2 url rev want got dest tarball build fetched=
   url=$(package_pin "$name" url)
   rev=$(package_pin "$name" rev)
   want=$(package_pin "$name" sha256)
   if [ "$clone" = fetch ]; then
+    fetched=1
     clone=$tmp/clone-$name
     git init -q "$clone"
     git -C "$clone" fetch -q --depth 1 "$url" "$rev" || refuse "could not fetch $rev from $url"
@@ -77,18 +81,32 @@ package() { # <name> <clone or "fetch">
   fi
   echo "provision: $name $rev is in $dest ($want)"
 
-  [ "$name" = ex-workflow ] || return 0
-  [ -x "$clone/node_modules/.bin/tsup" ] ||
-    refuse "$name is not packed: $clone has no node_modules with tsup (install its dependencies there, or use a clone that has them)"
-  ln -s "$clone/node_modules" "$tmp/$name/node_modules"
+  case $name in
+    ex-workflow) build=tsup ;;
+    octopick) build=tsc ;;
+    *) return 0 ;;
+  esac
+  if [ -x "$clone/node_modules/.bin/$build" ]; then
+    ln -s "$clone/node_modules" "$tmp/$name/node_modules"
+  elif [ "$name" = octopick ] && [ -n "$fetched" ]; then
+    (cd "$tmp/$name" && npm ci --ignore-scripts --no-audit --no-fund) >"$tmp/deps.log" 2>&1 ||
+      { tail -20 "$tmp/deps.log" >&2; refuse "the dependencies of $name could not be installed"; }
+  else
+    refuse "$name is not packed: $clone has no node_modules with $build (install its dependencies there, or use a clone that has them)"
+  fi
+  rm -rf "$tmp/packed"
   mkdir "$tmp/packed"
-  (cd "$tmp/$name" && node_modules/.bin/tsup && npm pack --ignore-scripts --offline --cache "$tmp/npm" --pack-destination "$tmp/packed") >"$tmp/pack.log" 2>&1 ||
+  (cd "$tmp/$name" && "node_modules/.bin/$build" && npm pack --ignore-scripts --offline --cache "$tmp/npm" --pack-destination "$tmp/packed") >"$tmp/pack.log" 2>&1 ||
     { tail -20 "$tmp/pack.log" >&2; refuse "$name could not be built and packed"; }
   tarball=$(cd "$tmp/packed" && echo *.tgz)
   dest=$cache/npm/${tarball%.tgz}-$rev.tgz
   mkdir -p "$cache/npm"
   cp "$tmp/packed/$tarball" "$dest.part" && mv "$dest.part" "$dest"
-  echo "provision: $name is packed; in runtime-ts: npm install --no-save $dest"
+  if [ "$name" = octopick ]; then
+    echo "provision: $name is packed (sha256 $("$python" -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$dest")); before \`npm ci\` in runtime-ts: npm cache add $dest"
+  else
+    echo "provision: $name is packed; in runtime-ts: npm install --no-save $dest"
+  fi
 }
 for one in ${packages[@]+"${packages[@]}"}; do package "${one%%=*}" "${one#*=}"; done
 [ -n "$source" ] || exit 0

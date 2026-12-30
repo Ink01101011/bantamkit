@@ -156,7 +156,8 @@ test('a taken archive name stops the list there, the facts before it archived', 
 
 test('a name given twice, a refused name and a malformed neighbour', () => {
   const twice = both(4, CANDIDATES, (root) => put(root, 'facts/other.md', fact('d-01', 'violin string gauge', DONE)));
-  assert.match(twice.reply.err, /^candidates failed at 'd-01': no fact 'd-01' under .*; 2 already archived\n$/);
+  assert.match(twice.reply.err, /^candidates failed at 'd-01': fact 'd-01' is already archived; refusing to overwrite it; 2 already archived\n$/);
+  assert.ok(twice.files[join('facts', 'other.md')], 'the second file of that name stays');
   const refused = both(3, CANDIDATES, (root) => put(root, 'facts/x_y.md', fact('x_y', 'violin string gauge', DONE)));
   assert.match(refused.reply.err, /^candidates failed at 'x_y': invalid name .*; 3 already archived\n$/);
   assert.equal(both(3, merge(['d-01', 'd-00', 'd-01'], '--apply')).reply.code, 0);
@@ -294,22 +295,19 @@ for (const [what, call, kept] of [
       first.index().refresh('fast');
       writeFileSync(join(root, 'index.md'), first.indexText());
       const before = readFileSync(join(root, 'index.md'), 'utf8');
-      // The list asks `factPath` once per name to check it, then once per name to move it.
       const killed = spawnSync('/bin/sh', [...limited, `
+        import fs from 'node:fs';
+        import { syncBuiltinESMExports } from 'node:module';
         import { MemoryStore } from ${JSON.stringify(STORE_JS)};
         const store = new MemoryStore(${JSON.stringify(root)});
         const die = () => process.kill(process.pid, 'SIGKILL');
-        const { archiveHead, factPath } = store;
-        let asked = -100;
-        store.archiveHead = function (names) {
-          asked = 0;
-          return archiveHead.call(this, names);
+        const { renameSync } = fs;
+        let moves = 0;
+        fs.renameSync = (from, to) => {
+          if (String(to).includes('/archive/') && (moves += 1) === ${after + 1}) die();
+          return renameSync(from, to);
         };
-        store.factPath = function (name) {
-          asked += 1;
-          if (asked === ${6 + after + 1}) die();
-          return factPath.call(this, name);
-        };
+        syncBuiltinESMExports();
         store.rebuildIndex = die;
         ${call};
       `]);

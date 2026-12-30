@@ -161,7 +161,7 @@ def test_remove_all_a_real_junction_keeps_its_target(tmp_path: Path) -> None:
 
 
 def _with_times(st: SimpleNamespace) -> SimpleNamespace:
-    return SimpleNamespace(**vars(st), st_mtime_ns=1_500_000_000, st_size=0, st_ino=7)
+    return SimpleNamespace(**vars(st), st_mtime_ns=1_500_000_000, st_size=0, st_dev=3, st_ino=7)
 
 
 class _FakeNtStat:

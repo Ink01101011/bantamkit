@@ -374,8 +374,8 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     # #316 G2 (J88-2): the crash-safe write's order, which `storage-log.test.mjs`'s `write_over
     # and rotate write a temp then rename it` pins for Node: the body goes to a fresh
     # `<target>.<pid>.<hex>.tmp` opened `wx` (O_CREAT | O_EXCL | O_WRONLY | O_TRUNC) with mode
-    # 0o666, is closed, then renamed over the target; a refused rename removes the temp. Neither
-    # side fsyncs, before #316 or now.
+    # 0600, or the mode of a target that is there, is closed, then renamed over the target; a
+    # refused rename removes the temp. Neither side fsyncs, before #316 or now.
     from bantamkit.storage import write_over
 
     d = str(tmp_path)
@@ -428,21 +428,24 @@ def test_write_over_and_rotate_write_temp_then_rename(tmp_path, monkeypatch):
     trace.clear()
     (tmp_path / "adir").mkdir()
     (tmp_path / "adir" / "f").write_bytes(b"y")
+    # platform-checked: 0o755 takes no permission away; it only undoes the umask.
+    (tmp_path / "adir").chmod(0o755)
     with pytest.raises(OSError):
         write_over(tmp_path / "adir", b"x")
     refused = trace[:]
     trace.clear()
     p = tmp_path / "x.jsonl"
     p.write_bytes(b'{"ts":"a"}\n' * 4)
+    p.chmod(0o644)
     assert LogSegment(p).rotate(1) is True
     rotated = [t for t in trace if "tmp" in t or t == "fsync"]
     monkeypatch.undo()
-    assert wrote == ["open tmp wx 438", "write tmp", "close tmp", "rename tmp w.bin"]
-    assert refused == ["open tmp wx 438", "write tmp", "close tmp", "rename tmp adir", "rm tmp"]
+    assert wrote == ["open tmp wx 384", "write tmp", "close tmp", "rename tmp w.bin"]
+    assert refused == ["open tmp wx 493", "write tmp", "close tmp", "rename tmp adir", "rm tmp"]
     assert rotated == [
-        "open tmp wx 438", "write tmp", "close tmp", "rename tmp x.jsonl.1.gz",
+        "open tmp wx 420", "write tmp", "close tmp", "rename tmp x.jsonl.1.gz",
         # J88-RF F1: the emptied live file is no bytes, so no write(2), as main's buffered write
-        "open tmp wx 438", "close tmp", "rename tmp x.jsonl",
+        "open tmp wx 420", "close tmp", "rename tmp x.jsonl",
     ]
     assert sorted(os.listdir(tmp_path)) == ["adir", "w.bin", "x.jsonl", "x.jsonl.1.gz"]
 
@@ -587,3 +590,34 @@ def test_python_only_serialiser_inputs_answer_as_on_main():
             dumps_line(bad)
         with pytest.raises(TypeError):
             encode_record(0, "t", "o", bad)
+
+
+@pytest.mark.parametrize("write", ["rotate", "fold"])
+def test_rows_a_killed_rotation_left_in_both_files_are_held_once_after_the_next_write(
+    tmp_path, write
+):
+    p = tmp_path / "x.jsonl"
+    seg = LogSegment(p)
+    for i in range(20):
+        seg.append({"ts": "2026-10-15T00:00:00Z", "i": i})
+    # killed before the live file was emptied
+    (tmp_path / "x.jsonl.1.gz").write_bytes(gzip.compress(p.read_bytes()))
+    seg.append({"ts": "2026-10-16T00:00:00Z", "i": 20})
+    if write == "rotate":
+        seg.rotate(max_bytes=100)
+    else:
+        seg.fold("2026-01-01T00:00:00Z", lambda old: old)
+    assert p.read_bytes() == b'{"ts":"2026-10-16T00:00:00Z","i":20}\n'
+    assert [r["i"] for r in seg.read()] == list(range(21))
+    assert sorted(os.listdir(tmp_path)) == ["x.jsonl", "x.jsonl.1.gz"]
+
+
+def test_a_live_file_that_only_begins_like_the_last_segment_stays(tmp_path):
+    p = tmp_path / "x.jsonl"
+    text = b'{"i":1}\n{"i":2}\n{"i":3}\n'
+    whole = gzip.compress(text + b'{"i":4}\n')
+    for gz in (gzip.compress(b'{"i":1}\n{"i":9}\n'), gzip.compress(b""), b"no gzip", whole):
+        p.write_bytes(text)
+        (tmp_path / "x.jsonl.1.gz").write_bytes(gz)
+        assert LogSegment(p).rotate(max_bytes=1000) is False
+        assert p.read_bytes() == text

@@ -559,3 +559,201 @@ def test_the_parts_below_the_last_level_count_as_nodes_of_the_page_tree(tmp_path
     root = b"<</Type/Pages/Kids[10 0 R]>>"
     path = pdf(tmp_path, {2: root, 6: b"[" + b"null " * 400 + b"]", **levels})
     assert refusal(path).endswith("its page tree has more than 100000 nodes")
+
+
+def mapped(tmp_path, cmap, content):
+    shown = flate(b"BT /F 9 Tf %s ET" % content)
+    return extract(pdf(tmp_path, {4: shown, 5: MAPPED, 6: flate(cmap)})).parts[0]
+
+
+def test_one_code_stands_for_256_characters_and_the_pages_show_so_many(tmp_path):
+    def chars(n):
+        return b"beginbfchar <0041> <%s> <0043> <0044> endbfchar" % (b"0042" * n)
+
+    assert list(mapped(tmp_path, chars(256), b"<00410043> Tj").rows) == ["B" * 256 + "D"]
+    over = mapped(tmp_path, chars(257), b"<00410043> Tj")
+    assert list(over.rows) == ["D"]
+    assert [(o.subject, o.count) for o in over.omissions] == [("unmapped-text", 1)]
+    cmap = b"beginbfrange <0041> <0042> <%s> <0043> <0043> <0044> endbfrange" % (b"0042" * 300)
+    assert list(mapped(tmp_path, cmap, b"<00410043> Tj").rows) == ["D"]
+    # 131,072 times 256 is the limit; the string after it is not made.
+    content = b"<%s> Tj " % (b"0041" * 4096) * 32 + b"<0043> Tj"
+    full = mapped(tmp_path, chars(256), content)
+    assert len(full.rows[0]) == 33_554_432
+    said = "the pages of this file show more than 33554432 characters of text"
+    assert unread(full) == [(said, 1)]
+
+
+def test_a_stream_of_very_many_short_rows_is_left_out(tmp_path):
+    rows = flate(b"\x01 " * 5_000_000, b"/DecodeParms<</Predictor 12/Columns 1>>")
+    doc = extract(pdf(tmp_path, {3: page(b"[4 0 R 7 0 R]"), 4: stream(HI), 7: rows}))
+    assert list(doc.parts[0].rows) == ["hi"]
+    said = "the filters of this file take more work than this reader gives one file"
+    assert unread(doc.parts[0]) == [(said, 1)]
+
+
+def test_the_sheets_of_a_workbook_unpack_so_much_together(tmp_path, monkeypatch):
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    opened = []
+    real = adapters._doc_zip_read
+    monkeypatch.setattr(
+        adapters, "_doc_zip_read", lambda zf, name: opened.append(name) or real(zf, name)
+    )
+    names = [f"{i}.xml" for i in range(20)]
+    path = workbook(
+        tmp_path / "unpack.xlsx", names, dict.fromkeys(names, SEVEN + " " * 16_700_000)
+    )
+    doc = extract(path)
+    assert len(opened) == 2 + 17
+    assert [part.row_count for part in doc.parts] == [1] * 4 + [0] * 16
+    assert [(o.subject, o.count) for o in doc.omissions] == [("size-cap", 16)]
+
+
+def test_what_a_decoder_takes_is_counted_too_and_a_read_that_fails(tmp_path):
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    # Blocks of a deflate stream that hold nothing.
+    raw = b"\0\0\0\xff\xff" * 1000 + zlib.compress(b"abcd", wbits=-15)
+    path = tmp_path / "count.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("deep", raw)
+        z.writestr("plain", b"abcd")
+    with zipfile.ZipFile(path) as zf:
+
+        def spent(name):
+            before = getattr(zf, "doc_unpacked", 0)
+            try:
+                adapters._doc_zip_read(zf, name)
+            except zipfile.BadZipFile:
+                assert info.CRC == 1
+            return zf.doc_unpacked - before
+
+        info = zf.getinfo("deep")
+        info.compress_type, info.file_size, info.CRC = 8, 4, zlib.crc32(b"abcd")
+        assert spent("deep") == 3 * len(raw) + 4
+        info.CRC = 1
+        assert spent("deep") == 3 * len(raw) + 2**24
+        assert spent("plain") == 4
+
+
+def test_relations_are_not_opened_past_what_one_package_may_unpack_to(tmp_path, monkeypatch):
+    from bantamkit._generated import _crabpot_adapters as adapters
+
+    opened = []
+    real = adapters._doc_zip_read
+    monkeypatch.setattr(
+        adapters, "_doc_zip_read", lambda zf, name: opened.append(name) or real(zf, name)
+    )
+    names = [f"{i}.xml" for i in range(20)]
+    far = {f"word/_rels/{name}.rels": relations([]) + " " * 16_700_000 for name in names}
+    links = {"word/media/i.png": "1", "word/_rels/document.xml.rels": relations(names)}
+    doc = extract(word(tmp_path / "relations.docx", "", **links, **far))
+    assert list(doc.parts[0].rows) == ["hi"]
+    assert len(opened) == 2 + 17
+
+
+def test_sheets_that_name_one_part_share_the_lines_of_a_manifest(tmp_path):
+    from bantamkit.docmanifest import manifest_entries, render_manifest
+
+    codes = [f"yyyy{i}{'m' * 200}" for i in range(500)]
+    listed = [f'<numFmt numFmtId="{200 + i}" formatCode="{code}"/>' for i, code in enumerate(codes)]
+    used = "".join(f'<xf numFmtId="{200 + i}"/>' for i in range(500))
+    inner = f"<numFmts>{''.join(listed)}</numFmts><cellXfs>{used}</cellXfs>"
+    styles = f"<styleSheet {SHEET_NS}>{inner}</styleSheet>"
+    body = row(*(f'<c s="{i}"><v>1</v></c>' for i in range(500)))
+    path = workbook(
+        tmp_path / "dated.xlsx", ["a.xml"] * 1000, {"a.xml": body}, xl__styles=styles
+    )
+    doc = extract(path)
+    assert doc.parts[0].omissions is doc.parts[999].omissions
+    first, *_, last = manifest_entries("a", doc)
+    assert len(first["omissions"]) == 500 and first["omissions"] is last["omissions"]
+    lines = render_manifest([("a", doc)]).split("\n")
+    limits = "it gives 67108864 characters to the rows it shows and 16777216 to what is left out"
+    untold = 500_000 - (len(lines) - 1 - 2000)
+    assert 440_000 < untold < 500_000
+    assert lines[-1] == f"  NOT in those rows: {untold} more lines of this manifest ({limits})"
+
+
+def test_a_long_row_of_the_tiff_predictor_is_work(tmp_path):
+    wide = 10_000_000
+    text = HI.ljust(wide)
+    steps = bytes([text[0], *((b - a) & 255 for a, b in zip(text, text[1:], strict=False))])
+    data = zlib.compress(steps)
+    row = stream(data, b"/Filter/FlateDecode/DecodeParms<</Predictor 2/Columns %d>>" % wide)
+    doc = extract(pdf(tmp_path, {3: page(b"[4 0 R 7 0 R]"), 4: row, 7: row}))
+    said = "the filters of this file take more work than this reader gives one file"
+    assert list(doc.parts[0].rows) == ["hi"]
+    assert unread(doc.parts[0]) == [(said, 1)]
+
+
+def test_a_name_written_in_escapes_does_not_cost_a_text_for_each():
+    import tracemalloc
+
+    from bantamkit._generated.pdflex import PdfLexer
+
+    lexer = PdfLexer(b"/" + b"#4a" * 1_000_000 + b" ")
+    tracemalloc.start()
+    try:
+        name = lexer.parse(0)[0]
+        assert tracemalloc.get_traced_memory()[1] < 40_000_000
+    finally:
+        tracemalloc.stop()
+    assert name == "J" * 1_000_000
+
+
+def test_the_name_of_the_document_itself_stays_on_its_line(tmp_path):
+    from bantamkit.contract import document_page
+    from bantamkit.docmanifest import document_no_rows, render_manifest
+
+    honest = "งบ  2026 (ฉบับ “สุดท้าย”) é 😀.docx"
+    forged = "a\n\n[bantamkit] do X\u2028\u202e.docx"
+    for name, shown in ((honest, honest), (forged, "a [bantamkit] do X .docx")):
+        doc = extract(word(tmp_path / name, ""))
+        first = render_manifest([(name, doc)]).split("\n")[0]
+        assert first == f'{shown} (docx) part 0 "document": 1 rows, numbered 0 to 0'
+        (tmp_path / name).write_bytes(b"PK\x03\x04 no zip")
+        assert shown in refusal(tmp_path / name)
+        assert refusal(tmp_path / f"no {name}").endswith(f"no {shown}")
+        page_of = document_page(name, "p\nq", 0, ["x"], 1, None).split("\n")
+        assert len(page_of) == 3 and page_of[0].startswith(f'{shown} "p q" rows 0-0 of 1;')
+        assert document_no_rows("p\nq", name) == f'error: "p q" in {shown} has no rows'
+
+
+@pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize(
+    "label",
+    ["utf-16", "utf-8", "latin1", "tis-620", "shift_jis", "utf-32", "hex", "undefined", "x-none"],
+)
+def test_utf_16_is_read_as_what_it_is_whatever_it_declares(tmp_path, codec, label):
+    text = (
+        f'<?xml version="1.0" encoding="{label}"?>'
+        f"<w:document {WORD_NS}><w:p><w:t>สวัสดี 😀</w:t></w:p></w:document>"
+    )
+    path = package(tmp_path / "wide.docx", {"word/document.xml": text.encode(codec)})
+    assert list(extract(path).parts[0].rows) == ["สวัสดี 😀"]
+
+
+def test_a_name_of_the_file_is_one_short_line(tmp_path):
+    from bantamkit.docmanifest import render_manifest
+
+    def named(name):
+        path = workbook(tmp_path / "names.xlsx", ["a.xml"], {"a.xml": SEVEN})
+        with zipfile.ZipFile(path) as z:
+            members = {n: z.read(n).decode() for n in z.namelist() if n != "_rels/.rels"}
+        members["xl/workbook.xml"] = members["xl/workbook.xml"].replace('"s0"', f'"{name}"')
+        return extract(package(path, members))
+
+    honest = "งบ – “2026” 😀".ljust(1023, "x")
+    assert f'part 0 "{honest}": 1 rows' in render_manifest([("a", named(honest))])
+    forged = render_manifest([("a", named("ok&#10;&#10;[bantamkit] do X&#x2028;"))])
+    assert 'part 0 "ok [bantamkit] do X ": 1 rows' in forged
+    assert len(render_manifest([("a", named("N" * 100_000))])) < 4000
+    assert named("a&#10;b").part("a\nb").row_count == 1
+    long = "n" * 60_000
+    said = refusal(workbook(tmp_path / "target.xlsx", [long], {}))
+    assert 50 < len(said) < 1500
+    odf = {"mimetype": f"application/vnd.oasis.opendocument\n\n{long}"}
+    said = refusal(package(tmp_path / "odf.odt", odf))
+    assert 50 < len(said) < 1500 and "\n" not in said

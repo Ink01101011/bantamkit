@@ -893,6 +893,20 @@ def test_a_textutil_that_does_not_run_is_reported(tmp_path, monkeypatch, body, t
     assert str(refused.value) == f"cannot read a.rtf: {exe} " + tail.format(exe=exe, doc=doc)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in is a /bin/sh script")
+def test_a_name_that_starts_with_a_dash_is_a_file_to_textutil(tmp_path, monkeypatch):
+    exe = tmp_path / "textutil"
+    exe.write_text(
+        "#!/bin/sh\nfor last; do :; done\n"
+        "if [ \"$1\" = -info ]; then echo 'Type: rtf'; else echo \"$last\"; fi\n",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    monkeypatch.setattr(docread, "TEXTUTIL", str(exe))
+    doc = docread.extract_textutil(docread.Path("-output"), "rtf")
+    assert list(doc.parts[0].rows) == ["./-output"]
+
+
 @needs_textutil
 def test_textutil_refusing_a_file_is_reported_not_swallowed(tmp_path):
     """An OLE2 file that is not a Word document. The path must end in a reason, never in

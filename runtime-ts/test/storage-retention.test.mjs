@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -569,4 +570,71 @@ test('jobs go into no archive that is a link', (t) => {
   for (const r of ARCHIVED_AWAY) assert.equal(after[r], before[r], r);
   assert.deepEqual(fs.readdirSync(out), [path.basename(stale)]);
   assert.ok(report.refused.some((x) => x.path === archive && x.reason === 'archive is a link'));
+});
+
+test('a run killed between two deletions leaves a job that the next run finishes', (t) => {
+  const base = bed(t);
+  const sw = path.join(base, 'a/.shiftwork');
+  const states = [];
+  const unlink = fs.unlinkSync;
+  const restore = () => {
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  };
+  t.after(restore);
+  fs.unlinkSync = (p) => {
+    unlink(p);
+    if (!String(p).includes('closed8') || String(p).endsWith('.tmp')) return;
+    const copy = path.join(base, `killed-${states.length}`);
+    fs.cpSync(path.join(base, 'a'), copy, { recursive: true, preserveTimestamps: true });
+    states.push(copy);
+  };
+  syncBuiltinESMExports();
+  run(base);
+  restore();
+  assert.equal(states.length, 5);
+  const whole = fs.readFileSync(path.join(sw, 'archive/closed8.json.gz'));
+  for (const root of states) {
+    const report = retention.runRetention(path.join(base, 'home'), [root], NOW);
+    assert.deepEqual(fs.readdirSync(path.join(root, '.shiftwork')).filter((n) => n.includes('closed8')), [], root);
+    assert.deepEqual(report.refused.map((r) => path.basename(r.path)), ['clash.json.gz'], root);
+    assert.deepEqual(fs.readFileSync(path.join(root, '.shiftwork/archive/closed8.json.gz')), whole);
+  }
+});
+
+test('a job file that differs from the archive that is there keeps the job whole', (t) => {
+  const base = bed(t);
+  const sw = path.join(base, 'a/.shiftwork');
+  const brief = path.join(sw, 'briefs-closed8/U1.md');
+  const text = fs.readFileSync(brief, 'utf8');
+  const checkpoint = fs.readFileSync(path.join(sw, 'checkpoint-closed8.json'), 'utf8');
+  const held = { '.shiftwork/checkpoint-closed8.json': checkpoint, '.shiftwork/briefs-closed8/U1.md': `${text}more` };
+  fs.writeFileSync(path.join(sw, 'archive/closed8.json.gz'), zlib.gzipSync(JSON.stringify(held)));
+  const before = tree(sw);
+  const report = run(base);
+  const after = tree(sw);
+  for (const r of Object.keys(before)) if (r.includes('closed8')) assert.equal(after[r], before[r], r);
+  assert.ok(report.refused.some((r) => r.path.endsWith('closed8.json.gz') && r.reason === 'archive exists and differs'));
+});
+
+test('a file of a job that cannot be deleted keeps the checkpoint, by which the next run finds it', (t) => {
+  const base = bed(t);
+  const brief = path.join(base, 'a/.shiftwork/briefs-closed8/U1.md');
+  const unlink = fs.unlinkSync;
+  const restore = () => {
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  };
+  t.after(restore);
+  fs.unlinkSync = (p) => {
+    if (String(p) === brief) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    unlink(p);
+  };
+  syncBuiltinESMExports();
+  const report = run(base);
+  restore();
+  assert.ok(report.refused.some((r) => r.path === brief && r.reason === 'delete failed'));
+  assert.ok(fs.existsSync(path.join(base, 'a/.shiftwork/checkpoint-closed8.json')));
+  run(base);
+  assert.deepEqual(fs.readdirSync(path.join(base, 'a/.shiftwork')).filter((n) => n.includes('closed8')), []);
 });

@@ -9,6 +9,7 @@
 import { SINGLE_BYTE_TABLES } from './charsets.js';
 import { pyFloatRepr } from './memory/pyfs.js';
 import {
+  PDF_LIMITS,
   PdfBudget,
   type PdfDict,
   PdfKeyword,
@@ -246,13 +247,15 @@ function addRange(
   mapping: Map<number, string>,
   budget: PdfBudget,
 ): void {
-  budget.describe(high - low);
+  // What stands before the unit is written once for every code: a long one counts for more.
+  budget.describe((high - low) * (1 + (prefix.length >> 6)));
+  const long = prefix.length >> 2 >= PDF_LIMITS.entry;
   const end = start + high - low;
   const plain = prefix === '' && (end < 0xd800 || (start > 0xdfff && end < 0x10000));
   for (let k = 0; k <= high - low; k += 1) {
     const unit = start + k;
     // Past 0xffff the count takes a fifth digit, and the text shifts, as in the reference.
-    const text = plain ? String.fromCharCode(unit) : utf16Text(prefix + unit.toString(16).padStart(4, '0'));
+    const text = long ? '\ufffd' : plain ? String.fromCharCode(unit) : utf16Text(prefix + unit.toString(16).padStart(4, '0'));
     mapping.set(low + k, text);
   }
 }
@@ -384,7 +387,9 @@ export class PdfFont {
     if (known !== undefined) return known;
     let said = this.toUnicode.get(code) ?? this.differences.get(code);
     if (said === undefined) said = this.base.get(code);
-    const text = said ?? null;
+    let text = said ?? null;
+    // More than one code may stand for: what the file says is not known.
+    if (text !== null && text.length > PDF_LIMITS.entry) text = '\ufffd';
     const made = new PdfGlyph(
       text !== null && vouchable(text) ? text : null,
       text ?? (code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd'),

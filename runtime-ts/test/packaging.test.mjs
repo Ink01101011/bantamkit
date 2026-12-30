@@ -284,7 +284,7 @@ test('the tarball carries the licence text package.json declares', () => {
  * that lives only in the other side's suite is a gate the person making the mistake
  * never runs.
  *
- * `__version__` is authoritative and `package.json` follows — the ruling is in
+ * `package.json` holds the number and `__version__` follows — the ruling is in
  * `docs/release-npm.md` under "Version agreement". Nothing compared these two strings
  * before this node; the only cross-reference in the repository was prose, and that prose
  * named a symbol (`runtime_py.__version__`) that does not exist.
@@ -327,7 +327,7 @@ test('the two version declarations agree', () => {
     why,
     null,
     'the two runtimes declare different versions, so a client reading one cannot tell ' +
-      `which half answered it (${why}). \`__version__\` is authoritative — see docs/release-npm.md.`,
+      `which half answered it (${why}). package.json holds the number: run tools/crabpot/build-python.py again. See docs/release-npm.md.`,
   );
 });
 

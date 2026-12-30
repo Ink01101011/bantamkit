@@ -97,7 +97,7 @@ function tokenizeSlow(text) {
     if (nospaceTable(ch.codePointAt(0))) {
       flushWord();
       run.push(ch);
-    } else if (/^[\p{L}\p{N}\p{M}]$/u.test(ch)) {
+    } else if (pyWordchar(ch)) {
       flushRun();
       word += ch;
     } else {
@@ -307,6 +307,7 @@ test('the constants', () => {
 // ------------------------------------------------------------- 2.3: the ranker, save, backfill
 
 import { Memory } from '../dist/memory/component.js';
+import { pyWordchar } from '../dist/pysem.js';
 import { MemoryStore } from '../dist/memory/store.js';
 
 /** The reference's `home` fixture: a scratch HOME/USERPROFILE and index, Retention off. */
@@ -428,6 +429,9 @@ test('save without queries writes no sidecar', () => {
   assert.ok(!existsSync(join(h, '.bantamkit', 'queries')));
 });
 
+/** The system's words when a file has the name of the sidecars' folder. */
+const inTheWay = (h) => `[Errno 17] File exists: '${join(h, '.bantamkit', 'queries')}'`;
+
 test('save survives an unwritable sidecar', () => {
   const { t, h } = homeBed();
   mkdirSync(join(h, '.bantamkit'));
@@ -435,7 +439,7 @@ test('save survives an unwritable sidecar', () => {
   const m = new Memory(join(t, 'proj'));
   const o = m.saveOutcome('project', 'a-fact', 'd', 'b', null, null, ['q']);
   assert.equal(o.status, 'saved');
-  assert.equal(o.reply, "saved 'a-fact' (queries not written: the sidecar could not be saved)");
+  assert.equal(o.reply, `saved 'a-fact' (queries not written: the sidecar could not be saved: ${inTheWay(h)})`);
   assert.ok(existsSync(join(m.store.root, 'facts', 'a-fact.md')));
 });
 
@@ -444,7 +448,7 @@ test('save survives a query its encoder refuses (a lone surrogate)', () => {
   const m = new Memory(join(t, 'proj'));
   const o = m.saveOutcome('project', 'a-fact', 'd', 'b', null, null, ['\ud800']);
   assert.equal(o.status, 'saved');
-  assert.equal(o.reply, "saved 'a-fact' (queries not written: the sidecar could not be saved)");
+  assert.equal(o.reply, "saved 'a-fact' (queries not written: the sidecar could not be saved: 'utf-8' codec can't encode character U+D800)");
   assert.deepEqual(readdirSync(join(h, '.bantamkit', 'queries')), []);
 });
 
@@ -516,7 +520,7 @@ test('a queriesWrite failure is S9', () => {
   writeFileSync(join(h, '.bantamkit', 'queries'), 'a file', 'utf8');
   assert.deepEqual(m.queriesWrite([{ name: 'lint-rules', queries: ['x'] }]), {
     result: 'error',
-    reason: 'the sidecar could not be saved',
+    reason: `the sidecar could not be saved: ${inTheWay(h)}`,
   });
 });
 

@@ -334,6 +334,9 @@ function pngRows(data: Uint8Array, rows: number, width: number, pixel: number): 
 /** A run of rows of one tag costs about this many bytes, and a byte of the last two tags as much as 64. */
 const RUN = 256;
 const SLOW = 64;
+/** One row by itself, and a byte of the rows that are read byte by byte. */
+const ROW = 16;
+const MIXED = 4;
 
 export function pngPredictor(
   data: Uint8Array,
@@ -351,6 +354,8 @@ export function pngPredictor(
   const rows = Math.floor((data.length + width - 1) / (width + 1));
   const missing = rows * (width + 1) - data.length;
   const whole: Uint8Array = missing > 0 ? Buffer.concat([data, Buffer.alloc(missing)]) : data;
+  // The loops below take a step for every row, however short it is.
+  budget?.toil(rows * ROW);
   // Rows that all only add are blocks, each one number: faster than any loop over bytes.
   const tag = whole[0]!;
   const most = Math.max(1, Math.floor(Math.min(BLOCK, whole.length) / (width + 1)));
@@ -371,8 +376,10 @@ export function pngPredictor(
     length += 1;
     last = kind;
   }
-  budget?.toil(runs * RUN + slow * width * SLOW);
-  if (others > 0 || (tag !== 1 && tag !== 2)) return Buffer.from(pngRows(whole, rows, width, pixel));
+  // One row that is longer than a block would need masks of its length, one for each step.
+  const mixed = others > 0 || (tag !== 1 && tag !== 2) || width > BLOCK;
+  budget?.toil(runs * RUN + slow * width * SLOW + (mixed ? whole.length * MIXED : 0));
+  if (mixed) return Buffer.from(pngRows(whole, rows, width, pixel));
   const tagged = new Rows(width + 1, most);
   const plain = new Rows(width, most + 1);
   const tags = pattern(`00${'ff'.repeat(width)}`, most);
@@ -390,11 +397,31 @@ export function pngPredictor(
   return Buffer.concat(out);
 }
 
-export function tiffPredictor(data: Uint8Array, colors: number, bpc: number, columns: number): Uint8Array {
+/** The whole rows of a TIFF predictor, byte by byte; what follows them stays as it is. */
+function tiffRows(data: Uint8Array, width: number, pixel: number): Uint8Array {
+  const out = new Uint8Array(data);
+  for (let from = 0; from + width <= data.length; from += width) {
+    for (let i = pixel; i < width; i += 1) out[from + i] = data[from + i]! + out[from + i - pixel]!;
+  }
+  return out;
+}
+
+export function tiffPredictor(
+  data: Uint8Array,
+  colors: number,
+  bpc: number,
+  columns: number,
+  budget: PdfBudget | null = null,
+): Uint8Array {
   if (bpc !== 8) return data;
   const width = columns * colors;
   if (width <= 0 || data.length < width) return data;
   if (colors < 0) throw new RangeError('negative count');
+  if (width > BLOCK) {
+    // As with the PNG predictor: one such row would need masks of its length, one for each step.
+    budget?.toil(data.length * MIXED);
+    return Buffer.from(tiffRows(data, width, colors));
+  }
   const whole = data.length - (data.length % width);
   const count = Math.max(1, Math.floor(Math.min(BLOCK, whole) / width));
   const rows = new Rows(width, count);

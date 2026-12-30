@@ -77,6 +77,8 @@ There is more than memory in it: [the 17 tools](#-what-it-serves), and what is
 | [Development](#-development) | Clone, test, lint, conformance |
 | [Documentation](#-documentation) | The full docs on GitHub |
 
+<a id="-install-the-mcp-server"></a>
+
 ## 📥 Install the MCP server
 
 To try it:
@@ -90,6 +92,8 @@ with `bantamkit-mcp needs the MCP extra: pip install "bantamkit[mcp]"`. The uv f
 `uvx --from "bantamkit[mcp]" bantamkit-mcp`, is documented but not measured here.
 
 A host launches the server every session, so for a host use **install once**.
+
+<a id="install-once-run-offline"></a>
 
 ### Install once, run offline
 
@@ -110,14 +114,16 @@ CPU architecture and Python minor version** (some wheels, such as `pydantic_core
 one platform only), copy `wheels/` across, and install from it:
 
 ```bash
-python -m pip download "bantamkit[mcp]==1.0.0" -d wheels
+python -m pip download "bantamkit[mcp]==1.1.0" -d wheels
 python -m venv <env>
-<env>/bin/pip install --no-index --find-links wheels "bantamkit[mcp]==1.0.0"
+<env>/bin/pip install --no-index --find-links wheels "bantamkit[mcp]==1.1.0"
 <env>/bin/bantamkit-mcp --install cursor
 ```
 
 For a newer version, repeat both steps with its number. Measurements:
 [docs/install.md → Python package: measured detail](https://github.com/Ink01101011/bantamkit/blob/main/docs/install.md#python-package-measured-detail).
+
+<a id="run-with-pipx-at-every-launch"></a>
 
 ### Run with pipx at every launch
 
@@ -130,9 +136,11 @@ exited 1 on a cold pipx home and 0 after one online run
 ([measured](https://github.com/Ink01101011/bantamkit/blob/main/docs/install.md#pipx-run-launches-online-and-is-offline-only-while-pipxs-cache-lasts)).
 For Claude Code: `claude mcp add bantamkit -s user -- pipx run --spec "bantamkit[mcp]" bantamkit-mcp`.
 
-**Windows is not tested for 1.0.0.** bantamkit is built and tested on macOS and Linux. The code
-handles Windows paths and files, but nobody has run this release there. If something fails, open an
+**Windows is not tested.** bantamkit is built and tested on macOS and Linux. The code
+handles Windows paths and files, but nobody has run a release from 1.0.0 on there. If something fails, open an
 [issue](https://github.com/Ink01101011/bantamkit/issues) or send a pull request.
+
+<a id="-connect-it-to-a-host"></a>
 
 ## 🔌 Connect it to a host
 
@@ -158,6 +166,8 @@ interchangeable.
 To check a recorded command, run it in a terminal: with nothing on stdin it prints
 `usage: bantamkit-mcp …`.
 
+<a id="connect-to-claude-code"></a>
+
 ### Connect to Claude Code
 
 1. **Command:** `<env>/bin/bantamkit-mcp --install claude`
@@ -174,6 +184,8 @@ To check a recorded command, run it in a terminal: with nothing on stdin it prin
    claude mcp remove bantamkit -s user
    <env>/bin/bantamkit-mcp --install claude
    ```
+
+<a id="connect-to-claude-desktop"></a>
 
 ### Connect to Claude Desktop
 
@@ -193,6 +205,8 @@ To check a recorded command, run it in a terminal: with nothing on stdin it prin
    `claude_desktop_config.json.backup-<date>`. A matching re-run prints
    `bantamkit is already installed in claude-desktop and matches`; a differing entry needs `--force`.
 
+<a id="connect-to-cursor"></a>
+
 ### Connect to Cursor
 
 1. **Command:** `<env>/bin/bantamkit-mcp --install cursor`
@@ -209,6 +223,8 @@ To check a recorded command, run it in a terminal: with nothing on stdin it prin
 5. **Undo / re-run:** delete the entry or restore `mcp.json.backup-<date>`. A differing entry,
    such as an old `pipx run` one, is refused and printed beside the proposed one; replace it with
    `<env>/bin/bantamkit-mcp --install cursor --force`.
+
+<a id="connect-to-vs-code-github-copilot"></a>
 
 ### Connect to VS Code (GitHub Copilot)
 
@@ -228,11 +244,15 @@ To check a recorded command, run it in a terminal: with nothing on stdin it prin
 5. **Undo / re-run:** delete the entry or restore `mcp.json.backup-<date>`; `--force` replaces
    a differing entry.
 
+<a id="connect-other-mcp-clients"></a>
+
 ### Connect other MCP clients
 
 Any stdio MCP host runs the same `command`/`args` and talks JSON-RPC on stdin and stdout; nothing
 here is host-specific. Codex and a generic JSON config:
 [docs/mcp.md → Client setup](https://github.com/Ink01101011/bantamkit/blob/main/docs/mcp.md#client-setup).
+
+<a id="-configuration"></a>
 
 ## 🔧 Configuration
 
@@ -263,6 +283,8 @@ One-shot commands that print and exit: `--install {claude,claude-desktop,copilot
 [event log](https://github.com/Ink01101011/bantamkit/blob/main/docs/eventlog.md#the-switch) ·
 [prices](https://github.com/Ink01101011/bantamkit/blob/main/docs/ledger.md).
 
+<a id="-update"></a>
+
 ## 🔄 Update
 
 ```bash
@@ -283,6 +305,8 @@ route (for a clone, `git pull`). For a wheelhouse, repeat the download and insta
 Desktop). `bantamkit_status` prints the version **and the `build_id` of the code answering
 you**; a new version with an old `build_id` means an old process.
 
+<a id="-troubleshooting"></a>
+
 ## 🩺 Troubleshooting
 
 | Symptom | Fix |
@@ -296,6 +320,8 @@ you**; a new version with an old `build_id` means an old process.
 | `pinned memory store must be an absolute path` or `pinned memory store is unreachable` | Give `BANTAMKIT_MEMORY_DIR` an absolute path that exists |
 | Recall finds nothing, or the wrong store | Set `BANTAMKIT_MEMORY_DIR`; the reply names the store it searched ([the three states](https://github.com/Ink01101011/bantamkit/blob/main/docs/mcp.md#the-three-states-and-what-memory_recall-tells-the-model)) |
 | `AssetNotFound: no assets directory found; set BANTAMKIT_ASSETS` | See [The asset pack](#-the-asset-pack) |
+
+<a id="-what-it-serves"></a>
 
 ## 🧰 What it serves
 
@@ -328,10 +354,16 @@ The `shiftwork_*` names they replace are not served since 1.1.0: call the `workf
 The document reader `bantamkit_read` is no longer served; it stays in the library as
 `bantamkit.docread`.
 
+<a id="-requirements"></a>
+
 ## 📋 Requirements
 
 Python 3.11 or newer. Four runtime dependencies — `httpx`, `jsonschema`, `pyyaml` and
-`crabpot-runtime` (what the generated modules run on) — plus `mcp` under the `[mcp]` extra.
+`crabpot-runtime` (what the generated modules run on) — plus `mcp` under the `[mcp]` extra. The
+search library [Octopick](https://github.com/Ink01101011/octopick) is not a dependency: its code is
+compiled into the package, with its licence in `THIRD_PARTY_NOTICES.txt`.
+
+<a id="-the-asset-pack"></a>
 
 ## 📦 The asset pack
 
@@ -339,6 +371,8 @@ Contracts, schemas, eval tasks, rubrics and tool manifests ship inside the packa
 `bantamkit-mcp --assets-root` prints the resolved directory and its file count, and
 `BANTAMKIT_ASSETS` overrides it. A build that cannot find the pack fails instead of shipping
 without it.
+
+<a id="-the-operator-cli-bantamkit-memory"></a>
 
 ## 🧹 The operator CLI: `bantamkit-memory`
 
@@ -363,6 +397,8 @@ bantamkit-memory merge --names <a> <b> --name <new> --type <type> --description 
 named facts into one new fact and archives the originals; it is a dry run unless you add `--apply`.
 Full reference: [docs/memory.md → The operator CLI](https://github.com/Ink01101011/bantamkit/blob/main/docs/memory.md#the-operator-cli).
 
+<a id="-where-the-python-and-node-servers-differ"></a>
+
 ## 🔀 Where the Python and Node servers differ
 
 Both servers read and write the same on-disk store. Every feature lands in both in one change, and
@@ -379,6 +415,8 @@ a conformance case compares their answers. Three differences are deliberate, eac
   flow sequence, a flow-sequence pair, a flow sequence over two lines, an anchored sequence
   item — are refused by name on the Node side, whose recall and save skip that file and say
   so. Every fact the tools *write* is in a shape both sides read.
+
+<a id="-module-api"></a>
 
 ## 🧩 Module API
 
@@ -448,6 +486,8 @@ print(result.output, result.usage.total)
 Which options are worth attaching, measured over 528 runs per model:
 [docs/usage.md → Recommended defaults](https://github.com/Ink01101011/bantamkit/blob/main/docs/usage.md#recommended-defaults).
 
+<a id="-under-the-hood"></a>
+
 ## 🧱 Under the hood
 
 - **The store.** Facts live under `.bantamkit/memory`, deduped and held to a byte budget.
@@ -474,28 +514,36 @@ Which options are worth attaching, measured over 528 runs per model:
   compiler in its own repository, and shipped as Python under `bantamkit/_generated/`. It runs on
   the `crabpot-runtime` package. `pip install` needs no Rust and no C compiler, and the public
   Python API is unchanged.
-- **Two kinds of wheel.** On macOS (Apple silicon) and glibc Linux (x86_64, aarch64), CPython
-  3.11–3.14, pip picks a wheel in which most generated modules are also compiled with mypyc (faster,
-  same answers; the workflow tools stay interpreted). Everywhere else, Windows included, it installs
-  the pure-Python wheel. `build_identity`'s `compiled` field says which one runs.
+- **One wheel.** PyPI carries one pure-Python wheel (`py3-none-any`) for every system and for
+  CPython 3.11 and later. `build_identity`'s `compiled` field says `none` for it
+  ([the wheel](https://github.com/Ink01101011/bantamkit/blob/main/docs/install.md#the-wheel-and-the-compiled-build)).
 - **A Python library for small models, too.** `import bantamkit` lifts small-model agents
   (~1B–8B, any OpenAI-compatible endpoint) — see [Module API](#-module-api).
+
+<a id="-development"></a>
 
 ## 🧪 Development
 
 ```bash
 git clone https://github.com/Ink01101011/bantamkit
 cd bantamkit
+python3 tools/crabpot/build-python.py    # writes runtime-py/, which Git does not hold
 python -m venv .venv && .venv/bin/pip install -e "runtime-py[dev,mcp]"
 .venv/bin/python -m pytest runtime-py/tests -q
 .venv/bin/ruff check runtime-py tools
 ```
+
+The build needs a Rust compiler and the pinned package sources, once: see
+[Porting → For a contributor](https://github.com/Ink01101011/bantamkit/blob/main/docs/porting.md#for-a-contributor-start-here).
+Edit `runtime-ts/src`, `tools/python-package` or `tests/python`, never `runtime-py/`, and build again.
 
 The cross-runtime gate needs Node:
 
 ```bash
 node tools/conformance/run.mjs --all
 ```
+
+<a id="-documentation"></a>
 
 ## 📚 Documentation
 

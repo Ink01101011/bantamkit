@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
+import { AHEAD_MAX_BYTES, OWED_EACH_BYTES, OWED_MAX_BYTES } from '../dist/mcp/frames.js';
 import { INVALID_REQUEST_FRAME, PARSE_ERROR_FRAME, RawStdioTransport } from '../dist/mcp/transport.js';
 
 function wired(endWaitMs = undefined) {
@@ -250,4 +251,82 @@ test('writers that wait for a slow reader share one listener', async () => {
   assert.equal(output.listenerCount('drain'), 1);
   output.resume();
   await Promise.all(sent);
+});
+
+test('no request is taken while the client is owed too much, and a cancelled one is owed nothing', async () => {
+  const { input, output, wire, messages, written } = wired();
+  output.removeAllListeners('data'); // a client that reads nothing
+  output.pause();
+  await wire.start();
+  const text = 'x'.repeat(OWED_MAX_BYTES + 1);
+  input.write(`${ping(1)}\n`);
+  await tick();
+  const sent = wire.send({ jsonrpc: '2.0', id: messages[0].id, result: { text } });
+  input.write(`${ping(2)}\n`);
+  await tick();
+  input.write(`${ping(3)}\n`);
+  await tick();
+  assert.equal(messages.length, 1, 'what comes meanwhile waits');
+  output.on('data', (chunk) => written.push(chunk.length));
+  output.resume();
+  await sent;
+  await until(() => messages.length === 3);
+  assert.deepEqual(messages.map((m) => m.method), ['ping', 'ping', 'ping']);
+});
+
+test('the end of stdin is seen while the client is owed too much', async () => {
+  const run = async (reads) => {
+    const { input, output, messages, written } = wired();
+    output.removeAllListeners('data');
+    output.pause();
+    const wire = new RawStdioTransport(input, output, 300);
+    wire.onmessage = (message) => messages.push(message);
+    let left = false;
+    wire.onunfinished = () => (left = true);
+    input.on('end', () => void wire.finish());
+    await wire.start();
+    input.write(`${ping(1)}\n`);
+    await tick();
+    void wire.send({ jsonrpc: '2.0', id: messages[0].id, result: { text: 'x'.repeat(OWED_MAX_BYTES + 1) } });
+    input.end(`${ping(2)}\n${ping(3)}`); // the last line has no line end
+    await tick();
+    assert.equal(messages.length, 1);
+    if (reads) {
+      output.on('data', (chunk) => written.push(chunk.length));
+      output.resume();
+      await until(() => messages.length === 3);
+    }
+    await until(() => left);
+    return messages.length;
+  };
+  assert.equal(await run(false), 1, 'given up, as every wait after the end');
+  assert.equal(await run(true), 3, 'nothing that was read ahead is lost');
+});
+
+test('no more than the limit is read ahead', async () => {
+  const { input, output, wire, messages } = wired();
+  output.removeAllListeners('data');
+  output.pause();
+  await wire.start();
+  input.write(`${ping(1)}\n`);
+  await tick();
+  void wire.send({ jsonrpc: '2.0', id: messages[0].id, result: { text: 'x'.repeat(OWED_MAX_BYTES + 1) } });
+  input.write(' '.repeat(AHEAD_MAX_BYTES));
+  await tick();
+  assert.equal(input.isPaused(), false);
+  input.write('  ');
+  await tick();
+  assert.equal(input.isPaused(), true);
+  output.resume();
+  await until(() => !input.isPaused());
+});
+
+test('requests that were cancelled do not stop the reading', async () => {
+  const { input, wire, messages } = wired();
+  await wire.start();
+  const many = OWED_MAX_BYTES / OWED_EACH_BYTES + 10;
+  const cancel = (id) => `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":${id}}}`;
+  for (let id = 0; id < many; id += 1) input.write(`${ping(id)}\n${cancel(id)}\n${id % 7 === 0 ? `${cancel(id)}\n` : ''}`);
+  input.write(`${ping('"last"')}\n`);
+  await until(() => messages.at(-1)?.method === 'ping' && messages.length > 2 * many);
 });

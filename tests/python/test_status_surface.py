@@ -189,14 +189,8 @@ def test_the_status_tool_is_served_and_answers_active_on_a_healthy_server(tmp_pa
     # itself (a fast refresh, as recall does), so its bytes are the files it left.
     assert lines[6] == "storage: core on; hooks off; host data off"
     idx = memory.store.index()
-    held = sum(
-        p.stat().st_size
-        for p in [
-            idx.path,
-            *[idx.shard_path(f, i) for f in ("postings", "words") for i in range(16)],
-        ]
-        if p.exists()
-    )
+    stem = idx.path.name.removesuffix(".head")
+    held = sum(p.stat().st_size for p in idx.path.parent.glob(f"{stem}.*"))
     assert held > 0
     assert lines[7] == f"index facts project: 0 docs, {held} bytes, persisted"
     assert lines[8] == "logs: none"

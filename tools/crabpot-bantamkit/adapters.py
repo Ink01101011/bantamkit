@@ -1,6 +1,7 @@
 # crabpot adapters: hand-written Python for the imports and Node globals crabpot does not compile.
 # Every name here is declared in tools/crabpot-bantamkit/crabpot.toml with the reason it is faithful,
 # and RULES.md (Adapters) records how each was measured. Nothing else may be imported this way.
+import bisect as _bisect
 import codecs as _codecs
 import datetime as _datetime
 import errno as _errno
@@ -8,6 +9,7 @@ import fnmatch as _fnmatch
 import functools as _functools
 import gzip as _gzip
 import hashlib as _hashlib
+import importlib as _importlib
 import io as _io
 import json as _json
 import math as _math
@@ -229,6 +231,8 @@ __all__ = [
     "read_file_sync",
     "read_regular",
     "read_regular_text",
+    "read_small",
+    "read_transcript",
     "read_sync",
     "readdir_sync",
     "rename_sync",
@@ -238,6 +242,7 @@ __all__ = [
     "hook_message",
     "process_cwd",
     "unlink_sync",
+    "utimes_sync",
     "path_relative",
     "PATH_SEP",
     "sorted_path_names",
@@ -458,33 +463,54 @@ _NO_WAIT = getattr(_os, "O_NONBLOCK", 0) | getattr(_os, "O_NOCTTY", 0)
 _NO_FILE = (_errno.ENXIO, _errno.EOPNOTSUPP, _errno.ENOTSUP)
 
 
-def _regular_opener(path, flags):
+def _regular_opener(path, flags, most=float("inf")):
     """An `open` opener that takes regular files only (regularfile.ts): opened without waiting, looked
-    at through the descriptor. A folder is left to `open`, which refuses it with its own error."""
+    at through the descriptor. A folder is left to `open`, which refuses it with its own error. A file
+    of more than `most` bytes is not read."""
     try:
         fd = _os.open(path, flags | _NO_WAIT)
     except OSError as error:
         if error.errno in _NO_FILE:
             raise OSError(_errno.EINVAL, "Not a regular file", path) from None
         raise
-    mode = _os.fstat(fd).st_mode
-    if _stat.S_ISREG(mode) or _stat.S_ISDIR(mode):
+    st = _os.fstat(fd)
+    known = _stat.S_ISREG(st.st_mode) or _stat.S_ISDIR(st.st_mode)
+    if known and st.st_size <= most:
         return fd
     _os.close(fd)
+    if known:
+        raise OSError(_errno.EFBIG, "File too large", path)
     raise OSError(_errno.EINVAL, "Not a regular file", path)
 
 
-def read_regular(path, *_):
-    """`readRegular` (regularfile.ts): every byte of a regular file."""
-    with open(_node_path(path, "fs.openSync"), "rb", opener=_regular_opener) as handle:
+def _up_to(most):
+    """`_regular_opener` for a file of at most `most` bytes."""
+    if most is None:
+        return _regular_opener
+    return lambda path, flags: _regular_opener(path, flags, most)
+
+
+def read_regular(path, most=None, *_):
+    """`readRegular` (regularfile.ts): every byte of a regular file of at most `most`."""
+    with open(_node_path(path, "fs.openSync"), "rb", opener=_up_to(most)) as handle:
         return handle.read()
 
 
-def read_regular_text(path, *_):
-    """`readRegularText` (regularfile.ts): `py_read_text` of a regular file."""
+def read_small(path, *_):
+    """`readSmall` (regularfile.ts)."""
+    return read_regular(path, 64_000_000)
+
+
+def read_transcript(path, *_):
+    """`readTranscript` (regularfile.ts)."""
+    return read_regular(path, 512_000_000)
+
+
+def read_regular_text(path, most=None, *_):
+    """`readRegularText` (regularfile.ts): `py_read_text` of a regular file of at most `most` bytes."""
     try:
         path = _store_path(path, "pyReadText")
-        with open(path, encoding="utf-8", opener=_regular_opener) as handle:
+        with open(path, encoding="utf-8", opener=_up_to(most)) as handle:
             return handle.read()
     except UnicodeDecodeError as error:
         wrapped = PyUnicodeDecodeError(str(error))
@@ -788,17 +814,18 @@ class BigIntStats(Stats):
 
     _js_name = "BigIntStats"
     _js_own = frozenset(
-        {"size", "mtimeMs", "mtimeNs", "ino", "isDirectory", "isFile", "isSymbolicLink"}
+        {"size", "mtimeMs", "mtimeNs", "dev", "ino", "isDirectory", "isFile", "isSymbolicLink"}
     )
 
     def __init__(self, st, *_):
-        # J90-P7B: the five fields stored one by one (no keyword dict built per stat).
+        # J90-P7B: the fields stored one by one (no keyword dict built per stat).
         ns = st.st_mtime_ns
         fields = self.__dict__
         fields["_js_st"] = st
         fields["size"] = _JsBigInt(st.st_size)
         fields["mtimeNs"] = _JsBigInt(ns)
         fields["mtimeMs"] = _JsBigInt(ns // 1_000_000)
+        fields["dev"] = _JsBigInt(st.st_dev)
         fields["ino"] = _JsBigInt(st.st_ino)
 
 
@@ -903,6 +930,19 @@ def lstat_stamp(path, *_):
     if not _stat.S_ISREG(st.st_mode):
         return None
     return f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+
+
+def dir_stamp(path, *_):
+    """`dirStamp` (runtime-ts/src/storage/statstamp.ts): `[dev:ino:mtimeNs:ctimeNs, settled]` of
+    what `path` names, links followed; `None` for any failure. `settled`: both times are more than
+    2 s before now."""
+    try:
+        st = _os.stat(_node_path(path, "fs.statSync"))
+    except (OSError, ValueError, _JsTypeError):
+        return None
+    before = (_time.time_ns() // 1_000_000 - 2000) * 1_000_000
+    stamp = f"{st.st_dev}:{st.st_ino}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+    return [stamp, st.st_mtime_ns < before and st.st_ctime_ns < before]
 
 
 def stat_mtime_ns(path, *_):
@@ -1883,23 +1923,36 @@ def py_pow(x, y, *_):
         return _math.inf
 
 
+def py_halved(ms, days, *_):
+    """`pyHalved` (pysem.ts): `0.5 ** (ms / 1000 / 86400 / days)`, Infinity where `**` overflows,
+    as `py_pow`."""
+    try:
+        return 0.5 ** (_js_num(ms) / 1000 / 86400.0 / _js_num(days))
+    except OverflowError:
+        return _math.inf
+
+
 def py_nfkc_lower(text, *_):
     """`pyNfkcLower` (pysem.ts): `unicodedata.normalize('NFKC', text).lower()`, which it ports.
 
     J91-3 (#341): `str.lower` of the normalized text, the base method, so the answer is an exact
     `str` even for a `str` subclass (whose `normalize` may answer the argument itself): the row's
-    `str` contract. For an exact `str` it is the same call."""
-    return str.lower(_unicodedata.normalize("NFKC", text))
+    `str` contract. For an exact `str` it is the same call. By Unicode 15.0 on every interpreter."""
+    if _UCD_15 or text.isascii():
+        return str.lower(_unicodedata.normalize("NFKC", text))
+    return _ucd15_nfkc_lower(text)
 
 
 def py_wordchar(ch, *_):
-    """`pyWordchar` (pysem.ts): `unicodedata.category(ch)[0] in 'LNM'` for one code point."""
-    return _unicodedata.category(ch)[0] in "LNM"
+    """`pyWordchar` (pysem.ts): `unicodedata.category(ch)[0] in 'LNM'` for one code point, by
+    Unicode 15.0 on every interpreter."""
+    return _category(ch)[0] in "LNM"
 
 
 def py_mark(ch, *_):
-    """`pyMark` (pysem.ts): `unicodedata.category(ch) in ('Mn', 'Mc')` for one code point (J94-3)."""
-    return _unicodedata.category(ch) in ("Mn", "Mc")
+    """`pyMark` (pysem.ts): `unicodedata.category(ch) in ('Mn', 'Mc')` for one code point (J94-3),
+    by Unicode 15.0 on every interpreter."""
+    return _category(ch) in ("Mn", "Mc")
 
 
 def _os_text(text):
@@ -2119,6 +2172,8 @@ DocXmlElement = _ET.Element
 
 # J105-PT106: the port's `RUN_ON`: the most a member is decoded past a smaller declared size.
 _DOC_RUN_ON = 1 << 24
+# The port's `PACKED`: what a byte that a decoder takes counts for.
+_DOC_PACKED = 3
 
 
 class _DocCounted:
@@ -2163,13 +2218,21 @@ def _doc_refuse_overrun(member, counted, name, declared):
 def _doc_zip_read(zf, name):
     """`ZipFile.read(name)`, the one call every member read makes; its errors are the row's `raises`.
     Read with a bound, so that a member that unpacks past what it declares is neither held whole nor
-    cut to a prefix that passes its CRC (J105-PT106)."""
+    cut to a prefix that passes its CRC (J105-PT106). `zf.doc_unpacked` counts what the streams
+    gave, the ceiling for one that failed, and `_DOC_PACKED` for each byte a decoder took."""
     info = zf.getinfo(name)
     cap = max(info.file_size, _DOC_RUN_ON)
     with zf.open(info) as member:
+        # What there is of the member: the archive may end before the size it states.
+        there = zf.fp.seek(0, 2) - member._orig_compress_start
+        taken = max(0, min(info.compress_size, there))
         inner = getattr(member, "_decompressor", None)
+        before = getattr(zf, "doc_unpacked", 0) + (0 if inner is None else taken * _DOC_PACKED)
+        zf.doc_unpacked = before + _DOC_RUN_ON
         if inner is None:
-            return member.read()
+            data = member.read()
+            zf.doc_unpacked = before + taken
+            return data
         counted = member._decompressor = _DocCounted(inner, cap)
         try:
             data = member.read(cap)
@@ -2177,6 +2240,7 @@ def _doc_zip_read(zf, name):
             _doc_refuse_overrun(member, counted, name, info.file_size)
             raise
         _doc_refuse_overrun(member, counted, name, info.file_size)
+        zf.doc_unpacked = before + counted.made
         return data
 
 
@@ -2185,7 +2249,7 @@ class DocZipReader(_JsObject):
     hand-written `_zip_kind` / `_open` opened it."""
 
     _js_name = "ZipReader"
-    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close", "methodOf"})
+    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close", "methodOf", "unpacked"})
     _js_own_methods = _js_own
 
     def __init__(self, zf=None, *_):
@@ -2222,6 +2286,9 @@ class DocZipReader(_JsObject):
 
     def read(self, name, *_):
         return _doc_zip_read(self._zf, name)
+
+    def unpacked(self, *_):
+        return getattr(self._zf, "doc_unpacked", 0)
 
     def methodOf(self, name, error, *_):
         """What `read` raised `NotImplementedError` over, the flag's feature in `zipfile`'s words or
@@ -2723,7 +2790,12 @@ def _doc_xml_any_version(document):
 def doc_parse_xml(data, *_):
     data = bytes(data)
     text = _doc_xml_as_port_reads(data)
-    return _ET.fromstring(_doc_xml_any_version(data if text is None else text))
+    # UTF-16 by its first bytes is UTF-16 whatever it declares, as the port reads it: expat believes
+    # the declaration, and pyexpat raises a codec's own error for a name neither of them reads. A
+    # byte order mark still decides over the order given here.
+    order = {b"\xff\xfe": "utf-16le", b"<\x00": "utf-16le", b"\xfe\xff": "utf-16be", b"\x00<": "utf-16be"}
+    parser = _ET.XMLParser(encoding=order.get(data[:2]))
+    return _ET.fromstring(_doc_xml_any_version(data if text is None else text), parser)
 
 
 def doc_count_bytes(data, piece, *_):
@@ -2985,6 +3057,12 @@ def __getattr__(name):
         # #316 J103-AX: the name the adapter module's readers held the depth under, now the
         # generated `jsondepth` module's `PARSE_JSON_DEPTH` (read by tests of the adapter module).
         value = _parse_json_depth()
+    elif name in ("PostingTable", "RowTable", "project_runs"):
+        # The search package, compiled beside these modules (`_generated/octopick/`), as it is.
+        # Looked up when a module imports one of its names: a process that uses none loads none.
+        from . import octopick
+
+        value = getattr(octopick, name)
     else:
         value = None
     if value is not None:
@@ -3023,6 +3101,76 @@ def homedir(*_):
 # moves an ASCII character, so the table's classes are built only for another interpreter's
 # non-ASCII text.
 _UCD_15 = _unicodedata.unidata_version == "15.0.0"
+
+
+def _ucd15_in(ranges, cp):
+    """Whether `cp` is in `[first, last, ...]`: `inRanges` (pyunicode.ts) at C speed."""
+    at = _bisect.bisect_left(ranges, cp)
+    return at < len(ranges) and (at % 2 == 1 or ranges[at] == cp)
+
+
+@_functools.lru_cache(maxsize=4096)
+def _ucd15_category(ch):
+    """What `py_wordchar` and `py_mark` ask of a category, from the table Node reads."""
+    from . import pyunicode, unicodetables
+
+    cp = ord(ch)
+    if _ucd15_in(unicodetables.LETTERS, cp) or _ucd15_in(unicodetables.NUMBERS, cp):
+        return "L"
+    if _ucd15_in(unicodetables.MARKS, cp):
+        return "Mn"
+    return "Me" if _ucd15_in(pyunicode._ENCLOSING, cp) else "Cn"
+
+
+_category = _unicodedata.category if _UCD_15 else _ucd15_category
+
+# U+1E030..U+1E06D, the only characters of Unicode 15.0 that an older table (CPython 3.11) does not
+# fold: each one's `normalize("NFKC", ch).lower()` on CPython 3.12.
+_UCD15_FOLDED = (
+    "\u0430\u0431\u0432\u0433\u0434\u0435\u0436\u0437\u0438\u043a\u043b\u043c\u043e"
+    "\u043f\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u044b\u044d\u044e"
+    "\ua689\u04d9\u0456\u0458\u04e9\u04af\u04cf\u0430\u0431\u0432\u0433\u0434\u0435"
+    "\u0436\u0437\u0438\u043a\u043b\u043e\u043f\u0441\u0443\u0444\u0445\u0446\u0447"
+    "\u0448\u044a\u044b\u0491\u0456\u0455\u045f\u04ab\ua651\u04b1"
+)
+
+
+@_functools.cache
+def _ucd15_rare():
+    """Finds what `RARE` (pysem.ts) finds: characters outside a few ranges Unicode 15.0 has whole."""
+    return _re.compile(
+        r"[^\u0000-\u0377\u03a3-\u052f\u0600-\u070d\u0898-\u0983\u0e01-\u0e3a\u0e3f-\u0e5b"
+        r"\u2000-\u2064\u2100-\u218b\u2190-\u2426\u2460-\u2b73\u3041-\u3096\u3099-\u30ff"
+        r"\u3220-\ua48c\uac00-\ud7a3\uff01-\uffbe\U0001f300-\U0001f6d7"
+        r"\U0001f900-\U0001fa53]"
+    ).findall
+
+
+@_functools.lru_cache(maxsize=4096)
+def _ucd15_newer(ch):
+    from . import pyunicode, unicodetables
+
+    if _unicodedata.category(ch)[0] == "C" or _ucd15_category(ch) != "Cn":
+        return False
+    cp = ord(ch)
+    return not (_ucd15_in(pyunicode._OTHERS, cp) or _ucd15_in(unicodetables.CONNECTORS, cp))
+
+
+def _ucd15_nfkc_lower(text):
+    """CPython 3.12's `normalize("NFKC", text).lower()` where the interpreter's table is another: a
+    newer character stays as it is, and the text on its two sides is folded apart."""
+    rare = set(_ucd15_rare()(text))
+    if rare:
+        if _unicodedata.unidata_version < "15":
+            text = text.translate({0x1E030 + i: c for i, c in enumerate(_UCD15_FOLDED)})
+        newer = "".join(ch for ch in rare if _ucd15_newer(ch))
+        if newer:
+            pieces = _re.split(f"([{newer}]+)", text)
+            pieces[::2] = [str.lower(_unicodedata.normalize("NFKC", p)) for p in pieces[::2]]
+            return "".join(pieces)
+    return str.lower(_unicodedata.normalize("NFKC", text))
+
+
 _REPR_CHAR = _re.compile(r"\\\\|\\u[0-9a-f]{4}|\\U[0-9a-f]{8}|[^\x00-\x7f]")
 
 
@@ -4412,6 +4560,14 @@ def unlink_sync(path, *_):
     return _JS_UNDEFINED
 
 
+def utimes_sync(path, atime, mtime, *_):
+    """`fs.utimesSync(path, atime, mtime)`: `os.utime`, the times in seconds as numbers."""
+    if type(atime) not in (int, float) or type(mtime) not in (int, float):
+        raise TypeError("crabpot: fs.utimesSync with times that are no numbers is outside the subset")
+    _os.utime(_node_path(path, "fs.utimesSync"), (atime, mtime))
+    return _JS_UNDEFINED
+
+
 def rmdir_sync(path, *rest):
     """`fs.rmdirSync(path)`: rmdir(2), which `os.rmdir` calls (ENOTEMPTY / ENOTDIR / ENOENT as the
     OS answers); options (`recursive`) are outside the subset."""
@@ -4511,6 +4667,75 @@ def cold_error_text(error, *_):
     its own `COLD_NOT_JSON` sentence, so neither parser's wording is quoted
     (`--suite storage-cold`)."""
     return str(error)
+
+
+# The modules `runtime-ts/src/lazymodules.ts` loads late, by their names here.
+LATE = ("dream", "grantconfig", "graph", "recallfile", "retention", "skillfile", "updatesignal")
+
+
+def _late(name):
+    if name not in LATE:
+        raise KeyError(name)
+    return _importlib.import_module("." + name, __package__)
+
+
+def load_late():
+    """`loadLate`: all of them now, for a server, whose files an update may replace while it is open."""
+    for name in LATE:
+        _late(name)
+
+
+def dream_pass(project, profile, dry_run, *_):
+    """`dream` (runtime-ts/src/lazymodules.ts), as the rest down to `start_update_signal`."""
+    return _late("dream").dream(project, profile, dry_run)
+
+
+def dream_reply(status, result, *_):
+    return _late("dream").dream_reply(status, result)
+
+
+def skill_parse(text, *_):
+    return _late("skillfile").parse_skill(text)
+
+
+def skill_state(home, *_):
+    return _late("skillfile").read_state(home)
+
+
+def skill_validate(doc, dirname, *_):
+    return _late("skillfile").validate(doc, dirname)
+
+
+def is_skill_file_error(e, *_):
+    return isinstance(e, _late("skillfile").SkillFileError)
+
+
+def config_first_tab(text, *_):
+    return _late("grantconfig").first_token_tab(text)
+
+
+def config_document(text, *_):
+    return _late("grantconfig").parse_config_document(text)
+
+
+def touch_file_links(file, layers, *_):
+    return _late("recallfile").file_links(file, layers)
+
+
+def touch_load_graph(home, repo, layers, *_):
+    return _late("graph").TouchGraph(home, repo).load(layers)
+
+
+def start_retention(home, cwd, *_):
+    return _late("retention").maybe_spawn(home, cwd)
+
+
+def start_older_hooks(home, *_):
+    return _late("updatesignal").older_hooks(home)
+
+
+def start_update_signal(platform, home, warn, *_):
+    return _late("updatesignal").update_signal(platform, home, warn)
 
 
 def spawn_retention_child(cwd, home, *_):
@@ -4904,11 +5129,18 @@ def _spawn_capped(argv, cwd, env, timeout, cap):
     answers `{status: null, signal, error: ETIMEDOUT}`, a spawn that fails `{status: null, error}`;
     otherwise `{status, signal, stdout}` with stdout the bytes read (a Buffer). The child is always
     reaped before the answer."""
+    child = spawn_piped(argv, cwd, env)
+    if isinstance(child, OSError):
+        return {"status": None, "signal": None, "error": child, "stdout": None}
+    return finish_capped(child, timeout, cap)
+
+
+def spawn_piped(argv, cwd, env):
+    """The first half of `_spawn_capped`: the child, started, or the OSError."""
     import subprocess as _subprocess
-    import threading as _threading
 
     try:
-        child = _subprocess.Popen(  # argv list, no shell
+        return _subprocess.Popen(  # argv list, no shell
             argv,
             cwd=cwd,
             env=env,
@@ -4918,7 +5150,14 @@ def _spawn_capped(argv, cwd, env, timeout, cap):
             **_no_window(),
         )
     except OSError as error:
-        return {"status": None, "signal": None, "error": error, "stdout": None}
+        return error
+
+
+def finish_capped(child, timeout, cap):
+    """The second half: `child` read and waited for, `timeout` ms from now."""
+    import subprocess as _subprocess
+    import threading as _threading
+
     over = _threading.Event()
     held = [bytearray(), bytearray()]
 
@@ -5378,13 +5617,20 @@ def is_os_error(e, *_):
 UC_RECORD_KEY = "pypi"
 
 
-def uc_read_record_text(path, *_):
-    """`readRecordText(path)` -> `[found, text]`: the hand-written `load_record`'s read,
+def _read_at_most(path, most):
+    """The text of a regular file, a BOM dropped; `None` when it holds more than `most` bytes."""
+    with open(path, encoding="utf-8-sig", opener=_regular_opener) as handle:
+        return None if _os.fstat(handle.fileno()).st_size > most else handle.read()
+
+
+def uc_read_record_text(path, most, *_):
+    """`readRecordText(path, most)` -> `[found, text]`: the hand-written `load_record`'s read,
     `Path(path).read_text(encoding='utf-8-sig')`. Nothing there (`FileNotFoundError`,
     `NotADirectoryError`) is `[False, None]`; any other `OSError`, and a `ValueError`
-    (`UnicodeDecodeError`, an embedded NUL), is `[True, None]`."""
+    (`UnicodeDecodeError`, an embedded NUL), is `[True, None]`, and so is what is no regular file or
+    holds more than `most` bytes."""
     try:
-        text = _pathlib.Path(path).read_text(encoding="utf-8-sig")
+        text = _read_at_most(path, most)
     except (FileNotFoundError, NotADirectoryError):
         return [False, None]
     except (OSError, ValueError):
@@ -6066,7 +6312,11 @@ def _wf_read(p):
 
 
 def _wf_read_regular(p):
-    return read_regular(p).decode("utf-8", "replace")
+    """`readFile` (host.ts): a regular file up to 1 MB."""
+    with open(p, "rb", opener=_regular_opener) as file:
+        if _os.fstat(file.fileno()).st_size > 1_000_000:
+            raise OSError(_errno.EFBIG, "Too large", p)
+        return file.read().decode("utf-8", "replace")
 
 
 def _wf_run(argv, env, timeout):
@@ -6304,6 +6554,42 @@ def wf_file_id(p, *_):
     return f"{st.st_dev}:{st.st_ino}"
 
 
+def _wf_statx_born(p):
+    """The birth time in ns as statx(2) gives it; 0 when the disk has none, or the C library no statx."""
+    try:
+        import ctypes as _ctypes
+        import struct as _struct
+
+        statx = _ctypes.CDLL(None).statx
+    except (AttributeError, ImportError):
+        return 0
+    room = _ctypes.create_string_buffer(256)
+    # AT_FDCWD, AT_SYMLINK_NOFOLLOW, STATX_BTIME
+    if statx(-100, _os.fsencode(p), 0x100, 0x800, room) != 0:
+        return 0
+    seconds, more = _struct.unpack_from("=qI", room.raw, 80)
+    return seconds * 10**9 + more if _struct.unpack_from("=I", room.raw)[0] & 0x800 else 0
+
+
+def wf_born_after(p, at, *_):
+    """`bornAfter` (host.ts)."""
+    try:
+        p = _wf_path(p)
+        if _sys.platform.startswith("linux"):
+            _os.lstat(p)
+            born = _wf_statx_born(p)
+            if born == 0:
+                return None
+        else:
+            st = _os.lstat(p)
+            # macOS gives a float, exact to less than a microsecond
+            born = getattr(st, "st_birthtime_ns", None)
+            born = _math.floor(st.st_birthtime * 1e6) * 1000 if born is None else born
+    except (OSError, ValueError, AttributeError, ImportError, _JsTypeError):
+        return False
+    return born % 10**9 != 0 and at < born // 10**6 <= _time.time() * 1000
+
+
 def wf_device_of(p, *_):
     """`deviceOf` (host.ts)."""
     try:
@@ -6447,7 +6733,14 @@ def wf_users_of(real, *_):
 
 def wf_look_into(p, *_):
     """`lookInto` (host.ts)."""
-    seen = {"bytes": 0, "state": "", "worktrees": [], "repos": [], "mount": ""}
+    seen = {
+        "bytes": 0,
+        "state": "",
+        "memories": [],
+        "worktrees": [],
+        "repos": [],
+        "mount": "",
+    }
     try:
         top = _os.lstat(_wf_path(p))
         if not _wf_is_folder(top):
@@ -6466,6 +6759,8 @@ def wf_look_into(p, *_):
                 low = name.lower()
                 if not in_git and seen["state"] == "" and low in _WF_STATE:
                     seen["state"] = full
+                if not in_git and low == ".bantamkit":
+                    seen["memories"].append(full)
                 if not in_git and low == ".git":
                     seen["repos" if folder else "worktrees"].append(at)
                 if not folder:
@@ -6492,18 +6787,63 @@ def _wf_without_state(folder, out):
     return [r for r in records if not r.startswith(state)]
 
 
-def _wf_changed_submodules(folder, options, spec, untracked):
-    """`changedSubmodules` (host.ts): the names of those whose own files differ from their commit."""
-    files = _wf_git(folder, [*options, "ls-files", "-s", "-z", "--full-name", "--", spec])
+_WF_HASH_MAX_BYTES = 64_000_000
+
+
+def _wf_hashable(p):
+    """`hashable` (host.ts): a file that git may read, no link, pipe or device in its place."""
+    try:
+        st = _os.lstat(_wf_path(p))
+    except (OSError, ValueError, _JsTypeError):
+        return False
+    return _stat.S_ISREG(st.st_mode) and st.st_size <= _WF_HASH_MAX_BYTES
+
+
+def _wf_rewritten(top, rows):
+    """`rewritten` (host.ts): the files whose content is not that of the index."""
+    out = []
+    files = []
+    for row in rows:
+        name = row.partition("\t")[2]
+        if _wf_hashable(f"{top}/{name}"):
+            files.append((name, row.split(" ", 2)[1]))
+        else:
+            out.append(name)
+    for at in range(0, len(files), 500):
+        part = files[at : at + 500]
+        ran = _wf_git(top, ["hash-object", "--", *(name for name, _ in part)])
+        if ran is None:
+            return None
+        now = ran[1].split("\n")
+        for i, (name, known) in enumerate(part):
+            if ran[0] != 0 or i >= len(now) or known != now[i]:
+                out.append(name)
+    return out
+
+
+def _wf_changed_unseen(folder, options, spec, untracked):
+    """`changedUnseen` (host.ts): changed files that git was told not to look at, then submodules."""
+    asked = ["ls-files", "-v", "-s", "-z", "--full-name", "--", spec]
+    files = _wf_git(folder, [*options, *asked])
     if files is None or files[0] != 0:
         return None
-    links = [r for r in files[1].split("\0") if r.startswith("160000 ")]
-    if not links:
+    rows = files[1].split("\0")
+    links = [r for r in rows if r.startswith("160000 ", 2)]
+    unseen = [r for r in rows if _re.match(r"[a-zS] (?!160000)", r)]
+    if not links and not unseen:
         return []
     place = wf_git_place(folder)
     if place is None or place["top"] == "":
         return None
-    changed = []
+    there = [
+        r[2:]
+        for r in unseen
+        if r[0] not in "sS"
+        or wf_path_kind(f"{place['top']}/{r.partition(chr(9))[2]}") != "missing"
+    ]
+    changed = _wf_rewritten(place["top"], there)
+    if changed is None:
+        return None
     for name in dict.fromkeys(r.partition("\t")[2] for r in links):
         below = f"{place['top']}/{name}"
         if wf_path_kind(f"{below}/.git") == "missing":
@@ -6513,7 +6853,7 @@ def _wf_changed_submodules(folder, options, spec, untracked):
             continue
         asked = ["--porcelain", "-z", untracked, "--ignore-submodules=dirty"]
         s = _wf_git(below, ["status", *asked])
-        deeper = _wf_changed_submodules(below, [], ":/", untracked)
+        deeper = _wf_changed_unseen(below, [], ":/", untracked)
         if s is None or s[0] != 0 or deeper is None:
             return None
         if s[1] != "" or deeper:
@@ -6532,7 +6872,7 @@ def wf_tree_of(folder, *_):
     if s is None or s[0] != 0:
         return None
     changes = _wf_without_state(folder, s[1])
-    below = _wf_changed_submodules(folder, [], ":/", untracked)
+    below = _wf_changed_unseen(folder, [], ":/", untracked)
     if changes is None or below is None:
         return None
     return {"tree": head[1].strip(), "clean": not changes and not below}
@@ -6554,7 +6894,7 @@ def wf_changed_files(p, untracked, *_):
     if ran[0] != 0:
         return None
     found = [r[3:] for r in ran[1].split("\0") if r != ""]
-    below = _wf_changed_submodules(folder, options, spec, mode)
+    below = _wf_changed_unseen(folder, options, spec, mode)
     return None if below is None else [*found, *(n for n in below if n not in found)]
 
 
@@ -6609,6 +6949,15 @@ def wf_is_merged(repo, worktree, into, *_):
     head = _wf_git(worktree, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
     if head is None or head[0] != 0:
         return None
+    if into != "HEAD":
+        named = _wf_git(repo, ["show-ref", "--verify", "--quiet", into])
+        if named is None or named[0] != 0:
+            return None
+        own = _wf_git(worktree, ["symbolic-ref", "--quiet", "HEAD"])
+        if own is None or own[0] > 1:
+            return None
+        if own[1].strip() == into:
+            return False
     commit = head[1].strip()
     ran = _wf_git(repo, ["merge-base", "--is-ancestor", commit, into])
     if ran is None or ran[0] > 1:
@@ -7191,6 +7540,7 @@ def gt_holds_json(text, *_):
 
 def gt_check_answer(content, schema, *_):
     import jsonschema
+    import referencing
 
     from ..contract import extract_json
 
@@ -7198,7 +7548,7 @@ def gt_check_answer(content, schema, *_):
     message = ""
     try:
         data = extract_json(content)
-        jsonschema.validate(data, schema)
+        jsonschema.validate(data, schema, registry=referencing.Registry())
     except ValueError as error:
         data, unparsed = None, error
     except jsonschema.ValidationError as error:

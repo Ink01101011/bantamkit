@@ -30,11 +30,11 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { dumpJsonJs } from './pyjson.js';
-import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyStrip, pyStripChars } from './pysem.js';
+import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyRstripChars, pyStrip, pyStripChars } from './pysem.js';
 import { wellFormed } from './memory/factfile.js';
 import { frame } from './replynative.js';
 import { tokenizeLabel } from './skilllabel.js';
-import { exclusive } from './storage/lock.js';
+import { inTurns } from './storage/lock.js';
 import { HOST_CLAUDE_CODE, jsonlFiles } from './skillhost.js';
 import { parseTs } from './memory/usage.js';
 import { activeDrafter, defaultChain, draft, endpointConfig } from './skilldraftcore.js';
@@ -59,7 +59,7 @@ import {
   triggersStep,
 } from './skillinstallcore.js';
 import { TRIGGERS_TOP } from './memory/skills.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
 import { PROMOTE_DAYS, promoteStep } from './skillpromote.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { auditEnabled, parseNow } from './storage/retention.js';
@@ -201,7 +201,7 @@ function decode(data: Uint8Array): string | null {
 
 function readText(p: string): string | null {
   try {
-    return decode(readRegular(p));
+    return decode(readSmall(p));
   } catch {
     return null;
   }
@@ -251,8 +251,10 @@ function inside(rootReal: string, rel: string): string | null {
 function namedPaths(text: string, rootReal: string): Set<string> {
   const out = new Set<string>();
   for (const raw of text.split(PATH_SPLIT)) {
-    let tok = raw.split(':')[0]!.replace(/\.+$/, '');
-    while (tok.startsWith('./')) tok = tok.slice(2);
+    const whole = pyRstripChars(raw.split(':')[0]!, '.');
+    let from = 0;
+    while (whole.startsWith('./', from)) from += 2;
+    const tok = whole.slice(from);
     if (!tok.includes('/') && !tok.includes('.')) continue;
     if (NEVER_NAMED.has(tok.split('/')[0]!)) continue;
     if (inside(rootReal, tok) !== null) out.add(tok);
@@ -1097,10 +1099,14 @@ export function readProposals(home: string): ProposalsDoc | null {
 
 /** Temp-then-rename under the storage lock; the path written. */
 export function writeProposals(home: string, doc: ProposalsDoc): string {
-  const file = proposalsPath(home);
-  const data = proposalsBytes(doc);
+  return writeState(proposalsPath(home), proposalsBytes(doc));
+}
+
+function writeState(file: string, data: Buffer): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  exclusive(file, () => replaceFile(file, data, PRIVATE));
+  if (!inTurns(file, ({ still }) => replaceFile(file, data, PRIVATE, undefined, still))) {
+    throw new ProposalsError(`${path.basename(file)} was not written: its lock was taken over again and again`);
+  }
   return file;
 }
 
@@ -1652,11 +1658,7 @@ export class MinerCache {
 
   /** Temp-then-rename under the storage lock. */
   save(): string {
-    const file = this.path;
-    const data = proposalsBytes(this.doc());
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    exclusive(file, () => replaceFile(file, data, PRIVATE));
-    return file;
+    return writeState(this.path, proposalsBytes(this.doc()));
   }
 }
 

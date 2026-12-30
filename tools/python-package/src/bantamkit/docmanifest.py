@@ -28,15 +28,19 @@ def _omissions(held: Any) -> dict:
 
 
 def _parts(doc: Any) -> dict:
+    # Parts that share their omissions share the list handed over: the renderer goes by the list.
+    held = [part.omissions for part in doc.parts]
+    lists = {id(omissions): omissions for omissions in held}
+    made = {key: [{"asDict": o.as_dict} for o in lists[key]] for key in lists}
     parts = [
         {
             "index": part.index,
             "name": part.name,
             "rowCount": part.row_count,
             "rows": part.rows,
-            **_omissions(part),
+            "omissions": made[id(omissions)],
         }
-        for part in doc.parts
+        for part, omissions in zip(doc.parts, held, strict=True)
     ]
     return {"kind": doc.kind, "parts": parts}
 

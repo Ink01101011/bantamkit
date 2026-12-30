@@ -38,7 +38,7 @@ import * as path from 'node:path';
 
 import { findProgram, gitStart, gitProgram, PATHEXT_DEFAULT, programEnv } from '../gitsafe.js';
 import { pyStrip } from '../pysem.js';
-import { readRegular } from '../regularfile.js';
+import { readRegular, readSmall } from '../regularfile.js';
 import { writeOver } from '../storage/logsegment.js';
 
 export const GIT_TIMEOUT_MS = 2000;
@@ -78,14 +78,25 @@ export function repoId(top: string): string {
   return createHash('sha256').update(driveUpper(top), 'utf8').digest('hex').slice(0, 16);
 }
 
+/** Longer than any path a system takes (Windows: 32,767): a text above it names no file. */
+const PATH_CHARS = 32_768;
+/** The longest path of Linux, in bytes; macOS takes 1,024. */
+const PATH_MAX = 4096;
+
 function realpath(p: string): string {
   const abs = path.resolve(p);
-  try {
-    return fs.realpathSync.native(abs);
-  } catch {
-    const parent = path.dirname(abs);
-    if (parent === abs) return abs;
-    return path.join(realpath(parent), path.basename(abs));
+  if (abs.length > PATH_CHARS) throw new Error('the path is too long');
+  // no system takes the whole of a longer one: asking for each folder above it costs the square of its length
+  let at = IS_WIN || abs.length <= PATH_MAX ? abs : abs.slice(0, Math.max(1, abs.lastIndexOf('/', PATH_MAX)));
+  // the longest part that exists, resolved, with the rest as it is; a loop, since Python stops at 1,000 calls
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(at), abs.slice(at.length));
+    } catch {
+      const parent = path.dirname(at);
+      if (parent === at) return abs;
+      at = parent;
+    }
   }
 }
 
@@ -224,7 +235,8 @@ export function findRepo(cwd: string): Repo | null {
       const k = kind(dot);
       if (k === 'dir') return { top: here, gitdir: dot, id: repoId(here) };
       if (k === 'file') {
-        const first = (fs.readFileSync(dot).toString('utf8').split('\n')[0] ?? '').trim();
+        // git itself refuses a `.git` file above 1 MB
+        const first = (readRegular(dot, 1 << 20).toString('utf8').split('\n')[0] ?? '').trim();
         if (first.startsWith('gitdir:')) {
           const raw = first.slice('gitdir:'.length).trim();
           const gd = path.isAbsolute(raw) ? raw : path.join(here, raw);
@@ -261,14 +273,28 @@ export function relPath(repo: Repo, p: string): string | null {
   return rel.split(path.sep).join('/').normalize('NFC');
 }
 
-export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
+/** One run of git, not yet started. */
+export interface GitCall {
+  readonly program: string;
+  readonly argv: string[];
+  readonly cwd: string;
+  readonly env: Record<string, string>;
+}
+
+export function gitCall(repo: Repo, args: string[]): GitCall | null {
   const program = gitProgram();
   const start = program === null ? null : gitStart(repo.top);
   if (program === null || start === null) return null;
+  return { program, argv: [...start.args, '-c', 'core.quotepath=off', ...args], cwd: repo.top, env: start.env };
+}
+
+export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
+  const call = gitCall(repo, args);
+  if (call === null) return null;
   try {
-    const r = spawnSync(program, [...start.args, '-c', 'core.quotepath=off', ...args], {
-      cwd: repo.top,
-      env: start.env,
+    const r = spawnSync(call.program, call.argv, {
+      cwd: call.cwd,
+      env: call.env,
       timeout: timeoutMs,
       windowsHide: true,
       encoding: 'buffer',
@@ -294,11 +320,14 @@ export function joinParts(base: string, parts: readonly string[]): string {
 }
 
 /**
- * `git status --porcelain=v1 -z -uall`; `null` when git fails. A submodule is listed when its commit
+ * `git status --porcelain=v1 -z -uall`. A submodule is listed when its commit
  * moved, never for the state of its files: that would be a git under the submodule's configuration.
  */
+export const WORK_STATUS = ['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=dirty'];
+
+/** `null` when git fails. */
 export function workStatus(repo: Repo): string | null {
-  return git(repo, ['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=dirty']);
+  return git(repo, WORK_STATUS);
 }
 
 /** The tracked files, repo-relative (`git ls-files -z`); `null` when git fails. */
@@ -350,7 +379,7 @@ export function headPrint(repo: Repo): string {
   };
   const read = (p: string): string => {
     try {
-      return pyStrip(readRegular(p).toString('utf8'));
+      return pyStrip(readSmall(p).toString('utf8'));
     } catch {
       return '-';
     }

@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from bantamkit._generated import queryrows
 from bantamkit.memory import queries as Q
 from bantamkit.memory.component import Memory
 from bantamkit.memory.retrieval import (
@@ -247,6 +248,27 @@ def test_a_query_alone_admits_a_fact_bm25f_misses(tmp_path, home):
     assert [f.name for f in m.inject_candidates("npm registry")] == ["release-steps"]
 
 
+def test_the_walk_over_every_row_picks_what_the_ordinary_pick_does(tmp_path, home, monkeypatch):
+    """The walk is taken only when the saved queries hold more tokens than a double counts, so no
+    ordinary pick runs its code, and a compiled wheel was wrong there while the other tests passed.
+    """
+    m = _mem(tmp_path)
+    Q.write_entries(Q.sidecar_path(home, m.store.root),
+                    {"release-steps": (["publish to npm registry"], "")})
+    prompt = "npm registry ruff config"
+    ordinary = [f.name for f in m.inject_candidates(prompt)]
+    assert sorted(ordinary) == ["lint-rules", "release-steps"]
+    walked = []
+
+    def too_many(self, names, *free):
+        walked.append(names)
+        return {"total": float("inf"), "runs": lambda *_: 0}
+
+    monkeypatch.setattr(queryrows.LayerQueries, "side", too_many)
+    assert [f.name for f in m.inject_candidates(prompt)] == ordinary
+    assert walked
+
+
 def test_files_path_and_index_path_agree_with_a_sidecar(tmp_path, home):
     m = _mem(tmp_path)
     side = Q.sidecar_path(home, m.store.root)
@@ -311,7 +333,11 @@ def test_save_survives_an_unwritable_sidecar(tmp_path, home):
     m = Memory(tmp_path / "proj")
     o = m.save_outcome("project", "a-fact", "d", "b", queries=["q"])
     assert o.status == "saved"
-    assert o.reply == "saved 'a-fact' (queries not written: the sidecar could not be saved)"
+    way = home / ".bantamkit" / "queries"
+    assert o.reply == (
+        "saved 'a-fact' (queries not written: the sidecar could not be saved: "
+        f"[Errno 17] File exists: '{way}')"
+    )
     assert (m.store.root / "facts" / "a-fact.md").exists()
 
 
@@ -368,7 +394,8 @@ def test_queries_write_failure_is_s9(tmp_path, home):
     (home / ".bantamkit" / "queries").write_text("a file", encoding="utf-8")
     assert m.queries_write([{"name": "lint-rules", "queries": ["x"]}]) == {
         "result": "error",
-        "reason": "the sidecar could not be saved",
+        "reason": "the sidecar could not be saved: "
+        f"[Errno 17] File exists: '{home / '.bantamkit' / 'queries'}'",
     }
 
 

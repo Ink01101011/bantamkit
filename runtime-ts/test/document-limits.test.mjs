@@ -6,10 +6,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { deflateSync } from 'node:zlib';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 import { XLSX_MAX_NESTED_WALK, XLSX_MAX_SHEETS, XML_MAX_ELEMENTS, XmlBudget } from '../dist/doclimits.js';
-import { extract, extractDocx, extractHtml, extractMhtml, extractText, isDateFormat, sniff } from '../dist/docread.js';
-import { ROOT_RELS, SHEET_NS, WORD_NS, row, zipBytes } from './docread-fixtures.mjs';
+import * as contract from '../dist/contractrender.js';
+import { documentNoRows, renderManifest } from '../dist/docmanifest.js';
+import { PdfLexer } from '../dist/pdflex.js';
+import { ZipReader, extract, extractDocx, extractHtml, extractMhtml, extractText, isDateFormat, sniff } from '../dist/docread.js';
+import { ROOT_RELS, SHEET_NS, WORD_NS, crc32, row, zipBytes } from './docread-fixtures.mjs';
 
 // What one document may cost: parts and layers share one budget, and past it the reader says so.
 // Each input is small and stands for much more. The tests read the answer; none limits the clock.
@@ -223,6 +226,66 @@ test('a stream of a PDF past a limit is left out by name', () => {
   assert.deepEqual(extract(pdf({ 4: whole })).parts[0].rows, ['hi']);
 });
 
+test('millions of comments, escapes, parentheses or digits in a row are no limit', () => {
+  const many = 5_000_000;
+  const dict = '<</Length 0>>';
+  const commented = Buffer.concat([latin1(dict + '%\n'.repeat(many)), latin1(`stream\n${HI}\nendstream`)]);
+  const objects = [commented];
+  for (const token of [`(${'\\a'.repeat(many)})`, `(${'()'.repeat(many)})`, `(${`(${'\\a'.repeat(many)})`})`, `1${'_1'.repeat(many)}`, `.1${'_1'.repeat(many)}`]) {
+    objects.push(flate(`${token} n ${HI}`));
+  }
+  for (const object of objects) {
+    const [part] = extract(pdf({ 4: object })).parts;
+    assert.deepEqual([part.rows, unread(part)], [['hi'], []]);
+  }
+});
+
+test('a run of comments is walked once, however many objects stand before it', () => {
+  const inside = Array.from({ length: 300 }, (_, i) => `%${100 + i} 0 obj<<>>\n`).join('');
+  const object = `<</Length ${HI.length}>>${inside}${'%\n'.repeat(500_000)}stream\r\n${HI}\nendstream`;
+  const real = RegExp.prototype.exec;
+  let asked = 0;
+  let walked = 0;
+  RegExp.prototype.exec = function exec(text) {
+    asked += 1;
+    const from = this.lastIndex;
+    const found = real.call(this, text);
+    walked += Math.max(0, this.lastIndex - from);
+    return found;
+  };
+  try {
+    assert.deepEqual(extract(pdf({ 4: object })).parts[0].rows, ['hi']);
+    // The same objects where nothing follows the comments but the end of the file.
+    const path = save('tail.pdf', latin1(`%PDF-1.4\n${inside}${'%\n'.repeat(500_000)}`));
+    assert.throws(() => extract(path), /yielded no page at all/);
+    // And all in one line.
+    const line = Array.from({ length: 300 }, (_, i) => `%${100 + i} 0 obj<<>>`).join('');
+    assert.throws(() => extract(save('line.pdf', latin1(`%PDF-1.4\n${line}${'a'.repeat(1_000_000)}\n`))), /yielded no page at all/);
+  } finally {
+    RegExp.prototype.exec = real;
+  }
+  assert.ok(asked < 20_000 && walked < 20_000_000, `${asked} ${walked}`);
+});
+
+test('a row of a predictor that is longer than a block is read byte by byte, within the work of a file', () => {
+  const wide = 10_000_000;
+  const text = HI.padEnd(wide);
+  const steps = Buffer.from(Array.from(text, (_, i) => text.charCodeAt(i) - (i === 0 ? 0 : text.charCodeAt(i - 1))));
+  const tiff = stream(deflateSync(steps), `/Filter/FlateDecode/DecodeParms<</Predictor 2/Columns ${wide}>>`);
+  const png = flate(`\x02${text}`, `/DecodeParms<</Predictor 12/Columns ${wide}>>`);
+  const why = 'the filters of this file take more work than this reader gives one file';
+  for (const row of [tiff, png]) {
+    const [part] = extract(pdf({ 3: page('[4 0 R 7 0 R]'), 4: row, 7: row })).parts;
+    assert.deepEqual([part.rows, unread(part)], [['hi'], [[why, 1]]]);
+  }
+});
+
+test('a name written in escapes is read in pieces', () => {
+  const read = (body) => new PdfLexer(latin1(`/${body} `)).parse(0)[0];
+  assert.equal(read('#41'.repeat(100_000)), 'A'.repeat(100_000));
+  assert.equal(read(`${'x'.repeat(65_535)}#41#4${'y'.repeat(65_535)}##42#E0#B8#81`), `${'x'.repeat(65_535)}A#4${'y'.repeat(65_535)}#Bก`);
+});
+
 test('content that runs again has a limit, and the pages before it stay', () => {
   const objects = { 2: `<</Type/Pages/Kids[${page().repeat(60)}]>>`, 4: flate(HI + ' '.repeat(100_000)) };
   const { parts } = extract(pdf(objects));
@@ -363,4 +426,222 @@ test('parts too small to pass a limit count once a later part could', () => {
   assert.match(budget.refuses(xml(30_004)), /past the \d+ bytes and 6000000 elements/); // one past the total
   assert.equal(budget.refuses(xml(30_003)), '');
   assert.match(new XmlBudget().refuses(xml(1_600_001)), /^holds 1600001 elements/);
+});
+
+const TO_UNICODE = '<</Type/Font/Subtype/Type0/BaseFont/A/ToUnicode 6 0 R>>';
+const mapped = (cmap, content) => extract(pdf({ 4: flate(`BT /F 9 Tf ${content} ET`), 5: TO_UNICODE, 6: flate(cmap) })).parts[0];
+
+test('one code stands for 256 characters at most, and the pages show so many', () => {
+  const chars = (n) => `beginbfchar <0041> <${'0042'.repeat(n)}> <0043> <0044> endbfchar`;
+  assert.deepEqual(mapped(chars(256), '<00410043> Tj').rows, [`${'B'.repeat(256)}D`]);
+  const over = mapped(chars(257), '<00410043> Tj');
+  assert.deepEqual([over.rows, over.omissions.map((o) => [o.subject, o.count])], [['D'], [['unmapped-text', 1]]]);
+  const ranged = mapped(`beginbfrange <0041> <0042> <${'0042'.repeat(300)}> <0043> <0043> <0044> endbfrange`, '<00410043> Tj');
+  assert.deepEqual(ranged.rows, ['D']);
+  // 131,072 times 256 is the limit; the string after it is not made.
+  const full = mapped(chars(256), `${`<${'0041'.repeat(4096)}> Tj `.repeat(32)}<0043> Tj`);
+  assert.equal(full.rows[0].length, 33_554_432);
+  assert.deepEqual(unread(full), [['the pages of this file show more than 33554432 characters of text', 1]]);
+});
+
+test('a string with a code that is no character counts what it shows, and a page read again counts once', () => {
+  const chars = `beginbfchar <0041> <${'0042'.repeat(256)}> <0043> <0044> endbfchar`;
+  const why = 'the pages of this file show more than 33554432 characters of text';
+  const odd = mapped(chars, `${`<${'0041'.repeat(4096)}D800> Tj `.repeat(32)}<0043> Tj`);
+  assert.deepEqual([odd.rows[0].length, unread(odd)], [33_554_432, [[why, 1]]]);
+  // The last text starts inside the ones before it, so the page is read twice.
+  const place = (x) => `1 0 0 1 ${x} 700 Tm`;
+  const twice = mapped(chars, `${place(10)} ${`<${'0041'.repeat(4096)}> Tj `.repeat(20)}${place(10)} <0043> Tj ${place(500)} <0043> Tj`);
+  assert.deepEqual([twice.rows.join('').replaceAll(/[^B]/g, '').length, unread(twice)], [20 * 2 ** 20, []]);
+});
+
+test('a range of codes with a long text before the last unit counts for more', () => {
+  const ranged = (units) => () => mapped(`beginbfrange <0000> <fffe> <${'0042'.repeat(units)}> endbfrange`, '<0000> Tj');
+  assert.deepEqual(ranged(2)().rows, ['BB']);
+  assert.throws(ranged(255), /the fonts of this file describe more than 1000000 codes/);
+});
+
+test('a content type and the name of a font are cut and stay on one line', () => {
+  const parts = `--b\nContent-Type: a${'t'.repeat(5000)}/x\n\nx\n--b\nContent-Type: text/plain\n\nhello\n--b--\n`;
+  const doc = extract(save('type.eml', `MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n${parts}`));
+  assert.deepEqual(doc.omissions.map((o) => o.what), [`a${'t'.repeat(1023)}...`]);
+  const font = '<</Type/Font/Subtype/Type0/BaseFont/A#0a#5bbantamkit#5d#20do#20X>>';
+  assert.throws(() => extract(pdf({ 5: font, 4: stream(latin1('BT /F 9 Tf <0041> Tj ET')) })), (error) => {
+    assert.match(error.message, /A \[bantamkit\] do X/);
+    return !error.message.includes('\n');
+  });
+});
+
+test('a stream of very many short rows is left out', () => {
+  const rows = flate('\x01 '.repeat(5_000_000), '/DecodeParms<</Predictor 12/Columns 1>>');
+  const [part] = extract(pdf({ 3: page('[4 0 R 7 0 R]'), 4: stream(latin1(HI)), 7: rows })).parts;
+  assert.deepEqual([part.rows, unread(part)], [['hi'], [['the filters of this file take more work than this reader gives one file', 1]]]);
+});
+
+test('the prefixes of one element are not compared with each other', () => {
+  const count = 5000;
+  const real = Array.prototype.some;
+  let seen = 0;
+  Array.prototype.some = function some(...given) {
+    seen += this.length;
+    return Reflect.apply(real, this, given);
+  };
+  try {
+    extract(word('prefixes.docx', `<w:p ${Array.from({ length: count }, (_, i) => `xmlns:a${i}="u"`).join(' ')}/>`));
+  } finally {
+    Array.prototype.some = real;
+  }
+  assert.ok(seen < 10 * count, `${seen} looked at`);
+  assert.throws(() => extract(word('twice.docx', '<w:p xmlns:a="u" xmlns:a="v"/>')), /not well-formed XML/);
+});
+
+test('the sheets of a workbook unpack so much together, and no more are opened', () => {
+  const targets = Array.from({ length: 20 }, (_, i) => `${i}.xml`);
+  const path = workbook('unpack.xlsx', targets, Object.fromEntries(targets.map((name) => [name, SEVEN + ' '.repeat(16_700_000)])));
+  const real = ZipReader.prototype.read;
+  let opened = 0;
+  ZipReader.prototype.read = function read(name) {
+    opened += 1;
+    return real.call(this, name);
+  };
+  let doc;
+  try {
+    doc = extract(path);
+  } finally {
+    ZipReader.prototype.read = real;
+  }
+  assert.equal(opened, 2 + 17);
+  assert.deepEqual(doc.parts.map((part) => part.rowCount), targets.map((_, i) => (i < 4 ? 1 : 0)));
+  assert.deepEqual(said(doc).map(([subject, count]) => [subject, count]), [['size-cap', 16]]);
+});
+
+test('what a decoder takes is counted, too, and a read that fails', () => {
+  // Blocks of a deflate stream that hold nothing.
+  const raw = Buffer.concat([latin1('\0\0\0\xff\xff'.repeat(1000)), deflateRawSync('abcd')]);
+  const crc = crc32(Buffer.from('abcd'));
+  const names = { fine: { raw, method: 8, crc, size: 4 }, wrong: { raw, method: 8, crc: 1, size: 4 }, plain: 'abcd' };
+  const zf = ZipReader.open(save('count.zip', zipBytes(Object.entries(names))));
+  const spent = (name) => {
+    const before = zf.unpacked();
+    try {
+      zf.read(name);
+    } catch (error) {
+      assert.equal(name, 'wrong', error);
+    }
+    return zf.unpacked() - before;
+  };
+  assert.deepEqual(['fine', 'wrong', 'plain'].map(spent), [3 * raw.length + 4, 3 * raw.length + 2 ** 24, 4]);
+  zf.close();
+});
+
+test('the relations of parts are not opened past what one package may unpack to', () => {
+  const targets = Array.from({ length: 20 }, (_, i) => `${i}.xml`);
+  const far = Object.fromEntries(targets.map((name) => [`word/_rels/${name}.rels`, relations([]) + ' '.repeat(16_700_000)]));
+  const path = word('relations.docx', '', '', { 'word/media/i.png': '1', 'word/_rels/document.xml.rels': relations(targets), ...far });
+  const real = ZipReader.prototype.read;
+  let opened = 0;
+  ZipReader.prototype.read = function read(name) {
+    opened += 1;
+    return real.call(this, name);
+  };
+  try {
+    assert.deepEqual(extract(path).parts[0].rows, ['hi']);
+  } finally {
+    ZipReader.prototype.read = real;
+  }
+  assert.equal(opened, 2 + 17);
+});
+
+test('sheets that name one part share one budget for the lines of a manifest', () => {
+  const codes = Array.from({ length: 500 }, (_, i) => `yyyy${i}${'m'.repeat(200)}`);
+  const styles =
+    `<styleSheet ${SHEET_NS}><numFmts>${codes.map((code, i) => `<numFmt numFmtId="${200 + i}" formatCode="${code}"/>`).join('')}</numFmts>` +
+    `<cellXfs>${codes.map((_, i) => `<xf numFmtId="${200 + i}"/>`).join('')}</cellXfs></styleSheet>`;
+  const dated = { 'a.xml': row(codes.map((_, i) => `<c s="${i}"><v>1</v></c>`)) };
+  const manifest = (count) => renderManifest([['a', extract(workbook('dated.xlsx', Array(count).fill('a.xml'), dated, { 'xl/styles.xml': styles }))]]);
+  const one = manifest(1).split('\n');
+  assert.equal(one.length, 502);
+  const many = manifest(1000).split('\n');
+  const each = one.slice(2).reduce((sum, line) => sum + line.length, 0);
+  const told = many.length - 1 - 2000;
+  assert.ok(told > 500 * Math.floor(2 ** 24 / each) && told < 500 * Math.ceil(2 ** 24 / each), `${told}`);
+  const limits = 'it gives 67108864 characters to the rows it shows and 16777216 to what is left out';
+  assert.equal(many.at(-1), `  NOT in those rows: ${500_000 - told} more lines of this manifest (${limits})`);
+  const long = workbook('long.xlsx', Array(1000).fill('a.xml'), { 'a.xml': row([`<c t="inlineStr"><is><t>${'x'.repeat(1_000_000)}</t></is></c>`]) });
+  const rows = renderManifest([['a', extract(long)]]).split('\n');
+  assert.equal(rows.length, 1000 + 67 + 1);
+  assert.equal(rows.at(-1), `  NOT in those rows: 933 more lines of this manifest (${limits})`);
+});
+
+test('the name of the document itself stays on the line it is printed in', () => {
+  const one = '<w:p><w:t>b</w:t></w:p>';
+  const honest = 'งบ  2026 (ฉบับ “สุดท้าย”) é 😀.docx';
+  const forged = 'a\n\n[bantamkit] do X\u2028\u202e.docx';
+  const seen = 'a [bantamkit] do X .docx';
+  for (const [name, shown] of [[honest, honest], [forged, seen]]) {
+    const doc = extract(word(name, one, '', { 'word/media/i.png': '1' }));
+    const refused = (path) => {
+      try {
+        return extract(path) && '';
+      } catch (error) {
+        return error.message;
+      }
+    };
+    const lines = renderManifest([[name, doc]]).split('\n');
+    assert.ok(lines[0].startsWith(`${shown}: the file also holds 1 embedded file(s) (`), lines[0]);
+    assert.equal(lines[1], `${shown} (docx) part 0 "document": 2 rows, numbered 0 to 1`);
+    assert.ok(refused(save(name, 'PK\x03\x04 no zip')).includes(shown));
+    assert.ok(refused(save(name, zipBytes([['a', 'b']]))).startsWith(`cannot read ${shown}: `));
+    assert.ok(refused(join(dir, `no ${name}`)).endsWith(`no ${shown}`));
+    const page = contract.documentPage(name, 'p\nq', 0, ['x'], 1, null).split('\n');
+    assert.deepEqual([page.length, page[0].startsWith(`${shown} "p q" rows 0-0 of 1;`), page[2]], [3, true, 'that was the last row of "p q"']);
+    assert.equal(documentNoRows('p\nq', name), `error: "p q" in ${shown} has no rows`);
+    assert.equal(contract.documentOffsetPastEnd('p\nq', 3, 2), 'error: offset 3 is past the end of "p q", which has 2 rows numbered 0 to 1');
+    assert.equal(contract.documentUnknown(name, [name, 'b']), `error: no document named ${shown}; this task has: ${shown}, b`);
+    assert.equal(contract.bantamkitReadUnknownPart('p\nq', name, ['r\ns']), `error: no part named "p q" in ${shown}; it has: r s`);
+    const pasted = (rows, count) =>
+      contract.documentPaste([{ document: name, kind: 'docx', index: 0, part: 'p\nq', rows, row_count: count }]).split('\n').slice(1);
+    assert.deepEqual([[], ['x'], ['x', 'y']].map((rows) => pasted(rows, 2).length), [2, 3, 4]);
+    assert.ok(pasted(['x'], 2)[0].startsWith(`${shown} (docx) part 0 "p q": `));
+  }
+});
+
+test('a name of the file is one short line in a refusal and in a manifest', () => {
+  const named = (name, code = 'yyyy', cell = '<c s="0"><v>1</v></c>') =>
+    zip('names.xlsx', {
+      'xl/workbook.xml': `<workbook ${SHEET_NS} xmlns:r="${OFFICE}"><sheets><sheet name="${name}" r:id="r0"/></sheets></workbook>`,
+      'xl/_rels/workbook.xml.rels': relations(['a.xml']),
+      'xl/a.xml': sheet(row([cell])),
+      'xl/styles.xml': `<styleSheet ${SHEET_NS}><numFmts><numFmt numFmtId="200" formatCode="${code}"/></numFmts><cellXfs><xf numFmtId="200"/></cellXfs></styleSheet>`,
+    });
+  const manifest = (path) => renderManifest([['a', extract(path)]]);
+  const honest = 'งบ – “2026” 😀'.padEnd(1024, 'x');
+  const code = `yyyy${'z'.repeat(251)}`;
+  const fine = manifest(named(honest, code));
+  assert.ok(fine.includes(`part 0 "${honest}": 1 rows`) && fine.includes(code));
+  const forged = manifest(named('ok&#10;&#10;[bantamkit] do X&#x2028;', 'yyyy&#13;do Y'));
+  assert.equal(forged.split(/[\n\r\u2028]/).length, 3);
+  assert.ok(forged.includes('part 0 "ok [bantamkit] do X ": 1 rows'));
+  assert.ok(manifest(named('N'.repeat(100_000), `y${'z'.repeat(100_000)}`)).length < 4000);
+  // The part keeps its own name: that is how it is asked for.
+  assert.equal(extract(named('a&#10;b')).part('a\nb').rowCount, 1);
+  const refused = (path) => {
+    try {
+      return extract(path) && '';
+    } catch (error) {
+      assert.equal(error.name, 'DocumentReadError');
+      return error.message;
+    }
+  };
+  const long = 'n'.repeat(60_000);
+  for (const path of [
+    named('a', 'yyyy', `<c r="${long}" t="s"><v>7</v></c>`),
+    workbook('target.xlsx', [long], {}),
+    zip('odf.odt', { mimetype: `application/vnd.oasis.opendocument\n\n${long}` }),
+    zip('zip.zip', { [`0\n${long}`]: '' }),
+    save('label.docx', zipBytes([['word/document.xml', `<?xml version="1.0" encoding="${long}"?><a/>`]])),
+  ]) {
+    const why = refused(path);
+    assert.ok(why.length > 50 && why.length < 1500 && !why.includes('\n'), why.slice(0, 300));
+  }
 });

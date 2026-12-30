@@ -9,7 +9,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FileSet, extractRefs, factRefs, resolveRef, shortestSuffix } from '../dist/touch/refs.js';
+import { FileSet, URL_RE, extractRefs, factRefs, resolveRef, shortestSuffix } from '../dist/touch/refs.js';
+import { buildStrong } from '../dist/touch/graph.js';
+import { ambiguous } from '../dist/touch/recallfile.js';
+import { cmpCodepoint } from '../dist/pysem.js';
 import { findRepo, headPrint, lsFiles, renames } from '../dist/touch/repo.js';
 
 const FILES = ['runtime-ts/src/memory/store.ts', 'runtime-py/src/bantamkit/memory/store.py',
@@ -124,4 +127,76 @@ test('a run with no dot and no slash is no reference, and one beside it is', () 
   assert.deepEqual(extractRefs('plain words: a-b_c #x ~y'), []);
   assert.deepEqual(extractRefs('x:src/a.ts#top ~src/b.ts (src/c.ts:4), http://h/d.ts src/e.ts'), extractRefs('x:src/a.ts#top\n~src/b.ts\n(src/c.ts:4),\n\nsrc/e.ts'));
   assert.ok(extractRefs('(src/c.ts:4), src/e.ts').includes('src/e.ts'));
+});
+
+test('a URL is blanked as URL_RE finds it, whatever stands before and in it', () => {
+  // 20,000 texts of the characters a scheme, a path and the end of a URL are made of.
+  let seed = 7;
+  const below = (n) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed >>> 8) % n;
+  };
+  const PIECES = ['://', '://', ':', '/', '.', '+', '-', '0', '9', 'a', 'z', 'A', 'http', 'x.py', 'a/b.ts', '#', ' ', '\n', ')', '~', '_', 'é', '\u{1f600}'];
+  let urls = 0;
+  for (let i = 0; i < 20_000; i += 1) {
+    const text = Array.from({ length: 1 + below(24) }, () => PIECES[below(PIECES.length)]).join('');
+    const blanked = text.replace(URL_RE, (url) => ' '.repeat(url.length));
+    if (blanked !== text) urls += 1;
+    assert.deepEqual(extractRefs(text), extractRefs(blanked), JSON.stringify(text));
+  }
+  assert.ok(urls > 4000, `${urls} texts hold a URL`);
+});
+
+test('the time to read a text grows with its length, whatever is in it', () => {
+  const n = 400_000;
+  const start = Date.now();
+  for (const run of ['a', 'a.', 'a+', '1a', '1']) extractRefs(`${run.repeat(n / run.length)} ://`);
+  assert.equal(extractRefs(`a/b${'.'.repeat(n)}c`).length, 1);
+  assert.equal(resolveRef(`a${'/'.repeat(n)}b`, new FileSet(FILES), {}, '/r'), null);
+  assert.ok(Date.now() - start < 10_000, `${Date.now() - start} ms`);
+});
+
+test('a path is matched as a look at every file finds it', () => {
+  const parts = ['a', 'b', 'index.ts', 'x.py', '\u{1f600}', '', '/'];
+  let seed = 11;
+  const pick = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff, (seed >> 8) % n);
+  const some = (n) => Array.from({ length: 1 + pick(n) }, () => parts[pick(parts.length)]).join('/');
+  const kinds = [0, 0, 0];
+  for (let i = 0; i < 1500; i += 1) {
+    const files = Array.from({ length: pick(14) }, () => some(4));
+    const sorted = [...new Set(files)].sort(cmpCodepoint);
+    const look = (p) => {
+      if (sorted.includes(p)) return [p];
+      const inside = sorted.filter((f) => p.endsWith(`/${f}`)).sort((a, b) => b.length - a.length);
+      return inside.length > 0 ? inside.slice(0, 1) : sorted.filter((f) => f.endsWith(`/${p}`));
+    };
+    const shortest = (p) => {
+      const names = p.split('/');
+      for (let k = 1; k < names.length; k += 1) {
+        const s = names.slice(-k).join('/');
+        if (look(s).length === 1 && look(s)[0] === p) return s;
+      }
+      return p;
+    };
+    const set = new FileSet(files);
+    for (const p of [...files, '', '/', ...Array.from({ length: 10 }, () => some(6))]) {
+      const found = look(p);
+      kinds[Math.min(2, found.length)] += 1;
+      assert.deepEqual(set.matches(p), found, JSON.stringify([files, p]));
+      assert.equal(shortestSuffix(p, set), shortest(p), JSON.stringify([files, p]));
+    }
+  }
+  assert.ok(Math.min(...kinds) > 200, String(kinds));
+});
+
+test('many files of one name cost by their number, not by its square', () => {
+  const files = Array.from({ length: 20000 }, (_, i) => `d${i}/m/index.ts`);
+  const set = new FileSet(files);
+  const start = performance.now();
+  assert.match(ambiguous('index.ts', set.matches('index.ts'), set), /matches 20000 tracked files: d0\/m\/index\.ts, d1\/m\/index\.ts, /);
+  for (const f of files) assert.equal(resolveRef(`x/${f}`, set, {}, '/r')[0], f);
+  const refs = Array.from({ length: 20000 }, (_, i) => `d1/m/index.ts#s${i}`);
+  const strong = buildStrong([new Map([['a', [...refs, ...refs]]]), new Map([['a', refs], ['b', ['d1/m/index.ts']]])], set, {}, '/r');
+  assert.equal(strong.get('d1/m/index.ts').length, 20001);
+  assert.ok(performance.now() - start < 3000);
 });

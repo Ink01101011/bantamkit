@@ -6,7 +6,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -146,3 +146,36 @@ for (const kind of KINDS) {
     assert.deepEqual(said, [[], false]);
   });
 }
+
+test('a file larger than its reader takes is refused unread', async () => {
+  const { readRegularText, readSmall, readTranscript } = await import('../dist/regularfile.js');
+  const path = join(bed().repo, 'x');
+  const said = { code: 'EFBIG', message: `[Errno 27] File too large: '${path}'` };
+  for (const [size, read] of [[64_000_001, readSmall], [512_000_001, readTranscript]]) {
+    writeFileSync(path, '');
+    truncateSync(path, size); // sparse: it costs no room
+    assert.throws(() => read(path), said);
+  }
+  writeFileSync(path, 'a\r\nb');
+  assert.equal(readRegularText(path, 4), 'a\nb');
+  for (const read of [readSmall, readTranscript]) assert.equal(read(path).toString(), 'a\r\nb');
+  assert.throws(() => readRegularText(path, 3), said);
+});
+
+test('a config, a settings file, a skill and a transcript of gigabytes are not read', { skip }, () => {
+  const at = bed();
+  const big = (path) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '');
+    truncateSync(path, 3_000_000_000); // more than one read of Node takes
+  };
+  big(join(at.home, '.claude', 'settings.json'));
+  big(join(at.repo, '.claude', 'settings.json'));
+  assert.deepEqual(inChild(at, 'storage/tiers.js', `return m.tiers(${JSON.stringify(at.home)}, ${JSON.stringify(at.repo)});`), { core: true, hook: false, host_data: false });
+  big(join(at.home, 'logs', 's.jsonl'));
+  const ledger = inChild(at, 'tokenledger.js', `return JSON.parse(m.asJson(m.read(${JSON.stringify(join(at.home, 'logs'))})));`);
+  assert.deepEqual(ledger.omissions.map((o) => o.subject), ['undecodable-file']);
+  big(join(at.repo, '.bantamkit', 'config.yaml'));
+  const said = inChild(at, 'memory/layers.js', `try { m.loadGrants(${JSON.stringify(join(at.repo, '.bantamkit', 'memory'))}); return ''; } catch (e) { return e.message; }`);
+  assert.match(said, /^invalid memory config .*: the file has 3000000000 bytes, and at most 1048576 are read$/);
+});

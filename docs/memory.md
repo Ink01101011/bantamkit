@@ -293,7 +293,7 @@ A link that stays inside the project is followed.
   the file it leads to is the one replaced.
 - **An archived fact replaces nothing.** When `archive/<name>.md` is there, a compaction writes
   `<name>.2.md`, then `<name>.3.md`; `archived` lists the name once and `restore <name>` brings back
-  the latest.
+  the latest. When files of other names hold a fact of that name too, `restore` names them.
 - **Learned skills** follow the same rule: nothing is written through a `.bantamkit/skills` or
   `.claude/skills` that leads out of its project, except in your home folder.
 
@@ -411,7 +411,7 @@ recalled nothing: every token weighed the same, and `[a-z0-9]+` tokenised Thai t
 empty set. The design is `docs/superpowers/specs/2026-10-15-recall-by-meaning-design.md`
 (decisions D1–D8, agreed with the user 2026-10-15). `memory_recall`, the memory CLI,
 `Memory.recall` and the `UserPromptSubmit` hook share one pipeline
-(`runtime-py/src/bantamkit/memory/retrieval.py`, `runtime-ts/src/memory/retrieval.ts`,
+(`tools/python-package/src/bantamkit/memory/retrieval.py`, `runtime-ts/src/memory/retrieval.ts`,
 compared by the `recall-retrieval` conformance suite):
 
 ```
@@ -430,6 +430,15 @@ query ─► tokenize_v2 ─► BM25F over every layer at once ─► gate ─�
   layer's hot index (`docs/storage.md`). Scores are rounded to 9 decimals, Python's
   `round(x, 9)` exactly on both sides, before anything compares them. The body is not
   scored.
+- **Only the facts that can score are scored (#396).** A score is above 0 only if the fact holds
+  a term of the query, or its saved queries hold a term of the prompt. Those rows are picked from
+  the runs of the index, and only they are scored: every other row would score 0, and the gate
+  drops it. The counts stay those of the whole pool (facts, document frequencies, token totals),
+  so each score, weight and place is the one a walk over every fact gives. When the picked rows
+  would be more than 0.7 of the pool, a run is damaged, or a saved-query token total passes 2^53,
+  every row is scored by the same function. A recall in which nothing can score returns before the
+  usage log is read. The fact count such an answer names lists `facts/` again only when that
+  directory has moved.
 - **The gate decides eligibility on relevance alone** (D2, D3): a fact is eligible iff
   `score > 0`, `score >= GATE_FLOOR` and `score >= min_ratio * best`, where `best` is the
   best score **of the whole recall, across layers** (it was per layer; see the gate
@@ -584,14 +593,14 @@ append that fails is still lost, but `bantamkit_status` now counts it (`, <n> mi
 
 **AMENDED 2026-10-16 (job69, #204): recall reads a derived index, not every file.**
 The score, the gate, the order and the stamp are unchanged; what changed is where the
-words come from. Each store keeps a hot index at `~/.bantamkit/index/<sha16>.json`
-plus 32 shard files (outside the store, which is committed), refreshed with one
-directory `stat` per call and a full file `stat` every 10 minutes, and patched by every
-`save`, `compact`, `archive`, `restore` and `dream` in the same process. Only the `k`
+words come from. Each store keeps a hot index under `~/.bantamkit/index/` (`<sha16>.v6.*`,
+outside the store, which is committed; `docs/storage.md`), refreshed with one `stat` of the
+directory and one of the index's head per call and a full file `stat` every 10 minutes, and
+patched by every `save`, `compact`, `archive`, `restore` and `dream` in the same process. Only the `k`
 hits are parsed. A store holding an unreadable file, a name used twice or a name that
 is not a string is read file by file as before, so the answer never depends on the
 index. `BANTAMKIT_INDEX_DIR` moves the indexes; deleting them loses nothing. Measured at
-`d2a14d0`: 5,000 facts, hook-style recall p50 Python 239 → 13.2 ms, Node 105 → 12.5 ms.
+`d2a14d0`, on the index of that time: 5,000 facts, hook-style recall p50 Python 239 → 13.2 ms, Node 105 → 12.5 ms.
 See `docs/storage.md`.
 
 **`include_archived` (job69, #204).** `memory_recall(query, k, include_archived=true)`
@@ -628,7 +637,7 @@ exact-name literals in `tools/conformance/suites/recall-strings.mjs`.
 `recall` takes a fourth argument in both runtimes: keep a fact only if its score
 is at least `min_ratio` of the **best score in that same recall**. Its default is
 the constant `RECALL_MIN_SCORE_RATIO`, spelled with that name in
-`runtime-py/src/bantamkit/memory/store.py` and `runtime-ts/src/memory/store.ts`,
+`tools/python-package/src/bantamkit/memory/store.py` and `runtime-ts/src/memory/store.ts`,
 and it is **0.0 — a deliberate no-op**. At 0.0 the comparison `score >= 0.0 * best`
 holds for every fact the scoring loop kept (it keeps only `score > 0`), so the
 gate as shipped changes no recall, no injected header and no byte of any reply.
@@ -853,7 +862,7 @@ Two things about that target matter, and both were measured defects:
 
 **The eviction order is class first, then staleness:**
 `(1 if type in DURABLE_TYPES else 0, last_recalled or created, name)`, with
-`DURABLE_TYPES = ("feedback", "user")` (`runtime-py/src/bantamkit/memory/store.py`,
+`DURABLE_TYPES = ("feedback", "user")` (`tools/python-package/src/bantamkit/memory/store.py`,
 `runtime-ts/src/memory/store.ts`). **Amended by #199 (job68):** the staleness term is now
 `ledger.last_used(name) or last_recalled or created`. The usage ledger's last intentional
 use comes first, because `last_recalled` is no longer written.

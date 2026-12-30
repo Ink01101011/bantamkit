@@ -246,12 +246,21 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/memory/pyyaml.ts",
         "runtime-ts/src/memory/factfile.ts",
         "runtime-ts/src/memory/store.ts",
+        // The ranking of a pooled recall.
+        "runtime-ts/src/memory/sparserank.ts",
         // The facts one store has parsed, held between two reads.
         "runtime-ts/src/memory/factmemo.ts",
         // J90-2 (#316 G4): the store imports the compiled lock and hot index; J90-3 the cold index
         // (its adapter row retired).
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
+        // The hot index as rows: its class, its head, its postings parts, its patch.
+        "runtime-ts/src/storage/rowindex.ts",
+        "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowparts.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -793,10 +802,13 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/pyyaml.ts",
         "runtime-ts/src/memory/factfile.ts",
         "runtime-ts/src/memory/store.ts",
+        // The ranking of a pooled recall.
+        "runtime-ts/src/memory/sparserank.ts",
         // The facts one store has parsed, held between two reads.
         "runtime-ts/src/memory/factmemo.ts",
         "runtime-ts/src/memory/native.ts",
         "runtime-ts/src/memory/queries.ts",
+        "runtime-ts/src/memory/queryrows.ts",
         "runtime-ts/src/memory/layers.ts",
         // J103-B2: layers.ts imports the compiled grants config reader (adapters 106/107 retired).
         "runtime-ts/src/memory/grantconfig.ts",
@@ -804,6 +816,13 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/component.ts",
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // What the files of the hot index share.
+        "runtime-ts/src/storage/indexdoc.ts",
+        // The hot index as rows: its class, its head, its postings parts, its patch.
+        "runtime-ts/src/storage/rowindex.ts",
+        "runtime-ts/src/storage/indexhead.ts",
+        "runtime-ts/src/storage/rowparts.ts",
+        "runtime-ts/src/storage/rowpatch.ts",
         // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
         "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
@@ -815,6 +834,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/storage/tiers.ts",
         "runtime-ts/src/skilllabel.ts",
         "runtime-ts/src/skillfile.ts",
+        // The name and the folder of a skill file, apart from its parser.
+        "runtime-ts/src/skillpaths.ts",
         "runtime-ts/src/memory/skills.ts",
         "runtime-ts/src/touch/log.ts",
         "runtime-ts/src/touch/context.ts",
@@ -877,10 +898,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "the via functions are not imported from the compiled module:\n{component}"
     );
     assert!(
-        component.contains(
-            "from .recallfile import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links"
-        ),
-        "the recall-file half is not imported from the compiled module:\n{component}"
+        component.contains("from .refs import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE"),
+        "the words of a recall by file are not imported from the compiled module:\n{component}"
     );
     let skills = &modules
         .iter()

@@ -18,6 +18,7 @@ import { message } from './hookmessage.js';
 import { readFileSync, statSync } from './osfs.js';
 import { capBytes } from './touch/summary.js';
 import { decide, KEY, loadRecord, PROGRAM, recordPath, SOURCE_RECORD, STATE_AVAILABLE, type State } from './updatecheck.js';
+import { trimText } from './versionseams.js';
 
 /** `off` (or `0`, `false`, `no`), any case: no line and no probe. */
 export const UPDATE_CHECK_ENV = 'BANTAMKIT_UPDATE_CHECK';
@@ -165,7 +166,7 @@ export function updateSignal(platform: UpdatePlatform, home: string, warn: (text
           installed: seen.version,
           path: seen.path,
           command: seen.command,
-          latest: String(entryOf(record, KEY)?.['latest']),
+          latest: trimText(String(entryOf(record, KEY)?.['latest'])),
         }),
         UPDATE_LINE_MAX,
       );

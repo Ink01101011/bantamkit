@@ -3,6 +3,9 @@
 The same tests live in runtime-ts/test/retrieval.test.mjs; `recall-retrieval` conformance
 compares the two runtimes over a wider corpus.
 """
+import subprocess
+import sys
+
 import pytest
 
 from bantamkit.memory.retrieval import (
@@ -304,3 +307,33 @@ def test_rank_columns_on_nan_and_infinity_answers_as_node():
     assert rank_columns([3, 1, 2, 5, 4], [nan, 1, nan, 1, 1], 0.0) == [0, 3, 4, 1, 2]
     assert rank_columns([inf, 1, 2], [0, 1, 1], 0.0) == []
     assert rank_columns([nan, 2.0], [2.0, 1.0], 0.5) == []
+
+
+ANOTHER_UNICODE = """
+import sys, unicodedata as u
+category, normalize = u.category, u.normalize
+NEWER = {"\\ua7cb": "\\u0264", "\\U0001ccd6": "a"}
+def fold(form, text):
+    assert "\\U0001e030" not in text
+    return normalize(form, "".join(NEWER.get(c, c) for c in text))
+u.unidata_version = sys.argv[1]
+u.category = lambda ch: "Lu" if ch in NEWER else category(ch)
+u.normalize = fold
+from bantamkit._generated._crabpot_adapters import py_mark, py_nfkc_lower, py_wordchar
+from bantamkit.memory.retrieval import tokenize_v2
+every = [chr(cp) for cp in range(0x110000)]
+assert sum(map(py_wordchar, every)) == 140385
+assert sum(map(py_mark, every)) == 2437
+assert py_nfkc_lower("K\\ua7cbK \\U0001ccd6\\ufb01") == "k\\ua7cbk \\U0001ccd6fi"
+assert tokenize_v2("K\\ua7cbK") == ["k", "k"]
+if sys.argv[1] < "15":
+    assert py_nfkc_lower("\\U0001e030\\U0001e06d") == "\\u0430\\u04b1"
+"""
+
+
+@pytest.mark.parametrize("version", ["14.0.0", "15.1.0", "16.0.0"])
+def test_words_do_not_move_with_the_unicode_of_the_interpreter(version):
+    """An interpreter with another table: its words and their folding are those of Unicode 15.0."""
+    asked = [sys.executable, "-c", ANOTHER_UNICODE, version]
+    done = subprocess.run(asked, capture_output=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr

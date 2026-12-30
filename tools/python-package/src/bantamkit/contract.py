@@ -13,13 +13,14 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from re import _constants as _sre
 from re import _parser as _sre_parse
 
 import jsonschema
-from jsonschema import _keywords as _jsonschema_keywords
-from jsonschema.exceptions import _WrappedReferencingError
-from referencing.exceptions import NoSuchAnchor, PointerToNowhere
+import referencing
+import referencing.jsonschema
+from referencing.exceptions import PointerToNowhere, Unresolvable
 
 from bantamkit.client import Message
 
@@ -180,19 +181,56 @@ def schema_error(output: str, schema: dict) -> str | None:
 _KIND = {bool: "bool", int: "int", float: "float", type(None): "null", list: "list", dict: "dict"}
 
 
-def _draft4_ref(validator, ref, instance, schema):  # type: ignore[no-untyped-def]
-    """Draft 4's `$ref`, with the one refusal the Node port raises for a reference that is not a
-    string (`schemacheck.ref_not_string_sentence`). Draft 4's metaschema has no `$ref`, so the
-    schema check lets `{"$ref": 3}` through and the lookup meets it lazily: `referencing` raised
-    `AttributeError: 'int' object has no attribute 'startswith'` until J103-DX (F4 (iii))."""
-    if not isinstance(ref, str):
-        kind = _KIND.get(type(ref), type(ref).__name__)
-        raise PyJsonSchemaUnsupported(_schemacheck.ref_not_string_sentence("$ref", kind))
-    return _jsonschema_keywords.ref(validator, ref, instance, schema)
+class _OneSchema:
+    """The resolver `jsonschema` asks for every reference (`Validator._resolver`): it knows the
+    caller's one schema and nothing else, so no address in a schema is ever opened, whatever
+    keyword it stands under. An address is refused with Node's sentence, and an `$id` below the
+    root, which only a keyword of no dialect can still hide, moves no base."""
+
+    def __init__(self, schema: object, draft: int) -> None:
+        resource = _SPECIFICATIONS[draft].create_resource(schema)
+        self._registry = referencing.Registry().with_resource("", resource)
+        self._crawled = False
+        self._found: dict[str, types.SimpleNamespace] = {}
+
+    def lookup(self, ref: object) -> types.SimpleNamespace:
+        if not isinstance(ref, str):
+            # Draft 4's metaschema has no `$ref`, so the schema check lets `{"$ref": 3}` through.
+            kind = _KIND.get(type(ref), type(ref).__name__)
+            raise PyJsonSchemaUnsupported(_schemacheck.ref_not_string_sentence("$ref", kind))
+        if ref and not ref.startswith("#"):
+            raise PyJsonSchemaRefusal(_schemacheck.ref_outside_sentence(ref))
+        if ref in self._found:
+            return self._found[ref]
+        if ref and not ref.startswith("#/") and not self._crawled:
+            # Every anchor at once: a registry that is not crawled is searched for each.
+            self._registry, self._crawled = self._registry.crawl(), True
+        try:
+            found = self._registry.resolver().lookup(ref or "#")
+        except PointerToNowhere as e:
+            sentence = _schemacheck.pointer_to_nowhere_sentence(e.ref)
+            raise PyJsonSchemaRefusal(sentence) from None
+        except Unresolvable:
+            raise PyJsonSchemaRefusal(_schemacheck.no_such_anchor_sentence(ref[1:])) from None
+        self._found[ref] = types.SimpleNamespace(contents=found.contents, resolver=self)
+        return self._found[ref]
+
+    def in_subresource(self, _subresource: object) -> _OneSchema:
+        return self
+
+    def dynamic_scope(self) -> tuple:
+        return ()
 
 
+_SPECIFICATIONS = {
+    4: referencing.jsonschema.DRAFT4,
+    6: referencing.jsonschema.DRAFT6,
+    7: referencing.jsonschema.DRAFT7,
+    2019: referencing.jsonschema.DRAFT201909,
+    2020: referencing.jsonschema.DRAFT202012,
+}
 _VALIDATORS = {
-    4: jsonschema.validators.extend(jsonschema.Draft4Validator, {"$ref": _draft4_ref}),
+    4: jsonschema.Draft4Validator,
     6: jsonschema.Draft6Validator,
     7: jsonschema.Draft7Validator,
     2019: jsonschema.Draft201909Validator,
@@ -209,28 +247,21 @@ def _schema_failure(instance: object, schema: object, draft: int) -> tuple | Non
     What it could still have refused is a `format` a checker installed in the environment asserts
     (`uri` with `rfc3987`), which Node never checks. `(path, message, instance)` of the error
     `best_match` chooses, or None; a pattern past the budget, a pointer to nowhere or an unknown
-    anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence."""
+    anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence, and so is a check that spends
+    more than `schemacheck.MAX_VISITS` (`_Run`)."""
     cls = _VALIDATORS[draft]
-    token = _PATTERN_CLOCK.set([0.0])
+    token = _RUN.set(_Run())
     try:
-        error = jsonschema.exceptions.best_match(cls(schema).iter_errors(instance))
+        validator = cls(schema, _resolver=_OneSchema(schema, draft))
+        error = jsonschema.exceptions.best_match(validator.iter_errors(instance))
     except _PatternRefusal as e:
         raise PyJsonSchemaRefusal(str(e)) from None
     except RecursionError:
         # J103-DX (F4 (iv)): a `$ref` cycle (`{"$ref": "#"}`) or a schema past the interpreter's
         # recursion limit is answered with Node's sentence (`RangeError` there), not raised.
         raise PyJsonSchemaRefusal(_schemacheck.ref_cycle_sentence()) from None
-    except _WrappedReferencingError as e:
-        wrapped = e._wrapped
-        if isinstance(wrapped, PointerToNowhere):
-            sentence = _schemacheck.pointer_to_nowhere_sentence(wrapped.ref)
-            raise PyJsonSchemaRefusal(sentence) from None
-        if isinstance(wrapped, NoSuchAnchor):
-            sentence = _schemacheck.no_such_anchor_sentence(wrapped.anchor)
-            raise PyJsonSchemaRefusal(sentence) from None
-        raise
     finally:
-        _PATTERN_CLOCK.reset(token)
+        _RUN.reset(token)
     if error is None:
         return None
     return list(error.absolute_path), error.message, error.instance
@@ -335,15 +366,21 @@ class _PatternRefusal(Exception):
 # gh-124130; `stdlib312.re_search`), and the child compiles the pattern AS GIVEN first, so a bad
 # one raises what it always raised. `re.error` is reported as `error` on every interpreter: 3.13
 # renamed the class `PatternError`, which `builtins` does not have.
+# It says when it is ready, so that its start is charged to nobody. The alarm ends a search whose
+# server is gone: the server waits `PATTERN_BUDGET_MS` at most, and stops the child itself.
 _CHILD_SOURCE = """
-import json, re, sys
+import json, re, signal, sys
+alarm = getattr(signal, "alarm", lambda seconds: None)
+print("ready", flush=True)
 for line in sys.stdin.buffer:
     pattern, text, alt = json.loads(line)
+    alarm(5)
     try:
         re.compile(pattern)
         out = "1" if re.search(alt or pattern, text) else "0"
     except Exception as e:
         out = json.dumps(["error" if isinstance(e, re.error) else type(e).__name__, str(e)])
+    alarm(0)
     sys.stdout.write(out + "\\n")
     sys.stdout.flush()
 """
@@ -382,26 +419,34 @@ class _PatternChild:
             proc.kill()
             proc.wait()
 
-    def search(self, pattern: str, text: str, timeout: float) -> bool | None:
-        """The search's truth, or None when it ran past `timeout` seconds (the child is killed)."""
+    def search(self, pattern: str, text: str, run: _Run) -> bool | None:
+        """The search's truth, or None when it ran past what `run` has left of the budget (the
+        child is killed). Only the search is charged: not the wait for another caller's, which
+        holds the lock, nor the start of a fresh child."""
         with self._lock:
             proc = self._proc if self._proc is not None and self._proc.poll() is None else None
             if proc is None:
                 self._stop()
                 proc = self._start()
+                if self._lines.get() is None:
+                    self._stop()
+                    raise RuntimeError("the pattern child did not start")
             assert proc.stdin is not None
             alt = (
                 _stdlib312.without_nonboundary(pattern)
                 if text == "" and "\\B" in pattern
                 else None
             )
+            started = time.monotonic()
             proc.stdin.write(json.dumps([pattern, text, alt]).encode("ascii") + b"\n")
             proc.stdin.flush()
             try:
-                line = self._lines.get(timeout=timeout)
+                line = self._lines.get(timeout=PATTERN_BUDGET_MS / 1000 - run.searched)
             except queue.Empty:
                 self._stop()
                 return None
+            finally:
+                run.searched += time.monotonic() - started
             if line is None:
                 self._stop()
                 raise RuntimeError("the pattern child exited without answering")
@@ -413,15 +458,61 @@ class _PatternChild:
 
 
 _PATTERN_CHILD = _PatternChild()
-_PATTERN_CLOCK: contextvars.ContextVar[list[float] | None] = contextvars.ContextVar(
-    "_PATTERN_CLOCK", default=None
-)
+
+
+class _Run:
+    """One check: the seconds its patterns took, what it has left to spend, and the price of each
+    place of its schema (kept with the place, so that no other can take its `id`)."""
+
+    __slots__ = ("left", "prices", "searched")
+
+    def __init__(self) -> None:
+        self.searched = 0.0
+        self.left: int = _schemacheck.MAX_VISITS * _schemacheck.VISIT
+        self.prices: dict[int, tuple[int, object]] = {}
+
+    def spend(self, price: int) -> None:
+        self.left -= price
+        if self.left < 0:
+            self.refuse()
+
+    def refuse(self) -> None:
+        """The same reference twice on end against one value is a circle (`inCircle` in
+        `pyjsonschema.ts`). A reference is a waiting frame of the library's keyword."""
+        seen: list[tuple[object, object]] = []
+        at, frame = None, sys._getframe()
+        while frame is not None:
+            code = frame.f_code
+            if code in _REFERENCES:
+                instance = frame.f_locals["instance"]
+                if seen and instance is not at:
+                    break
+                recursive = code is _legacy.recursiveRef.__code__  # its value is never read
+                each = code, None if recursive else frame.f_locals[code.co_varnames[1]]
+                if each in seen:
+                    raise PyJsonSchemaRefusal(_schemacheck.ref_cycle_sentence())
+                seen.append(each)
+                at = instance
+            frame = frame.f_back  # type: ignore[assignment]
+        raise PyJsonSchemaRefusal(_schemacheck.too_many_visits_sentence())
+
+    def visit(self, schema: object) -> None:
+        """One place of the schema is read against one value (`visit` in `pyjsonschema.ts`)."""
+        held = self.prices.get(id(schema))
+        if held is None:
+            held = self.prices[id(schema)] = _price(schema), schema
+        self.left -= held[0]
+        if self.left < 0:
+            self.refuse()
+
+
+_RUN: contextvars.ContextVar[_Run | None] = contextvars.ContextVar("_RUN", default=None)
 
 
 class _BoundedRe:
-    """`jsonschema`'s `re`, with `search` charged to the running validation's clock.
+    """`jsonschema`'s `re`, with `search` charged to the running validation.
 
-    Outside `schema_error` (no clock) it is `re` itself. Installed on the three `jsonschema`
+    Outside `schema_error` (no run) it is `re` itself. Installed on the three `jsonschema`
     modules that call `re.search` on a schema's pattern, so every keyword that searches —
     `pattern`, `patternProperties`, `additionalProperties`, `unevaluatedProperties` — is
     bounded without re-implementing any of them.
@@ -431,8 +522,8 @@ class _BoundedRe:
         return getattr(re, name)
 
     def search(self, pattern: object, string: object, flags: int = 0) -> object:
-        clock = _PATTERN_CLOCK.get()
-        if clock is None or flags or not isinstance(pattern, str) or not isinstance(string, str):
+        run = _RUN.get()
+        if run is None or flags or not isinstance(pattern, str) or not isinstance(string, str):
             return _stdlib312.re_search(pattern, string, flags)
         # J103-DX (F4 (iii)): a `patternProperties` key `re` refuses reaches the search only under
         # draft 4 (its metaschema asserts no `format: regex` there); it is the schema check's
@@ -441,21 +532,198 @@ class _BoundedRe:
         if message is not None:
             sentence = _schemacheck.pattern_not_regex_sentence(pattern, message)
             raise PyJsonSchemaUnsupported(sentence)
-        remaining = PATTERN_BUDGET_MS / 1000 - clock[0]
-        if remaining <= 0:
-            raise _PatternRefusal(_schemacheck.pattern_budget_sentence(pattern))
-        started = time.monotonic()
-        try:
-            found = _PATTERN_CHILD.search(pattern, string, remaining)
-        finally:
-            clock[0] += time.monotonic() - started
+        spent = run.searched >= PATTERN_BUDGET_MS / 1000
+        found = None if spent else _PATTERN_CHILD.search(pattern, string, run)
         if found is None:
             raise _PatternRefusal(_schemacheck.pattern_budget_sentence(pattern))
         return found
 
 
-for _module in ("jsonschema._keywords", "jsonschema._utils", "jsonschema._legacy_keywords"):
-    importlib.import_module(_module).re = _BoundedRe()  # type: ignore[attr-defined]
+def _value_key(value: object) -> object:
+    """`schemacheck.value_key` over the values `json` builds: equal for what JSON calls equal."""
+    if isinstance(value, bool):
+        return bool, value
+    if isinstance(value, list):
+        return list, tuple(map(_value_key, value))
+    if isinstance(value, dict):
+        return dict, frozenset((name, _value_key(each)) for name, each in value.items())
+    return "NaN" if value != value else (type(value) is str, value)
+
+
+def _uniq(container: list) -> bool:
+    """`uniqueItems` in one pass, where `jsonschema` compares objects pair by pair."""
+    run = _RUN.get()
+    if run is not None:
+        _spend_on_twins(run, container)
+    kinds = set(map(type, container))
+    if kinds <= {int, str, type(None)}:
+        return len(set(container)) == len(container)
+    return len(set(map(_value_key, container))) == len(container)
+
+
+# ---- what a check may cost: `pyjsonschema.ts` spends the same at the same places ------------
+
+_VISIT = _schemacheck.VISIT
+_VISIT_BOOL = _schemacheck.VISIT_BOOL
+_LOOK = _schemacheck.LOOK
+_UNIQUE = _schemacheck.UNIQUE
+_COMPARED = _schemacheck.COMPARED
+_READ = _schemacheck.READ
+_ERROR = _schemacheck.ERROR
+_ERROR_CHARACTER = _schemacheck.ERROR_CHARACTER
+_ERROR_PASSED = _schemacheck.ERROR_PASSED
+
+
+def _price_of_value(value: object) -> int:
+    price = _schemacheck.COMPARE
+    if isinstance(value, str):
+        price += len(value) // _COMPARED
+    elif isinstance(value, list):
+        price += sum(map(_price_of_value, value))
+    elif isinstance(value, dict):
+        price += sum(len(name) // _COMPARED for name in value)
+        price += sum(map(_price_of_value, value.values()))
+    return price
+
+
+def _price_of_names(value: object) -> int:
+    if not isinstance(value, list):
+        return 0
+    texts = sum(len(each) // _COMPARED for each in value if isinstance(each, str))
+    return _LOOK * len(value) + texts
+
+
+def _price(schema: object) -> int:
+    """The price of reading one place of the schema, whatever the value: `priceOf` on Node."""
+    if not isinstance(schema, dict):
+        return _VISIT_BOOL
+    price = _VISIT + _LOOK * len(schema)
+    for keyword, value in schema.items():
+        if keyword in ("const", "enum"):
+            price += _price_of_value(value)
+        elif keyword in ("required", "type"):
+            price += _price_of_names(value)
+        elif keyword == "$schema" and isinstance(value, str):
+            price += _READ * len(value)
+        elif keyword in _NAMED and isinstance(value, dict):
+            price += _price_of_names(list(value)) + sum(map(_price_of_names, value.values()))
+    return price
+
+
+_NAMED = frozenset(
+    ("properties", "patternProperties", "dependentRequired", "dependentSchemas", "dependencies")
+)
+
+
+#: A whole number past this is long.
+_LONG = 1 << 64
+
+
+def _spend_on_twins(run: _Run, value: object) -> None:
+    price = _UNIQUE
+    if isinstance(value, str):
+        price += len(value)
+    elif type(value) is int:
+        price += (value.bit_length() + 3) // 4 if abs(value) > _LONG else 0
+    elif isinstance(value, list):
+        for each in value:
+            if type(each) is str:
+                price += _UNIQUE + len(each)
+            elif type(each) is int and -_LONG <= each <= _LONG:
+                price += _UNIQUE
+            else:
+                _spend_on_twins(run, each)
+    elif isinstance(value, dict):
+        price += sum(map(len, value))
+        for each in value.values():
+            _spend_on_twins(run, each)
+    run.spend(price)
+
+
+def _counting(cls: type) -> None:
+    """Have `cls` spend for each place it reads: `descend` reads one, and `iter_errors` the root or
+    one that `is_valid` asks about. Outside `schema_error` (no run) they are what they were."""
+    descend_, iter_errors_ = cls.descend, cls.iter_errors  # type: ignore[attr-defined]
+
+    def descend(self, instance, schema, path=None, schema_path=None, resolver=None):  # type: ignore[no-untyped-def]
+        run = _RUN.get()
+        if run is not None:
+            run.visit(schema)
+        return descend_(self, instance, schema, path, schema_path, resolver)
+
+    def iter_errors(self, instance, *args):  # type: ignore[no-untyped-def]
+        run = _RUN.get()
+        if run is not None:
+            run.visit(self.schema)
+        return iter_errors_(self, instance, *args)
+
+    cls.descend, cls.iter_errors = descend, iter_errors  # type: ignore[attr-defined]
+
+
+def _counting_errors(cls: type) -> None:
+    """An error costs its sentence, and each place that it passes (`_set`) on its way out."""
+    init_, set_ = cls.__init__, cls._set  # type: ignore[attr-defined, misc]
+
+    def __init__(self, message, *args, **kwargs):  # type: ignore[no-untyped-def]
+        run = _RUN.get()
+        if run is not None:
+            run.spend(_ERROR + _ERROR_CHARACTER * len(message))
+        init_(self, message, *args, **kwargs)
+
+    def _set(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        run = _RUN.get()
+        if run is not None:
+            run.spend(_ERROR_PASSED)
+        set_(self, *args, **kwargs)
+
+    cls.__init__, cls._set = __init__, _set  # type: ignore[attr-defined, misc]
+
+
+def _counting_walk(walk):  # type: ignore[no-untyped-def]
+    """`find_evaluated_…_by_schema`, which reads the schema once more. What it finds is a set, for
+    its caller asks after each part of the value."""
+
+    def counted(validator, instance, schema):  # type: ignore[no-untyped-def]
+        run = _RUN.get()
+        if run is not None:
+            run.spend(_LOOK * len(instance) + _VISIT_BOOL)
+            if isinstance(schema, dict):
+                run.visit(schema)
+        return set(walk(validator, instance, schema))
+
+    return counted
+
+
+def _extras(instance: dict, schema: dict) -> list:
+    """`find_additional_properties`, sorted: the library makes a set of it, whose order is another
+    one in each process, and with it the first error."""
+    run = _RUN.get()
+    if run is not None:
+        run.spend(_LOOK * len(instance) + _READ * sum(map(len, instance)))
+    return sorted(_find_extras(instance, schema))
+
+
+_keywords, _legacy, _utils = (
+    importlib.import_module(f"jsonschema.{name}")
+    for name in ("_keywords", "_legacy_keywords", "_utils")
+)
+_REFERENCES = frozenset(
+    each.__code__ for each in (_keywords.ref, _keywords.dynamicRef, _legacy.recursiveRef)
+)
+_find_extras = _utils.find_additional_properties
+_keywords.find_additional_properties = _extras  # type: ignore[attr-defined]
+_keywords.set = dict.fromkeys  # type: ignore[attr-defined]
+_keywords.uniq = _uniq  # type: ignore[attr-defined]
+for _name in ("find_evaluated_item_indexes_by_schema", "find_evaluated_property_keys_by_schema"):
+    _walk = _counting_walk(getattr(_utils, _name))
+    setattr(_utils, _name, _walk)
+    setattr(_keywords, _name, _walk)
+    setattr(_legacy, _name, _counting_walk(getattr(_legacy, _name)))
+for _module in (_keywords, _utils, _legacy):
+    _module.re = _BoundedRe()  # type: ignore[attr-defined]
+for _cls in (jsonschema.Draft3Validator, *_VALIDATORS.values()):
+    _counting(_cls)
+_counting_errors(jsonschema.exceptions._Error)
 
 
 def render_evidence(messages: list[Message], budget: int = 4096) -> str:

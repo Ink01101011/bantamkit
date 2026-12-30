@@ -207,7 +207,7 @@ export class ColdIndex {
   allDocs(): IndexDoc[] {
     const out: IndexDoc[] = [];
     const m: ColdManifest = this.manifest();
-    for (const seg of m.segments) out.push(...this.segment(seg.id).values());
+    for (const seg of m.segments) for (const d of this.segment(seg.id).values()) out.push(d);
     return out;
   }
 
@@ -426,8 +426,8 @@ export class ColdIndex {
       if (add !== null) {
         for (const [term, rows] of add[i]!) {
           const list = terms.get(term);
-          if (list === undefined) terms.set(term, [...rows]);
-          else list.push(...rows);
+          // A new list, not `push(...rows)`: a call takes only so many arguments, and a term as many rows as it likes.
+          terms.set(term, list === undefined ? [...rows] : [...list, ...rows]);
         }
       }
       replaceFile(this.shardPath(i), dumpIndex({ terms }));

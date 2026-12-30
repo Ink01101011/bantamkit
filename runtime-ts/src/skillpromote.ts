@@ -262,7 +262,7 @@ function takeBack(home: string, name: string, link: string, source: string, copi
       if (asMade(link, source)) removeLink(link);
     } else if (isDir(link) && !isLink(link)) {
       if (treeHash(link) !== copied) return `the copy at ${link} stays: it was changed after it was made`;
-      noted(home, name, link, () => removeDir(link));
+      noted(home, name, link, () => removeDir(link), '.claude');
     }
     return null;
   } catch (e) {
@@ -328,7 +328,7 @@ export function promote(
     if (!NO_RIGHT.includes(codeOf(e))) return refuse(`could not link ${link}: ${codeOf(e)}`);
     const got = files(source);
     copied = filesHash(got);
-    noted(home, name, link, () => writeDirAtomic(link, got));
+    noted(home, name, link, () => writeDirAtomic(link, got), '.claude');
     rec['mode'] = MODE_COPY;
     rec['tree_sha256'] = copied;
   }
@@ -394,7 +394,7 @@ export function refreshCopy(
   }
   if (have !== want) {
     try {
-      noted(home, name, link, () => rewrite(link, got));
+      noted(home, name, link, () => rewrite(link, got), '.claude');
     } catch (e) {
       if (e instanceof SkillFileError) return `could not refresh the promoted copy at ${link}: ${e.message}`;
       if (!isOsError(e)) throw e;
@@ -424,7 +424,7 @@ export function demote(name: string, home: string): string {
     removeLink(link);
   } else if (lstat(link) !== null) {
     if (rec['mode'] !== MODE_COPY || !isDir(link) || treeHash(link) !== rec['tree_sha256']) throw new PromoteError(changed);
-    noted(home, name, link, () => removeDir(link));
+    noted(home, name, link, () => removeDir(link), '.claude');
   }
   updateState(home, (state: SkillsState) => {
     const live = own(state.skills as Rec, name);

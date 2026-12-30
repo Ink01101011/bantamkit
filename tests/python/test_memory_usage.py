@@ -347,10 +347,10 @@ def test_the_ledger_path_is_joined_as_node_joins_it(tmp_path):
 def test_a_folded_line_dated_far_past_now_weighs_infinity(tmp_path):
     # Moved to node's answer by J89-3: the decay `0.5 ** (age / 14)` of a huge negative age
     # overflows; CPython's `**` raised OverflowError out of `weights`, node's `Math.pow` answers
-    # Infinity, and so does the `pyPow` adapter now (only where `**` overflows).
+    # Infinity, and so do the `pyPow` and `pyHalved` adapters now (only where `**` overflows).
     import math
 
-    from bantamkit._generated._crabpot_adapters import py_pow
+    from bantamkit._generated._crabpot_adapters import py_halved, py_pow
 
     led = UsageLedger(tmp_path, tmp_path / "store")
     led.path.parent.mkdir(parents=True, exist_ok=True)
@@ -358,7 +358,9 @@ def test_a_folded_line_dated_far_past_now_weighs_infinity(tmp_path):
         '{"ts":"9999-12-31T00:00:00Z","fact":"f","kind":"folded","weight":1.0}\n', encoding="utf-8"
     )
     assert led.weights("2026-10-01T00:00:00Z") == {"f": math.inf}
-    assert py_pow(0.5, -1e6) == math.inf
+    assert py_pow(0.5, -1e6) == math.inf == py_halved(-1e6 * 86_400_000, 1.0)
+    for ms in (0, 1000, 86_399_000, 1_234_567_000, -5_000, 63_919_065_600_000):
+        assert py_halved(ms, 14.0) == 0.5 ** (ms / 1000 / 86400.0 / 14.0)
     assert py_pow(0.5, 2.0) == 0.25 and py_pow(2.0, 0.5) == 2.0**0.5
     with pytest.raises(ZeroDivisionError):
         py_pow(0.0, -1.0)

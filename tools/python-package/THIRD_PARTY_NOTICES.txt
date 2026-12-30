@@ -302,7 +302,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 bantamkit/_generated/ex_workflow/
 compiled from ex-workflow (https://github.com/Ink01101011/ex-workflow) at commit
-7c1bafdf5e35878d585a58bbe3ddf6d600705205; its LICENSE, unchanged:
+4f4b3071a6f11a8446f9086bef5f05da1d15a184; its LICENSE, unchanged:
 
 MIT License
 
@@ -359,6 +359,34 @@ SOFTWARE.
 bantamkit/_generated/exsorted/
 compiled from exsorted (https://github.com/Ink01101011/exsorted) at commit
 a32224305b41141693f9c8cbc55a02b53d0534bc; its LICENSE, unchanged:
+
+MIT License
+
+Copyright (c) 2026 Ink01101011
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------------------
+
+bantamkit/_generated/octopick/
+compiled from octopick (https://github.com/Ink01101011/octopick) at commit
+affd8940f9775f5161990cfea3dda1c7d9ac774e; its LICENSE, unchanged:
 
 MIT License
 

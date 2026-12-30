@@ -1,1 +1,1 @@
-crabpot-runtime==1.0.0 --hash=sha256:606eb32a309b4eedb7fe3637f591bc5de81cd09df7e4a1c650a640f463392b36
+crabpot-runtime==1.1.0 --hash=sha256:ca11a8b7d3af78462124b9f0ef0a5c05f1cd46e68ff91208fee9efb233963364

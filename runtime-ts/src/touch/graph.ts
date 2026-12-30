@@ -65,18 +65,24 @@ export function buildStrong(
   top: string,
 ): Map<string, Edge[]> {
   const out = new Map<string, Edge[]>();
+  const seen = new Map<string, Set<string>>(); // the pairs of each bucket, as one text
   for (const refs of layerRefs) {
     const sorted = entriesOf(refs).sort(([a], [b]) => cmpCodepoint(a, b));
     for (const [name, raws] of sorted) {
       for (const raw of raws) {
         const hit = resolveRef(raw, files, ren, top);
         if (hit === null) continue;
-        let bucket = out.get(hit[0]);
-        if (bucket === undefined) {
-          bucket = [];
-          out.set(hit[0], bucket);
+        const symbol = hit[1] ?? ''; // never the empty text itself
+        const pair = `${symbol.length}:${symbol}${name}`;
+        let pairs = seen.get(hit[0]);
+        if (pairs === undefined) {
+          pairs = new Set();
+          seen.set(hit[0], pairs);
+          out.set(hit[0], []);
         }
-        if (!bucket.some(([n, s]) => n === name && s === hit[1])) bucket.push([name, hit[1]]);
+        if (pairs.has(pair)) continue;
+        pairs.add(pair);
+        out.get(hit[0])!.push([name, hit[1]]);
       }
     }
   }
@@ -319,6 +325,6 @@ export class TouchGraph {
 
   private write(text: string): void {
     fs.mkdirSync(path.dirname(this.path), { recursive: true });
-    exclusive(this.path, () => replaceFile(this.path, `${text}\n`));
+    exclusive(this.path, (_held, still) => replaceFile(this.path, `${text}\n`, undefined, undefined, still));
   }
 }

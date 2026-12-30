@@ -1115,3 +1115,25 @@ test('an applied dream and a save hold the lock of each store they write', () =>
   assert.deepEqual(seen, [[true, false], [true, true]]);
   assert.deepEqual(locks.filter((p) => existsSync(p)), []);
 });
+
+test('a fact that another process archives while the plan is made is left out of it', () => {
+  const dir = bed();
+  const day = { today: () => '2026-08-21' };
+  const [project, profile] = ['p', 'q'].map((name) => new MemoryStore(join(dir, name), day));
+  project.save('project', 'alpha', 'words on alpha', 'we met yesterday');
+  project.save('project', 'bravo', 'quite another subject', 'we met yesterday');
+  profile.save('project', 'alpha', 'words on alpha', 'we met yesterday');
+  const read = project.facts.bind(project);
+  let gone = '';
+  project.facts = (...given) => {
+    const facts = read(...given);
+    if (gone !== '') rmSync(join(dir, 'p', 'facts', gone), { force: true });
+    return facts;
+  };
+  assert.deepEqual([dream(project, profile).merged.length, dream(project, profile).absolutised.length], [1, 2]);
+  gone = 'bravo.md';
+  assert.deepEqual([dream(project, profile).merged.length, dream(project, profile).absolutised.length], [1, 1]);
+  project.save('project', 'bravo', 'quite another subject', 'we met yesterday');
+  gone = 'alpha.md';
+  assert.equal(dream(project, profile).merged.length, 0);
+});

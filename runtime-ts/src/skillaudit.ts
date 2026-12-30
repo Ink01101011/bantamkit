@@ -74,7 +74,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { BantamError } from './errors.js';
 import { cmpCodepoint, pyStartsWithSpace, pyStrip } from './pysem.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
 import { reprValue } from './pyjson.js';
 import { endsWithLetter, hasAlnum, startsWithLetter } from './unicodetables.js';
 
@@ -727,7 +727,7 @@ function load(root: string, parts: readonly string[]): Skill {
   }
   let text: string;
   try {
-    text = STRICT_UTF8.decode(readRegular(joinAll(root, parts)));
+    text = STRICT_UTF8.decode(readSmall(joinAll(root, parts)));
   } catch {
     // A byte no strict decoder accepts, or a file that would not open. NOT repaired with
     // `U+FFFD` and not skipped in silence: what the catalogue would have paid for it is

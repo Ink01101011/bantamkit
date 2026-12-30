@@ -21,9 +21,12 @@ import { isOsError } from './oserror.js';
 import { renameSync } from './osfs.js';
 import { dumpJsonJs, parseJsonJs, type PyJsDocument } from './pyjson.js';
 import { cmpCodepoint, pyRepr, pyRstripChars, pyStrip } from './pysem.js';
-import { readRegular } from './regularfile.js';
+import { readSmall } from './regularfile.js';
+import { SKILL_FILE, skillsRoot } from './skillpaths.js';
 import { exclusive, removeDeadTemp } from './storage/lock.js';
 import { parseNow } from './storage/retention.js';
+
+export { SKILL_FILE, skillsRoot };
 
 export const NAME_MAX = 64;
 export const DESC_MAX = 1024;
@@ -31,7 +34,6 @@ export const BODY_MAX_LINES = 500;
 export const GENERIC_NAMES: readonly string[] = ['helper', 'helpers', 'util', 'utils'];
 export const HASH_KEY = 'bantamkit-sha256';
 export const KEY_PREFIX = 'bantamkit-';
-export const SKILL_FILE = 'SKILL.md';
 export const ABSENT_MARKER = '.bantamkit-absent';
 export const STATE_NAME = 'skills-state.json';
 export const STATE_VERSION = 1;
@@ -1103,7 +1105,7 @@ export function historyAdd(skillDir: string, version: number): void {
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     throw new SkillFileError(`version must be a whole number from 1, not ${version}`);
   }
-  const data = readRegular(path.join(skillDir, SKILL_FILE));
+  const data = readSmall(path.join(skillDir, SKILL_FILE));
   const dst = path.join(skillDir, 'references', 'history', `v${version}.md`);
   if (lexists(dst)) throw new SkillFileError(`history already holds v${version} of ${path.basename(skillDir)}`);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -1137,7 +1139,6 @@ function writeFileAtomic(file: string, data: Uint8Array): void {
 
 // ---------------------------------------------------------------------------- paths
 
-export const skillsRoot = (home: string): string => path.join(home, '.bantamkit', 'skills');
 export const projectSkillsRoot = (top: string): string => path.join(top, '.bantamkit', 'skills');
 export const backupRoot = (home: string): string => path.join(home, '.bantamkit', 'skill-backups');
 export const statePath = (home: string): string => path.join(home, '.bantamkit', STATE_NAME);

@@ -768,7 +768,8 @@ def test_the_source_writes_nothing_and_reaches_no_network():
     assert imported == {"__future__", "os", "sys", "dataclasses", "pathlib", "typing",
                         "importlib.util",
                         "bantamkit.stdlib312", "bantamkit._generated",
-                        "crabpot_runtime", "bantamkit._generated.versioncmp"}
+                        "crabpot_runtime", "bantamkit._generated.shellwords",
+                        "bantamkit._generated.versioncmp"}
 
     called: set[str] = set()
     for node in ast.walk(tree):

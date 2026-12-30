@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import shutil
 import subprocess
 import tarfile
 import threading
+import warnings
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -208,6 +210,8 @@ def test_an_npm_advisory_is_named_and_no_answer_stops(registry):
     assert module.npm_advisories() == []
     registry.setattr(_Registry, "advisory", "GHSA-planted")
     assert module.npm_advisories() == [("GHSA-planted", f"npm {SDK} *: planted")]
+    registry.setenv("npm_config_offline", "true")  # npm then reports nothing, and exits 0
+    assert module.npm_advisories() == [("GHSA-planted", f"npm {SDK} *: planted")]
     registry.setenv("npm_config_registry", "http://127.0.0.1:1")
     registry.setenv("npm_config_fetch_retries", "0")
     with pytest.raises(SystemExit) as stopped:
@@ -227,3 +231,56 @@ def test_an_accepted_advisory_passes_and_another_does_not(monkeypatch, tmp_path,
         monkeypatch.setattr(module, "npm_advisories", lambda ident=ident: [(ident, "text")])
         assert module.main([str(wheel), "x"]) == code
     assert "accepted A" in capsys.readouterr().out
+
+
+def _tar(path: Path, *members: tuple[str, bytes, dict]) -> Path:
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data, more in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            for key, value in more.items():
+                setattr(info, key, value)
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+LINK = {"type": tarfile.SYMTYPE, "linkname": "/etc/hosts"}
+HARD = {"type": tarfile.LNKTYPE, "linkname": "package/a.js"}
+
+
+@pytest.mark.parametrize(
+    ("members", "says"),
+    [
+        ([("package/.env", b"", LINK)], "no regular file"),
+        ([("package/a.js", b"1", {}), ("package/b.js", b"", HARD)], "no regular file"),
+        ([("package/a.js", b"1", {}), ("package/a.js", b"2", {})], "twice"),
+        ([("package/a.js", b"1", {"mode": 0o4755})], "mode 4755"),
+        ([("package/a.js", b"1", {"mode": 0o666})], "mode 0666"),
+    ],
+    ids=["link", "hard-link", "twice", "set-id", "writable"],
+)
+def test_a_tarball_member_that_is_no_plain_file_of_ours_is_refused(tmp_path, capsys, members, says):
+    archive = _tar(tmp_path / "bantamkit-mcp-1.tgz", *members)
+    with pytest.raises(SystemExit) as stopped:
+        _load("check-asset-pack")._read_members(archive)
+    assert stopped.value.code == 2
+    assert says in capsys.readouterr().err
+
+
+def test_a_wheel_member_that_is_a_link_or_comes_twice_is_refused(tmp_path):
+    pack = _load("check-asset-pack")
+    link = zipfile.ZipInfo("bantamkit/x.py")
+    link.external_attr = 0o120777 << 16
+    for n, second in enumerate((link, "bantamkit/a.py", None)):
+        wheel = tmp_path / f"w{n}.whl"
+        with zipfile.ZipFile(wheel, "w") as zf:
+            zf.writestr("bantamkit/a.py", "1")
+            if second is not None:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    zf.writestr(second, "2")
+        if second is None:
+            assert pack._read_members(wheel) == {"bantamkit/a.py": b"1"}
+        else:
+            with pytest.raises(SystemExit):
+                pack._read_members(wheel)

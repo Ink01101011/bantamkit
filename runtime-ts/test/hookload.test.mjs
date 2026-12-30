@@ -5,7 +5,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -28,7 +28,16 @@ export async function load(url, context, next) {
 `,
 );
 const register = join(scratch, 'register.mjs');
-writeFileSync(register, `import { register } from 'node:module';\nregister(${JSON.stringify(pathToFileURL(hooks).href)});\n`);
+// The hooks on the thread see a module that is loaded with `require` too; an older Node has only the others.
+writeFileSync(
+  register,
+  `import * as module from 'node:module';
+import { writeSync } from 'node:fs';
+if (module.registerHooks) {
+  module.registerHooks({ load(url, context, next) { writeSync(2, ${JSON.stringify(MARK)} + url + '\\n'); return next(url, context); } });
+} else module.register(${JSON.stringify(pathToFileURL(hooks).href)});
+`,
+);
 
 let n = 0;
 function newHome(records = {}) {
@@ -73,6 +82,28 @@ for (const [event, more] of [
   });
 }
 
+// An older Node cannot `require` an ES module: `lazymodules.ts` loads them all there.
+const LAZY = { skip: process.features.require_module ? false : 'this Node loads every module at the start' };
+
+test('the parser of a skill file is not loaded where no skill is', LAZY, () => {
+  none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, ['skillfile.js']);
+});
+
+test('only the start of a session loads retention and the update signal', LAZY, () => {
+  const start = ['retention.js', 'updatesignal.js', 'updatecheck.js'];
+  none(hook('UserPromptSubmit', newHome(), { prompt: 'a word' }).names, [...start, 'npminstall.js']);
+  const { names } = hook('SessionStart', newHome(), { source: 'startup' });
+  assert.deepEqual(start.filter((name) => !names.has(name)), []);
+});
+
+test('no hook loads the grants reader or the touch graph without a grant or a file asked for', LAZY, () => {
+  for (const event of ['UserPromptSubmit', 'SessionStart', 'Stop']) none(hook(event, newHome(), { prompt: 'a word' }).names, ['grantconfig.js', 'graph.js', 'recallfile.js']);
+});
+
+test('no hook loads the dream pass: it runs in a child', LAZY, () => {
+  for (const event of ['UserPromptSubmit', 'SessionStart', 'Stop']) none(hook(event, newHome(), { prompt: 'a word' }).names, ['dream.js', 'dreamre.js']);
+});
+
 test('SessionStart loads the module of a skill line where its record is', () => {
   const audit = hook('SessionStart', newHome({ 'skill-audit.json': '{}' }), { source: 'startup' }).names;
   assert.deepEqual([audit.has('skillreport.js'), audit.has('skillpropose.js')], [true, false]);
@@ -105,6 +136,15 @@ test('a server lists its tools without the workflow engine, and loads it for a w
   none(listed.names, ['workflowtools.js', 'ex-workflow']);
   const called = serve(frame(2, 'tools/call', { name: 'workflow_status', arguments: {} }));
   assert.ok(called.names.has('ex-workflow'));
+});
+
+test('a server that starts has every module a hook loads late: an update may replace the files under it', () => {
+  const text = readFileSync(new URL('../src/lazymodules.ts', import.meta.url), 'utf8');
+  const late = new Set([...text.matchAll(/typeof import\('([^']+)'\)|lazy\('([^']+)'\)/g)].map((m) => (m[1] ?? m[2]).split('/').pop()));
+  assert.ok(late.size >= 8, [...late].join());
+  const home = newHome();
+  const { names } = loadedBy([], `${HELLO.join('\n')}\n`, home);
+  assert.deepEqual([...late].filter((name) => !names.has(name)), []);
 });
 
 test('calls written behind the first workflow call are answered after it, in order', () => {

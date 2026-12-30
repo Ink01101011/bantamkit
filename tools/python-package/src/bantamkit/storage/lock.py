@@ -7,13 +7,13 @@ modules*). This module is the SHIM: `exclusive` stays the context manager its se
 halves of the TypeScript's `exclusive`, which takes a callback instead), and the three values
 stay importable from here.
 
-`<path>.lock` created with `O_CREAT | O_EXCL` (Node's `'wx'`, mode 0o666): the one primitive
-both platforms and both runtimes share without a dependency. A writer polls for it every
-`poll_ms` for at most `wait_ms` (on a monotonic clock), deletes a lock older than `stale_ms`
-(its holder died), and when the wait runs out it goes ahead UNLOCKED: losing an event is better
-than failing the caller. The context manager yields whether the lock was actually held. A
-directory that refuses the lock file (`EACCES`, `EPERM`, `EROFS` while no lock file is there)
-gives up AT ONCE, unheld (#208 item 7).
+`<path>.lock` created with `O_CREAT | O_EXCL` (Node's `'wx'`, mode 0o666): the one primitive both
+platforms and both runtimes share without a dependency. A writer polls for it every `poll_ms` for
+at most `wait_ms` (on a monotonic clock), takes over a lock older than `stale_ms` (its holder died
+or stands still; `docs/storage.md`, *Who holds a lock*), and when the wait runs out it goes ahead
+UNLOCKED: losing an event is better than failing the caller. The context manager yields whether the
+lock was actually held. A directory that refuses the lock file (`EACCES`, `EPERM`, `EROFS` while no
+lock file is there) gives up AT ONCE, unheld (#208 item 7).
 """
 
 from __future__ import annotations
@@ -46,8 +46,8 @@ def exclusive(
 ) -> Iterator[bool]:
     """Hold `<path>.lock` for the block (`lock.ts` `exclusive`); yields whether it is held."""
     lock = f"{os.fspath(path)}.lock"
-    held = _g.acquire_lock(lock, wait_ms, stale_ms, poll_ms)
+    own = _g.acquire_lock(lock, wait_ms, stale_ms, poll_ms)
     try:
-        yield bool(held)
+        yield bool(own)
     finally:
-        _g.release_lock(lock, held)
+        _g.release_lock(lock, own)

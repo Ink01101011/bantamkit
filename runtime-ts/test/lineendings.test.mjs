@@ -27,8 +27,6 @@ test('every text writer puts LF on disk on win32 too', () => {
   try {
     const writers = {
       pyWriteText: (p) => pyfs.pyWriteText(p, 'a\nb\n'),
-      pyAppendText: (p) => pyfs.pyAppendText(p, 'a\nb\n'),
-      pyWriteTextExclusive: (p) => pyfs.pyWriteTextExclusive(p, 'a\nb\n'),
       pyWriteExclusiveSynced: (p) => pyfs.pyWriteExclusiveSynced(p, 'a\nb\n', true),
       pyWriteTextAtomic: (p) => pyWriteTextAtomic(p, 'a\nb\n'),
     };

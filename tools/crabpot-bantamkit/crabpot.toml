@@ -435,6 +435,13 @@ why = "Python is the reference: `pyPow` is CPython's `float ** float` (usage.py'
 
 [[adapter]]
 module = "runtime-ts/src/pysem.ts"
+name = "pyHalved"
+py_name = "py_halved"
+kind = "function"
+why = "`pyPow` of 0.5 with the three divisions of the usage log's decay, in one call: the same operations in the same order, and Infinity where `**` overflows."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
 name = "pyNfkcLower"
 py_name = "py_nfkc_lower"
 kind = "function"
@@ -442,17 +449,17 @@ kind = "function"
 # anything but a `str` (TypeError) and `str.lower` answers an exact `str` of any `str`, a subclass
 # included (it is the base method, not an override).
 contract = "str"
-why = "Python is the reference: `pyNfkcLower` is `unicodedata.normalize('NFKC', s).lower()` (retrieval.py's tokenizer); Node's spelling differs only where its ICU has Unicode data CPython's tables do not (code points CPython leaves unassigned)."
+why = "Python is the reference: `pyNfkcLower` is `unicodedata.normalize('NFKC', s).lower()` (retrieval.py's tokenizer) of CPython 3.12: both sides fold by Unicode 15.0 whatever the engine's own version is, so a newer character stays as it is."
 
 [[adapter]]
 module = "runtime-ts/src/pysem.ts"
 name = "pyWordchar"
 py_name = "py_wordchar"
 kind = "function"
-# J94-3P: the adapter is `unicodedata.category(ch)[0] in "LNM"`: an exact `bool` for any `str`
+# J94-3P: the adapter is `category(ch)[0] in "LNM"`: an exact `bool` for any `str`
 # (`category` refuses anything else, TypeError), as `pyWordchar` answers a boolean.
 contract = "bool"
-why = "Python is the reference: `pyWordchar` is `unicodedata.category(ch)[0] in 'LNM'` (retrieval.py's `_wordchar`), with `pyNfkcLower`'s Unicode-version drift."
+why = "Python is the reference: `pyWordchar` is `unicodedata.category(ch)[0] in 'LNM'` (retrieval.py's `_wordchar`), by the package's Unicode 15.0 table on Node and on every interpreter whose own table is another."
 
 # J94-3 (#316 G6: skilllabel).
 
@@ -464,7 +471,7 @@ kind = "function"
 # J94-3P: the adapter is `unicodedata.category(ch) in ("Mn", "Mc")`: an exact `bool` for any `str`
 # (`category` refuses anything else, TypeError), as `pyMark` answers a boolean.
 contract = "bool"
-why = "Python is the reference: `pyMark` is `unicodedata.category(ch) in ('Mn', 'Mc')` (skillmine.py's `_label_units`, which `tokenizeLabel` ports), with `pyNfkcLower`'s Unicode-version drift."
+why = "Python is the reference: `pyMark` is `unicodedata.category(ch) in ('Mn', 'Mc')` (skillmine.py's `_label_units`, which `tokenizeLabel` ports), by the same table as `pyWordchar`."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -535,6 +542,13 @@ name = "lstatStamp"
 py_name = "lstat_stamp"
 kind = "function"
 why = "Node builtin: `lstatStamp(p)` is `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` of `fs.lstatSync(p, {bigint: true})` for a regular file, null for any other entry and any failure. The adapter is `os.lstat` and the decimals of `st_dev`, `st_ino`, `st_size`, `st_mtime_ns` and `st_ctime_ns`; the path reaches the OS as `lstatSync`'s does (`_node_path`). A save takes it of every fact three times, so no `BigIntStats` is built. runtime-ts/test/store-save-reads.test.mjs, runtime-py/tests/test_memory_save_reads.py."
+
+[[adapter]]
+module = "runtime-ts/src/storage/statstamp.ts"
+name = "dirStamp"
+py_name = "dir_stamp"
+kind = "function"
+why = "Node builtin: `dirStamp(p)` is `[`${st.dev}:${st.ino}:${st.mtimeNs}:${st.ctimeNs}`, settled]` of `fs.statSync(p, {bigint: true})`, null for any failure; `settled` is that both times are more than 2 s before `Date.now()`. The adapter is `os.stat` (symlinks followed), the decimals of the four integers and `time.time_ns()` floored to milliseconds as `Date.now` is; the path reaches the OS as `statSync`'s does (`_node_path`). The memory component keys its held count of `facts/` on it. Pinned in `tests/j90pf.rs` against `os.stat`."
 
 [[adapter]]
 module = "runtime-ts/src/storage/statstamp.ts"
@@ -847,8 +861,8 @@ kind = "function"
 why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
 
 # J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
-# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
-# from the generated `.recallfile` (crabpot's docs/compiler/rules.md, *J95-5*).
+# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone (crabpot's docs/compiler/rules.md, *J95-5*). `fileLinks` has one
+# again, for when its module is loaded: `runtime-ts/src/lazymodules.ts`.
 
 # J90-2 (#316 G4: storage/lock, storage/hotindex generated).
 
@@ -864,6 +878,20 @@ name = "readRegular"
 py_name = "read_regular"
 kind = "function"
 why = "The platform's own flags: `open(path, 'rb')` with an opener that adds `O_NONBLOCK` and refuses what `os.fstat` says is no regular file, an `OSError` with `EINVAL`, as Node's half does through the same two calls. `runtime-ts/test/regularfile.test.mjs`, `runtime-py/tests/test_regularfile.py`."
+
+[[adapter]]
+module = "runtime-ts/src/regularfile.ts"
+name = "readSmall"
+py_name = "read_small"
+kind = "function"
+why = "`readRegular` with the same limit in both halves; a larger file is an `OSError` with `EFBIG`. `runtime-ts/test/regularfile.test.mjs`, `tests/python/test_regularfile.py`."
+
+[[adapter]]
+module = "runtime-ts/src/regularfile.ts"
+name = "readTranscript"
+py_name = "read_transcript"
+kind = "function"
+why = "`readRegular` with the same limit in both halves; a larger file is an `OSError` with `EFBIG`. `runtime-ts/test/regularfile.test.mjs`, `tests/python/test_regularfile.py`."
 
 [[adapter]]
 module = "runtime-ts/src/regularfile.ts"
@@ -911,6 +939,13 @@ why = "Node builtin: unlink(2), which `os.unlink` calls (the G2 path policy, `_n
 
 [[adapter]]
 module = "node:fs"
+name = "utimesSync"
+py_name = "utimes_sync"
+kind = "function"
+why = "Node builtin: a path's access and change time, in seconds as numbers (`os.utime`); a failure is CPython's OSError. Both take a fraction of a second. runtime-py/tests/test_touch_bashturn.py."
+
+[[adapter]]
+module = "node:fs"
 name = "rmdirSync"
 py_name = "rmdir_sync"
 kind = "function"
@@ -951,6 +986,97 @@ name = "spawnRetentionChild"
 py_name = "spawn_retention_child"
 kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` starts `python -P -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "dream"
+py_name = "dream_pass"
+kind = "function"
+why = "The generated `dream.dream`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "dreamReply"
+py_name = "dream_reply"
+kind = "function"
+why = "The generated `dream.dream_reply`, called as it is: only when its module is loaded differs (Node: by the first dream, no hook dreams in its own process)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "parseSkill"
+py_name = "skill_parse"
+kind = "function"
+why = "The generated `skillfile.parse_skill`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "readState"
+py_name = "skill_state"
+kind = "function"
+why = "The generated `skillfile.read_state`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "validate"
+py_name = "skill_validate"
+kind = "function"
+why = "The generated `skillfile.validate`, called as it is: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "isSkillFileError"
+py_name = "is_skill_file_error"
+kind = "function"
+why = "An `isinstance` of the generated `skillfile.SkillFileError`: only when its module is loaded differs (Node: with the first skill or skills state read)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "maybeSpawn"
+py_name = "start_retention"
+kind = "function"
+why = "The generated `retention.maybe_spawn`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "olderHooks"
+py_name = "start_older_hooks"
+kind = "function"
+why = "The generated `updatesignal.older_hooks`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "updateSignal"
+py_name = "start_update_signal"
+kind = "function"
+why = "The generated `updatesignal.update_signal`, called as it is: only when its module is loaded differs (Node: at the start of a session, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "firstTokenTab"
+py_name = "config_first_tab"
+kind = "function"
+why = "The generated `grantconfig.first_token_tab`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "parseConfigDocument"
+py_name = "config_document"
+kind = "function"
+why = "The generated `grantconfig.parse_config_document`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "fileLinks"
+py_name = "touch_file_links"
+kind = "function"
+why = "The generated `recallfile.file_links`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
+
+[[adapter]]
+module = "runtime-ts/src/lazymodules.ts"
+name = "loadGraph"
+py_name = "touch_load_graph"
+kind = "function"
+why = "`load` of the generated `graph.TouchGraph`, called as it is: only when its module is loaded differs (Node: by the first call, not with every hook)."
 
 [[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
@@ -1015,7 +1141,7 @@ module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyWriteExclusiveSynced"
 py_name = "py_write_exclusive_synced"
 kind = "function"
-why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is `pyWriteTextExclusive` (`newlines` true) or `pyWriteBytesExclusive` followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
+why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is an O_EXCL create and a write of the text (`newlines` true) or of its bytes, followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1507,9 +1633,9 @@ module = "runtime-ts/src/docseams.ts"
 name = "ZipReader"
 py_name = "DocZipReader"
 kind = "imported-class"
-methods = ["open", "from", "namelist", "infolist", "has", "declaredSize", "read", "close", "methodOf"]
+methods = ["open", "from", "namelist", "infolist", "has", "declaredSize", "read", "close", "methodOf", "unpacked"]
 raises = ["zipfile.BadZipFile", "KeyError", "RuntimeError", "zlib.error", "_lzma.LZMAError"]
-why = "Python is the reference: `ZipReader` is `zipfile.ZipFile` read-only (its doc comment); the adapter IS a `ZipFile` over the file's bytes, `read` / `getinfo(name).file_size` / `namelist()` / `infolist()` as the hand-written `_read`, `_media_index` and `_zip_kind` call them, and `zipfile`'s own errors, which `raises` lets a compiled `catch` take (J105-PT96), so the refusal thrown there has the library's exception as its `__context__`. `methodOf` names what `read` raised `NotImplementedError` over, `zipfile`'s flag sentence or the member's `compress_type`. `read` is bounded and refuses a member that unpacks past what it declares and past 16 MiB, as the port does (J105-PT106). `LZMAError` is listed under `_lzma`, the module its class says it is in. DZ1-DZ3 unruled: zipfile's checks stay. `close` (J96-P) is `ZipFile.close()`, which the hand-written reader's `with` blocks made; a no-op on Node, whose reader holds a Buffer and no file."
+why = "Python is the reference: `ZipReader` is `zipfile.ZipFile` read-only (its doc comment); the adapter IS a `ZipFile` over the file's bytes, `read` / `getinfo(name).file_size` / `namelist()` / `infolist()` as the hand-written `_read`, `_media_index` and `_zip_kind` call them, and `zipfile`'s own errors, which `raises` lets a compiled `catch` take (J105-PT96), so the refusal thrown there has the library's exception as its `__context__`. `methodOf` names what `read` raised `NotImplementedError` over, `zipfile`'s flag sentence or the member's `compress_type`. `read` is bounded and refuses a member that unpacks past what it declares and past 16 MiB, as the port does (J105-PT106); `unpacked` counts what the reads so far gave, which the reader bounds. `LZMAError` is listed under `_lzma`, the module its class says it is in. DZ1-DZ3 unruled: zipfile's checks stay. `close` (J96-P) is `ZipFile.close()`, which the hand-written reader's `with` blocks made; a no-op on Node, whose reader holds a Buffer and no file."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -1572,7 +1698,7 @@ module = "runtime-ts/src/updateseams.ts"
 name = "readRecordText"
 py_name = "uc_read_record_text"
 kind = "function"
-why = "Python is the reference: the read of the hand-written `load_record`, `Path(path).read_text(encoding='utf-8-sig')` (one leading BOM stripped, universal newlines), answered `[found, text]`: `FileNotFoundError` / `NotADirectoryError` are `[False, None]`, any other `OSError` or a `ValueError` (`UnicodeDecodeError`, an embedded NUL) `[True, None]`; anything else raises as it did. Node: `readFileSync` and a fatal `TextDecoder`. `--suite updatecheck` (absent, directory, unreadable, non-UTF-8, BOM arms)."
+why = "Python is the reference: the read of the hand-written `load_record`, `Path(path).read_text(encoding='utf-8-sig')` (one leading BOM stripped, universal newlines), answered `[found, text]`: `FileNotFoundError` / `NotADirectoryError` are `[False, None]`, any other `OSError` or a `ValueError` (`UnicodeDecodeError`, an embedded NUL), what is no regular file and what holds more than `most` bytes `[True, None]`; anything else raises as it did. Node: `openRegular`, `readFileSync` and a fatal `TextDecoder`. `--suite updatecheck` (absent, directory, unreadable, non-UTF-8, BOM arms)."
 
 [[adapter]]
 module = "runtime-ts/src/updateseams.ts"
@@ -2090,6 +2216,13 @@ name = "fileId"
 py_name = "wf_file_id"
 kind = "function"
 why = "Node builtin (#375): stat(2): `<dev>:<ino>`, compared only with ids of the same process."
+
+[[adapter]]
+module = "runtime-ts/src/workflow/host.ts"
+name = "bornAfter"
+py_name = "wf_born_after"
+kind = "function"
+why = "Node builtin (#375): lstat(2)'s `birthtimeNs`: `st_birthtime` on macOS and Windows, statx(2) through ctypes on Linux, where CPython's `lstat` has none. null when a disk of Linux gives none."
 
 [[adapter]]
 module = "runtime-ts/src/workflow/host.ts"
@@ -3159,3 +3292,31 @@ name = "sortedIds"
 py_name = "cv_sorted_ids"
 kind = "function"
 why = "J105-PT64: Python is the reference: the adapter is `sorted(ids)`. tests/test_criticrun_port.py, runtime-ts/test/criticrun.test.mjs."
+
+[[facade]]
+module = "runtime-ts/src/octopick.ts"
+of = "octopick"
+why = "octopick.ts is Node-only: it re-exports the names of the npm package and nothing else. A bare package name resolves in a package call only, so a module of the flat call imports this file, and its names are the `octopick` rows."
+
+[[adapter]]
+module = "octopick"
+name = "projectRuns"
+py_name = "project_runs"
+kind = "function"
+why = "The same TypeScript, compiled in the package call (`_generated/octopick/`): the adapter module hands the compiled function on and adds nothing."
+
+[[adapter]]
+module = "octopick"
+name = "RowTable"
+py_name = "RowTable"
+kind = "imported-class"
+methods = ["row", "id", "add", "delete", "entries"]
+why = "The same TypeScript, compiled in the package call (`_generated/octopick/`): the class the adapter module names is the compiled class itself."
+
+[[adapter]]
+module = "octopick"
+name = "PostingTable"
+py_name = "PostingTable"
+kind = "imported-class"
+methods = ["runs", "df", "change", "entries"]
+why = "The same TypeScript, compiled in the package call (`_generated/octopick/`): the class the adapter module names is the compiled class itself."

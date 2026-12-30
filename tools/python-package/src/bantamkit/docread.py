@@ -1,152 +1,68 @@
-"""Text extraction from the documents a user hands over — addressable by part and row.
+"""Text extraction from the documents a user hands over, addressable by part and row.
 
-GENERATED SINCE #316 G8 (J96-4). Everything this module decides — what a file IS (`sniff`), the
-xlsx / docx / html / mhtml / text rows and their omissions, `extract`, `page` and its byte cut,
-every ceiling and every refusal sentence — is `bantamkit._generated.docread`, compiled from
-`runtime-ts/src/docread.ts`. What is left here is the Python face over it (the frozen
-`Document` / `Part` / `Omission` / `Page` / `Container`, the public names and the constants)
-and the parsers the generated reader reaches through `runtime-ts/src/docseams.ts`'s
-adapter rows, which are this module's own: `zipfile` / `zlib`, expat, `html.parser`
-(`_parsed_rows`), `email` and CPython's codecs (`_decoded_payload`). The pdf arm is compiled from
-`docpdf.ts` (`extract_pdf`), and the `.doc` / `.rtf` arm from `docread.ts` (`extract_textutil`).
+Everything this module decides (what a file IS (`sniff`), the xlsx / docx / html / mhtml / text
+rows and their omissions, `extract`, `page` and its byte cut, every ceiling and refusal sentence)
+is `bantamkit._generated.docread`, compiled from `runtime-ts/src/docread.ts`. Here is the Python
+face over it (the frozen `Document` / `Part` / `Omission` / `Page` / `Container`, the public names
+and constants) and the parsers the generated reader reaches through the adapter rows of
+`runtime-ts/src/docseams.ts`: `zipfile` / `zlib`, expat, `html.parser` (`_parsed_rows`), `email`
+and CPython's codecs (`_decoded_payload`). The pdf arm is compiled from `docpdf.ts`
+(`extract_pdf`), and the `.doc` / `.rtf` arm from `docread.ts` (`extract_textutil`).
 
-The original module notes follow.
+Standard library only.
 
-Deterministic text extraction, addressable by part and row, dispatched on what a file IS.
+**A suffix is a hint and is never consulted for a decision.** `extract()` sniffs the container
+(magic bytes plus, for a zip, its member list), and `Document.kind` reports what the file is, not
+what it is called. **A file that cannot be read is refused with a reason naming what it is**:
+empty text for a scanned PDF would not tell "the page held nothing" from "it could not be seen".
+Every path out of `extract()` is rows or a `DocumentReadError` naming the container.
 
-Standard library only — `zipfile` and `xml.etree` — so the runtime dependency list stays at
-three packages. J10-PREP measured that this is sufficient: 13 of 13 real Excel- and
-Word-produced files parsed, including a 37-sheet workbook.
+Readable containers:
 
-**A suffix is a hint, and on a real corpus it is measurably a lie.** J25-PREP ran the J10
-reader over the user's `~/Downloads` (34 files, 2026-08-20) and found two files whose names
-do not describe their bytes: `ข้อความ….pdf` is a **`.docx`** (`PK\x03\x04`, and the archive
-holds `word/document.xml`), and the one `.doc` is not the OLE2 binary the suffix promises but
-a **MIME/MHTML Confluence export** whose first bytes are `Date: Wed, 19 Aug 2026`. Under
-suffix dispatch both refused, and the reasons they gave were about their names. So `extract()`
-now **sniffs the container** (`sniff()`, magic bytes plus, for a zip, its member list) and the
-suffix is never consulted for a decision. `Document.kind` reports what the file is, not what
-it is called.
+- `text`: a strict UTF-8 decode. Most files a program hands over are this.
+- `xlsx`, `docx`: `zipfile` + XML.
+- `pdf`: `bantamkit.pdfread`, one `Part` per page. A character whose meaning the file does not
+  state (a composite font with no `/ToUnicode` map) is never emitted.
+- `html`, `mhtml`: `email` + CPython 3.12.13's `html.parser` (vendored). MHTML is what "Save as
+  .doc" from Confluence or Word writes.
+- `doc` (real OLE2) and `rtf`: `/usr/bin/textutil`, a macOS built-in, probed at every call and
+  refused by name when absent (`textutil_path()`). Its bytes are the host's, so the determinism
+  below does not cover these two kinds.
 
-The second half of the same rule: **a file this reader cannot read must refuse with a reason
-that names what it actually is.** Returning empty text for a scanned PDF is the defect, not
-the fallback — a caller cannot tell "the page held nothing" from "I could not see the page".
-Every path out of `extract()` is either rows or a `DocumentReadError` naming the container.
+**Shape.** A `Document` holds `Part`s, each a tuple of rendered rows, and `page()` slices rows: a
+whole extraction does not fit a worker's window, and a character range would cut a lookup's row in
+half. A row is positional tab-separated fields with empty cells preserved (the cell's `r`
+reference decides its column). The same file gives the same bytes: a numeric cell emits the stored
+`<v>` verbatim, sheets come in `xl/workbook.xml` order through `r:id`, rows in sheet-XML order.
 
-Readable containers, and what reads them:
+**Lossiness is counted, not only documented.** `Document.omissions` (the package) and
+`Part.omissions` (one sheet) hold `Omission` records: each a count with the fact behind it, never
+a sentence (`contract.document_manifest` renders them, and prints the count even of an `OMIT_*`
+token it does not know).
 
-- `text` — nothing but a strict UTF-8 decode; a plain text file has no container to open.
-  It is listed FIRST because it is the bulk of the work: measured 2026-08-21 over
-  `~/Documents/Claude/Projects`, 43,629 of 49,555 files (88.04%) sniff as `text`, and
-  `extract` used to raise on every one of them because `text` was not a key in `_EXTRACTORS`.
-  "Needs no reader" is not the same as "is not readable", and a single entry point that a
-  program hands any file to must not answer a refusal for plain content.
-- `xlsx`, `docx` — `zipfile` + `xml.etree`, unchanged; these are J10's committed measurements.
-- `pdf` — `bantamkit.pdfread`, written for this program because J25-PREP measured every PDF
-  library and every command-line converter absent from this host and the dependency list is
-  fixed at three. One `Part` per page, so a page that is a picture can say so where its row
-  count is stated instead of rendering as an empty page. **A character whose meaning the file
-  does not state is never emitted** — a composite font with no `/ToUnicode` map addresses
-  glyphs, not characters, and decoding those anyway is the mojibake class above with a
-  different cause. Measured over the user's corpus at `6994f96`: 27 of 28 PDFs read, 514
-  characters refused across 6 of them, 0 files returned empty.
-- `html`, `mhtml` — `email` + CPython 3.12.13's `html.parser` (vendored, G8 DH1), still stdlib.
-  MHTML is the format a "Save as .doc"
-  from Confluence or Word actually writes, and `email` decodes its quoted-printable parts
-  correctly where `/usr/bin/textutil` (measured, 2026-08-20) leaves the soft breaks in and
-  splits `signature` into `s= ignature`.
-- `doc` (real OLE2) and `rtf` — `/usr/bin/textutil`, a **macOS built-in**, therefore
-  **probed at every call and refused by name when absent** (`textutil_path()`). A reader that
-  assumes it is a reader that is broken on Linux and in CI. This is the one extraction here
-  whose bytes are the host's rather than this module's, and that is declared, not hidden:
-  the byte-determinism promised below covers the stdlib kinds.
+- Number formats are not applied: a date cell renders as its serial number, and
+  `OMIT_NUMBER_FORMAT` names the columns, the count and the file's `numFmt` code. Only date and
+  time formats are reported; currency and percent change punctuation, not the value.
+- Images and embedded objects are not rendered; `OMIT_MEDIA` says how many and how many bytes.
+  A picture shown on two sheets counts once for the package and once per part.
+- Undeclared rows are not materialised, so a row offset is an offset into the rendering, not a
+  spreadsheet row number.
+- A declared row with no value renders as an empty line and counts toward `row_count`, hence
+  `OMIT_BLANK_ROWS`. Empty `.docx` paragraphs are dropped and not counted.
+- Tabs and newlines inside a cell or paragraph become spaces: one row is one line.
+- HTML markup is discarded: script and style bodies are dropped, block elements end a row,
+  `<td>`/`<th>` separate fields. No CSS, no layout.
+- PDF rows are glyphs grouped by baseline and ordered by x: two columns interleave and a table
+  does not come back as columns. `OMIT_UNREAD_PAGE` (with four counts saying why) and
+  `OMIT_UNMAPPED` keep "nothing there" apart from "not readable".
+- A plain-text file is rendered line for line, unreformatted, so a row offset is a line offset.
+  `OMIT_UNREAD_TAIL` counts bytes past the point it stops being text and `OMIT_SIZE_CAP` those
+  past `TEXT_MAX_BYTES`; nothing is decoded with `errors="replace"`.
+- A `.doc`, `.rtf`, `.html` or `.mhtml` that yields no text is a refusal. A declared but empty
+  `.xlsx` sheet is a real part with no rows.
 
-**Why this shape.** The extraction returns a `Document` of `Part`s, each holding a tuple of
-already-rendered rows, and `page()` slices those rows. Three constraints forced it. (1) The
-corpus does not fit the worker window — J10-PREP measured 34,465–172,736 tokens of extracted
-text against `WORKER_NUM_CTX = 32768` — so "return the whole thing" is not an option and the
-extraction has to be sliceable; the slice unit is the **row**, because a spreadsheet lookup is
-answered by a row and a character range would cut one in half. (2) A lookup needs to know which
-value sat in which column, so a row renders as positional tab-separated fields with **empty
-cells preserved as empty fields** (the cell's `r` reference decides its column, never its
-position in the XML) — flattening that drops gaps would silently shift every value left of an
-answer. (3) Every downstream measurement is noise unless the same file gives the same bytes, so
-nothing here is reformatted: a numeric cell emits the stored lexical form of `<v>` **verbatim**,
-with no `float()` round-trip and therefore no repr drift across platforms; sheets come in
-`xl/workbook.xml` declaration order resolved through `r:id`; rows come in sheet-XML order.
-
-**Lossiness that is counted, not just documented.** J25-PREP measured this reader over the
-user's own `~/Downloads`: `step test.xlsx` is 18.62 MB and the reader reported `4 parts, 28
-rows, 27 bytes` and said nothing at all about the **56 embedded images, 18,590,162 bytes**
-that are the file's actual content, nor that 3 of its 4 sheets hold no cell whatsoever, nor
-that 26 of those 28 rows render as empty lines. Every one of those numbers was available and
-none of them was said. That is `RB-P51`'s rule with a new subject: *a check that quietly
-passes on data it cannot see is not the same as one that reports it read nothing.*
-
-So an extraction now carries `Omission` records — `Document.omissions` for the package,
-`Part.omissions` for one sheet — and each is a **count** with the fact behind it, never an
-adjective. They are deliberately not sentences: `contract.document_manifest` renders them,
-this layer only counts. `Omission.subject` is one of the `OMIT_*` tokens below, and a renderer
-that meets a token it does not know must still print the count rather than drop it.
-
-Deliberate lossiness, stated so downstream does not have to guess, and — where a count exists
-— reported as an `Omission` rather than left to the docstring:
-
-- **Number formats are not applied.** A date cell stores a serial number and renders as that
-  serial number: the timesheet's `Month / Year:` really is `46235.0` in the file. Rendering it
-  as a date would require a format engine and a locale, i.e. a non-deterministic dependency on
-  how the file was authored, and it would break the byte-determinism the rest of this module
-  rests on. **The fix is disclosure, not conversion**: `OMIT_NUMBER_FORMAT` names the columns,
-  the cell count, and the file's own `numFmt` **format code**, so a caller that wants the date
-  has everything needed to compute it and this reader has guessed nothing. Detection is by
-  format code alone (`_is_date_format`) — the only thing in the file that distinguishes a
-  serial date from a plain number — and it is confined to **date and time** formats, where the
-  rendered digits share nothing with the value a person sees. Currency, percent and accounting
-  formats are not reported: they change how digits are punctuated, not what they are.
-- **Images and embedded objects are not rendered at all**, and `OMIT_MEDIA` says how many and
-  how many bytes. The package-level count comes from the archive's own member list so it
-  cannot silently be zero; the per-part count follows the relationship graph from the sheet to
-  its drawings, and a picture shown on two sheets is counted once in the package total and
-  once in each part, so the part counts need not sum to it.
-- **Undeclared rows are not materialised.** A sheet with data in row 1 and row 10000 renders
-  two rows, not ten thousand. Consequently a row offset is an offset into the *rendering*, not
-  a spreadsheet row number, and `page()` reports it as such.
-- **A declared row with no cell value renders as an empty line and still counts.** That is why
-  `OMIT_BLANK_ROWS` exists and dropped `.docx` paragraphs get no such record: a blank row
-  inflates `row_count`, the manifest's own headline number, so a model reading "28 rows" is
-  being told something false about what it can page through. A dropped blank paragraph removes
-  nothing a lookup could have used and is not counted, only documented.
-- **Empty paragraphs are dropped** from `.docx`; real Word documents are full of them and they
-  carry nothing a lookup can use.
-- **Tabs and newlines inside a cell or paragraph become spaces**, so one rendered row is
-  exactly one line and row-slicing cannot cut a line in half.
-- **HTML markup is discarded, not rendered.** Script and style bodies are dropped, block
-  elements end a row and `<td>`/`<th>` separate fields with a tab, so an HTML table renders
-  in the same tab-separated shape a worksheet row does. No CSS is applied and no layout is
-  reconstructed; a `<div>` grid will not come back as columns.
-- **A PDF page is not a spreadsheet row and is not claimed to be one.** A PDF holds glyphs at
-  coordinates; `pdfread` groups them into rows by baseline and orders them by x so that
-  `page()` has a slice unit. A two-column page interleaves and a table does not come back as
-  columns. `OMIT_UNREAD_PAGE` and `OMIT_UNMAPPED` are what keep the difference between "this
-  page held nothing" and "this page was not readable" from collapsing into silence, and
-  `OMIT_UNREAD_PAGE` carries the four counts that say WHICH of the two it is — the same four
-  `docpdf.ts` chooses between one grain up.
-- **A plain-text file is rendered LINE for line and nothing is reformatted** — indentation
-  stays (77.9% of the corpus's text files carry an indented line), tabs stay (they are the same
-  field separator a worksheet row renders with), and blank lines stay, so for this one
-  container a row offset really is a line offset. What a text file loses is only what this
-  reader could not read: `OMIT_UNREAD_TAIL` counts bytes past the point the file stops being
-  text — `sniff` votes on 4,096 bytes and `extract` meets the rest — and `OMIT_SIZE_CAP`
-  counts bytes past `TEXT_MAX_BYTES`. Neither is ever a silent truncation, and no character is
-  ever decoded with `errors="replace"`.
-- **An empty extraction from a text container is a refusal, not a document.** `.xlsx` keeps
-  its existing behaviour — a declared-but-empty sheet is a real part with no rows, and J10's
-  rows are committed measurements — but a `.doc`, `.rtf`, `.html` or `.mhtml` that yields no
-  text at all is a file this reader failed to read, and it says so.
-
-`Part.text_bytes` is the size of the **extracted text**, never the file size. J10-PREP measured
-the ratio between the two ranging 0.0033×–5.48× across 13 real files, a spread of 1660×, so any
-caller that budgets from `stat().st_size` is wrong by up to three orders of magnitude.
+`Part.text_bytes` is the size of the extracted text, never the file size: the two differ by
+orders of magnitude.
 """
 
 
@@ -155,6 +71,7 @@ from __future__ import annotations
 import html
 import re
 import types
+from collections.abc import Callable as _Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -253,21 +170,15 @@ DocumentReadError.__module__ = __name__
 
 @dataclass(frozen=True)
 class Omission:
-    """Something the file holds that the rows do not carry, as a COUNT and the fact behind it.
+    """Something the file holds that the rows do not carry, as a count and the fact behind it.
 
-    Deliberately not a sentence — this is Layer 1, and `contract.document_manifest` is what
-    turns it into one. Every field is a measurement:
-
-    - `subject` — one of the `OMIT_*` tokens. A renderer switches on it and MUST still print
-      an unknown token's count; silently dropping an omission is the defect this class exists
-      to close.
-    - `count` — how many. Never an estimate, never a flag.
-    - `size` — bytes those things occupy in the container, `0` when that is not knowable.
-    - `where` — the column letters it applies to, in column order; `()` for the whole part.
-    - `what` — the exact machine fact: the `numFmt` format code, the MIME types.
-    - `facts` — named counts, in a fixed order, for a subject that needs MORE THAN ONE number
-      to say what it is (`unread-page`); `what` is rendered FROM them so the two cannot
-      disagree.
+    - `subject`: an `OMIT_*` token. A renderer MUST still print an unknown token's count.
+    - `count`: how many, never an estimate.
+    - `size`: bytes they occupy in the container, `0` when not knowable.
+    - `where`: the column letters it applies to, in column order; `()` for the whole part.
+    - `what`: the machine fact: the `numFmt` format code, the MIME types.
+    - `facts`: named counts in a fixed order, for a subject that needs more than one
+      (`unread-page`); `what` is rendered from them.
     """
 
     subject: str
@@ -409,10 +320,21 @@ def _document(doc: object) -> Document:
     """The generated `Document` as this module's frozen one (the pdf/doc/rtf arms build that)."""
     if isinstance(doc, Document):
         return doc
+    # Sheets that name one part share its lists, and share the tuples made of them.
+    made: dict[int, tuple] = {}
+
+    def once(items: list, make: _Callable[[list], tuple]) -> tuple:
+        if id(items) not in made:
+            made[id(items)] = make(items)
+        return made[id(items)]
+
+    def omissions(items: list) -> tuple[Omission, ...]:
+        return tuple(_omission(o) for o in items)
+
     return Document(
         doc.kind,  # type: ignore[attr-defined]
         tuple(
-            Part(p.name, _int(p.index), tuple(p.rows), tuple(_omission(o) for o in p.omissions))
+            Part(p.name, _int(p.index), once(p.rows, tuple), once(p.omissions, omissions))
             for p in doc.parts  # type: ignore[attr-defined]
         ),
         tuple(_omission(o) for o in doc.omissions),  # type: ignore[attr-defined]
@@ -481,21 +403,11 @@ _LONG_DECIMAL_CHARREF = re.compile(r"&#([0-9]{4301,})(;?)")
 def _cap_charrefs(text: str) -> str:
     """Rewrite every decimal character reference `int()` would refuse in one TEXT chunk.
 
-    `HTMLParser(convert_charrefs=True)` calls `html.unescape` on each run of text between
-    tags, and `unescape` does `int(digits)` on a decimal reference; CPython refuses a decimal
-    string over 4300 digits with a `ValueError`. Measured (job43 G1,
-    `tests/data/docread/charref-4301- digits.html`): `&#` + 4301 × `1` + `;` raised out of
-    `extract_html` and reached the model as an `isError` frame; the Node port, whose
-    `parseInt` overflows to `Infinity`, rendered U+FFFD and read the page.
-
-    The rewrite reproduces what `unescape` computes for a number it CAN parse. Leading zeros
-    are stripped first, because `&#0…065;` is `A` to both `unescape` and `parseInt` however
-    many zeros precede it; what is left is either short enough to hand back to `unescape`
-    unchanged, or a number past U+10FFFF, for which `unescape` — and `parseInt`'s `Infinity`
-    — is U+FFFD. Hexadecimal references are not capped: `int(s, 16)` has no digit limit.
-    It runs on the chunk the parser is about to unescape and on nothing else — see
-    `_HtmlText.goahead` — so a tag, an attribute or the content of a CDATA element never
-    sees it.
+    `html.unescape` does `int(digits)`, and CPython refuses a decimal string over 4300 digits
+    with a `ValueError`; the Node port reads it as U+FFFD. Leading zeros are stripped first
+    (`&#0…065;` is `A`); what is then still too long is past U+10FFFF, so U+FFFD. Hexadecimal
+    has no digit limit. It runs only on a chunk the parser is about to unescape
+    (`_HtmlText.goahead`), never on a tag or CDATA content.
     """
 
     def cap(match: re.Match[str]) -> str:
@@ -510,25 +422,14 @@ def _cap_charrefs(text: str) -> str:
 def _with_bounded_unescape(name: str):
     """`HTMLParser.<name>` with `unescape` bound to the capped one, or `None` if it cannot be.
 
-    The two methods that call `unescape` (`goahead` on text, `parse_starttag` on attribute
-    values) look it up in `html.parser`'s globals; a copy of the code object with one entry
-    of that namespace replaced is the same loop calling the same helpers, and nothing else
-    in the process — no other parser, not `html.unescape` itself — sees the change.
+    `goahead` and `parse_starttag` look `unescape` up in `html.parser`'s globals, so a copy of
+    the code object over a changed namespace affects nothing else in the process.
 
-    CONTAINED, `docs/roadmap-toolbox.md` row 8 entry (u). This depends on three properties of
-    a CPython private method at once — the name existing, `unescape` resolving as a MODULE
-    GLOBAL, and no closure — and it is called in a class body, so before this guard a single
-    changed property raised `AttributeError` (or `TypeError`) at MODULE IMPORT and the MCP
-    server did not start. `pyproject.toml` declares `requires-python = ">=3.11"` and CI
-    measures 3.11 and 3.12, so every interpreter from 3.13 up is permitted and none is
-    measured; an interpreter this package says it supports may not be able to make it fail
-    to import. Measured on this machine's CPython 3.12.13: `goahead` has `'unescape' in
-    co_names` True and `co_freevars ()`, `parse_starttag` the same.
-
-    All three are checked rather than caught, because the failure that is NOT an exception is
-    the dangerous one: a method that resolves `unescape` some other way would take this
-    rebinding silently and go on calling the uncapped `html.unescape`. `None` here is what
-    `_parsed_rows` reads to fall back, and `HTML_UNESCAPE_BOUNDED` is what makes that visible.
+    This depends on private CPython details (the name exists, `unescape` is a module global, no
+    closure) and runs in a class body, where a failure would stop the MCP server from importing.
+    All three are checked rather than caught, because a method resolving `unescape` another way
+    would take the rebinding silently. `None` makes `_parsed_rows` fall back, and
+    `HTML_UNESCAPE_BOUNDED` shows it.
     """
     method = getattr(_htmlparser312.HTMLParser, name, None)
     code = getattr(method, "__code__", None)
@@ -565,16 +466,9 @@ _MANY_ATTRIBUTES = re.compile(
 def _bounded_namespace() -> tuple[dict, set[str]]:
     """The parser module's globals with `unescape` capped, and each module function reaching it.
 
-    J90-P8F: CPython 3.13.x/3.14.x (the HTML5 attribute-value fix, `_unescape_attrvalue`) moved
-    `parse_starttag`'s call to `unescape` one helper down — `_unescape_attrvalue` ->
-    `_replace_attr_charref` -> `unescape` — so `unescape` left `parse_starttag`'s own names and
-    the binding was refused there (`HTML_UNESCAPE_BOUNDED` False, the whole-markup fallback in
-    use on every 3.13 and 3.14). Rebinding ONE name was never the property; the property is that
-    every path from the method to `unescape` reaches the capped one. So each plain function of
-    the module that reaches `unescape`, directly or through another such function, is rebuilt
-    over this one namespace, and the chain resolves through it. On 3.12 that set is empty and the
-    namespace is exactly the one the single rebinding built. Since J98-2 (G8 DH1) the module is
-    `_htmlparser312`, CPython 3.12.13's own on every interpreter, so that set is empty everywhere.
+    Every path from the method to `unescape` must reach the capped one, so each plain function of
+    the module that reaches it, directly or through another, is rebuilt over this namespace. In
+    the vendored `_htmlparser312` that set is empty.
     """
     module = vars(_htmlparser312)
     plain = {
@@ -616,33 +510,18 @@ HTML_UNESCAPE_BOUNDED = len(_BOUNDED_UNESCAPE) == 2
 
 
 class _HtmlText(_htmlparser312.HTMLParser):
-    """HTML to rows. Block markup ends a row, `<td>`/`<th>` separate fields with a tab.
+    """HTML to rows. Block markup ends a row, `<td>`/`<th>` separate fields with a tab, so an
+    HTML table arrives in the shape a worksheet row does.
 
-    G8 DH1 (owner ruling of 2026-12-10, landed in J98-2): the parser is CPython 3.12.13's
-    `HTMLParser`, vendored as `_htmlparser312`, on every interpreter -- the parser
-    `docseams.ts` `HtmlText` ports. Until J98-2 it was the interpreter's own, and 3.13.x / 3.14.x
-    answer differently on abrupt comments (`<!-->`), `--!>`, script and style content, `</`
-    followed by junk and markup cut off at the end.
-
-    The tab is the point: the rest of this module renders a row as tab-separated fields, so
-    an HTML table arrives in the same shape a worksheet row does and a caller does not need
-    to know which container a row came from.
+    The parser is the vendored `_htmlparser312` on every interpreter, the one `docseams.ts`
+    `HtmlText` ports: later CPythons answer differently on broken markup.
     """
 
-    # The parser's own `goahead` loop with ONE name rebound: the `unescape` it calls on each
-    # text chunk (and `parse_starttag` on each attribute value) is bounded. Everything
-    # else — which chunks are text, that the content of `xmp`/`iframe`/`noembed`/
-    # `noframes`/`script`/`style` is CDATA and never unescaped, how a tag is delimited —
-    # stays the library's. Two alternatives were
-    # measured and refused (H1): rewriting long references over the whole markup before
-    # parsing turned `&#<4301 digits>;` inside `<xmp>` into U+FFFD where the parser keeps
-    # the digits (review round 3); `convert_charrefs=False` with bounded `handle_charref`/
-    # `handle_entityref` changes the library's chunking — `&#65b` is handed over as `&#`
-    # and `65b`, and an `&#` with no `;` anywhere after it makes the parser emit the rest
-    # of the document, tags included, as data at `close()`.
-    # The rebindings are attached AFTER the class statement, from `_BOUNDED_UNESCAPE`, so an
-    # interpreter that has neither method still produces a class — see `_with_bounded_unescape`
-    # and `_parsed_rows` for what happens then.
+    # The parser's own `goahead` with the `unescape` it calls (and `parse_starttag`) bounded; which
+    # chunks are text, what is CDATA and how a tag is delimited stay the library's. Rewriting the
+    # whole markup first would change digits inside `<xmp>`, and `convert_charrefs=False` changes
+    # the chunking. Attached AFTER the class statement, so an interpreter with neither method still
+    # gets a class (`_with_bounded_unescape`, `_parsed_rows`).
 
     def __init__(self, tags: dict[str, list[str]]) -> None:
         super().__init__(convert_charrefs=True)
@@ -702,12 +581,8 @@ for _name in ("check_for_whole_start_tag", "parse_endtag"):
 def _parsed_rows(markup: str, tags: dict[str, list[str]]) -> list[str]:
     """Rendered rows of one HTML fragment, by the tag lists of `docread.ts`: the row `parsedRows`.
 
-    When the per-chunk binding could not be built on this interpreter, the WHOLE MARKUP is
-    capped first — the pre-H1 shape, kept as the fallback. It is measurably worse and it is
-    measurably not a crash: H1 refused it as the default because `&#<4301 digits>;` inside
-    `<xmp>` is CDATA the parser never unescapes, so this rewrite turns it into U+FFFD where
-    the bounded binding keeps the digits. A reader that answers slightly differently beats a
-    package that will not import, and the difference is one a test can see.
+    When the per-chunk binding could not be built, the whole markup is capped first: it answers
+    differently inside CDATA such as `<xmp>`, which is better than a package that will not import.
     """
     if not HTML_UNESCAPE_BOUNDED:
         markup = _cap_charrefs(markup)
@@ -723,12 +598,9 @@ def html_rows(markup: str) -> tuple[str, ...]:
 
 
 
-# G8 DC3-DC5 (ruled "Node", UTF-8, by the owner on 2026-12-10, landed in J98-2): the text codecs
-# a MIME label can name that are not character sets read the bytes as UTF-8, as the Node port
-# does (it has no decoder for them). Until J98-2 `unicode_escape` read `\u00e9` as `é` and let an
-# escaped lone surrogate raise `UnicodeEncodeError` out of `extract`, `raw_unicode_escape` read
-# latin-1 plus `\uXXXX`, `charmap` read latin-1, and `punycode` decoded the digits after the last
-# `-` (3.12's strict-ASCII check of J90-P8F, which this replaces).
+# The text codecs a MIME label can name that are not character sets (`unicode_escape`,
+# `raw_unicode_escape`, `charmap`, `punycode`) read the bytes as UTF-8, as the Node port does. As
+# codecs they would answer differently, and `unicode_escape` can raise out of `extract`.
 _UTF8_READ_MODULES = frozenset({"unicode_escape", "raw_unicode_escape", "charmap", "punycode"})
 
 
@@ -811,12 +683,10 @@ def page(
     limit: int = DEFAULT_ROW_LIMIT,
     max_bytes: int | None = None,
 ) -> Page:
-    """Slice `limit` rows from `part` starting at `offset`, optionally under a byte ceiling.
+    """Slice `limit` rows from `part` at `offset` (in the rendering), optionally under `max_bytes`.
 
-    `offset` indexes the RENDERING, not spreadsheet row numbers. `max_bytes` is what actually
-    bounds a window; at least one row is always returned so that paging cannot stall, and if
-    that single row is over the ceiling it is cut to fit and the shortfall is reported in
-    `truncated_bytes`. The generated `page` (`docread.ts`) decides.
+    At least one row is returned so that paging cannot stall; a single row over the ceiling is
+    cut and the shortfall is reported in `truncated_bytes`. The generated `page` decides.
     """
     target = doc.part(part)
     got = _g.page(

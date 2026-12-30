@@ -13,7 +13,7 @@ const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'recall-
 // Run directly (not through `npm test`), the index still never lands in the operator's home.
 process.env.BANTAMKIT_INDEX_DIR ||= path.join(tmp(), 'index');
 const { MemoryStore, MemoryValidationError } = await import('../dist/memory/store.js');
-const { FAMILIES, INDEX_DIR_ENV, SHARDS } = await import('../dist/storage/index.js');
+const { INDEX_DIR_ENV, SHARDS } = await import('../dist/storage/index.js');
 
 const WORDS = 'release tag context window budget hook recall index shard ปล่อย thai alpha beta'.split(' ');
 
@@ -67,7 +67,9 @@ test('a save writes through an existing index', () => {
   const store = new MemoryStore(root, { today: () => '2026-10-15' });
   store.recall('release', null, false);
   store.save('project', 'b-new', 'context window budget', 'body');
-  const head = JSON.parse(fs.readFileSync(store.index().path, 'utf8'));
+  // the head's third line is the names, by row: read off the disk, no refresh between
+  const inHead = JSON.parse(fs.readFileSync(store.index().path, 'utf8').split('\n')[2]);
+  const head = { docs: Object.fromEntries(inHead.map((name) => [name, true])) };
   assert.ok('b-new' in head.docs);
   const fresh = new MemoryStore(root, { create: false });
   assert.equal(fresh.index().refresh('fast'), 'fresh');
@@ -92,10 +94,7 @@ test('a stamp writes no fact and no index file', () => {
   const store = new MemoryStore(root, { today: () => '2026-10-16' });
   store.recall('release', null, false);
   const idx = store.index();
-  const shardTimes = () => [
-    ...FAMILIES.flatMap((f) => Array.from({ length: SHARDS }, (_, i) => fs.statSync(idx.shardPath(f, i), { bigint: true }).mtimeNs.toString())),
-    fs.statSync(idx.path, { bigint: true }).mtimeNs.toString(),
-  ];
+  const shardTimes = () => idx.paths().map((p) => fs.statSync(p, { bigint: true }).mtimeNs.toString());
   const facts = () => fs.readdirSync(path.join(root, 'facts')).map((n) => fs.readFileSync(path.join(root, 'facts', n), 'utf8'));
   const before = shardTimes();
   const factsBefore = facts();
@@ -116,7 +115,10 @@ test('the env var moves the index', () => {
     const store = new MemoryStore(root, { create: false });
     store.recall('release', null, false);
     assert.equal(path.dirname(store.index().path), path.join(t, 'elsewhere'));
-    assert.equal(fs.readdirSync(path.join(t, 'elsewhere')).length, 1 + 2 * SHARDS);
+    // the head, the postings parts and one documents part
+    const stem = path.basename(store.index().path).slice(0, -'.head'.length);
+    const want = ['head', 'd0', ...Array.from({ length: SHARDS }, (_, i) => `p${i}`)].map((key) => `${stem}.${key}`);
+    assert.deepEqual(fs.readdirSync(path.join(t, 'elsewhere')).sort(), want.sort());
   } finally {
     process.env[INDEX_DIR_ENV] = previous;
   }

@@ -50,7 +50,7 @@ alone. A Python install carries its own probe (*The stale-install signal*, below
    that already names it. It is a SHIM and not a second copy — one adapter, so the two cannot
    drift — and it requires a built `runtime-ts/dist`, which is what it always required.
 3. **`--hook` is on BOTH runtimes now**, not just the port. The Python half landed in J62-3
-   and J62-3B as `runtime-py/src/bantamkit/hookadapter.py`, every arm, and it ships for the
+   and J62-3B as `tools/python-package/src/bantamkit/hookadapter.py`, every arm, and it ships for the
    same reason the Node half does: a wheel built from this tree at 0.35.3 carries 135 entries
    and exactly one matching `hook`, `bantamkit/hookadapter.py` (built with
    `hatchling.builders.wheel.WheelBuilder`), against the npm tarball's 176 files carrying
@@ -248,7 +248,7 @@ that every later state then compared.
 
 Unit cases beside them, printed 2026-09-21: **66** in
 `runtime-ts/test/hostinstall-hooks.test.mjs` and **74** in
-`runtime-py/tests/test_hostinstall_hooks.py` (39 per runtime before J62-20; 56 and 57 after
+`tests/python/test_hostinstall_hooks.py` (39 per runtime before J62-20; 56 and 57 after
 it, and the rest are J62-22's below).
 
 
@@ -357,8 +357,11 @@ false}` against the reference's `{0, true, 7, true}`.
 **Nothing already on disk was orphaned by the change.** An entry written by
 `tools/hooks/install.mjs` — the shape in real settings files today — names
 `bantamkit-hook.mjs` in its **filename**, so it is recognised whatever the checkout is called,
-and `--remove-hooks` still takes it out. The same goes for a pre-marker `… --hook` command that
-names bantamkit. The one population nothing can rescue is an entry written by a **pre-0.35.4
+and `--remove-hooks` still takes it out. The same goes for a pre-marker `… --hook` command whose
+**program** is ours: `<path>/bantamkit-mcp`, `npx bantamkit-mcp` and `uvx bantamkit-mcp` with their
+options, `<python> [-E] [-P] -m bantamkit.mcpserver`, or `<node> <path>/dist/cli.js` where `dist` stands in `bantamkit-mcp`, `bantamkit` or `runtime-ts`. A
+command of yours that only has the word in it, such as `python3 ~/bantamkit-tools/audit.py --hook`,
+stays. The one population nothing can rescue is an entry written by a **pre-0.35.4
 build from a path that never said `bantamkit`**: no entry-local test can claim it because
 nothing in it names us. `--install-hooks` first ships in 0.35.4, so that population is bounded
 to this repository's own development checkouts — **if you have one, delete it by hand**; it is
@@ -555,7 +558,7 @@ graph, and neither the argument parser nor the installer. On Node, `SessionStart
 `skillpropose.js` only where `~/.bantamkit` holds a record they read. On Python, `import bantamkit` loads a
 module when one of its names is asked for, and `mcp`, `pydantic`, `httpx`, `asyncio` and `jsonschema` are
 loaded by the server or the client that uses them, never by a hook. `runtime-ts/test/hookload.test.mjs` and
-`runtime-py/tests/test_start_imports.py` list the modules a run loaded and hold these lines.
+`tests/python/test_start_imports.py` list the modules a run loaded and hold these lines.
 
 ## The session header counts what arrived — and did not, until J50-2E
 
@@ -725,7 +728,7 @@ shape. Rerun: `BANTAMKIT_HOOK_PATH=<47d1c12 copy> node --test runtime-ts/test/ho
 
 The adapter has both halves: `runtime-ts/src/hookadapter.ts` (`bantamkit-mcp --hook`;
 `tools/hooks/bantamkit-hook.mjs` is a four-line shim onto it, kept because existing
-registrations name it) and `runtime-py/src/bantamkit/hookadapter.py` (`python -m
+registrations name it) and `tools/python-package/src/bantamkit/hookadapter.py` (`python -m
 bantamkit.mcpserver --hook`, since job62). `node tools/conformance/run.mjs --suite hooks`
 compares them as real processes. **AMENDED 2026-12-05 (#316 G7, J95-7B):** the Python dispatch is
 no longer written by hand: `bantamkit/_generated/hookadapter.py` is compiled from
@@ -849,7 +852,7 @@ correct either way, and a no-op when the id changed. Pinned per side and across 
 `inject-dedupe` block of `tools/conformance/suites/hooks.mjs` (cases (a)–(h): (g) pins a fact
 named `constructor`, (h) a ledger with an array where an object belongs — both port-only
 defects, found in review) and by the seven `test_*` functions from `test_a_name_this_context_was_shown_…` to
-`test_a_subagent_transcript_keeps_its_own_seen_set_…` plus `test_a_fact_named_constructor_…` in `runtime-py/tests/test_hookadapter.py`
+`test_a_subagent_transcript_keeps_its_own_seen_set_…` plus `test_a_fact_named_constructor_…` in `tests/python/test_hookadapter.py`
 and the `(a)`–`(f)` tests in `runtime-ts/test/hooks.test.mjs`. Measured red with dedupe
 disabled on BOTH sides (the seen-set replaced by `{}`): `--suite hooks` 10 failures — the
 per-side literals of (a), (d), (e), (f) and the `hits == …` identity, while every differential

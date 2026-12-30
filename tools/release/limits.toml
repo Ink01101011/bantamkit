@@ -20,7 +20,7 @@ unpacked = 7276086
 # `publish.sh --dry-run --platform-wheels` prints their sizes. Then add [size.platform-wheel] here with the largest of them plus 2%.
 
 [dependencies] # what an install pulls in directly; a new name is a decision, not a side effect
-npm = ["@modelcontextprotocol/sdk", "ex-workflow"]
+npm = ["@modelcontextprotocol/sdk", "ex-workflow", "octopick"]
 pypi = ["crabpot-runtime", "httpx", "jsonschema", "pyyaml"]
 pypi-mcp = ["mcp"]
 
