@@ -832,5 +832,8 @@ def test_load_grants_refuses_a_config_too_large_to_read(tmp_path):
     config.write_text("other: x\n#" + "x" * (1_048_576 - 9), encoding="utf-8")
     with pytest.raises(MemoryValidationError) as refused:
         load_grants(store)
-    said = f"invalid memory config {config}: the file has 1048577 bytes, and at most 1048576 are read"
+    said = (
+        f"invalid memory config {config}: "
+        "the file has 1048577 bytes, and at most 1048576 are read"
+    )
     assert str(refused.value) == said
