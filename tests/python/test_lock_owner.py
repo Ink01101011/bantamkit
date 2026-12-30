@@ -360,3 +360,9 @@ def test_a_lock_that_no_disk_space_is_left_for_is_not_named_as_anothers(tmp_path
     said = Memory(tmp_path).save("project", "one", "walnut kettle", "x")
     assert refused
     assert said == "saved 'one'"
+
+
+def test_a_save_over_the_budget_that_changes_nothing_is_only_over_the_budget(tmp_path):
+    MemoryStore(tmp_path).save("project", "one", "walnut kettle", "x")
+    with pytest.raises(MemoryBudgetExceeded):
+        MemoryStore(tmp_path, index_budget=9).save("project", "one", "walnut kettle", "x")

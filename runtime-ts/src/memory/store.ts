@@ -1732,7 +1732,7 @@ export class MemoryStore {
         why = pyOSErrorStrerror(e);
       }
       this.look(); // the lock was lost: once more under the next one
-      if (!textIs(path, mine)) {
+      if (was === mine || !textIs(path, mine)) { // a save that changed nothing has nothing to take back
         this.undo = null;
         return;
       }
