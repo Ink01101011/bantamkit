@@ -44,7 +44,7 @@ export interface ExclusiveOptions {
   waitMs?: number;
   staleMs?: number;
   pollMs?: number;
-  /** Files the lock guards beside its own target; `<folder>/*` is every file in it. */
+  /** Files the lock guards beside its own target; `<folder>/*` is every fact file in it. */
   guarded?: readonly string[];
 }
 
@@ -132,7 +132,14 @@ function takeOver(lock: string, own: string, guarded: readonly string[]): string
   return stamp;
 }
 
-/** Delete the temps that anybody has beside `file` to rename over it; for `<folder>/*` all in the folder. */
+/** A temp of today's writers, `<base>.<pid>.<8 hex>.tmp`, and of a fact, whose name holds no dot. */
+const TEMP = /^(.+)\.[0-9]+\.[0-9a-f]{8}\.tmp$/;
+const FACT_TEMP = /^[^.]+\.md\.[0-9]+\.[0-9a-f]{8}\.tmp$/;
+
+/**
+ * Delete the temps that anybody has beside `file` to rename over it; for `<folder>/*` those of every fact in
+ * the folder. Of anybody, not of the former holder alone: a second one may have taken the lock over between.
+ */
 export function dropTemps(file: string): void {
   const dir = path.dirname(file);
   const base = path.basename(file);
@@ -143,10 +150,10 @@ export function dropTemps(file: string): void {
     /* no folder, no temps */
   }
   for (const name of names) {
-    const temp = tempOf(name);
-    if (temp === null || (base !== '*' && temp[0] !== base)) continue;
+    if (base === '*' ? !FACT_TEMP.test(name) : TEMP.exec(name)?.[1] !== base) continue;
+    const temp = path.join(dir, name);
     try {
-      fs.unlinkSync(path.join(dir, name));
+      if (fs.lstatSync(temp).isFile()) fs.unlinkSync(temp);
     } catch {
       /* renamed or gone */
     }
